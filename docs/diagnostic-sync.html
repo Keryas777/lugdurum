@@ -106,6 +106,7 @@
       <h2 id="storageDiagnosticTitle">Occupation locale (lecture seule)</h2>
       <p id="storageDiagnosticSummary" aria-live="polite">Analyse du stockage…</p>
       <ul class="storageDiagnosticKeys" id="storageDiagnosticKeys"></ul>
+      <p id="salesCacheDiagnostic" aria-live="polite">Diagnostic du cache des ventes indisponible.</p>
       <p class="storageDiagnosticHint">
         Estimations UTF-16 : ce ne sont pas les quotas exacts de Safari.
         Aucun cache ni aucune vente en attente n’est supprimé.
@@ -133,7 +134,8 @@
   </main>
 
   <script src="./pwa.js" defer></script>
-  <script src="./lugdurum-api.js?v=25" defer></script>
-  <script src="./diagnostic-sync.js?v=2" defer></script>
+  <script src="./lugdurum-api.js?v=29" defer></script>
+  <script src="./sales-cache-cleanup.js?v=2" defer></script>
+  <script src="./diagnostic-sync.js?v=3" defer></script>
 </body>
 </html>
