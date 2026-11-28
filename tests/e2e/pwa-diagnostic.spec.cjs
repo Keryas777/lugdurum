@@ -14,6 +14,7 @@ async function blockExternalRequests(page) {
 test('l’accueil donne accès au diagnostic dans la même fenêtre et expose le mode PWA', async ({ page }) => {
   await blockExternalRequests(page);
   await page.addInitScript(() => {
+    localStorage.setItem('lugdurum_current_user_id', 'U_JEROME');
     Object.defineProperty(navigator, 'standalone', { configurable: true, value: true });
   });
 
@@ -41,6 +42,22 @@ test('l’accueil donne accès au diagnostic dans la même fenêtre et expose le
   expect(manifest.scope).toBe('./');
   expect(manifest.start_url).toBe('./');
 });
+
+for (const profile of [
+  { userId: 'U_ANTHONY', name: 'Anthony' },
+  { userId: 'U_WILL', name: 'William' }
+]) {
+  test(`l’accueil masque le diagnostic pour ${profile.name}`, async ({ page }) => {
+    await blockExternalRequests(page);
+    await page.addInitScript((userId) => {
+      localStorage.setItem('lugdurum_current_user_id', userId);
+    }, profile.userId);
+
+    await page.goto('./index.html');
+    await expect(page.locator('#currentUserName')).toContainText(profile.name);
+    await expect(page.locator('#diagnosticSyncLink')).toHaveCount(0);
+  });
+}
 
 test('le diagnostic identifie une consultation depuis un navigateur', async ({ page }) => {
   await blockExternalRequests(page);

@@ -2113,6 +2113,8 @@
 
     parent.querySelector("#diagnosticSyncLink")?.remove();
 
+    if (CURRENT_USER.user_id !== "U_JEROME") return;
+
     ensureDiagnosticSyncLinkStyle();
 
     const link = document.createElement("a");
