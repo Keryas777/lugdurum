@@ -573,19 +573,22 @@ test("Performance SumUp : première lecture NOT_FOUND, seconde SUCCESSFUL = une 
 // Tester le VRAI module LugdurumAPI, pas uniquement son mock frontend.
 // Pas de fetch vers Apps Script : toute la sauvegarde doit être synchrone
 // et immédiatement lisible depuis la file locale.
-function createApiQueueHarness({ storageFails = false, silentFailure = false } = {}) {
+function createApiQueueHarness({ storageFails = false, silentFailure = false, cleanupRecovery = false, online = false } = {}) {
   const apiSource = fs.readFileSync(
     path.join(__dirname, "..", "docs", "lugdurum-api.js"), "utf8"
   );
   const memory = new Map();
   const storage = { failing: storageFails, silentFailure };
+  const recovery = { calls: 0 };
   const localStorage = {
     get length() { return memory.size; },
     key(index) { return [...memory.keys()][index] ?? null; },
     getItem(key) { return memory.get(key) || null; },
     setItem(key, value) {
       if (key === "lugdurum_pending_writes" && storage.failing) {
-        throw new Error("QuotaExceededError");
+        const error = new Error("QuotaExceededError");
+        error.name = "QuotaExceededError";
+        throw error;
       }
       if (key === "lugdurum_pending_writes" && storage.silentFailure) return;
       memory.set(key, String(value));
@@ -595,7 +598,15 @@ function createApiQueueHarness({ storageFails = false, silentFailure = false } =
   let networkCalls = 0;
   const window = {
     addEventListener() {}, dispatchEvent() {},
-    setTimeout() { return 1; }, clearTimeout() {}
+    setTimeout() { return 1; }, clearTimeout() {},
+    LugdurumSalesCacheCleanup: cleanupRecovery ? {
+      async run() {
+        recovery.calls += 1;
+        storage.failing = false;
+        return { removedBytes: 4096, removedTransactions: 2, removedLines: 3 };
+      },
+      reportStorageFailure() {}
+    } : undefined
   };
   const document = {
     body: null,
@@ -605,7 +616,7 @@ function createApiQueueHarness({ storageFails = false, silentFailure = false } =
     constructor(type, options = {}) { this.type = type; this.detail = options.detail; }
   }
   vm.runInNewContext(apiSource, {
-    window, document, localStorage, navigator: { onLine: false },
+    window, document, localStorage, navigator: { onLine: online },
     CustomEvent, console, URL, URLSearchParams,
     fetch() { networkCalls++; throw new Error("Réseau interdit dans la caisse"); }
   }, { filename: "lugdurum-api.js" });
@@ -626,7 +637,7 @@ function createApiQueueHarness({ storageFails = false, silentFailure = false } =
       transaction_id: id, quantite: 1
     }]
   });
-  return { api: window.LugdurumAPI, makeBundle, memory, storage,
+  return { api: window.LugdurumAPI, makeBundle, memory, storage, recovery,
     get networkCalls() { return networkCalls; } };
 }
 
@@ -674,6 +685,18 @@ test("LugdurumAPI : localStorage plein ne fait jamais semblant de sauvegarder", 
   h.storage.failing = false;
   assert.equal(h.api.queueSumupSale(h.makeBundle()).queued, true);
   assert.equal(h.api.getPendingWritesCount(), 1);
+});
+
+test("LugdurumAPI : quota de la file déclenche nettoyage ciblé puis une seule sauvegarde durable", async () => {
+  const h = createApiQueueHarness({ storageFails: true, cleanupRecovery: true, online: true });
+  const result = await h.api.queueSumupSale(h.makeBundle());
+  assert.equal(h.recovery.calls, 1);
+  assert.equal(result.queued, true);
+  assert.equal(h.api.getPendingWritesCount(), 1);
+  const queued = JSON.parse(h.memory.get("lugdurum_pending_writes"));
+  assert.equal(queued[0].payload.transaction.transaction_id, ID);
+  assert.equal(queued[0].payload.transaction.lignes[0].ligne_id, `${ID}_L01`);
+  assert.equal(queued[0].payload.mouvements_stock[0].transaction_id, ID);
 });
 
 test("LugdurumAPI : un stockage silencieusement défaillant ne valide jamais la file", () => {

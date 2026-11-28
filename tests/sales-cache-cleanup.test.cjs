@@ -10,7 +10,7 @@ const markerKey = "lugdurum_sales_cache_partial";
 
 const makeHarness = ({
   transactions = [], lines = [], missions = [], days = [],
-  online = true, pendingWrites = 0, failLineRead = false, quota = Infinity
+  online = true, pendingWrites = 0, pendingWriteRows = [], failLineRead = false, quota = Infinity
 } = {}) => {
   const data = new Map();
   let used = 0;
@@ -46,6 +46,7 @@ const makeHarness = ({
     getLegacyPendingTransactions() { return []; }
   };
   const window = { LugdurumAPI: api, setTimeout: (callback, delay) => setTimeout(callback, delay) };
+  if (pendingWriteRows.length) data.set("lugdurum_pending_writes", JSON.stringify(pendingWriteRows));
   vm.runInNewContext(source, {
     window,
     localStorage: storage,
@@ -95,6 +96,8 @@ const day = (journee_id, mission_id, stock_mission_id = "MST-1") => ({ journee_i
     assert.deepEqual(getJson(h.storage, txKey).map((row) => row.transaction_id), ["open", "unknown"]);
     assert.deepEqual(getJson(h.storage, lineKey).map((row) => row.ligne_id), ["open-line", "orphan-line"]);
     assert.equal(h.storage.getItem(markerKey), "1");
+    assert.equal(h.storage.getItem("lugdurum_critical_storage_reserve").length, 16 * 1024);
+    assert.equal(h.cleanup.releaseReserve(), true, "la réserve peut être libérée au premier quota critique");
     // The caller's full network arrays remain untouched for complete stats/history rendering.
     assert.equal((await h.api.getTransactions()).length, 3);
     assert.equal((await h.api.getTransactions()).reduce((sum, row) => sum + (row.total_encaisse_ttc || 0), 0), 60);
@@ -108,9 +111,23 @@ const day = (journee_id, mission_id, stock_mission_id = "MST-1") => ({ journee_i
     });
     setJson(h.storage, txKey, [{ transaction_id: "tx", stock_mission_id: "MST-1" }]);
     setJson(h.storage, lineKey, [{ ligne_id: "line", transaction_id: "tx" }]);
-    assert.equal((await h.cleanup.run()).skipped, "writes-pending-or-uncertain");
+    assert.equal((await h.cleanup.run()).skipped, "writes-uncertain");
     assert.equal(getJson(h.storage, txKey).length, 1);
     assert.equal(getJson(h.storage, lineKey).length, 1);
+  }
+
+  {
+    const h = makeHarness({
+      transactions: [{ transaction_id: "tx", stock_mission_id: "MST-1" }],
+      lines: [{ ligne_id: "line", transaction_id: "tx" }],
+      missions: [closedMission("MST-1")], days: [day("J1", "EVT-1")],
+      pendingWrites: 1,
+      pendingWriteRows: [{ id: "Q_MISC", action: "saveFrais", payload: { frais: { frais_id: "F1" } } }]
+    });
+    setJson(h.storage, txKey, [{ transaction_id: "tx", stock_mission_id: "MST-1" }]);
+    setJson(h.storage, lineKey, [{ ligne_id: "line", transaction_id: "tx" }]);
+    assert.equal((await h.cleanup.run()).removedTransactions, 1,
+      "une écriture métier sans lien avec la vente ne bloque plus le nettoyage");
   }
 
   {
@@ -194,7 +211,7 @@ const day = (journee_id, mission_id, stock_mission_id = "MST-1") => ({ journee_i
     assert.match(page, /LugdurumSalesCacheCleanup\?\.isPartial\(\)/, `${file} must not treat partial cache as full history`);
   }
 
-  console.log("sales-cache-cleanup: 6 scénarios + contrôles de réécriture/historique réussis");
+  console.log("sales-cache-cleanup: scénarios et contrôles de réécriture/historique réussis");
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;

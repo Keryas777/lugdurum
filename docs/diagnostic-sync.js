@@ -37,6 +37,7 @@
     officialQueueCount: document.getElementById("officialQueueCount"),
     storageSummary: document.getElementById("storageDiagnosticSummary"),
     storageKeys: document.getElementById("storageDiagnosticKeys"),
+    salesCacheDiagnostic: document.getElementById("salesCacheDiagnostic"),
     status: document.getElementById("diagnosticStatus"),
     list: document.getElementById("legacyTransactionsList"),
 
@@ -454,6 +455,42 @@
           `<li><code>${escapeHtml(key)}</code> : ${formatSize(estimated_bytes)}</li>`
         )
         .join("");
+    }
+
+    if (els.salesCacheDiagnostic) {
+      const cleanup = window.LugdurumSalesCacheCleanup?.getDiagnostics?.() || null;
+      const safeGetSize = (key) => {
+        try {
+          const value = localStorage.getItem(key);
+          return value === null ? 0 : (key.length + value.length) * 2;
+        } catch { return null; }
+      };
+      const formatOptional = (bytes) => bytes === null ? "indisponible" : formatSize(bytes);
+      const txBytes = safeGetSize("lugdurum_transactions_cache");
+      const lineBytes = safeGetSize("lugdurum_ventes_lignes_cache");
+      const pendingCount = hasApi() && typeof api().getPendingWritesCount === "function"
+        ? api().getPendingWritesCount() : "indisponible";
+      const pendingSumupBytes = safeGetSize("lugdurum_pending_sumup_ticket");
+      const pendingSumup = pendingSumupBytes === null ? "indisponible" : pendingSumupBytes > 0 ? "oui" : "non";
+      const saleAttemptBytes = safeGetSize("lugdurum_critical_sale_attempt");
+      const saleAttempt = saleAttemptBytes === null ? "indisponible" : saleAttemptBytes > 0 ? "oui" : "non";
+      const summary = cleanup
+        ? [
+            `Moteur ${cleanup.version || "inconnu"}`,
+            `tentative ${cleanup.attempted_at || "inconnue"}`,
+            `résultat ${cleanup.result || (cleanup.skipped ? `ignoré (${cleanup.skipped})` : "inconnu")}`,
+            cleanup.reason ? `motif ${String(cleanup.reason).slice(0, 100)}` : "",
+            `missions éligibles ${cleanup.eligibleMissions ?? "n/d"}`,
+            `transactions retirées ${cleanup.removedTransactions ?? 0}`,
+            `lignes retirées ${cleanup.removedLines ?? 0}`,
+            `espace estimé libéré ${formatOptional(cleanup.removedBytes ?? 0)}`,
+            `réserve critique ${cleanup.critical_reserve_available ? formatOptional(cleanup.critical_reserve_bytes || 0) : "absente"}`,
+            cleanup.last_quota_error_at ? `dernier quota ${cleanup.last_quota_error_at} · clé ${cleanup.quota_key || "inconnue"} · étape ${cleanup.quota_stage || "inconnue"} · récupération ${cleanup.recovery_result || "inconnue"}` : "aucune exception de quota journalisée",
+            `caches ciblés : transactions ${formatOptional(txBytes)} · lignes ${formatOptional(lineBytes)}`,
+            `écritures critiques en attente ${pendingCount} · tentative de vente incertaine ${saleAttempt} · paiement SumUp en attente ${pendingSumup}`
+          ].filter(Boolean).join(" · ")
+        : `Moteur ${window.LugdurumSalesCacheCleanup?.version || "indisponible"} · aucune tentative enregistrée · caches ciblés : transactions ${formatOptional(txBytes)} · lignes ${formatOptional(lineBytes)} · écritures critiques en attente ${pendingCount} · tentative de vente incertaine ${saleAttempt} · paiement SumUp en attente ${pendingSumup}`;
+      setText(els.salesCacheDiagnostic, summary);
     }
   };
 

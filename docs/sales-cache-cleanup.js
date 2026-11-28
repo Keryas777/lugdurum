@@ -5,8 +5,12 @@
     transactions: "lugdurum_transactions_cache",
     lines: "lugdurum_ventes_lignes_cache",
     legacyPendingTransactions: "lugdurum_pending_transactions",
-    partialMarker: "lugdurum_sales_cache_partial"
+    partialMarker: "lugdurum_sales_cache_partial",
+    diagnostics: "lugdurum_sales_cache_cleanup_diagnostic",
+    criticalReserve: "lugdurum_critical_storage_reserve"
   };
+  const VERSION = "2-quota-safe";
+  const RESERVE_CHARS = 16 * 1024;
 
   const asId = (value) => String(value ?? "").trim();
   const normalizeStatus = (value) => String(value ?? "")
@@ -32,18 +36,37 @@
     return value;
   };
 
-  const getTransactionId = (row) => asId(row.transaction_id || row.id);
-  const getLineId = (row) => asId(row.ligne_id || row.vente_ligne_id || row.id);
+  const getTransactionId = (row) => asId(row?.transaction_id || row?.id);
+  const getLineId = (row) => asId(row?.ligne_id || row?.vente_ligne_id || row?.id);
   const getStockMissionId = (row) => asId(row.stock_mission_id);
   const getLineTransactionId = (row) => asId(row.transaction_id || row.vente_id);
 
   const getPendingTransactionIds = (api) => {
     const ids = new Set();
     const pendingWrites = readArray("lugdurum_pending_writes");
-    if (pendingWrites.value.length > 0) return null;
-    if (typeof api?.getPendingWritesCount === "function" && api.getPendingWritesCount() > 0) {
-      return null;
+    for (const write of pendingWrites.value) {
+      const action = asId(write?.action);
+      const payload = write?.payload || {};
+      if (["saveVenteRapideBundle", "saveTransaction"].includes(action)) {
+        const id = getTransactionId(payload.transaction);
+        if (!id) return null;
+        ids.add(id);
+      } else if (action === "batchUpsert") {
+        const operations = payload.operations;
+        if (!Array.isArray(operations)) return null;
+        for (const operation of operations) {
+          const sheet = asId(operation?.sheetKey || operation?.sheet_key || operation?.sheet || operation?.sheet_name);
+          if (["transactions", "ventesLignes", "ventes_lignes", "mouvementsStock", "mouvements_stock"].includes(sheet)) {
+            const row = operation?.row || operation?.data;
+            const id = getTransactionId(row) || getLineTransactionId(row);
+            if (!id) return null;
+            ids.add(id);
+          }
+        }
+      }
     }
+    if (typeof api?.getPendingWritesCount === "function" &&
+        api.getPendingWritesCount() > pendingWrites.value.length) return null;
 
     const pending = readArray(KEYS.legacyPendingTransactions);
     for (const row of pending.value) {
@@ -51,6 +74,11 @@
       if (!id) return null;
       ids.add(id);
     }
+    try {
+      const sumup = JSON.parse(localStorage.getItem("lugdurum_pending_sumup_ticket") || "null");
+      const id = getTransactionId(sumup?.transaction);
+      if (id) ids.add(id);
+    } catch { return null; }
     if (typeof api?.getLegacyPendingTransactions === "function") {
       const legacy = api.getLegacyPendingTransactions();
       if (!Array.isArray(legacy)) return null;
@@ -64,7 +92,25 @@
   };
 
   const clean = async () => {
-    if (typeof navigator !== "undefined" && navigator.onLine === false) return { skipped: "offline" };
+    const startedAt = new Date().toISOString();
+    const diagnostic = { version: VERSION, attempted_at: startedAt, result: "running", reason: "" };
+    const finish = (result) => {
+      const reserveReady = result.skipped ? false : ensureReserve();
+      const snapshot = {
+        ...diagnostic,
+        ...result,
+        critical_reserve_available: reserveReady,
+        critical_reserve_bytes: reserveReady ? RESERVE_CHARS * 2 : 0,
+        result: result.result || (result.skipped ? "skipped" : "completed"),
+        completed_at: new Date().toISOString()
+      };
+      try {
+        // Best-effort, bounded, and never allowed to block cleanup or sales.
+        localStorage.setItem(KEYS.diagnostics, JSON.stringify(snapshot));
+      } catch { /* Diagnostics must not consume scarce storage. */ }
+      return result;
+    };
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return finish({ skipped: "offline" });
 
     try {
       // No cache rows means there is nothing to reclaim. This also keeps the
@@ -72,12 +118,12 @@
       const cachedTransactions = readArray(KEYS.transactions);
       const cachedLines = readArray(KEYS.lines);
       if (cachedTransactions.value.length === 0 && cachedLines.value.length === 0) {
-        return { skipped: "empty-cache" };
+        return finish({ skipped: "empty-cache" });
       }
 
       // Never start maintenance reads while business writes are waiting.
       const pendingBeforeRead = getPendingTransactionIds(window.LugdurumAPI);
-      if (pendingBeforeRead === null) return { skipped: "writes-pending-or-uncertain" };
+      if (pendingBeforeRead === null) return finish({ skipped: "writes-uncertain" });
 
       const api = window.LugdurumAPI;
       const [transactions, lines, stockMissions, days] = await Promise.all([
@@ -91,22 +137,22 @@
       const txById = new Map();
       for (const transaction of transactions) {
         const id = getTransactionId(transaction);
-        if (!id || txById.has(id)) return { skipped: "transactions-uncertain" };
+        if (!id || txById.has(id)) return finish({ skipped: "transactions-uncertain" });
         txById.set(id, transaction);
       }
       const missionById = new Map();
       for (const mission of stockMissions) {
         const id = asId(mission.mission_id || mission.stock_mission_id);
-        if (!id || missionById.has(id)) return { skipped: "missions-uncertain" };
+        if (!id || missionById.has(id)) return finish({ skipped: "missions-uncertain" });
         missionById.set(id, mission);
       }
       for (const day of days) {
-        if (!asId(day.journee_id || day.day_id || day.id)) return { skipped: "days-uncertain" };
+        if (!asId(day.journee_id || day.day_id || day.id)) return finish({ skipped: "days-uncertain" });
       }
       const lineById = new Map();
       for (const line of lines) {
         const id = getLineId(line);
-        if (!id || lineById.has(id)) return { skipped: "lines-uncertain" };
+        if (!id || lineById.has(id)) return finish({ skipped: "lines-uncertain" });
         lineById.set(id, line);
       }
 
@@ -119,7 +165,7 @@
       }
 
       const pendingIds = getPendingTransactionIds(api);
-      if (pendingIds === null) return { skipped: "writes-pending-or-uncertain" };
+      if (pendingIds === null) return finish({ skipped: "writes-uncertain" });
 
       const closedIds = new Set();
       for (const [id, mission] of missionById) {
@@ -217,11 +263,18 @@
         ? Math.max(0, JSON.stringify(currentCachedTransactions.value).length + JSON.stringify(currentCachedLines.value).length -
           JSON.stringify(nextTransactions).length - JSON.stringify(nextLines).length) * 2
         : 0;
-      return { removedTransactions, removedLines, removedBytes };
+      return finish({
+        result: removedTransactions || removedLines ? "cleaned" : "no-eligible-rows",
+        removedTransactions, removedLines, removedBytes,
+        eligibleMissions: closedIds.size,
+        eligibleTransactions: confirmedClosedTransactionIds.size,
+        eligibleLines: confirmedClosedLineIds.size
+      });
     } catch (error) {
       // Cleaning is best-effort: it must never block sales, closure, or history display.
       console.warn("Nettoyage automatique du cache des ventes ignoré", error);
-      return { skipped: "error" };
+      const quota = error?.name === "QuotaExceededError" || error?.code === 22;
+      return finish({ skipped: quota ? "quota" : "error", reason: String(error?.message || error).slice(0, 120) });
     }
   };
 
@@ -239,8 +292,62 @@
     return inFlight;
   };
 
+  const ensureReserve = () => {
+    try {
+      const existing = localStorage.getItem(KEYS.criticalReserve);
+      if (existing && existing.length >= RESERVE_CHARS) return true;
+      localStorage.setItem(KEYS.criticalReserve, "0".repeat(RESERVE_CHARS));
+      return localStorage.getItem(KEYS.criticalReserve)?.length >= RESERVE_CHARS;
+    } catch { return false; }
+  };
+
+  const releaseReserve = () => {
+    try {
+      if (localStorage.getItem(KEYS.criticalReserve) === null) return false;
+      localStorage.removeItem(KEYS.criticalReserve);
+      return true;
+    } catch { return false; }
+  };
+
+  const reportStorageFailure = ({ key = "", stage = "", error = "", recovery = "" } = {}) => {
+    const previous = (() => {
+      try { return JSON.parse(localStorage.getItem(KEYS.diagnostics) || "null") || {}; }
+      catch { return {}; }
+    })();
+    const snapshot = {
+      ...previous,
+      version: VERSION,
+      last_quota_error_at: new Date().toISOString(),
+      quota_key: String(key).slice(0, 80),
+      quota_stage: String(stage).slice(0, 80),
+      quota_reason: String(error).slice(0, 120),
+      recovery_result: String(recovery).slice(0, 80),
+      critical_reserve_available: (() => {
+        try { return localStorage.getItem(KEYS.criticalReserve)?.length >= RESERVE_CHARS; }
+        catch { return false; }
+      })(),
+      critical_reserve_bytes: (() => {
+        try { return localStorage.getItem(KEYS.criticalReserve)?.length >= RESERVE_CHARS ? RESERVE_CHARS * 2 : 0; }
+        catch { return 0; }
+      })()
+    };
+    try { localStorage.setItem(KEYS.diagnostics, JSON.stringify(snapshot)); }
+    catch { /* Quota may prevent diagnostics; keep this path best-effort. */ }
+    return snapshot;
+  };
+
   window.LugdurumSalesCacheCleanup = Object.freeze({
     run,
+    version: VERSION,
+    reportStorageFailure,
+    releaseReserve,
+    ensureReserve,
+    getDiagnostics: () => {
+      try {
+        const value = JSON.parse(localStorage.getItem(KEYS.diagnostics) || "null");
+        return value && value.version === VERSION ? value : null;
+      } catch { return null; }
+    },
     isPartial: () => {
       try { return localStorage.getItem(KEYS.partialMarker) === "1"; } catch { return false; }
     }

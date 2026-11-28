@@ -117,6 +117,7 @@
     stockSummaryCache: "lugdurum_sales_stock_snapshot_v1",
     mouvementsStock: "lugdurum_mouvements_stock",
     sumupPending: "lugdurum_pending_sumup_ticket",
+    saleAttempt: "lugdurum_critical_sale_attempt",
     sumupAffiliateKey: "lugdurum_sumup_affiliate_key"
   };
 
@@ -2105,10 +2106,13 @@
     );
 
     const result = await api().batchUpsert(operations);
-
-    upsertLocalMouvementsStock(movements);
-
-    return result;
+    try {
+      upsertLocalMouvementsStock(movements);
+      return result;
+    } catch (cacheError) {
+      console.warn("Mouvements stock confirmés par l’API ; cache local indisponible.", cacheError);
+      return { result, local_cache_error: cacheError?.message || "Écriture locale refusée" };
+    }
   };
 
   const createLocalTransactionId = () => {
@@ -2183,6 +2187,19 @@
     throw new Error("saveVenteRapideBundle indisponible.");
   };
 
+  const assertCompleteRemoteBundle = (result, transaction, movements) => {
+    if (result?.queued || result?.remote_acknowledgement !== true) return;
+    const expectedLines = Array.isArray(transaction?.lignes) ? transaction.lignes.length : 0;
+    const expectedMovements = Array.isArray(movements) ? movements.length : 0;
+    if (String(result.remote_transaction_id || "") !== String(transaction?.transaction_id || "") ||
+        Number(result.remote_lignes_count) !== expectedLines ||
+        Number(result.remote_mouvements_stock_count) !== expectedMovements) {
+      const error = new Error("Réponse serveur incomplète : transaction, lignes ou mouvements non tous confirmés. Le ticket reste conservé pour une reprise avec les mêmes identifiants.");
+      error.server_uncertain = true;
+      throw error;
+    }
+  };
+
   const saveTransactionToApi = async (transaction) => {
     const pendingSumup = getPendingSumup();
     const confirmingSavedSumup = Boolean(
@@ -2208,14 +2225,19 @@
     if (transaction.statut === "validee") {
       try {
         const result = await saveVenteRapideBundleToApi(transaction, movements);
+        assertCompleteRemoteBundle(result, transaction, movements);
 
-        upsertLocalMouvementsStock(movements);
-        saveLocalTransactionBackup(transaction);
+        let localCacheError = "";
+        try { upsertLocalMouvementsStock(movements); }
+        catch (error) { localCacheError = error?.message || "Cache mouvements indisponible"; }
+        try { saveLocalTransactionBackup(transaction); }
+        catch (error) { localCacheError = [localCacheError, error?.message || "Cache transaction indisponible"].filter(Boolean).join(" · "); }
 
         return {
           transaction: result,
           mouvements_stock_count: movements.length,
-          bundle: true
+          bundle: true,
+          local_cache_error: localCacheError
         };
       } catch (error) {
         const message = String(error?.message || "");
@@ -2240,16 +2262,20 @@
 
     const result = await api().saveTransaction(transaction);
 
+    let movementResult = null;
     if (transaction.statut === "validee") {
-      await saveStockMovementsToApi(movements);
+      movementResult = await saveStockMovementsToApi(movements);
     }
 
-    saveLocalTransactionBackup(transaction);
+    let localCacheError = movementResult?.local_cache_error || "";
+    try { saveLocalTransactionBackup(transaction); }
+    catch (error) { localCacheError = [localCacheError, error?.message || "Cache transaction indisponible"].filter(Boolean).join(" · "); }
 
     return {
       transaction: result,
       mouvements_stock_count: movements.length,
-      bundle: false
+      bundle: false,
+      local_cache_error: localCacheError
     };
   };
 
@@ -2305,11 +2331,108 @@
   };
 
   const setPendingSumup = (payload) => {
-    writeJson(STORAGE_KEYS.sumupPending, payload);
+    const serialized = JSON.stringify(payload);
+    try {
+      localStorage.setItem(STORAGE_KEYS.sumupPending, serialized);
+      return localStorage.getItem(STORAGE_KEYS.sumupPending) === serialized;
+    } catch (error) {
+      error.storageKey = STORAGE_KEYS.sumupPending;
+      window.LugdurumSalesCacheCleanup?.reportStorageFailure?.({
+        key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
+        error: error?.message || error, recovery: "will-attempt"
+      });
+      throw error;
+    }
+  };
+
+  const persistPendingSumup = async (payload) => {
+    try {
+      return setPendingSumup(payload);
+    } catch (error) {
+      const quota = error?.name === "QuotaExceededError" || error?.code === 22 || error?.code === 1014;
+      if (!quota || typeof window.LugdurumSalesCacheCleanup?.run !== "function") throw error;
+      const recovered = await window.LugdurumSalesCacheCleanup.run();
+      const reserveReleased = window.LugdurumSalesCacheCleanup.releaseReserve?.() === true;
+      if (!recovered || (recovered.skipped && !reserveReleased) ||
+          (!(recovered.removedBytes > 0) && !reserveReleased)) {
+        window.LugdurumSalesCacheCleanup.reportStorageFailure?.({
+          key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
+          error: error?.message || error, recovery: recovered?.skipped || "no-space-reclaimed"
+        });
+        throw error;
+      }
+      try {
+        const saved = setPendingSumup(payload);
+        window.LugdurumSalesCacheCleanup.reportStorageFailure?.({
+          key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
+          error: error?.message || error,
+          recovery: reserveReleased ? "reserve-released-and-retried" : "space-reclaimed-and-retried"
+        });
+        return saved;
+      } catch (retryError) {
+        window.LugdurumSalesCacheCleanup.reportStorageFailure?.({
+          key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
+          error: retryError?.message || retryError, recovery: "retry-failed"
+        });
+        throw retryError;
+      }
+    }
+  };
+
+  const persistCriticalSaleAttempt = async (record) => {
+    const write = () => {
+      const serialized = JSON.stringify(record);
+      localStorage.setItem(STORAGE_KEYS.saleAttempt, serialized);
+      return localStorage.getItem(STORAGE_KEYS.saleAttempt) === serialized;
+    };
+    try {
+      if (!write()) throw new Error("Relecture de la tentative de vente incohérente.");
+      return true;
+    } catch (error) {
+      const quota = error?.name === "QuotaExceededError" || error?.code === 22 || error?.code === 1014;
+      window.LugdurumSalesCacheCleanup?.reportStorageFailure?.({
+        key: STORAGE_KEYS.saleAttempt, stage: "sale-before-api-write",
+        error: error?.message || error, recovery: quota ? "will-attempt" : "not-attempted"
+      });
+      if (!quota || typeof window.LugdurumSalesCacheCleanup?.run !== "function") throw error;
+      const recovered = await window.LugdurumSalesCacheCleanup.run();
+      const reserveReleased = window.LugdurumSalesCacheCleanup.releaseReserve?.() === true;
+      if (!recovered || (recovered.skipped && !reserveReleased) ||
+          (!(recovered.removedBytes > 0) && !reserveReleased)) throw error;
+      try {
+        const saved = write();
+        window.LugdurumSalesCacheCleanup.reportStorageFailure?.({
+          key: STORAGE_KEYS.saleAttempt, stage: "sale-before-api-write",
+          error: error?.message || error,
+          recovery: saved ? reserveReleased ? "reserve-released-and-retried" : "space-reclaimed-and-retried" : "retry-readback-failed"
+        });
+        if (!saved) throw new Error("Relecture de la tentative de vente incohérente.");
+        return true;
+      } catch (retryError) {
+        window.LugdurumSalesCacheCleanup.reportStorageFailure?.({
+          key: STORAGE_KEYS.saleAttempt, stage: "sale-before-api-write",
+          error: retryError?.message || retryError, recovery: "retry-failed"
+        });
+        throw retryError;
+      }
+    }
+  };
+
+  const restoreCriticalSaleAttempt = () => {
+    if (getPendingSumup()) return false;
+    const record = readJson(STORAGE_KEYS.saleAttempt, null);
+    if (!record?.transaction?.transaction_id) return false;
+    const detail = record.transaction.detail_ticket;
+    if (!Array.isArray(detail) && typeof detail !== "string") return false;
+    restoreTicketFromTransaction(record.transaction);
+    state.failedTicket = { fingerprint: record.fingerprint || "", transaction: record.transaction };
+    setStatus("Une vente précédente reste à confirmer. Le ticket et son identifiant ont été restaurés : réessaie sans modifier le panier.", "isError");
+    return true;
   };
 
   const clearPendingSumup = () => {
-    localStorage.removeItem(STORAGE_KEYS.sumupPending);
+    try { localStorage.removeItem(STORAGE_KEYS.sumupPending); }
+    catch (error) { console.warn("Le paiement SumUp est durablement en file ; marqueur local conservé.", error); }
     resetSumupVerification();
   };
 
@@ -2633,23 +2756,39 @@
 
     const sumupUrl = buildSumupUrl(transaction, foreignTxId);
 
-    setPendingSumup({
+    const pending = {
       foreign_tx_id: foreignTxId,
       sumup_url: sumupUrl,
       transaction,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString()
-    });
+    };
+    state.saveInProgress = true;
+    renderPayment();
+    setStatus("Sécurisation du ticket avant l’ouverture de SumUp…", "isSuccess");
 
-    setStatus(
-      SUMUP_CONFIG.verificationEnabled
-        ? "Ouverture de SumUp… Contrôle API pilote actif sur cet appareil. Confirmation manuelle toujours possible."
-        : "Ouverture de SumUp… Confirme le paiement au retour.",
-      "isSuccess"
-    );
-    showSumupConfirm(getPendingSumup());
-
-    window.location.href = sumupUrl;
+    return (async () => {
+      try {
+        const persisted = await persistPendingSumup(pending);
+        if (!persisted) throw new Error("La tentative SumUp n’a pas été relue après sauvegarde.");
+        setStatus(
+          SUMUP_CONFIG.verificationEnabled
+            ? "Ouverture de SumUp… Contrôle API pilote actif sur cet appareil. Confirmation manuelle toujours possible."
+            : "Ouverture de SumUp… Confirme le paiement au retour.",
+          "isSuccess"
+        );
+        showSumupConfirm(pending);
+        window.location.href = sumupUrl;
+      } catch (error) {
+        setStatus(
+          `SumUp n’a pas été ouvert : impossible de sauvegarder la tentative sur cet appareil (${error?.message || "stockage indisponible"}). Libère de l’espace depuis les réglages iPhone puis réessaie.`,
+          "isError"
+        );
+      } finally {
+        state.saveInProgress = false;
+        renderPayment();
+      }
+    })();
   };
 
   const confirmSumupSuccess = async (verification = null) => {
@@ -2712,18 +2851,19 @@
         throw new Error("Module de sauvegarde SumUp indisponible. Recharge la page sans effacer les données.");
       }
       const movements = buildStockMovementsFromTransaction(transaction);
-      const result = api().queueSumupSale({
+      const result = await api().queueSumupSale({
         transaction,
         mouvements_stock: movements
       });
       if (!result?.queued) {
         throw new Error("Le ticket n'a pas pu être conservé localement.");
       }
-      api().showWriteResult?.(result);
       // Le bundle est maintenant sauvegardé durablement dans la file locale.
       // Libérer le ticket AVANT les caches secondaires (éventuellement saturés).
       clearPendingSumup();
       state.lastQueuedSumupId = transaction.transaction_id;
+      try { api().showWriteResult?.(result); }
+      catch (error) { console.warn("Vente SumUp conservée ; retour visuel de synchronisation indisponible.", error); }
 
       try {
         upsertLocalMouvementsStock(movements);
@@ -2909,9 +3049,16 @@
     }
 
     const fingerprint = getTicketFingerprint();
+    const storedAttempt = readJson(STORAGE_KEYS.saleAttempt, null);
+    if (storedAttempt?.transaction?.transaction_id && storedAttempt.fingerprint !== fingerprint) {
+      setStatus("Une vente précédente reste à confirmer. Ne modifie pas ce panier et réessaie avec le ticket restauré pour éviter un doublon.", "isError");
+      return false;
+    }
     const transaction = state.failedTicket?.fingerprint === fingerprint
       ? state.failedTicket.transaction
-      : buildTransaction({
+      : storedAttempt?.fingerprint === fingerprint
+        ? storedAttempt.transaction
+        : buildTransaction({
           provider: externalCb ? "EXTERNE" : "",
           paymentStatus: "PAYE",
           status: "validee"
@@ -2928,18 +3075,26 @@
     renderPayment();
 
     try {
-      await saveTransactionToApi(transaction);
+      await persistCriticalSaleAttempt({ fingerprint, transaction, saved_at: new Date().toISOString() });
+      const saveResult = await saveTransactionToApi(transaction);
 
       state.failedTicket = null;
+      try { localStorage.removeItem(STORAGE_KEYS.saleAttempt); }
+      catch (error) {
+        console.warn("Vente confirmée ; marqueur local conservé temporairement.", error);
+      }
       const pendingCount = hasApi() && typeof api().getPendingWritesCount === "function"
         ? api().getPendingWritesCount()
         : 0;
 
+      const cacheWarning = saveResult?.local_cache_error
+        ? " · cache secondaire non actualisé, données serveur conservées"
+        : "";
       setStatus(
-        pendingCount > 0
+        (pendingCount > 0
           ? `${externalCb ? "CB externe déclarée" : "Ticket"} · ticket et stock en attente de synchronisation · ${formatCurrency(transaction.total_encaisse_ttc)}`
-          : `${externalCb ? "CB externe enregistrée (sans SumUp sur cet appareil)" : "Ticket enregistré"} · sortie de stock enregistrée · ${formatCurrency(transaction.total_encaisse_ttc)}`,
-        pendingCount > 0 ? "isError" : "isSuccess"
+          : `${externalCb ? "CB externe enregistrée (sans SumUp sur cet appareil)" : "Ticket enregistré"} · sortie de stock enregistrée · ${formatCurrency(transaction.total_encaisse_ttc)}`) + cacheWarning,
+        pendingCount > 0 || saveResult?.local_cache_error ? "isError" : "isSuccess"
       );
 
       state.ticketItems = [];
@@ -3219,6 +3374,7 @@
         consultationOnly
       });
       state.contextLoaded = true;
+      restoreCriticalSaleAttempt();
       renderAll();
       return;
     }
@@ -3322,6 +3478,7 @@
     } finally {
       if (requestVersion === contextRequestVersion) {
         state.contextLoaded = true;
+        restoreCriticalSaleAttempt();
         renderAll();
       }
     }

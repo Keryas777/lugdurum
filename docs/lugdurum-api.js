@@ -799,9 +799,18 @@
       }
     } catch (error) {
       console.error("Écriture de la file de ventes refusée par le navigateur.", error);
-      throw new Error(
+      window.LugdurumSalesCacheCleanup?.reportStorageFailure?.({
+        key: STORAGE_KEYS.pendingWrites,
+        stage: "persist-pending-writes",
+        error: error?.message || error,
+        recovery: "not-attempted"
+      });
+      const failure = new Error(
         "Sauvegarde locale impossible : file de synchronisation non confirmée. Ne pas effacer les données de l'application."
       );
+      failure.name = error?.name || "StorageError";
+      failure.cause = error;
+      throw failure;
     }
   };
 
@@ -993,6 +1002,48 @@
     };
   };
 
+  const isQuotaFailure = (error) =>
+    error?.name === "QuotaExceededError" || error?.code === 22 || error?.code === 1014;
+
+  let storageRecoveryInFlight = null;
+  const enqueueWriteWithRecovery = async (action, payload = {}, reason = "") => {
+    try {
+      return enqueueWrite(action, payload, reason);
+    } catch (error) {
+      if (!isQuotaFailure(error) || typeof window.LugdurumSalesCacheCleanup?.run !== "function") throw error;
+      if (!storageRecoveryInFlight) {
+        storageRecoveryInFlight = window.LugdurumSalesCacheCleanup.run()
+          .finally(() => { storageRecoveryInFlight = null; });
+      }
+      const recovered = await storageRecoveryInFlight;
+      const reserveReleased = window.LugdurumSalesCacheCleanup?.releaseReserve?.() === true;
+      if (!recovered || (recovered.skipped && !reserveReleased) ||
+          (!(recovered.removedBytes > 0) && !reserveReleased)) {
+        window.LugdurumSalesCacheCleanup?.reportStorageFailure?.({
+          key: STORAGE_KEYS.pendingWrites, stage: action,
+          error: error?.message || error,
+          recovery: recovered?.skipped || "no-space-reclaimed"
+        });
+        throw error;
+      }
+      try {
+        const queued = enqueueWrite(action, payload, reason);
+        window.LugdurumSalesCacheCleanup?.reportStorageFailure?.({
+          key: STORAGE_KEYS.pendingWrites, stage: action,
+          error: error?.message || error,
+          recovery: reserveReleased ? "reserve-released-and-retried" : "space-reclaimed-and-retried"
+        });
+        return queued;
+      } catch (retryError) {
+        window.LugdurumSalesCacheCleanup?.reportStorageFailure?.({
+          key: STORAGE_KEYS.pendingWrites, stage: action,
+          error: retryError?.message || retryError, recovery: "retry-failed"
+        });
+        throw retryError;
+      }
+    }
+  };
+
   // Encaissement SumUp : sécuriser immédiatement le bundle en local.
   // Aucun POST Google Sheets sur le chemin critique de la caisse.
   // Les IDs fixes assurent le rejeu idempotent lors de la synchronisation.
@@ -1029,24 +1080,31 @@
       };
     }
 
-    const queued = enqueueWrite(
-      "saveVenteRapideBundle",
-      payload,
-      "Encaissement SumUp : synchronisation différée."
-    );
-
-    // safeLocalSet tolère l'indisponibilité du stockage sur iOS.
-    // Ne JAMAIS fermer le paiement si l'écriture locale n'a pas été relue.
-    const persisted = getPendingWrites().some((item) =>
-      item.id === queued.queue_id &&
-      item.action === "saveVenteRapideBundle" &&
-      getTransactionId(item.payload?.transaction) === transactionId
-    );
-    if (!persisted) {
-      throw new Error("Sauvegarde locale impossible sur cet appareil. Le ticket SumUp est conservé.");
+    const verifyPersisted = (queued) => {
+      // Ne JAMAIS fermer le paiement si l'écriture locale n'a pas été relue.
+      const persisted = getPendingWrites().some((item) =>
+        item.id === queued.queue_id &&
+        item.action === "saveVenteRapideBundle" &&
+        getTransactionId(item.payload?.transaction) === transactionId
+      );
+      if (!persisted) {
+        throw new Error("Sauvegarde locale impossible sur cet appareil. Le ticket SumUp est conservé.");
+      }
+      return queued;
+    };
+    try {
+      const queued = enqueueWrite(
+        "saveVenteRapideBundle", payload,
+        "Encaissement SumUp : synchronisation différée."
+      );
+      return verifyPersisted(queued);
+    } catch (error) {
+      if (!isQuotaFailure(error) || typeof window.LugdurumSalesCacheCleanup?.run !== "function") throw error;
+      return enqueueWriteWithRecovery(
+        "saveVenteRapideBundle", payload,
+        "Encaissement SumUp : synchronisation différée."
+      ).then(verifyPersisted);
     }
-
-    return queued;
   };
 
   const removePendingWritesByIds = (queueIds = [], patch = {}) => {
@@ -1626,7 +1684,7 @@
     const queueIfUnavailable = options.queueIfUnavailable === true;
 
     if (queueIfUnavailable && !isOnline()) {
-      return enqueueWrite(action, payload, "Appareil hors ligne.");
+      return enqueueWriteWithRecovery(action, payload, "Appareil hors ligne.");
     }
 
     try {
@@ -1637,7 +1695,7 @@
       return result;
     } catch (error) {
       if (queueIfUnavailable && error.queueable !== false) {
-        const queued = enqueueWrite(action, payload, error.message);
+        const queued = await enqueueWriteWithRecovery(action, payload, error.message);
         return {
           ...queued,
           server_uncertain: error.queueable === true
@@ -2355,6 +2413,9 @@
 
       const savedLinesCount = getSavedLinesCount(result);
       const savedMovementsCount = getSavedMouvementsStockCount(result);
+      const acknowledgedTransactionId = String(
+        result?.transaction_id || result?.transaction?.transaction_id || ""
+      ).trim();
 
       return {
         ...(result && typeof result === "object" ? result : { result }),
@@ -2362,6 +2423,10 @@
         ventes_lignes_count: savedLinesCount || lines.length,
         mouvements_stock_count: savedMovementsCount || movements.length,
         mouvementsStock_count: savedMovementsCount || movements.length,
+        remote_transaction_id: acknowledgedTransactionId,
+        remote_lignes_count: savedLinesCount,
+        remote_mouvements_stock_count: savedMovementsCount,
+        remote_acknowledgement: true,
         single_action: true
       };
     } catch (error) {

@@ -18,7 +18,7 @@ assert.ok(source.includes(startup), "Point d'injection du banc de test introuvab
 const code = source.replace(
   startup,
   "  window.__test = { state, els, saveTicket, confirmSumupSuccess, " +
-    "confirmSumupFailure, reopenSumup, buildTransaction, " +
+    "confirmSumupFailure, reopenSumup, launchSumupPayment, buildTransaction, " +
     "showExternalCbConfirm, closeExternalCbConfirm, confirmExternalCbSale, " +
     "selectSharedSalesContext, restoreTodayContextFromCache, loadContext, computeEventSummaryFromTransactions, " +
     "addBottle, offerOneBottle, renderProducts };\n})();"
@@ -36,7 +36,7 @@ function element() {
 
 let nextDevice = 0;
 
-function setup(saveBundle, pendingCount = () => 0) {
+function setup(saveBundle, pendingCount = () => 0, options = {}) {
   const id = ++nextDevice;
   let seq = 0;
   const calls = [];
@@ -55,8 +55,18 @@ function setup(saveBundle, pendingCount = () => 0) {
     querySelectorAll() { return []; },
     addEventListener() {}
   };
+  const location = { _href: "https://example.test/vente-rapide.html" };
+  Object.defineProperty(location, "href", {
+    get() { return this._href; },
+    set(value) {
+      if (String(value).startsWith("sumupmerchant://") && !store.has("lugdurum_pending_sumup_ticket")) {
+        throw new Error("SumUp launched before durable pending ticket");
+      }
+      this._href = value;
+    }
+  });
   const window = {
-    location: { href: "https://example.test/vente-rapide.html" },
+    location,
     history: { replaceState() {} },
     crypto: { randomUUID: () => "device-" + id + "-uuid-" + ++seq },
     LugdurumDayContext: {
@@ -67,6 +77,10 @@ function setup(saveBundle, pendingCount = () => 0) {
     setTimeout(fn) { timers.push(fn); return timers.length; },
     clearTimeout() {},
     addEventListener() {},
+    LugdurumSalesCacheCleanup: options.cleanup ? {
+      async run() { options.cleanupCalls = (options.cleanupCalls || 0) + 1; return options.cleanup; },
+      reportStorageFailure() {}
+    } : undefined,
     LugdurumAPI: {
       saveVenteRapideBundle(payload) {
         calls.push(payload);
@@ -82,12 +96,21 @@ function setup(saveBundle, pendingCount = () => 0) {
   };
   const localStorage = {
     getItem(key) { return store.has(key) ? store.get(key) : null; },
-    setItem(key, value) { store.set(key, String(value)); },
+    setItem(key, value) {
+      if (options.failWriteKeys?.includes(key)) {
+        const error = new Error("Quota exceeded"); error.name = "QuotaExceededError"; throw error;
+      }
+      if (options.quotaKey === key && options.failQuota !== false) {
+        if (options.failOnce) options.failQuota = false;
+        const error = new Error("Quota exceeded"); error.name = "QuotaExceededError"; throw error;
+      }
+      store.set(key, String(value));
+    },
     removeItem(key) { store.delete(key); }
   };
   vm.runInNewContext(code, {
     window, document, localStorage, navigator: { onLine: true },
-    URL, URLSearchParams, console
+    URL, URLSearchParams, DOMException, console
   }, { filename: "vente-rapide.js" });
 
   const api = window.__test;
@@ -113,7 +136,7 @@ function setup(saveBundle, pendingCount = () => 0) {
     quantite: 1, prix_unitaire_ttc: 25, prix_unitaire_ht: 25, taux_tva: 0
   }];
   api.els.amountPaidInput.value = "25";
-  return { api, calls, queuedSales, store, timers, window };
+  return { api, calls, queuedSales, store, timers, window, options };
 }
 
 
@@ -219,6 +242,10 @@ test("echec incertain : retry avec panier identique = meme transaction_id", asyn
   });
   await app.api.saveTicket();
   assert.equal(app.api.state.ticketItems.length, 1, "Panier conserve apres erreur");
+  const durableAttempt = JSON.parse(app.store.get("lugdurum_critical_sale_attempt"));
+  assert.equal(durableAttempt.transaction.transaction_id, app.calls[0].transaction.transaction_id);
+  assert.equal(durableAttempt.transaction.lignes[0].ligne_id, app.calls[0].transaction.lignes[0].ligne_id);
+  assert.equal(durableAttempt.transaction.transaction_id, app.calls[0].mouvements_stock[0].transaction_id);
 
   await app.api.saveTicket();
   assert.equal(app.calls.length, 2);
@@ -231,6 +258,7 @@ test("echec incertain : retry avec panier identique = meme transaction_id", asyn
     app.calls[1].mouvements_stock[0].mouvement_stock_id
   );
   assert.equal(app.api.state.ticketItems.length, 0);
+  assert.equal(app.store.has("lugdurum_critical_sale_attempt"), false);
 });
 
 test("deux vendeurs : transaction_id distincts", async () => {
@@ -640,6 +668,68 @@ test("CA événement : pas de total trompeur sans journée liée à un événeme
   const app = setup(async () => ({ ok: true }));
   app.api.state.journees = [];
   assert.equal(app.api.computeEventSummaryFromTransactions([]).revenue, null);
+});
+
+test("SumUp : tentative durable avant la navigation et réessai après quota", async () => {
+  const app = setup(async () => ({ ok: true }), () => 0, {
+    quotaKey: "lugdurum_pending_sumup_ticket", failOnce: true,
+    cleanup: { removedBytes: 2000, removedTransactions: 1, removedLines: 1 }
+  });
+  app.api.state.paymentMode = "CB";
+  await app.api.launchSumupPayment();
+  assert.equal(app.options.cleanupCalls, 1);
+  assert.ok(app.store.has("lugdurum_pending_sumup_ticket"));
+  assert.match(app.window.location.href, /^sumupmerchant:\/\//);
+});
+
+test("SumUp : stockage impossible bloque le lancement avec une explication", async () => {
+  const app = setup(async () => ({ ok: true }), () => 0, {
+    quotaKey: "lugdurum_pending_sumup_ticket", failOnce: false,
+    cleanup: { skipped: "writes-uncertain", removedBytes: 0 }
+  });
+  app.api.state.paymentMode = "CB";
+  await app.api.launchSumupPayment();
+  assert.equal(app.window.location.href, "https://example.test/vente-rapide.html");
+  assert.equal(app.store.has("lugdurum_pending_sumup_ticket"), false);
+  assert.match(app.api.els.saveStatus.textContent, /SumUp n’a pas été ouvert/);
+});
+
+test("vente confirmée côté API : un échec de cache secondaire ne garde pas le panier", async () => {
+  const app = setup(async () => ({ ok: true }), () => 0, {
+    failWriteKeys: ["lugdurum_mouvements_stock", "lugdurum_transactions_backup"]
+  });
+  const saved = await app.api.saveTicket();
+  assert.equal(saved, true);
+  assert.equal(app.calls.length, 1);
+  assert.equal(app.api.state.ticketItems.length, 0);
+  assert.match(app.api.els.saveStatus.textContent, /Ticket enregistré/);
+  assert.match(app.api.els.saveStatus.textContent, /cache secondaire non actualisé/);
+});
+
+test("réponse serveur partielle : mêmes identifiants conservés jusqu’au bundle complet", async () => {
+  const app = setup(async (payload) => {
+    if (app.calls.length === 1) return {
+      remote_acknowledgement: true,
+      remote_transaction_id: payload.transaction.transaction_id,
+      remote_lignes_count: 0,
+      remote_mouvements_stock_count: 0
+    };
+    return {
+      remote_acknowledgement: true,
+      remote_transaction_id: payload.transaction.transaction_id,
+      remote_lignes_count: payload.transaction.lignes.length,
+      remote_mouvements_stock_count: payload.mouvements_stock.length
+    };
+  });
+  assert.equal(await app.api.saveTicket(), false);
+  const firstId = app.calls[0].transaction.transaction_id;
+  assert.equal(app.api.state.ticketItems.length, 1);
+  assert.equal(JSON.parse(app.store.get("lugdurum_critical_sale_attempt")).transaction.transaction_id, firstId);
+  assert.match(app.api.els.saveStatus.textContent, /Réponse serveur incomplète/);
+  assert.equal(await app.api.saveTicket(), true);
+  assert.equal(app.calls[1].transaction.transaction_id, firstId);
+  assert.equal(app.calls[1].mouvements_stock[0].mouvement_stock_id, app.calls[0].mouvements_stock[0].mouvement_stock_id);
+  assert.equal(app.api.state.ticketItems.length, 0);
 });
 
 
