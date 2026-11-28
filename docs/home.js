@@ -23,8 +23,7 @@
     transactions: "lugdurum_transactions",
     mouvementsStock: "lugdurum_mouvements_stock",
 
-    pendingTransactions: "lugdurum_pending_transactions",
-    showDiagnosticSync: "lugdurum_show_diagnostic_sync"
+    pendingTransactions: "lugdurum_pending_transactions"
   };
 
   const CORE_TABLES = [
@@ -2070,17 +2069,6 @@
     return items;
   };
 
-  const shouldShowDiagnosticSyncLink = () => {
-    const params = new URLSearchParams(window.location.search);
-    const debugParam = params.get("debug");
-
-    return (
-      debugParam === "sync" ||
-      debugParam === "1" ||
-      safeLocalGet(STORAGE_KEYS.showDiagnosticSync) === "1"
-    );
-  };
-
   const ensureDiagnosticSyncLinkStyle = () => {
     if (document.getElementById("lugdurumDiagnosticSyncLinkStyle")) return;
 
@@ -2088,66 +2076,28 @@
     style.id = "lugdurumDiagnosticSyncLinkStyle";
     style.textContent = `
       .diagnosticSyncLink {
-        display: flex;
+        display: inline-flex;
         align-items: center;
-        justify-content: space-between;
-        gap: 14px;
-        margin-top: 14px;
-        border: 1px solid rgba(179, 92, 58, 0.22);
-        border-radius: var(--radius-md);
-        padding: 14px 16px;
-        color: var(--text);
+        gap: 7px;
+        margin-top: 10px;
+        border: 1px solid rgba(168, 143, 104, 0.42);
+        border-radius: 999px;
+        padding: 7px 10px;
+        color: var(--muted);
         text-decoration: none;
-        background:
-          linear-gradient(
-            145deg,
-            rgba(255, 250, 241, 0.9),
-            rgba(245, 231, 208, 0.58)
-          );
-        box-shadow: 0 8px 18px rgba(75, 48, 22, 0.06);
+        background: rgba(255, 250, 241, 0.56);
+        font-size: 0.78rem;
+        font-weight: 800;
       }
 
       .diagnosticSyncLink:active {
         transform: scale(0.985);
       }
 
-      .diagnosticSyncLinkIcon {
-        width: 42px;
-        height: 42px;
-        display: inline-grid;
-        place-items: center;
-        flex: 0 0 auto;
-        border-radius: 16px;
-        background: rgba(179, 92, 58, 0.12);
-        font-size: 1.25rem;
-      }
-
-      .diagnosticSyncLinkText {
-        min-width: 0;
-        display: grid;
-        gap: 3px;
-        flex: 1;
-      }
-
-      .diagnosticSyncLinkText strong {
-        color: var(--text);
-        font-size: 1rem;
-        font-weight: 950;
-        line-height: 1.1;
-        letter-spacing: -0.025em;
-      }
-
-      .diagnosticSyncLinkText span {
-        color: var(--muted);
-        font-size: 0.84rem;
-        font-weight: 800;
-        line-height: 1.25;
-      }
-
       .diagnosticSyncLinkArrow {
         color: var(--rum);
-        font-size: 1.35rem;
-        font-weight: 950;
+        font-size: 1rem;
+        font-weight: 900;
       }
     `;
 
@@ -2163,20 +2113,16 @@
 
     parent.querySelector("#diagnosticSyncLink")?.remove();
 
-    if (!shouldShowDiagnosticSyncLink()) return;
-
     ensureDiagnosticSyncLinkStyle();
 
     const link = document.createElement("a");
     link.id = "diagnosticSyncLink";
     link.className = "diagnosticSyncLink";
     link.href = "./diagnostic-sync.html";
+    link.setAttribute("aria-label", "Ouvrir le diagnostic technique de Lugdurum");
     link.innerHTML = `
-      <span class="diagnosticSyncLinkIcon" aria-hidden="true">🛠️</span>
-      <span class="diagnosticSyncLinkText">
-        <strong>Diagnostic sync</strong>
-        <span>Vérifier les données locales, la file d’attente et les anciennes transactions.</span>
-      </span>
+      <span aria-hidden="true">ⓘ</span>
+      <span>Diagnostic technique</span>
       <span class="diagnosticSyncLinkArrow" aria-hidden="true">→</span>
     `;
 

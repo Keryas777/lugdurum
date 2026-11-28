@@ -1,0 +1,55 @@
+const { test, expect } = require('@playwright/test');
+
+async function blockExternalRequests(page) {
+  const appOrigin = 'http://127.0.0.1:4173';
+  await page.route('**/*', async route => {
+    if (new URL(route.request().url()).origin !== appOrigin) {
+      await route.abort('blockedbyclient');
+      return;
+    }
+    await route.continue();
+  });
+}
+
+test('l’accueil donne accès au diagnostic dans la même fenêtre et expose le mode PWA', async ({ page }) => {
+  await blockExternalRequests(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'standalone', { configurable: true, value: true });
+  });
+
+  await page.goto('./index.html');
+  const link = page.locator('#diagnosticSyncLink');
+  await expect(link).toBeVisible();
+  await expect(link).toHaveAttribute('href', './diagnostic-sync.html');
+  expect(await link.getAttribute('target')).toBeNull();
+
+  await link.click();
+  await expect(page).toHaveURL(/\/diagnostic-sync\.html$/);
+  await expect(page.getByRole('heading', { name: 'Diagnostic synchro' })).toBeVisible();
+  await expect(page.locator('#runtimeDisplayMode')).toHaveText('PWA autonome');
+  await expect(page.locator('#runtimeIosStandalone')).toHaveText('Oui');
+  await expect(page.locator('#runtimeCleanupVersion')).toHaveText('2-quota-safe');
+  await expect(page.locator('#runtimeScriptVersions')).toContainText('lugdurum-api.js (chargé');
+  await expect(page.locator('#runtimeScriptVersions')).toContainText('diagnostic-sync.js (chargé');
+  await expect(page.locator('.runtimeDiagnostic')).toContainText('ne permet pas de déterminer');
+  expect(page.context().pages()).toHaveLength(1);
+
+  const manifest = await page.evaluate(async () => {
+    const response = await fetch('./manifest.webmanifest');
+    return response.json();
+  });
+  expect(manifest.scope).toBe('./');
+  expect(manifest.start_url).toBe('./');
+});
+
+test('le diagnostic identifie une consultation depuis un navigateur', async ({ page }) => {
+  await blockExternalRequests(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'standalone', { configurable: true, value: false });
+  });
+
+  await page.goto('./diagnostic-sync.html');
+  await expect(page.locator('#runtimeDisplayMode')).toHaveText('Navigateur');
+  await expect(page.locator('#runtimeIosStandalone')).toHaveText('Non');
+  await expect(page.locator('#runtimeServiceWorker')).not.toHaveText('Lecture…');
+});
