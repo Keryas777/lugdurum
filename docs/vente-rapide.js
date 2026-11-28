@@ -100,6 +100,7 @@
     catalogue: ["catalogue"],
     offresVente: ["offresVente", "offres_vente"],
     missionsStock: ["missionsStock", "missions_stock"],
+    missions: ["missions", "missions_vente"],
     journees: ["journees", "journees_vente"],
     transactions: ["transactions"]
   };
@@ -3185,12 +3186,13 @@
       // toutes les transactions historiques de la société.
       const result = await api().getCoreData([
         "missionsStock",
-        "journees"
+        "journees", "missions"
       ], { flushBeforeRead: true });
 
       return {
         missionsStock: getCoreArray(result, "missionsStock"),
-        journees: getCoreArray(result, "journees")
+        journees: getCoreArray(result, "journees"),
+        events: getCoreArray(result, "missions")
       };
     }
 
@@ -3235,9 +3237,9 @@
       })
       .filter(Boolean);
 
-    const selectionPool = explicitUrl || !userId || !window.LugdurumDayContext
-      ? choices
-      : choices.filter((choice) => window.LugdurumDayContext.isAuthorized(choice.journee, userId));
+    const selectionPool = choices.filter((choice) =>
+      window.LugdurumDayContext?.isOpen(choice.journee) &&
+      window.LugdurumDayContext?.isAuthorized(choice.journee, userId));
     const today = window.LugdurumDayContext?.parisDateIso() || new Date().toISOString().slice(0, 10);
     const isToday = (choice) => String(choice.journee.date || "").slice(0, 10) === today;
     const requestedDay = String(journeeId || "").trim();
@@ -3248,17 +3250,7 @@
       const matched = selectionPool.find((choice) => choice.journee.journee_id === requestedDay);
       // Si la journée demandée n’a pas de stock associé, rester bloqué sur ce
       // contexte. Ne jamais basculer silencieusement vers une autre journée du jour.
-      return matched || null;
-    }
-
-    if (requestedStock) {
-      const linked = selectionPool.filter((choice) => choice.mission.mission_id === requestedStock);
-      const todayChoice = linked.find(isToday);
-      if (todayChoice) return todayChoice;
-      const requestedChoice = linked.find((choice) => choice.journee.journee_id === requestedDay && isToday(choice));
-      if (requestedChoice) return requestedChoice;
-      const linkedToday = linked.filter(isToday);
-      if (linkedToday.length === 1) return linkedToday[0];
+      return matched && (!requestedStock || String(matched.mission.mission_id) === requestedStock) ? matched : null;
     }
 
     if (requestedDay) {
@@ -3277,6 +3269,14 @@
 
   // Un cache ne peut servir au mode hors ligne que si la journée est
   // explicitement datée d'AUJOURD'HUI. Ne jamais réutiliser J1 sur J2.
+  const eventLabelForDay = (day, events = []) => {
+    const id = String(day?.mission_id || day?.evenement_id || "").trim();
+    const home = readJson("lugdurum_home_data_cache", null);
+    const candidates = [...events, ...readCachedArray("lugdurum_evenements"), ...getCoreArray(home, "missions"), ...(Array.isArray(home?.data?.events) ? home.data.events : []), ...(Array.isArray(home?.events) ? home.events : [])];
+    const event = candidates.find((item) => String(item.mission_id || item.evenement_id || "").trim() === id);
+    return [event?.nom || event?.name || day?.nom || "Évènement", day?.jour_label || ""].filter(Boolean).join(" — ");
+  };
+
   const restoreTodayContextFromCache = ({ stockMissionId = "", journeeId = "", explicitUrl = false, consultationOnly = false } = {}) => {
     const cache = readJson(STORAGE_KEYS.salesContextCache, null);
     const sources = [
@@ -3327,7 +3327,7 @@
         journee_id: resolvedDayId,
         can_sell: !consultationOnly && window.LugdurumDayContext?.canSell(choice.journee, state.journeeActive.user_id, choice.mission).allowed === true,
         read_only: consultationOnly || window.LugdurumDayContext?.canSell(choice.journee, state.journeeActive.user_id, choice.mission).allowed !== true,
-        label: [choice.mission.nom || "Mission", choice.journee.jour_label || ""].filter(Boolean).join(" — "),
+        label: eventLabelForDay(choice.journee, source.events || []),
         date_label: formatDisplayDateLong(choice.journee.date) + " · hors ligne"
       };
       restoreStockSummaryCache();
@@ -3436,6 +3436,7 @@
       writeJson(STORAGE_KEYS.salesContextCache, {
         missionsStock: remote.missionsStock,
         journees: remote.journees,
+        events: remote.events || [],
         savedAt: new Date().toISOString()
       });
 
@@ -3453,7 +3454,7 @@
         state.journeeActive = {
           ...state.journeeActive, mission_id: "", journee_id: "",
           label: "Journée non sélectionnée",
-          date_label: "Sélectionne Gerzat sur l'accueil, puis ouvre Journée de vente."
+          date_label: "Sélectionne ta journée sur l'accueil, puis ouvre Journée de vente."
         };
         state.sharedStock = null;
         state.dayTransactions = [];
@@ -3483,7 +3484,7 @@
         journee_id: resolvedDayId,
         can_sell: !consultationOnly && window.LugdurumDayContext?.canSell(journee, currentUserId, mission).allowed === true,
         read_only: consultationOnly || window.LugdurumDayContext?.canSell(journee, currentUserId, mission).allowed !== true,
-        label: [mission.nom || "Mission", journee.jour_label || ""].filter(Boolean).join(" — "),
+        label: eventLabelForDay(journee, remote.events || []),
         date_label: journee.date ? formatDisplayDateLong(journee.date) : ""
       };
 
