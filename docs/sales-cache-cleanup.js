@@ -345,11 +345,21 @@
     getDiagnostics: () => {
       try {
         const value = JSON.parse(localStorage.getItem(KEYS.diagnostics) || "null");
-        return value && value.version === VERSION ? value : null;
+        if (!value || value.version !== VERSION) return null;
+        const reserveAvailable = localStorage.getItem(KEYS.criticalReserve)?.length >= RESERVE_CHARS;
+        return {
+          ...value,
+          critical_reserve_available: Boolean(reserveAvailable),
+          critical_reserve_bytes: reserveAvailable ? RESERVE_CHARS * 2 : 0
+        };
       } catch { return null; }
     },
     isPartial: () => {
       try { return localStorage.getItem(KEYS.partialMarker) === "1"; } catch { return false; }
     }
   });
+
+  // Prépare la marge locale dès l'ouverture, même si les caches sont vides.
+  // Si le quota est déjà atteint, l'échec est absorbé sans toucher aux ventes.
+  ensureReserve();
 })();

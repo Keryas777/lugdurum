@@ -1006,9 +1006,16 @@
     error?.name === "QuotaExceededError" || error?.code === 22 || error?.code === 1014;
 
   let storageRecoveryInFlight = null;
+  const maintainCriticalStorageReserve = () => {
+    try { window.LugdurumSalesCacheCleanup?.ensureReserve?.(); }
+    catch { /* La réserve reste toujours best-effort. */ }
+  };
+
   const enqueueWriteWithRecovery = async (action, payload = {}, reason = "") => {
     try {
-      return enqueueWrite(action, payload, reason);
+      const queued = enqueueWrite(action, payload, reason);
+      maintainCriticalStorageReserve();
+      return queued;
     } catch (error) {
       if (!isQuotaFailure(error) || typeof window.LugdurumSalesCacheCleanup?.run !== "function") throw error;
       if (!storageRecoveryInFlight) {
@@ -1028,10 +1035,11 @@
       }
       try {
         const queued = enqueueWrite(action, payload, reason);
+        maintainCriticalStorageReserve();
         window.LugdurumSalesCacheCleanup?.reportStorageFailure?.({
           key: STORAGE_KEYS.pendingWrites, stage: action,
           error: error?.message || error,
-          recovery: reserveReleased ? "reserve-released-and-retried" : "space-reclaimed-and-retried"
+          recovery: reserveReleased ? "reserve-released-retried-rebuilt" : "space-reclaimed-retried-reserve-checked"
         });
         return queued;
       } catch (retryError) {

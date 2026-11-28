@@ -470,6 +470,7 @@
       const lineBytes = safeGetSize("lugdurum_ventes_lignes_cache");
       const pendingCount = hasApi() && typeof api().getPendingWritesCount === "function"
         ? api().getPendingWritesCount() : "indisponible";
+      const criticalReserveBytes = safeGetSize("lugdurum_critical_storage_reserve");
       const pendingSumupBytes = safeGetSize("lugdurum_pending_sumup_ticket");
       const pendingSumup = pendingSumupBytes === null ? "indisponible" : pendingSumupBytes > 0 ? "oui" : "non";
       const saleAttemptBytes = safeGetSize("lugdurum_critical_sale_attempt");
@@ -489,7 +490,7 @@
             `caches ciblés : transactions ${formatOptional(txBytes)} · lignes ${formatOptional(lineBytes)}`,
             `écritures critiques en attente ${pendingCount} · tentative de vente incertaine ${saleAttempt} · paiement SumUp en attente ${pendingSumup}`
           ].filter(Boolean).join(" · ")
-        : `Moteur ${window.LugdurumSalesCacheCleanup?.version || "indisponible"} · aucune tentative enregistrée · caches ciblés : transactions ${formatOptional(txBytes)} · lignes ${formatOptional(lineBytes)} · écritures critiques en attente ${pendingCount} · tentative de vente incertaine ${saleAttempt} · paiement SumUp en attente ${pendingSumup}`;
+        : `Moteur ${window.LugdurumSalesCacheCleanup?.version || "indisponible"} · aucune tentative enregistrée · réserve critique ${criticalReserveBytes === null ? "indisponible" : criticalReserveBytes > 0 ? formatOptional(criticalReserveBytes) : "absente"} · caches ciblés : transactions ${formatOptional(txBytes)} · lignes ${formatOptional(lineBytes)} · écritures critiques en attente ${pendingCount} · tentative de vente incertaine ${saleAttempt} · paiement SumUp en attente ${pendingSumup}`;
       setText(els.salesCacheDiagnostic, summary);
     }
   };

@@ -579,7 +579,7 @@ function createApiQueueHarness({ storageFails = false, silentFailure = false, cl
   );
   const memory = new Map();
   const storage = { failing: storageFails, silentFailure };
-  const recovery = { calls: 0 };
+  const recovery = { calls: 0, reserveCalls: 0 };
   const localStorage = {
     get length() { return memory.size; },
     key(index) { return [...memory.keys()][index] ?? null; },
@@ -605,6 +605,7 @@ function createApiQueueHarness({ storageFails = false, silentFailure = false, cl
         storage.failing = false;
         return { removedBytes: 4096, removedTransactions: 2, removedLines: 3 };
       },
+      ensureReserve() { recovery.reserveCalls += 1; return true; },
       reportStorageFailure() {}
     } : undefined
   };
@@ -697,6 +698,7 @@ test("LugdurumAPI : quota de la file déclenche nettoyage ciblé puis une seule 
   assert.equal(queued[0].payload.transaction.transaction_id, ID);
   assert.equal(queued[0].payload.transaction.lignes[0].ligne_id, `${ID}_L01`);
   assert.equal(queued[0].payload.mouvements_stock[0].transaction_id, ID);
+  assert.equal(h.recovery.reserveCalls, 1, "la réserve est reconstituée après la sauvegarde critique si possible");
 });
 
 test("LugdurumAPI : un stockage silencieusement défaillant ne valide jamais la file", () => {

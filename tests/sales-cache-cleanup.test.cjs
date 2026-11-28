@@ -56,6 +56,21 @@ const makeHarness = ({
   return { storage, api, cleanup: window.LugdurumSalesCacheCleanup, get apiCalls() { return apiCalls; } };
 };
 
+{
+  const h = makeHarness();
+  const reserveKey = "lugdurum_critical_storage_reserve";
+  assert.equal(h.storage.getItem(reserveKey)?.length, 16 * 1024, "la réserve est préparée dès le chargement du moteur");
+  assert.equal(h.cleanup.releaseReserve(), true, "la réserve se libère en cas de quota");
+  assert.equal(h.cleanup.ensureReserve(), true, "la réserve peut être reconstituée si l'espace est disponible");
+  assert.equal(h.cleanup.getDiagnostics(), null, "aucune tentative de nettoyage n'est inventée");
+}
+
+{
+  const h = makeHarness({ quota: 100 });
+  assert.equal(h.storage.getItem("lugdurum_critical_storage_reserve"), null, "reconstitution impossible absorbée si le quota est trop bas");
+  assert.equal(h.cleanup.ensureReserve(), false);
+}
+
 const setJson = (storage, key, value) => storage.setItem(key, JSON.stringify(value));
 const getJson = (storage, key) => JSON.parse(storage.getItem(key));
 const closedMission = (mission_id) => ({ mission_id, statut: "cloture", closed_at: "2026-11-27T21:00:00Z" });

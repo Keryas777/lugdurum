@@ -2345,37 +2345,43 @@
     }
   };
 
-  const persistPendingSumup = async (payload) => {
+  const persistPendingSumup = (payload) => {
     try {
-      return setPendingSumup(payload);
+      const saved = setPendingSumup(payload);
+      try { window.LugdurumSalesCacheCleanup?.ensureReserve?.(); } catch { /* Best effort. */ }
+      return saved;
     } catch (error) {
       const quota = error?.name === "QuotaExceededError" || error?.code === 22 || error?.code === 1014;
       if (!quota || typeof window.LugdurumSalesCacheCleanup?.run !== "function") throw error;
-      const recovered = await window.LugdurumSalesCacheCleanup.run();
-      const reserveReleased = window.LugdurumSalesCacheCleanup.releaseReserve?.() === true;
-      if (!recovered || (recovered.skipped && !reserveReleased) ||
-          (!(recovered.removedBytes > 0) && !reserveReleased)) {
-        window.LugdurumSalesCacheCleanup.reportStorageFailure?.({
-          key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
-          error: error?.message || error, recovery: recovered?.skipped || "no-space-reclaimed"
-        });
-        throw error;
-      }
-      try {
-        const saved = setPendingSumup(payload);
-        window.LugdurumSalesCacheCleanup.reportStorageFailure?.({
-          key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
-          error: error?.message || error,
-          recovery: reserveReleased ? "reserve-released-and-retried" : "space-reclaimed-and-retried"
-        });
-        return saved;
-      } catch (retryError) {
-        window.LugdurumSalesCacheCleanup.reportStorageFailure?.({
-          key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
-          error: retryError?.message || retryError, recovery: "retry-failed"
-        });
-        throw retryError;
-      }
+      return (async () => {
+        const recovered = await window.LugdurumSalesCacheCleanup.run();
+        const reserveReleased = window.LugdurumSalesCacheCleanup.releaseReserve?.() === true;
+        if (!recovered || (recovered.skipped && !reserveReleased) ||
+            (!(recovered.removedBytes > 0) && !reserveReleased)) {
+          window.LugdurumSalesCacheCleanup.reportStorageFailure?.({
+            key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
+            error: error?.message || error, recovery: recovered?.skipped || "no-space-reclaimed"
+          });
+          throw error;
+        }
+        try {
+          const saved = setPendingSumup(payload);
+          if (!saved) throw new Error("Relecture de la tentative SumUp incohérente.");
+          try { window.LugdurumSalesCacheCleanup.ensureReserve?.(); } catch { /* Best effort. */ }
+          window.LugdurumSalesCacheCleanup.reportStorageFailure?.({
+            key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
+            error: error?.message || error,
+            recovery: reserveReleased ? "reserve-released-and-retried" : "space-reclaimed-and-retried"
+          });
+          return saved;
+        } catch (retryError) {
+          window.LugdurumSalesCacheCleanup.reportStorageFailure?.({
+            key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
+            error: retryError?.message || retryError, recovery: "retry-failed"
+          });
+          throw retryError;
+        }
+      })();
     }
   };
 
@@ -2760,6 +2766,7 @@
       foreign_tx_id: foreignTxId,
       sumup_url: sumupUrl,
       transaction,
+      ticket_fingerprint: getTicketFingerprint(),
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString()
     };
@@ -2767,29 +2774,66 @@
     renderPayment();
     setStatus("Sécurisation du ticket avant l’ouverture de SumUp…", "isSuccess");
 
-    return (async () => {
-      try {
-        const persisted = await persistPendingSumup(pending);
-        if (!persisted) throw new Error("La tentative SumUp n’a pas été relue après sauvegarde.");
+    const reportLaunchFailure = (error) => {
+      setStatus(
+        `SumUp n’a pas été ouvert : impossible de sauvegarder la tentative sur cet appareil (${error?.message || "stockage indisponible"}). La vente n’a pas été lancée ; conserve le panier et réessaie après récupération d’espace.`,
+        "isError"
+      );
+      state.saveInProgress = false;
+      renderPayment();
+      return false;
+    };
+
+    let persisted;
+    try {
+      persisted = persistPendingSumup(pending);
+    } catch (error) {
+      return reportLaunchFailure(error);
+    }
+
+    if (persisted && typeof persisted.then === "function") {
+      // La récupération effectue des lectures réseau : l'activation Safari peut
+      // expirer. Le ticket est conservé, puis l'utilisateur ouvre SumUp avec
+      // le bouton explicite du dialogue, dans un nouveau geste utilisateur.
+      return persisted.then((saved) => {
+        if (!saved) throw new Error("La tentative SumUp n’a pas été relue après sauvegarde.");
         setStatus(
-          SUMUP_CONFIG.verificationEnabled
-            ? "Ouverture de SumUp… Contrôle API pilote actif sur cet appareil. Confirmation manuelle toujours possible."
-            : "Ouverture de SumUp… Confirme le paiement au retour.",
+          "Ticket sécurisé après récupération d’espace. Appuie sur « Retourner dans SumUp » pour ouvrir le terminal.",
           "isSuccess"
         );
-        showSumupConfirm(pending);
-        window.location.href = sumupUrl;
-      } catch (error) {
-        setStatus(
-          `SumUp n’a pas été ouvert : impossible de sauvegarder la tentative sur cet appareil (${error?.message || "stockage indisponible"}). Libère de l’espace depuis les réglages iPhone puis réessaie.`,
-          "isError"
+        showSumupConfirm(
+          pending,
+          "Le ticket et sa référence sont conservés. Appuie sur « Retourner dans SumUp » pour ouvrir SumUp."
         );
-      } finally {
+        return true;
+      }).catch(reportLaunchFailure).finally(() => {
         state.saveInProgress = false;
         renderPayment();
-      }
-    })();
-  };
+      });
+    }
+
+    if (!persisted) return reportLaunchFailure(new Error("La tentative SumUp n’a pas été relue après sauvegarde."));
+    setStatus(
+      SUMUP_CONFIG.verificationEnabled
+        ? "Ouverture de SumUp… Contrôle API pilote actif sur cet appareil. Confirmation manuelle toujours possible. Si SumUp ne s’ouvre pas, utilise « Retourner dans SumUp »."
+        : "Ouverture de SumUp… Confirme le paiement au retour. Si SumUp ne s’ouvre pas, utilise « Retourner dans SumUp ».",
+      "isSuccess"
+    );
+    showSumupConfirm(pending);
+    try {
+      // Chemin nominal entièrement synchrone après la sauvegarde locale :
+      // l'URL externe part dans le même geste utilisateur que le clic.
+      window.location.href = sumupUrl;
+    } catch (error) {
+      setStatus(
+        `SumUp n’a pas été ouvert : ${error?.message || "navigation refusée"}. La tentative reste conservée ; appuie sur « Retourner dans SumUp ».`,
+        "isError"
+      );
+    }
+    state.saveInProgress = false;
+    renderPayment();
+    return true;
+  }
 
   const confirmSumupSuccess = async (verification = null) => {
     if (state.saveInProgress) return;

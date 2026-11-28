@@ -670,18 +670,35 @@ test("CA événement : pas de total trompeur sans journée liée à un événeme
   assert.equal(app.api.computeEventSummaryFromTransactions([]).revenue, null);
 });
 
-test("SumUp : tentative durable avant la navigation et réessai après quota", async () => {
+test("SumUp : après récupération de quota, même ticket prêt à ouvrir par une action explicite", async () => {
   const app = setup(async () => ({ ok: true }), () => 0, {
     quotaKey: "lugdurum_pending_sumup_ticket", failOnce: true,
     cleanup: { removedBytes: 2000, removedTransactions: 1, removedLines: 1 }
   });
   app.api.state.paymentMode = "CB";
-  await app.api.launchSumupPayment();
+  const pageUrl = app.window.location.href;
+  const opening = app.api.launchSumupPayment();
+  await opening;
   assert.equal(app.options.cleanupCalls, 1);
   assert.ok(app.store.has("lugdurum_pending_sumup_ticket"));
-  assert.match(app.window.location.href, /^sumupmerchant:\/\//);
+  assert.equal(app.window.location.href, pageUrl, "aucune navigation SumUp après l'attente réseau");
+  assert.match(app.api.els.sumupConfirmText.textContent, /Retourner dans SumUp/);
+  const pending = JSON.parse(app.store.get("lugdurum_pending_sumup_ticket"));
+  const transactionId = pending.transaction.transaction_id;
+  app.api.reopenSumup();
+  assert.equal(app.window.location.href, pending.sumup_url);
+  assert.equal(new URL(app.window.location.href).searchParams.get("foreign-tx-id"), transactionId);
+  assert.equal(JSON.parse(app.store.get("lugdurum_pending_sumup_ticket")).transaction.transaction_id, transactionId);
 });
 
+test("SumUp : ouverture nominale synchrone après sauvegarde durable", () => {
+  const app = setup(async () => ({ ok: true }));
+  app.api.state.paymentMode = "CB";
+  const result = app.api.launchSumupPayment();
+  assert.equal(result, true);
+  assert.match(app.window.location.href, /^sumupmerchant:\/\//);
+  assert.ok(app.store.has("lugdurum_pending_sumup_ticket"));
+});
 test("SumUp : stockage impossible bloque le lancement avec une explication", async () => {
   const app = setup(async () => ({ ok: true }), () => 0, {
     quotaKey: "lugdurum_pending_sumup_ticket", failOnce: false,
