@@ -58,7 +58,7 @@ async function installFixture(page, { selected = D.ch, offline = false, delayed 
         { mission_id: 'MST_COLOMBIER', nom: 'Stock Colombier', statut: 'preparee', stock_prepare: true },
         { mission_id: 'MST_UNPREPARED', nom: 'Stock à préparer', statut: 'a_preparer', stock_prepare: false }
       ],
-      calls: [], coreDataCalls: 0, collectiveGoalAmount: 0, collectiveGoalUnavailable: false, collectiveGoalCalls: 0, collectiveGoalRequestsInFlight: 0, sellerDetailsCalls: []
+      calls: [], coreDataCalls: 0, collectiveGoalAmount: 0, collectiveGoalContributions: { U_ANTHONY: 463.86, U_JEROME: 125.96, U_WILL: 999.72 }, collectiveGoalDailyContributions: { U_ANTHONY: 46.12, U_JEROME: 0, U_WILL: 91.5 }, collectiveGoalLegacyResponse: false, collectiveGoalUnavailable: false, collectiveGoalCalls: 0, collectiveGoalRequestsInFlight: 0, sellerDetailsCalls: []
     };
     globalThis.__LUGDURUM_FIXTURE_STATE__ = fixtureState;
     globalThis.__LUGDURUM_FIXTURE_CONTROL__ = {
@@ -113,14 +113,25 @@ async function installFixture(page, { selected = D.ch, offline = false, delayed 
         fixtureState.collectiveGoalRequestsInFlight += 1;
         return Promise.resolve().then(() => {
           if (fixtureState.collectiveGoalUnavailable) throw new Error('Serveur collectif indisponible');
+          if (fixtureState.collectiveGoalLegacyResponse) return {
+            available: true,
+            goal_id: 'noel-2026',
+            target: 14000,
+            amount: fixtureState.collectiveGoalAmount,
+            contributions: fixtureState.collectiveGoalContributions,
+            daily_contributions: fixtureState.collectiveGoalDailyContributions,
+            daily_date: new NativeDate(fixedNow).toISOString().slice(0, 10),
+            eligible_day_count: 21,
+            updated_at: new NativeDate(fixedNow).toISOString()
+          };
           return {
           available: true,
           goal_id: 'noel-2026',
-          target: 14000,
+          targets: [15000, 16000, 17500],
           amount: fixtureState.collectiveGoalAmount,
-          contributions: { U_ANTHONY: 463.86, U_JEROME: 125.96, U_WILL: 999.72 },
-          daily_contributions: { U_ANTHONY: 46.12, U_JEROME: 0, U_WILL: 91.5 },
-          daily_date: '2026-11-28',
+          contributions: fixtureState.collectiveGoalContributions,
+          daily_contributions: fixtureState.collectiveGoalDailyContributions,
+          daily_date: new NativeDate(fixedNow).toISOString().slice(0, 10),
           eligible_day_count: 21,
           updated_at: new NativeDate(fixedNow).toISOString()
           };
@@ -622,42 +633,187 @@ test('une réponse réseau retardée ne rétablit pas une journée précédente'
 });
 
 
-test('la progression collective reste commune, compacte et anime les jalons sans rejouer', async ({ page }) => {
+test('les trois paliers Noël restent compacts, proportionnels et recalculés aux seuils exacts', async ({ page }, testInfo) => {
+  test.setTimeout(60000);
   await page.goto('./index.html');
   await page.waitForFunction(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalCalls > 0 && window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalRequestsInFlight === 0);
   await expect(page.locator('#collectiveGoalAmount')).toContainText('0');
-  await expect(page.locator('#collectiveGoalRemaining')).toContainText('14 000');
+  await expect(page.locator('#collectiveGoalTarget')).toContainText('15 000');
+  await expect(page.locator('#collectiveGoalIndex')).toHaveText('Objectif 1/3');
+  await expect(page.locator('#collectiveGoalRemaining')).toContainText('15 000');
+  await expect(page.locator('#collectiveGoalMilestones')).toBeEmpty();
   await expect(page.locator('#collectiveGoal')).toHaveCount(1);
   await expect(page.locator('#collectiveGoalToggle')).toBeVisible();
   await page.locator('#collectiveGoalToggle').click();
+  await expect(page.locator('#collectiveGoalToggle')).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#collectiveGoalDetails')).toBeVisible();
   await expect(page.locator('#collectiveGoalDaily_U_ANTHONY')).toContainText('46,12');
   await expect(page.locator('#collectiveGoalDaily_U_JEROME')).toContainText('0,00');
   await page.locator('#collectiveGoalToggle').click();
+  await expect(page.locator('#collectiveGoalToggle')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#collectiveGoalDetails')).toBeHidden();
 
-  for (const [amount, percent, milestone] of [
-    [3500, '25 %', 'is-pulse'],
-    [7000, '50 %', 'is-double-shine'],
-    [10500, '75 %', 'is-halo'],
-    [14000, '100 %', 'is-complete'],
-    [15750, '112 %', 'is-complete']
-  ]) {
+  const milestones = [
+    { amount: 14999.99, percent: '99 %', index: 'Objectif 1/3', target: '15 000', remaining: '0,01', previous: [], screenshot: 'objectif-noel-1-sur-3-iphone.png' },
+    { amount: 15000, percent: '93 %', index: 'Objectif 2/3', target: '16 000', remaining: '1 000', previous: [15000], screenshot: 'objectif-noel-2-sur-3-iphone.png' },
+    { amount: 15999.99, percent: '99 %', index: 'Objectif 2/3', target: '16 000', remaining: '0,01', previous: [15000] },
+    { amount: 16000, percent: '91 %', index: 'Objectif 3/3', target: '17 500', remaining: '1 500', previous: [15000, 16000], screenshot: 'objectif-noel-3-sur-3-iphone.png' },
+    { amount: 17499.99, percent: '99 %', index: 'Objectif 3/3', target: '17 500', remaining: '0,01', previous: [15000, 16000] },
+    { amount: 17500, percent: '100 %', index: 'Objectif 3/3', target: '17 500', previous: [15000, 16000], complete: true, screenshot: 'objectif-noel-challenge-termine-iphone.png' },
+    { amount: 18000, percent: '102 %', index: 'Objectif 3/3', target: '17 500', previous: [15000, 16000], complete: true },
+    { amount: 15999.99, percent: '99 %', index: 'Objectif 2/3', target: '16 000', remaining: '0,01', previous: [15000], complete: false },
+    { amount: 18000, percent: '102 %', index: 'Objectif 3/3', target: '17 500', previous: [15000, 16000], complete: true }
+  ];
+  let expectedCalls = await page.evaluate(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalCalls);
+  for (const milestone of milestones) {
     await page.evaluate(value => {
       const state = window.__LUGDURUM_FIXTURE_STATE__;
       state.collectiveGoalAmount = value;
       window.dispatchEvent(new CustomEvent('lugdurum:sync-status', {
         detail: { status: 'synced', synced_count: 1, pending_count: 0 }
       }));
-    }, amount);
-    await expect(page.locator('#collectiveGoalPercent')).toHaveText(percent);
+    }, milestone.amount);
+    expectedCalls += 1;
+    await expect(page.locator('#collectiveGoalPercent')).toHaveText(milestone.percent);
+    await expect(page.locator('#collectiveGoalIndex')).toHaveText(milestone.index);
+    await expect(page.locator('#collectiveGoalTarget')).toContainText(milestone.target);
+    const expectedAmount = milestone.amount.toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 }).replace(/[^\d,]/g, '');
+    const actualAmount = await page.locator('#collectiveGoalAmount').evaluate(node => node.textContent.replace(/[^\d,]/g, ''));
+    expect(actualAmount).toBe(expectedAmount);
+    if (milestone.complete) await expect(page.locator('#collectiveGoalRemaining')).toContainText('Félicitations');
+    else await expect(page.locator('#collectiveGoalRemaining')).toContainText(milestone.remaining);
     await page.waitForFunction(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalRequestsInFlight === 0);
-    await expect(page.locator('#collectiveGoal')).toHaveClass(new RegExp(milestone));
+    await expect.poll(() => page.evaluate(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalCalls)).toBe(expectedCalls);
+    await expect(page.locator('#collectiveGoalMilestones .collectiveGoalMilestone')).toHaveCount(milestone.previous.length);
+    const visualState = await page.evaluate(({ expectedPrevious, finalTarget }) => {
+      const card = document.querySelector('#collectiveGoal');
+      const track = document.querySelector('#collectiveGoalProgress');
+      const fill = document.querySelector('#collectiveGoalFill');
+      const labels = [...document.querySelectorAll('#collectiveGoalMilestones .collectiveGoalMilestone')];
+      const ticks = [...track.querySelectorAll('.collectiveGoalMarker')];
+      const rectangles = labels.map(node => {
+        const rect = node.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+      });
+      const labelValues = labels.map(node => node.textContent.replace(/\D/g, ''));
+      const tickPositions = ticks.map(node => Number.parseFloat(node.style.left));
+      const intersects = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      return {
+        viewportWidth: window.innerWidth,
+        documentWidth: document.documentElement.scrollWidth,
+        cardWidth: card.clientWidth,
+        cardScrollWidth: card.scrollWidth,
+        titleVisible: document.querySelector('#collectiveGoalTitle').getBoundingClientRect().width > 0,
+        indexVisible: document.querySelector('#collectiveGoalIndex').getBoundingClientRect().width > 0,
+        percentVisible: document.querySelector('#collectiveGoalPercent').getBoundingClientRect().width > 0,
+        labelsOverlap: rectangles.some((rect, index) => rectangles.slice(index + 1).some(other => intersects(rect, other))),
+        labelValues,
+        expectedValues: expectedPrevious.map(value => String(value)),
+        tickPositions,
+        expectedTickPositions: expectedPrevious.map(value => value / finalTarget * 100),
+        fillWidth: Number.parseFloat(fill.style.width),
+        blue3d: getComputedStyle(fill).backgroundImage.includes('52, 125, 200') && getComputedStyle(fill).boxShadow.includes('inset'),
+        green: card.classList.contains('is-complete') && getComputedStyle(fill).backgroundImage.includes('63, 111, 79')
+      };
+    }, { expectedPrevious: milestone.previous, finalTarget: 17500 });
+    expect(visualState.documentWidth).toBeLessThanOrEqual(visualState.viewportWidth);
+    expect(visualState.cardScrollWidth).toBeLessThanOrEqual(visualState.cardWidth);
+    expect(visualState.titleVisible && visualState.indexVisible && visualState.percentVisible).toBe(true);
+    expect(visualState.labelsOverlap).toBe(false);
+    expect(visualState.labelValues).toEqual(visualState.expectedValues);
+    expect(visualState.tickPositions).toHaveLength(visualState.expectedTickPositions.length);
+    visualState.tickPositions.forEach((position, index) => {
+      expect(Math.round(position * 1e4) / 1e4).toBe(Math.round(visualState.expectedTickPositions[index] * 1e4) / 1e4);
+    });
+    expect(visualState.fillWidth).toBeGreaterThanOrEqual(0);
+    expect(visualState.fillWidth).toBeLessThanOrEqual(100);
+    if (milestone.complete) expect(visualState.green).toBe(true);
+    else expect(visualState.blue3d).toBe(true);
+    if (milestone.screenshot && testInfo.project.name === 'webkit-iphone') {
+      await page.screenshot({ path: testInfo.outputPath(milestone.screenshot), fullPage: false, animations: 'disabled' });
+    }
   }
 
-  await expect(page.locator('#collectiveGoalRemaining')).toContainText('Objectif atteint');
-  await expect(page.locator('#collectiveGoalProgress')).toHaveAttribute('aria-valuenow', '100');
+  await expect(page.locator('#collectiveGoalRemaining')).toContainText('Félicitations');
+  await expect(page.locator('#collectiveGoalProgress')).toHaveAttribute('aria-valuenow', '17500');
+  await expect(page.locator('#collectiveGoalProgress')).toHaveAttribute('aria-valuemax', '17500');
+  await expect(page.locator('#collectiveGoalAmount')).toContainText('18 000');
+  await expect(page.locator('#collectiveGoal')).toHaveClass(/is-complete/);
   await page.reload();
   await expect(page.locator('#collectiveGoalPercent')).toHaveText('0 %');
   await expect(page.locator('#collectiveGoal')).not.toHaveClass(/is-pulse|is-double-shine|is-halo/);
+});
+
+test('le classement vendeur se réordonne à chaque actualisation et garde un ordre stable en cas d’égalité', async ({ page }) => {
+  await page.goto('./index.html');
+  await page.waitForFunction(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalCalls > 0 && window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalRequestsInFlight === 0);
+  await page.locator('#collectiveGoalToggle').click();
+  const sellerOrder = () => page.locator('#collectiveGoalDetails [data-seller-id]').evaluateAll(nodes => nodes.map(node => node.dataset.sellerId));
+
+  await page.evaluate(() => {
+    const state = window.__LUGDURUM_FIXTURE_STATE__;
+    state.collectiveGoalContributions = { U_ANTHONY: 400, U_JEROME: 400, U_WILL: 500 };
+    state.collectiveGoalDailyContributions = { U_ANTHONY: 0, U_JEROME: 50000, U_WILL: 0 };
+    window.dispatchEvent(new CustomEvent('lugdurum:sync-status', { detail: { status: 'synced', synced_count: 1, pending_count: 0 } }));
+  });
+  await page.waitForFunction(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalRequestsInFlight === 0);
+  await expect.poll(sellerOrder).toEqual(['U_WILL', 'U_ANTHONY', 'U_JEROME']);
+
+  await page.evaluate(() => {
+    const state = window.__LUGDURUM_FIXTURE_STATE__;
+    state.collectiveGoalContributions = { U_ANTHONY: 1200, U_JEROME: 2500, U_WILL: 1200 };
+    state.collectiveGoalDailyContributions = { U_ANTHONY: 9000, U_JEROME: 0, U_WILL: 9000 };
+    window.dispatchEvent(new CustomEvent('lugdurum:sync-status', { detail: { status: 'synced', synced_count: 1, pending_count: 0 } }));
+  });
+  await page.waitForFunction(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalRequestsInFlight === 0);
+  await expect.poll(sellerOrder).toEqual(['U_JEROME', 'U_ANTHONY', 'U_WILL']);
+  await expect(page.locator('#collectiveGoalDetails img')).toHaveCount(3);
+  await page.locator('[data-seller-id="U_JEROME"]').click();
+  await expect(page.locator('#sellerGoalOverlay')).toBeVisible();
+  await expect(page.locator('#sellerGoalName')).toHaveText('Jérôme');
+  await expect(page.locator('#sellerGoalAvatar')).toHaveAttribute('src', /jerome\.webp$/);
+  await page.locator('#sellerGoalClose').click();
+  expect(await page.evaluate(() => window.__LUGDURUM_FIXTURE_STATE__.sellerDetailsCalls)).toEqual(['U_JEROME']);
+});
+
+test('le nouveau frontend garde les trois paliers avec la réponse legacy de production', async ({ page }) => {
+  await page.goto('./index.html');
+  await page.waitForFunction(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalCalls > 0 && window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalRequestsInFlight === 0);
+  await page.evaluate(() => {
+    const state = window.__LUGDURUM_FIXTURE_STATE__;
+    state.collectiveGoalLegacyResponse = true;
+    state.collectiveGoalAmount = 15000;
+    window.dispatchEvent(new CustomEvent('lugdurum:sync-status', { detail: { status: 'synced', synced_count: 1, pending_count: 0 } }));
+  });
+  await page.waitForFunction(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalRequestsInFlight === 0);
+  await expect(page.locator('#collectiveGoalAmount')).toContainText('15 000');
+  await expect(page.locator('#collectiveGoalIndex')).toHaveText('Objectif 2/3');
+  await expect(page.locator('#collectiveGoalTarget')).toContainText('16 000');
+  await expect(page.locator('#collectiveGoalMilestones')).toContainText('15 000');
+  await expect(page.locator('#collectiveGoalMilestones')).not.toContainText('17 500');
+});
+
+test('un ancien cache de progression reste cohérent hors ligne sans nouvelle requête API', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+    localStorage.setItem('lugdurum_collective_goal_cache_v1', JSON.stringify({
+      amount: 16000,
+      contributions: { U_ANTHONY: 5000, U_JEROME: 6000, U_WILL: 5000 },
+      daily_contributions: { U_ANTHONY: 0, U_JEROME: 0, U_WILL: 0 },
+      daily_date: '2026-11-28',
+      updated_at: '2026-11-28T12:00:00.000Z',
+      milestone: 75
+    }));
+  });
+  await page.goto('./index.html');
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+  await expect(page.locator('#collectiveGoalAmount')).toContainText('16 000');
+  await expect(page.locator('#collectiveGoalIndex')).toHaveText('Objectif 3/3');
+  await expect(page.locator('#collectiveGoalTarget')).toContainText('17 500');
+  await expect(page.locator('#collectiveGoalMilestones .collectiveGoalMilestone')).toHaveCount(2);
+  await expect(page.locator('#collectiveGoalMilestones')).toContainText('15 000');
+  await expect(page.locator('#collectiveGoalMilestones')).toContainText('16 000');
+  expect(await page.evaluate(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalCalls)).toBe(0);
 });
 
 test('la modale vendeur reste en lecture seule et bascule entre total et journée', async ({ page }) => {

@@ -2328,7 +2328,7 @@
 
   const COLLECTIVE_GOAL = {
     id: "noel-2026",
-    target: 14000,
+    targets: [15000, 16000, 17500],
     cacheKey: "lugdurum_collective_goal_cache_v1"
   };
   let collectiveGoalRequest = null;
@@ -2352,11 +2352,20 @@
 
   const collectiveGoalSellerIds = ["U_ANTHONY", "U_JEROME", "U_WILL"];
   const collectiveGoalSellerFormat = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" });
+  const collectiveGoalProgressFormat = new Intl.NumberFormat("fr-FR", {
+    style: "currency", currency: "EUR", minimumFractionDigits: 0, maximumFractionDigits: 2
+  });
   const normalizeCollectiveGoalContributions = (value) => {
     if (!value || !collectiveGoalSellerIds.every(id => typeof value[id] === "number" && Number.isFinite(value[id]))) return null;
     return Object.fromEntries(collectiveGoalSellerIds.map(id => [id, value[id]]));
   };
-  const saveCollectiveGoalCache = (amount, updatedAt, milestone, contributions, dailyContributions, dailyDate) => {
+  const normalizeCollectiveGoalTargets = (value) => {
+    if (!Array.isArray(value) || !value.length) return null;
+    const targets = value.map(Number);
+    if (targets.some((target, index) => !Number.isFinite(target) || target <= 0 || (index > 0 && target <= targets[index - 1]))) return null;
+    return targets;
+  };
+  const saveCollectiveGoalCache = (amount, updatedAt, milestone, contributions, dailyContributions, dailyDate, targets) => {
     try {
       localStorage.setItem(COLLECTIVE_GOAL.cacheKey, JSON.stringify({
         amount: Number(amount) || 0,
@@ -2364,7 +2373,8 @@
         daily_contributions: normalizeCollectiveGoalContributions(dailyContributions),
         daily_date: /^\d{4}-\d{2}-\d{2}$/.test(String(dailyDate || "")) ? dailyDate : "",
         updated_at: updatedAt || "",
-        milestone: Math.max(highestCollectiveGoalMilestone, milestone || 0)
+        milestone: Math.max(highestCollectiveGoalMilestone, milestone || 0),
+        targets: normalizeCollectiveGoalTargets(targets)
       }));
     } catch {
       // Le total reste affichable en mémoire si le cache compact ne peut pas être écrit.
@@ -2376,6 +2386,9 @@
     const fill = qs("#collectiveGoalFill");
     const progress = qs("#collectiveGoalProgress");
     const percentNode = qs("#collectiveGoalPercent");
+    const targetNode = qs("#collectiveGoalTarget");
+    const indexNode = qs("#collectiveGoalIndex");
+    const markerNode = qs("#collectiveGoalMilestones");
     const remainingNode = qs("#collectiveGoalRemaining");
     const syncNode = qs("#collectiveGoalSyncState");
     const panel = qs("#collectiveGoal");
@@ -2392,39 +2405,98 @@
       if (dailyNode) dailyNode.textContent = daily && payload.daily_date === today
         ? "(" + collectiveGoalSellerFormat.format(daily[id]) + ")" : "(—)";
     });
+    if (contributions) {
+      const details = qs("#collectiveGoalDetails");
+      if (details) collectiveGoalSellerIds
+        .map((id, index) => ({ id, index, amount: contributions[id], row: qs('[data-seller-id="' + id + '"]')?.closest(".collectiveGoalSeller") }))
+        .filter(seller => seller.row)
+        .sort((a, b) => b.amount - a.amount || a.index - b.index)
+        .forEach(seller => details.appendChild(seller.row));
+    }
     const amount = Number(payload?.amount);
     if (!Number.isFinite(amount)) {
       amountNode.textContent = "—";
       percentNode.textContent = "—";
+      if (targetNode) targetNode.textContent = "—";
+      if (indexNode) indexNode.textContent = "Objectif —/—";
+      if (markerNode) markerNode.replaceChildren();
       remainingNode.textContent = "Total indisponible";
       progress.setAttribute("aria-valuenow", "0");
+      progress.setAttribute("aria-valuemax", "0");
+      progress.setAttribute("aria-valuetext", "Total collectif indisponible");
+      fill.style.width = "0%";
+      progress.querySelectorAll(".collectiveGoalMarker").forEach(marker => marker.remove());
       syncNode.textContent = cached ? "Dernier total connu" : "Serveur indisponible";
       panel.classList.remove("is-pulse", "is-double-shine", "is-halo", "is-complete");
       return;
     }
 
     const safeAmount = Math.max(0, amount);
-    const ratio = safeAmount / COLLECTIVE_GOAL.target;
-    const percent = Math.floor(ratio * 100);
-    const visiblePercent = Math.min(100, percent);
-    const amountText = formatEuro.format(safeAmount);
+    const targets = normalizeCollectiveGoalTargets(payload?.targets) || COLLECTIVE_GOAL.targets;
+    const amountText = collectiveGoalProgressFormat.format(safeAmount);
     amountNode.textContent = amountText;
+    if (!targets) {
+      percentNode.textContent = "—";
+      if (targetNode) targetNode.textContent = "—";
+      if (indexNode) indexNode.textContent = "Objectifs indisponibles";
+      if (markerNode) markerNode.replaceChildren();
+      progress.setAttribute("aria-valuenow", "0");
+      progress.setAttribute("aria-valuemax", "0");
+      progress.setAttribute("aria-valuetext", "Montant cumulé : " + amountText + ". Objectifs indisponibles.");
+      fill.style.width = "0%";
+      progress.querySelectorAll(".collectiveGoalMarker").forEach(marker => marker.remove());
+      remainingNode.textContent = "Montants conservés · objectifs à actualiser";
+      syncNode.textContent = cached ? "Dernier total connu" : "Configuration des objectifs indisponible";
+      panel.classList.remove("is-pulse", "is-double-shine", "is-halo", "is-complete");
+      return;
+    }
+    let targetIndex = 0;
+    while (targetIndex < targets.length - 1 && safeAmount >= targets[targetIndex]) targetIndex += 1;
+    const activeTarget = targets[targetIndex];
+    const percent = Math.floor(safeAmount / activeTarget * 100);
+    const ratio = safeAmount / targets[targets.length - 1];
+    const visiblePercent = Math.min(100, ratio * 100);
+    const complete = targetIndex === targets.length - 1 && safeAmount >= activeTarget;
+    const activeIndex = targetIndex + 1;
+    const targetFormat = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 });
+    if (targetNode) targetNode.textContent = targetFormat.format(activeTarget) + " €";
+    if (indexNode) indexNode.textContent = `Objectif ${activeIndex}/${targets.length}`;
     percentNode.textContent = `${percent} %`;
-    progress.setAttribute("aria-valuenow", String(visiblePercent));
-    progress.setAttribute("aria-valuetext", `${percent} % atteint`);
+    progress.setAttribute("aria-valuenow", String(Math.min(safeAmount, targets[targets.length - 1])));
+    progress.setAttribute("aria-valuemax", String(targets[targets.length - 1]));
+    progress.setAttribute("aria-valuetext", `${amountText} sur ${targetFormat.format(activeTarget)} € — objectif ${activeIndex}/${targets.length}, ${percent} %`);
     fill.style.width = `${visiblePercent}%`;
-    remainingNode.textContent = safeAmount >= COLLECTIVE_GOAL.target
-      ? "Objectif atteint · merci à tous !"
-      : `${formatEuro.format(COLLECTIVE_GOAL.target - safeAmount)} restants`;
+    const previousTargets = targets.slice(0, targetIndex);
+    if (markerNode) {
+      markerNode.replaceChildren(...previousTargets.map(target => {
+        const label = document.createElement("span");
+        label.className = "collectiveGoalMilestone is-reached";
+        label.textContent = targetFormat.format(target) + " €";
+        return label;
+      }));
+      const track = qs("#collectiveGoalProgress");
+      if (track) {
+        track.querySelectorAll(".collectiveGoalMarker").forEach(marker => marker.remove());
+        previousTargets.forEach(target => {
+          const marker = document.createElement("span");
+          marker.className = "collectiveGoalMarker is-reached";
+          marker.style.left = `${Math.min(100, target / targets[targets.length - 1] * 100)}%`;
+          track.appendChild(marker);
+        });
+      }
+    }
+    remainingNode.textContent = complete
+      ? "Félicitations ! Le dernier objectif est atteint 🎉"
+      : `${collectiveGoalProgressFormat.format(activeTarget - safeAmount)} restants`;
     syncNode.textContent = getPendingWritesCount() > 0
       ? cached ? "Total précédent · ventes à synchroniser" : "Ventes en attente de synchronisation"
       : cached ? "Dernier total connu" : "";
 
-    panel.classList.toggle("is-complete", safeAmount >= COLLECTIVE_GOAL.target);
+    panel.classList.toggle("is-complete", complete);
     panel.classList.remove("is-pulse", "is-double-shine", "is-halo");
 
     let milestone = 0;
-    if (ratio >= 1) milestone = 100;
+    if (complete) milestone = 100;
     else if (ratio >= 0.75) milestone = 75;
     else if (ratio >= 0.5) milestone = 50;
     else if (ratio >= 0.25) milestone = 25;
@@ -2458,7 +2530,7 @@
 
     lastCollectiveGoalAmount = safeAmount;
     saveCollectiveGoalCache(safeAmount, payload.updated_at || "", highestCollectiveGoalMilestone,
-      contributions, payload.daily_contributions, payload.daily_date);
+      contributions, payload.daily_contributions, payload.daily_date, targets);
   };
 
   const refreshCollectiveGoal = async ({ force = false } = {}) => {
