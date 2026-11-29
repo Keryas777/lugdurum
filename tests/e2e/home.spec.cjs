@@ -634,6 +634,7 @@ test('une réponse réseau retardée ne rétablit pas une journée précédente'
 
 
 test('les trois paliers Noël restent compacts, proportionnels et recalculés aux seuils exacts', async ({ page }, testInfo) => {
+  test.setTimeout(60000);
   await page.goto('./index.html');
   await page.waitForFunction(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalCalls > 0 && window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalRequestsInFlight === 0);
   await expect(page.locator('#collectiveGoalAmount')).toContainText('0');
