@@ -2328,6 +2328,7 @@
 
   const COLLECTIVE_GOAL = {
     id: "noel-2026",
+    targets: [15000, 16000, 17500],
     cacheKey: "lugdurum_collective_goal_cache_v1"
   };
   let collectiveGoalRequest = null;
@@ -2428,8 +2429,7 @@
     }
 
     const safeAmount = Math.max(0, amount);
-    const targets = normalizeCollectiveGoalTargets(payload?.targets) ||
-      (Number.isFinite(Number(payload?.target)) && Number(payload.target) > 0 ? [Number(payload.target)] : null);
+    const targets = normalizeCollectiveGoalTargets(payload?.targets) || COLLECTIVE_GOAL.targets;
     const amountText = formatEuro.format(safeAmount);
     amountNode.textContent = amountText;
     if (!targets) {
@@ -2463,19 +2463,20 @@
     progress.setAttribute("aria-valuemax", String(targets[targets.length - 1]));
     progress.setAttribute("aria-valuetext", `${amountText} sur ${targetFormat.format(activeTarget)} € — objectif ${activeIndex}/${targets.length}, ${percent} %`);
     fill.style.width = `${visiblePercent}%`;
+    const previousTargets = targets.slice(0, targetIndex);
     if (markerNode) {
-      markerNode.replaceChildren(...targets.map((target, index) => {
+      markerNode.replaceChildren(...previousTargets.map(target => {
         const label = document.createElement("span");
-        label.className = "collectiveGoalMilestone" + (safeAmount >= target ? " is-reached" : "");
+        label.className = "collectiveGoalMilestone is-reached";
         label.textContent = targetFormat.format(target) + " €";
         return label;
       }));
       const track = qs("#collectiveGoalProgress");
       if (track) {
         track.querySelectorAll(".collectiveGoalMarker").forEach(marker => marker.remove());
-        targets.forEach(target => {
+        previousTargets.forEach(target => {
           const marker = document.createElement("span");
-          marker.className = "collectiveGoalMarker" + (safeAmount >= target ? " is-reached" : "");
+          marker.className = "collectiveGoalMarker is-reached";
           marker.style.left = `${Math.min(100, target / targets[targets.length - 1] * 100)}%`;
           track.appendChild(marker);
         });

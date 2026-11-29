@@ -62,7 +62,7 @@
 .page-home .collectiveGoalAmounts strong { font-size:.88rem; }
 .page-home .collectiveGoalMarker { position:absolute; z-index:2; top:0; bottom:0; width:2px; margin-left:-1px; background:rgba(255,255,255,.82); box-shadow:0 0 2px rgba(0,0,0,.75); pointer-events:none; }
 .page-home .collectiveGoalMarker.is-reached { background:#ffe08a; }
-.page-home .collectiveGoalMilestones { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; margin:4px 2px 0; color:#766c5d; font-size:.64rem; font-variant-numeric:tabular-nums; text-align:center; }
+.page-home .collectiveGoalMilestones { display:flex; justify-content:center; flex-wrap:wrap; gap:4px clamp(16px,7vw,44px); margin:4px 2px 0; color:#766c5d; font-size:.64rem; font-variant-numeric:tabular-nums; text-align:center; }
 .page-home .collectiveGoalMilestone.is-reached { color:#3f6f4f; font-weight:800; }
 .page-home .collectiveGoalFooter { min-height:16px; margin-top:4px; color:#625744; font-size:.72rem; }
 .page-home .collectiveGoalConfetti { position:absolute; inset:0; pointer-events:none; }
@@ -82,7 +82,7 @@
     <script src="./sales-cache-cleanup.js?v=3" defer></script>
     <script src="./lugdurum-users.js?v=3" defer></script>
     <script src="./lugdurum-day-context.js?v=3" defer></script>
-    <script src="./home.js?v=39" defer></script>
+    <script src="./home.js?v=40" defer></script>
     <script src="./pwa.js?v=16" defer></script>
   </head>
 

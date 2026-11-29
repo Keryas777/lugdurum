@@ -6,6 +6,7 @@ const test = require("node:test");
 
 const source = fs.readFileSync(path.join(__dirname, "../apps-script/11_collective_goals.js"), "utf8");
 const apiSource = fs.readFileSync(path.join(__dirname, "../docs/lugdurum-api.js"), "utf8");
+const homeSource = fs.readFileSync(path.join(__dirname, "../docs/home.js"), "utf8");
 const FIRST_DAY = "J_NOEL_2026_20261128_CHARLY";
 const SECOND_DAY = "J_NOEL_2026_20261128_COMMUNAY";
 
@@ -32,6 +33,15 @@ function transaction(id, dayId, amount, extra = {}) {
     ...extra
   };
 }
+
+test("les seuils frontend de secours correspondent à la configuration Apps Script", () => {
+  const backend = source.match(/targets:\s*\[([^\]]+)\]/);
+  const frontend = homeSource.match(/targets:\s*\[([^\]]+)\]/);
+  assert.ok(backend);
+  assert.ok(frontend);
+  const numbers = value => value.split(",").map(part => Number(part.trim()));
+  assert.deepEqual(numbers(frontend[1]), numbers(backend[1]));
+});
 
 test("retourne un zéro disponible quand aucune vente n'est encore enregistrée", () => {
   const result = calculate([]);
