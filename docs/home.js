@@ -2477,10 +2477,12 @@
       const track = qs("#collectiveGoalProgress");
       if (track) {
         track.querySelectorAll(".collectiveGoalMarker").forEach(marker => marker.remove());
-        previousTargets.forEach(target => {
+        targets.slice(0, -1).forEach((target, index) => {
           const marker = document.createElement("span");
-          marker.className = "collectiveGoalMarker is-reached";
-          marker.style.left = `${Math.min(100, target / targets[targets.length - 1] * 100)}%`;
+          marker.className = "collectiveGoalMarker" + (targetIndex > index ? " is-reached" : "");
+          marker.dataset.target = String(target);
+          marker.setAttribute("aria-hidden", "true");
+          marker.style.left = `${target / targets[targets.length - 1] * 100}%`;
           track.appendChild(marker);
         });
       }
