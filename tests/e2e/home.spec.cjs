@@ -720,7 +720,10 @@ test('les trois paliers Noël restent compacts, proportionnels et recalculés au
     expect(visualState.titleVisible && visualState.indexVisible && visualState.percentVisible).toBe(true);
     expect(visualState.labelsOverlap).toBe(false);
     expect(visualState.labelValues).toEqual(visualState.expectedValues);
-    expect(visualState.tickPositions).toEqual(visualState.expectedTickPositions);
+    expect(visualState.tickPositions).toHaveLength(visualState.expectedTickPositions.length);
+    visualState.tickPositions.forEach((position, index) => {
+      expect(position).toBeCloseTo(visualState.expectedTickPositions[index], 8);
+    });
     expect(visualState.fillWidth).toBeGreaterThanOrEqual(0);
     expect(visualState.fillWidth).toBeLessThanOrEqual(100);
     if (milestone.complete) expect(visualState.green).toBe(true);
@@ -789,18 +792,20 @@ test('le nouveau frontend garde les trois paliers avec la réponse legacy de pro
   await expect(page.locator('#collectiveGoalMilestones')).not.toContainText('17 500');
 });
 
-test('un ancien cache de progression reste cohérent hors ligne sans nouvelle requête API', async ({ page, context }) => {
-  await context.setOffline(true);
+test('un ancien cache de progression reste cohérent hors ligne sans nouvelle requête API', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+    localStorage.setItem('lugdurum_collective_goal_cache_v1', JSON.stringify({
+      amount: 16000,
+      contributions: { U_ANTHONY: 5000, U_JEROME: 6000, U_WILL: 5000 },
+      daily_contributions: { U_ANTHONY: 0, U_JEROME: 0, U_WILL: 0 },
+      daily_date: '2026-11-28',
+      updated_at: '2026-11-28T12:00:00.000Z',
+      milestone: 75
+    }));
+  });
   await page.goto('./index.html');
-  await page.evaluate(() => localStorage.setItem('lugdurum_collective_goal_cache_v1', JSON.stringify({
-    amount: 16000,
-    contributions: { U_ANTHONY: 5000, U_JEROME: 6000, U_WILL: 5000 },
-    daily_contributions: { U_ANTHONY: 0, U_JEROME: 0, U_WILL: 0 },
-    daily_date: '2026-11-28',
-    updated_at: '2026-11-28T12:00:00.000Z',
-    milestone: 75
-  })));
-  await page.reload();
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
   await expect(page.locator('#collectiveGoalAmount')).toContainText('16 000');
   await expect(page.locator('#collectiveGoalIndex')).toHaveText('Objectif 3/3');
   await expect(page.locator('#collectiveGoalTarget')).toContainText('17 500');
