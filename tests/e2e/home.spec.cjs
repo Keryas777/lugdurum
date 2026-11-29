@@ -120,7 +120,7 @@ async function installFixture(page, { selected = D.ch, offline = false, delayed 
             amount: fixtureState.collectiveGoalAmount,
             contributions: fixtureState.collectiveGoalContributions,
             daily_contributions: fixtureState.collectiveGoalDailyContributions,
-            daily_date: '2026-11-28',
+            daily_date: new NativeDate(fixedNow).toISOString().slice(0, 10),
             eligible_day_count: 21,
             updated_at: new NativeDate(fixedNow).toISOString()
           };
@@ -131,7 +131,7 @@ async function installFixture(page, { selected = D.ch, offline = false, delayed 
           amount: fixtureState.collectiveGoalAmount,
           contributions: fixtureState.collectiveGoalContributions,
           daily_contributions: fixtureState.collectiveGoalDailyContributions,
-          daily_date: '2026-11-28',
+          daily_date: new NativeDate(fixedNow).toISOString().slice(0, 10),
           eligible_day_count: 21,
           updated_at: new NativeDate(fixedNow).toISOString()
           };
@@ -791,7 +791,8 @@ test('le nouveau frontend garde les trois paliers avec la réponse legacy de pro
 
 test('un ancien cache de progression reste cohérent hors ligne sans nouvelle requête API', async ({ page, context }) => {
   await context.setOffline(true);
-  await page.addInitScript(() => localStorage.setItem('lugdurum_collective_goal_cache_v1', JSON.stringify({
+  await page.goto('./index.html');
+  await page.evaluate(() => localStorage.setItem('lugdurum_collective_goal_cache_v1', JSON.stringify({
     amount: 16000,
     contributions: { U_ANTHONY: 5000, U_JEROME: 6000, U_WILL: 5000 },
     daily_contributions: { U_ANTHONY: 0, U_JEROME: 0, U_WILL: 0 },
@@ -799,7 +800,7 @@ test('un ancien cache de progression reste cohérent hors ligne sans nouvelle re
     updated_at: '2026-11-28T12:00:00.000Z',
     milestone: 75
   })));
-  await page.goto('./index.html');
+  await page.reload();
   await expect(page.locator('#collectiveGoalAmount')).toContainText('16 000');
   await expect(page.locator('#collectiveGoalIndex')).toHaveText('Objectif 3/3');
   await expect(page.locator('#collectiveGoalTarget')).toContainText('17 500');
