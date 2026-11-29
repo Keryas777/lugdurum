@@ -76,6 +76,7 @@
     if (safePendingIds === null) return null;
     const dayById = new Map(days.map((day) => [asId(day?.journee_id || day?.day_id || day?.id), day]));
     const knownMissionIds = new Set(stockMissions.map((mission) => asId(mission?.mission_id || mission?.stock_mission_id)).filter(Boolean));
+    const missionById = new Map(stockMissions.map((mission) => [asId(mission?.mission_id || mission?.stock_mission_id), mission]));
     const activeMissionIds = new Set(stockMissions.filter((mission) => {
       const status = normalizeStatus(mission?.statut || mission?.status);
       return !["cloture", "cloturee", "termine", "terminee", "annule", "annulee", "refuse", "refusee", "rembourse", "remboursee"].includes(status);
@@ -87,9 +88,14 @@
       if (stockMissionId && activeMissionIds.has(stockMissionId)) return true;
       if (stockMissionId && !knownMissionIds.has(stockMissionId)) return true;
       const timestamp = getTransactionDate(row, dayById);
-      // Sans date fiable, on conserve : l'ancienneté et la possibilité de
-      // reconstruire la ligne n'ont pas été établies.
-      return timestamp === null || now - timestamp <= CACHE_MAX_AGE_MS;
+      if (timestamp !== null) return now - timestamp <= CACHE_MAX_AGE_MS;
+      // Quand Sheets confirme la transaction et sa mission est terminée,
+      // l'entrée du cache reconstructible peut être remplacée même si une
+      // réponse legacy n'expose pas de date. Les liens inconnus restent conservés.
+      const mission = stockMissionId ? missionById.get(stockMissionId) : null;
+      const status = normalizeStatus(mission?.statut || mission?.status);
+      if (mission && ["cloture", "cloturee", "termine", "terminee", "annule", "annulee", "refuse", "refusee", "rembourse", "remboursee"].includes(status)) return false;
+      return true;
     });
     try {
       const pendingRows = [KEYS.transactions, KEYS.legacyTransactions]
@@ -269,6 +275,14 @@
         [KEYS.legacyTransactions]: [...filtered.transactions, ...preservedLegacyTransactions],
         [KEYS.legacyLines]: [...filtered.lines, ...preservedLegacyLines]
       };
+      const removedTransactions = previous[KEYS.transactions].value.filter((row) => {
+        const id = getTransactionId(row);
+        return id && !next[KEYS.transactions].some((item) => getTransactionId(item) === id);
+      }).length;
+      const removedLines = previous[KEYS.lines].value.filter((row) => {
+        const id = getLineId(row);
+        return id && !next[KEYS.lines].some((item) => getLineId(item) === id);
+      }).length;
       const serialized = Object.fromEntries(keys.map((key) => [key, JSON.stringify(next[key])]));
 
       // Un recontrôle juste avant les remplacements protège les ventes créées
@@ -307,6 +321,8 @@
       }
       return finish({
         result: "refreshed",
+        removedTransactions,
+        removedLines,
         retainedTransactions: next[KEYS.transactions].length,
         retainedLines: next[KEYS.lines].length,
         preservedLegacyTransactions: preservedLegacyTransactions.length,
