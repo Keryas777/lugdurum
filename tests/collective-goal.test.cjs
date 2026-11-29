@@ -38,22 +38,31 @@ test("retourne un zéro disponible quand aucune vente n'est encore enregistrée"
   assert.equal(result.available, true);
   assert.equal(result.amount, 0);
   assert.equal(result.percent, 0);
-  assert.equal(result.remaining, 14000);
+  assert.deepEqual(Array.from(result.targets), [15000, 16000, 17500]);
+  assert.equal(result.target_index, 1);
+  assert.equal(result.target, 15000);
+  assert.deepEqual([result.starts_on, result.ends_on], ["2026-11-28", "2026-12-13"]);
+  assert.equal(result.remaining, 15000);
   assert.equal(result.eligible_day_count, 21);
 });
 
-test("calcule exactement les jalons 25, 50, 75 et 100 %, puis continue au-delà", () => {
-  for (const [amount, percent, remaining] of [
-    [3500, 25, 10500],
-    [7000, 50, 7000],
-    [10500, 75, 3500],
-    [14000, 100, 0],
-    [15750, 112, 0]
+test("bascule exactement entre les trois seuils et conserve le CA au-delà du dernier", () => {
+  for (const [amount, targetIndex, target, percent, remaining, complete] of [
+    [14999.99, 1, 15000, 99, 0.01, false],
+    [15000, 2, 16000, 93, 1000, false],
+    [15999.99, 2, 16000, 99, 0.01, false],
+    [16000, 3, 17500, 91, 1500, false],
+    [17499.99, 3, 17500, 99, 0.01, false],
+    [17500, 3, 17500, 100, 0, true],
+    [19250, 3, 17500, 110, 0, true]
   ]) {
     const result = calculate([transaction("TX_" + amount, FIRST_DAY, amount)]);
     assert.equal(result.amount, amount);
+    assert.equal(result.target_index, targetIndex);
+    assert.equal(result.target, target);
     assert.equal(result.percent, percent);
     assert.equal(result.remaining, remaining);
+    assert.equal(result.complete, complete);
   }
 });
 
