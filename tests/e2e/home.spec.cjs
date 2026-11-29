@@ -722,7 +722,7 @@ test('les trois paliers Noël restent compacts, proportionnels et recalculés au
     expect(visualState.labelValues).toEqual(visualState.expectedValues);
     expect(visualState.tickPositions).toHaveLength(visualState.expectedTickPositions.length);
     visualState.tickPositions.forEach((position, index) => {
-      expect(position).toBeCloseTo(visualState.expectedTickPositions[index], 8);
+      expect(position).toBe(Math.round(visualState.expectedTickPositions[index] * 1e6) / 1e6);
     });
     expect(visualState.fillWidth).toBeGreaterThanOrEqual(0);
     expect(visualState.fillWidth).toBeLessThanOrEqual(100);
