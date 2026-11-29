@@ -213,6 +213,9 @@
     let previousPartial = null;
     try {
       previous = Object.fromEntries(keys.map((key) => [key, readArray(key)]));
+      if (keys.every((key) => previous[key].value.length === 0)) {
+        return finish({ skipped: "empty-cache" });
+      }
       previousPartial = localStorage.getItem(KEYS.partialMarker);
       const api = window.LugdurumAPI;
       const pendingBeforeRead = getPendingTransactionIds(api);

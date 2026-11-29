@@ -141,6 +141,12 @@ const oldDate = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toIS
   }
 
   {
+    const h = makeHarness();
+    assert.equal((await h.cleanup.run()).skipped, "empty-cache");
+    assert.equal(h.apiCalls, 0, "aucune lecture de maintenance sans historique local à réduire");
+  }
+
+  {
     const h = makeHarness({
       transactions: [{ transaction_id: "tx", date_vente: oldDate(30) }],
       lines: [{ ligne_id: "line", transaction_id: "tx" }]
