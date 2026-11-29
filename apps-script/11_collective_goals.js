@@ -8,7 +8,7 @@ var COLLECTIVE_GOALS_CONFIG_ = {
     title: "Objectif Noël 2026",
     starts_on: "2026-11-28",
     ends_on: "2026-12-13",
-    target: 14000,
+    targets: [15000, 16000, 17500],
     journee_ids: [
   "J_NOEL_2026_20261128_CHARLY",
   "J_NOEL_2026_20261128_COLOMBIER_SAUGNIEU",
@@ -83,6 +83,10 @@ function getCollectiveGoal_(params) {
     dailyContributions[id] = Math.round((dailyContributions[id] + Number.EPSILON) * 100) / 100;
   });
   amount = Math.round((amount + Number.EPSILON) * 100) / 100;
+  var targetIndex = 0;
+  while (targetIndex < goal.targets.length - 1 && amount >= goal.targets[targetIndex]) targetIndex += 1;
+  var target = goal.targets[targetIndex];
+  var percent = Math.floor(amount / target * 100);
 
   return {
     available: true,
@@ -90,13 +94,16 @@ function getCollectiveGoal_(params) {
     title: goal.title,
     starts_on: goal.starts_on,
     ends_on: goal.ends_on,
-    target: goal.target,
+    targets: goal.targets.slice(),
+    target_index: targetIndex + 1,
+    target: target,
+    complete: targetIndex === goal.targets.length - 1 && amount >= target,
     amount: amount,
     contributions: contributions,
     daily_contributions: dailyContributions,
     daily_date: today,
-    percent: Math.floor(amount / goal.target * 100),
-    remaining: Math.max(0, Math.round((goal.target - amount + Number.EPSILON) * 100) / 100),
+    percent: percent,
+    remaining: Math.max(0, Math.round((target - amount + Number.EPSILON) * 100) / 100),
     eligible_day_count: goal.journee_ids.length,
     transaction_count: eligible.length,
     updated_at: new Date().toISOString()
