@@ -60,8 +60,8 @@
 .page-home .collectiveGoalShine { position:absolute; inset:0 auto 0 -45%; width:40%; background:linear-gradient(100deg,transparent,rgba(255,255,255,.65),transparent); transform:skewX(-22deg); animation:collectiveGoalShine 4s ease-in-out infinite; }
 .page-home .collectiveGoalAmounts { position:absolute; z-index:1; inset:0; display:flex; align-items:center; justify-content:center; white-space:nowrap; color:#fff; font-size:.82rem; text-shadow:0 1px 2px rgba(0,0,0,.7); }
 .page-home .collectiveGoalAmounts strong { font-size:.88rem; }
-.page-home .collectiveGoalMarker { position:absolute; z-index:2; top:0; bottom:0; width:2px; margin-left:-1px; background:rgba(255,255,255,.82); box-shadow:0 0 2px rgba(0,0,0,.75); pointer-events:none; }
-.page-home .collectiveGoalMarker.is-reached { background:#ffe08a; }
+.page-home .collectiveGoalMarker { position:absolute; z-index:3; top:0; bottom:0; width:0; border-left:2px dashed rgba(255,255,255,.96); pointer-events:none; }
+.page-home .collectiveGoalMarker.is-reached { border-left-color:#ffe08a; }
 .page-home .collectiveGoalMilestones { display:flex; justify-content:center; flex-wrap:wrap; gap:4px clamp(16px,7vw,44px); margin:4px 2px 0; color:#766c5d; font-size:.64rem; font-variant-numeric:tabular-nums; text-align:center; }
 .page-home .collectiveGoalMilestone.is-reached { color:#3f6f4f; font-weight:800; }
 .page-home .collectiveGoalFooter { min-height:16px; margin-top:4px; color:#625744; font-size:.72rem; }
@@ -82,7 +82,7 @@
     <script src="./sales-cache-cleanup.js?v=3" defer></script>
     <script src="./lugdurum-users.js?v=3" defer></script>
     <script src="./lugdurum-day-context.js?v=3" defer></script>
-    <script src="./home.js?v=40" defer></script>
+    <script src="./home.js?v=41" defer></script>
     <script src="./pwa.js?v=16" defer></script>
   </head>
 
