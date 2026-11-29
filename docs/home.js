@@ -2352,6 +2352,9 @@
 
   const collectiveGoalSellerIds = ["U_ANTHONY", "U_JEROME", "U_WILL"];
   const collectiveGoalSellerFormat = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" });
+  const collectiveGoalProgressFormat = new Intl.NumberFormat("fr-FR", {
+    style: "currency", currency: "EUR", minimumFractionDigits: 0, maximumFractionDigits: 2
+  });
   const normalizeCollectiveGoalContributions = (value) => {
     if (!value || !collectiveGoalSellerIds.every(id => typeof value[id] === "number" && Number.isFinite(value[id]))) return null;
     return Object.fromEntries(collectiveGoalSellerIds.map(id => [id, value[id]]));
@@ -2430,7 +2433,7 @@
 
     const safeAmount = Math.max(0, amount);
     const targets = normalizeCollectiveGoalTargets(payload?.targets) || COLLECTIVE_GOAL.targets;
-    const amountText = formatEuro.format(safeAmount);
+    const amountText = collectiveGoalProgressFormat.format(safeAmount);
     amountNode.textContent = amountText;
     if (!targets) {
       percentNode.textContent = "—";
@@ -2484,7 +2487,7 @@
     }
     remainingNode.textContent = complete
       ? "Félicitations ! Le dernier objectif est atteint 🎉"
-      : `${formatEuro.format(activeTarget - safeAmount)} restants`;
+      : `${collectiveGoalProgressFormat.format(activeTarget - safeAmount)} restants`;
     syncNode.textContent = getPendingWritesCount() > 0
       ? cached ? "Total précédent · ventes à synchroniser" : "Ventes en attente de synchronisation"
       : cached ? "Dernier total connu" : "";

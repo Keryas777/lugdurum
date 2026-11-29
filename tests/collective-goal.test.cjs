@@ -53,6 +53,9 @@ test("retourne un zéro disponible quand aucune vente n'est encore enregistrée"
   assert.equal(result.target, 15000);
   assert.deepEqual([result.starts_on, result.ends_on], ["2026-11-28", "2026-12-13"]);
   assert.equal(result.remaining, 15000);
+  for (const legacyField of ["amount", "contributions", "daily_contributions", "daily_date", "percent", "remaining"]) {
+    assert.ok(Object.hasOwn(result, legacyField), `champ historique conservé : ${legacyField}`);
+  }
   assert.equal(result.eligible_day_count, 21);
 });
 

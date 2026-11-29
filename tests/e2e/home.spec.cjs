@@ -676,6 +676,9 @@ test('les trois paliers Noël restent compacts, proportionnels et recalculés au
     await expect(page.locator('#collectiveGoalPercent')).toHaveText(milestone.percent);
     await expect(page.locator('#collectiveGoalIndex')).toHaveText(milestone.index);
     await expect(page.locator('#collectiveGoalTarget')).toContainText(milestone.target);
+    const expectedAmount = milestone.amount.toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 }).replace(/[^\d,]/g, '');
+    const actualAmount = await page.locator('#collectiveGoalAmount').evaluate(node => node.textContent.replace(/[^\d,]/g, ''));
+    expect(actualAmount).toBe(expectedAmount);
     if (milestone.complete) await expect(page.locator('#collectiveGoalRemaining')).toContainText('Félicitations');
     else await expect(page.locator('#collectiveGoalRemaining')).toContainText(milestone.remaining);
     await page.waitForFunction(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalRequestsInFlight === 0);
