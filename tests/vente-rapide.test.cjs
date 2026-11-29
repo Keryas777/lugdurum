@@ -319,8 +319,13 @@ test("bundle intégralement confirmé : ne conserve pas une sauvegarde transacti
     remote_lignes_count: payload.transaction.lignes.length,
     remote_mouvements_stock_count: payload.mouvements_stock.length
   }));
+  app.store.set("lugdurum_transactions_backup", JSON.stringify([
+    { transaction_id: "TX_1778013700489", total_encaisse_ttc: 106.99, vendeur: "Salagnon" }
+  ]));
   assert.equal(await app.api.saveTicket(), true);
-  assert.equal(app.store.has("lugdurum_transactions_backup"), false);
+  assert.deepEqual(JSON.parse(app.store.get("lugdurum_transactions_backup")), [
+    { transaction_id: "TX_1778013700489", total_encaisse_ttc: 106.99, vendeur: "Salagnon" }
+  ], "la confirmation de la vente courante ne retire jamais une sauvegarde historique Salagnon");
 });
 
 test("SumUp : sauvegarde locale immédiate, caisse débloquée sans POST Sheets", async () => {
