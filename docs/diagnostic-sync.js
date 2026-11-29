@@ -38,6 +38,11 @@
     storageSummary: document.getElementById("storageDiagnosticSummary"),
     storageKeys: document.getElementById("storageDiagnosticKeys"),
     salesCacheDiagnostic: document.getElementById("salesCacheDiagnostic"),
+    runtimeDisplayMode: document.getElementById("runtimeDisplayMode"),
+    runtimeIosStandalone: document.getElementById("runtimeIosStandalone"),
+    runtimeScriptVersions: document.getElementById("runtimeScriptVersions"),
+    runtimeCleanupVersion: document.getElementById("runtimeCleanupVersion"),
+    runtimeServiceWorker: document.getElementById("runtimeServiceWorker"),
     status: document.getElementById("diagnosticStatus"),
     list: document.getElementById("legacyTransactionsList"),
 
@@ -495,6 +500,55 @@
     }
   };
 
+  const getScriptReference = (filename, loaded) => {
+    const script = Array.from(document.scripts).find((item) => {
+      if (!item.src) return false;
+      try { return new URL(item.src, window.location.href).pathname.endsWith(`/${filename}`); }
+      catch { return false; }
+    });
+    if (!script) return `${filename} : absent`;
+    const version = new URL(script.src, window.location.href).searchParams.get("v");
+    const status = loaded ? "chargé" : "balise présente, global indisponible";
+    return `${filename} (${status}${version ? ` · référence ?v=${version}` : " · sans référence ?v"})`;
+  };
+
+  const renderRuntimeDiagnostics = async () => {
+    const standaloneMedia = Boolean(window.matchMedia?.("(display-mode: standalone)").matches);
+    const iosStandalone = typeof navigator.standalone === "boolean" ? navigator.standalone : null;
+    const standalone = standaloneMedia || iosStandalone === true;
+    setText(els.runtimeDisplayMode, standalone ? "PWA autonome" : "Navigateur");
+    setText(els.runtimeIosStandalone, iosStandalone === null ? "Non détectable sur ce navigateur" : iosStandalone ? "Oui" : "Non");
+
+    const cleanup = window.LugdurumSalesCacheCleanup || null;
+    const scripts = [
+      getScriptReference("lugdurum-api.js", hasApi()),
+      getScriptReference("sales-cache-cleanup.js", Boolean(cleanup)),
+      getScriptReference("pwa.js", Boolean(window.LugdurumDataState)),
+      getScriptReference("diagnostic-sync.js", true)
+    ];
+    setText(els.runtimeScriptVersions, scripts.join(" · "));
+    setText(els.runtimeCleanupVersion, cleanup?.version || "Indisponible");
+
+    if (!els.runtimeServiceWorker) return;
+    if (!("serviceWorker" in navigator)) {
+      setText(els.runtimeServiceWorker, "Non pris en charge");
+      return;
+    }
+    try {
+      const registration = await navigator.serviceWorker.getRegistration();
+      const worker = registration?.active || registration?.waiting || registration?.installing || null;
+      if (!worker) {
+        setText(els.runtimeServiceWorker, "Aucun worker actif détecté");
+        return;
+      }
+      const workerUrl = new URL(worker.scriptURL, window.location.href);
+      const version = workerUrl.searchParams.get("v");
+      setText(els.runtimeServiceWorker, `${version || "Version URL indisponible"} · ${worker.state}`);
+    } catch {
+      setText(els.runtimeServiceWorker, "État indisponible");
+    }
+  };
+
   const loadLocal = () => {
     state.legacyTransactions = getLegacyTransactions();
     state.officialQueueCount = getOfficialQueueCount();
@@ -900,6 +954,7 @@
     bindEvents();
     loadLocal();
     render();
+    void renderRuntimeDiagnostics();
     await refresh();
   };
 

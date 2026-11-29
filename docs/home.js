@@ -2071,14 +2071,7 @@
   };
 
   const shouldShowDiagnosticSyncLink = () => {
-    const params = new URLSearchParams(window.location.search);
-    const debugParam = params.get("debug");
-
-    return (
-      debugParam === "sync" ||
-      debugParam === "1" ||
-      safeLocalGet(STORAGE_KEYS.showDiagnosticSync) === "1"
-    );
+    return CURRENT_USER.user_id === "U_JEROME";
   };
 
   const ensureDiagnosticSyncLinkStyle = () => {
@@ -2704,6 +2697,7 @@
       window.history.replaceState({}, "", url.toString());
       if (initialLoadInProgress) {
         setText("#currentUserName", user.nom);
+        renderDiagnosticSyncLink();
       } else {
         renderHome();
         if (navigator.onLine) refreshHomeFromRemote();
