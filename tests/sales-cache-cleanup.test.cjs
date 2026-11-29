@@ -115,6 +115,35 @@ const oldDate = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toIS
   }
 
   {
+    const transactions = Array.from({ length: 5000 }, (_, i) => ({
+      transaction_id: `D${i}`, date_vente: oldDate(1), stock_mission_id: `DM${i}`,
+      total_encaisse_ttc: 42.5, mode_paiement: "CB"
+    }));
+    const lines = transactions.flatMap((transaction, i) => [
+      { ligne_id: `DL${i}-1`, transaction_id: transaction.transaction_id, sku_id: "SKU_VAN_50", quantite: 1 },
+      { ligne_id: `DL${i}-2`, transaction_id: transaction.transaction_id, sku_id: "SKU_VAN_20", quantite: 1 }
+    ]);
+    const missions = transactions.map((transaction, i) => ({ mission_id: `DM${i}`, statut: "cloture" }));
+    const h = makeHarness({ transactions, lines, missions });
+    for (const key of [txKey, "lugdurum_transactions"]) setJson(h.storage, key, transactions);
+    for (const key of [lineKey, "lugdurum_ventes_lignes"]) setJson(h.storage, key, lines);
+    const size = () => [txKey, lineKey, "lugdurum_transactions", "lugdurum_ventes_lignes"]
+      .reduce((total, key) => {
+        const value = h.storage.getItem(key);
+        return total + (value === null ? 0 : (key.length + value.length) * 2);
+      }, 0);
+    const before = size();
+    const result = await h.cleanup.run();
+    const after = size();
+    assert.equal(result.result, "refreshed");
+    assert.equal(getJson(h.storage, txKey).length, transactions.length, "les ventes récentes restent toutes en cache");
+    assert.equal(getJson(h.storage, lineKey).length, lines.length, "les lignes des ventes récentes restent toutes en cache");
+    assert.equal(h.storage.getItem("lugdurum_transactions"), null);
+    assert.equal(h.storage.getItem("lugdurum_ventes_lignes"), null);
+    console.log(`sales-dedup-volume: before=${before} after=${after} saved=${before - after} bytes (${((before - after) / before * 100).toFixed(2)}%)`);
+  }
+
+  {
     const transactions = [];
     const lines = [];
     const missions = [];

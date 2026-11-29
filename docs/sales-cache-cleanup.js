@@ -286,25 +286,32 @@
       const remoteLineIds = new Set(lines.map(getLineId).filter(Boolean));
       const remoteTransactionById = new Map(transactions.map((row) => [getTransactionId(row), row]));
       const filteredTransactionJson = new Set(filtered.transactions.map((row) => JSON.stringify(row)));
-      const preservedLegacyTransactions = dedupeExactRows([...previous[KEYS.transactions].value, ...previous[KEYS.legacyTransactions].value].filter((row) =>
-        !hasReliableReconstruction(row, "transaction", dayById) ||
-        !remoteTransactionIds.has(getTransactionId(row))
-      ).filter((row) => !filteredTransactionJson.has(JSON.stringify(row))));
-      const uncertainTransactionIds = new Set(preservedLegacyTransactions.map(getTransactionId).filter(Boolean));
+      const preservedTransactions = dedupeExactRows([
+        ...previous[KEYS.transactions].value.filter((row) => !getTransactionId(row) || !remoteTransactionIds.has(getTransactionId(row))),
+        ...previous[KEYS.legacyTransactions].value.filter((row) =>
+          !hasReliableReconstruction(row, "transaction", dayById) || !remoteTransactionIds.has(getTransactionId(row))
+        )
+      ]).filter((row) => !filteredTransactionJson.has(JSON.stringify(row)));
+      const uncertainTransactionIds = new Set(preservedTransactions.map(getTransactionId).filter(Boolean));
       const remoteLineById = new Map(lines.map((line) => [getLineId(line), line]));
       const filteredLineJson = new Set(filtered.lines.map((row) => JSON.stringify(row)));
-      const preservedLegacyLines = dedupeExactRows([...previous[KEYS.lines].value, ...previous[KEYS.legacyLines].value].filter((row) =>
-        !hasReliableReconstruction(row, "line") ||
-        uncertainTransactionIds.has(getLineTransactionId(row)) ||
-        !remoteLineIds.has(getLineId(row))
-      ).filter((row) => !filteredLineJson.has(JSON.stringify(row))));
-      const nextTransactions = [...filtered.transactions, ...preservedLegacyTransactions];
+      const preservedLines = dedupeExactRows([
+        ...previous[KEYS.lines].value.filter((row) =>
+          !getLineId(row) || uncertainTransactionIds.has(getLineTransactionId(row)) || !remoteLineIds.has(getLineId(row))
+        ),
+        ...previous[KEYS.legacyLines].value.filter((row) =>
+          !hasReliableReconstruction(row, "line") ||
+          uncertainTransactionIds.has(getLineTransactionId(row)) ||
+          !remoteLineIds.has(getLineId(row))
+        )
+      ]).filter((row) => !filteredLineJson.has(JSON.stringify(row)));
+      const nextTransactions = [...filtered.transactions, ...preservedTransactions];
       const retainedIds = new Set(nextTransactions.map(getTransactionId).filter(Boolean));
       const next = {
         [KEYS.transactions]: nextTransactions,
         [KEYS.lines]: [
           ...filtered.lines.filter((line) => Boolean(getLineId(line) && getLineTransactionId(line) && retainedIds.has(getLineTransactionId(line)))),
-          ...preservedLegacyLines
+          ...preservedLines
         ]
       };
       const removedTransactions = previous[KEYS.transactions].value.filter((row) => {
@@ -394,8 +401,8 @@
           : Object.values(beforeBytesByKey).reduce((sum, value) => sum + value, 0) - keys.reduce((sum, key) => sum + keyBytes(key), 0),
         retainedTransactions: next[KEYS.transactions].length,
         retainedLines: next[KEYS.lines].length,
-        preservedLegacyTransactions: preservedLegacyTransactions.length,
-        preservedLegacyLines: preservedLegacyLines.length
+        preservedLegacyTransactions: preservedTransactions.length,
+        preservedLegacyLines: preservedLines.length
       });
     } catch (error) {
       console.warn("Actualisation du cache des ventes ignorée", error);
