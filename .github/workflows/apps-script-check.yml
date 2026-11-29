@@ -6,8 +6,10 @@ on:
       - "apps-script/**"
       - "docs/cloture.js"
       - "docs/home.js"
+      - "docs/home-cache-optimizer.js"
       - "docs/index.html"
       - "tests/sales-cache-cleanup.test.cjs"
+      - "tests/home-cache-optimizer.test.cjs"
       - "docs/sales-cache-cleanup.js"
       - "tests/home-j2.test.cjs"
       - "tests/home-day-selection.test.cjs"
@@ -50,7 +52,8 @@ jobs:
         run: |
           node --check docs/cloture.js
           node --check docs/home.js
+          node --check docs/home-cache-optimizer.js
           node --check docs/sales-cache-cleanup.js
           node --check docs/lugdurum-day-context.js
           node --check docs/lugdurum-users.js
-          node --test tests/sales-cache-cleanup.test.cjs tests/cloture-profile.test.cjs tests/cloture-write.test.cjs tests/home-j2.test.cjs tests/day-context.test.cjs tests/home-day-selection.test.cjs tests/home-work-context.test.cjs tests/collective-goal.test.cjs
+          node --test tests/sales-cache-cleanup.test.cjs tests/home-cache-optimizer.test.cjs tests/cloture-profile.test.cjs tests/cloture-write.test.cjs tests/home-j2.test.cjs tests/day-context.test.cjs tests/home-day-selection.test.cjs tests/home-work-context.test.cjs tests/collective-goal.test.cjs

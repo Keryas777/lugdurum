@@ -46,8 +46,8 @@
       "lugdurum_missions_stock"
     ],
     mouvementsStock: [
-      "lugdurum_mouvements_stock_cache",
-      "lugdurum_mouvements_stock"
+      "lugdurum_mouvements_stock",
+      "lugdurum_mouvements_stock_cache"
     ],
     journees: [
       "lugdurum_journees_cache",
@@ -787,7 +787,15 @@
 
     writeJson(CACHE_KEYS.frais, state.frais);
     writeJson(CACHE_KEYS.stockMissions, state.stockMissions);
-    writeJson(CACHE_KEYS.mouvementsStock, state.mouvementsStock);
+    // Les opérations de stock utilisent lugdurum_mouvements_stock comme cache
+    // local canonique. Le dashboard n'en crée plus une seconde copie.
+    try {
+      const operational = localStorage.getItem("lugdurum_mouvements_stock");
+      const dashboardCopy = localStorage.getItem("lugdurum_mouvements_stock_cache");
+      if (operational !== null && operational === dashboardCopy) {
+        localStorage.removeItem("lugdurum_mouvements_stock_cache");
+      }
+    } catch { /* Les caches divergents restent intacts si le stockage est indisponible. */ }
     writeJson(CACHE_KEYS.journees, state.journees);
   };
 

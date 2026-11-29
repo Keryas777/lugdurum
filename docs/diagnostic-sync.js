@@ -476,6 +476,12 @@
       const pendingCount = hasApi() && typeof api().getPendingWritesCount === "function"
         ? api().getPendingWritesCount() : "indisponible";
       const criticalReserveBytes = safeGetSize("lugdurum_critical_storage_reserve");
+      const formatKeyBreakdown = (map) => map && typeof map === "object"
+        ? Object.entries(map).map(([key, bytes]) => `${key} ${formatOptional(bytes)}`).join(", ")
+        : "indisponible";
+      const sumBreakdown = (map) => map && Object.values(map).every((value) => Number.isFinite(value))
+        ? Object.values(map).reduce((sum, value) => sum + value, 0)
+        : null;
       const pendingSumupBytes = safeGetSize("lugdurum_pending_sumup_ticket");
       const pendingSumup = pendingSumupBytes === null ? "indisponible" : pendingSumupBytes > 0 ? "oui" : "non";
       const saleAttemptBytes = safeGetSize("lugdurum_critical_sale_attempt");
@@ -489,7 +495,10 @@
             `missions éligibles ${cleanup.eligibleMissions ?? "n/d"}`,
             `transactions retirées ${cleanup.removedTransactions ?? 0}`,
             `lignes retirées ${cleanup.removedLines ?? 0}`,
-            `espace estimé libéré ${formatOptional(cleanup.removedBytes ?? 0)}`,
+            `avant ${formatOptional(sumBreakdown(cleanup.beforeBytesByKey))}`,
+            `après ${formatOptional(sumBreakdown(cleanup.afterBytesByKey))}`,
+            `gain net mesuré pendant l'opération ${formatOptional(cleanup.removedBytes)}`,
+            `gain par clé : ${formatKeyBreakdown(Object.fromEntries(Object.keys(cleanup.beforeBytesByKey || {}).map((key) => [key, Number.isFinite(cleanup.beforeBytesByKey?.[key]) && Number.isFinite(cleanup.afterBytesByKey?.[key]) ? cleanup.beforeBytesByKey[key] - cleanup.afterBytesByKey[key] : null])))}`,
             `réserve critique ${cleanup.critical_reserve_available ? formatOptional(cleanup.critical_reserve_bytes || 0) : "absente"}`,
             cleanup.last_quota_error_at ? `dernier quota ${cleanup.last_quota_error_at} · clé ${cleanup.quota_key || "inconnue"} · étape ${cleanup.quota_stage || "inconnue"} · récupération ${cleanup.recovery_result || "inconnue"}` : "aucune exception de quota journalisée",
             `caches ciblés : transactions ${formatOptional(txBytes)} · lignes ${formatOptional(lineBytes)}`,

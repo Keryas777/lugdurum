@@ -20,7 +20,9 @@
     events: "lugdurum_evenements",
     stockMissions: "lugdurum_missions_stock",
     journees: "lugdurum_journees",
-    transactions: "lugdurum_transactions",
+    // Clé canonique partagée avec les lecteurs de ventes ; ne plus recréer
+    // la copie historique lugdurum_transactions après migration.
+    transactions: "lugdurum_transactions_cache",
     mouvementsStock: "lugdurum_mouvements_stock",
 
     pendingTransactions: "lugdurum_pending_transactions",
@@ -1041,10 +1043,12 @@
 
   const cacheHomeDataPayload = (payload) => {
     if (!payload || typeof payload !== "object") return;
+    const compacted = window.LugdurumHomeCacheOptimizer?.compact?.(payload);
+    if (!compacted) return;
 
     writeJson(STORAGE_KEYS.homeDataCache, {
       saved_at: new Date().toISOString(),
-      payload
+      payload: compacted
     });
   };
 
