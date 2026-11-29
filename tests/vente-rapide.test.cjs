@@ -20,7 +20,7 @@ const code = source.replace(
   "  window.__test = { state, els, saveTicket, confirmSumupSuccess, " +
     "confirmSumupFailure, reopenSumup, launchSumupPayment, buildTransaction, " +
     "showExternalCbConfirm, closeExternalCbConfirm, confirmExternalCbSale, " +
-    "selectSharedSalesContext, restoreTodayContextFromCache, loadContext, computeEventSummaryFromTransactions, " +
+    "selectSharedSalesContext, compactSaleContextBundle, restoreTodayContextFromCache, loadContext, computeEventSummaryFromTransactions, " +
     "addBottle, offerOneBottle, renderProducts };\n})();"
 );
 
@@ -271,12 +271,61 @@ test("deux vendeurs : transaction_id distincts", async () => {
   );
 });
 
+test("contexte de vente : missions actives, futures et en attente conservées; anciens contextes retirés", () => {
+  const app = setup(async () => ({ ok: true }));
+  const now = Date.now();
+  const date = (days) => new Date(now + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const bundle = { missionsStock: [], journees: [], events: [] };
+  for (let i = 0; i < 300; i += 1) {
+    const missionId = `M${i}`;
+    const eventId = `EV${i}`;
+    bundle.missionsStock.push({ mission_id: missionId, statut: i < 5 ? "en_cours" : "cloture" });
+    bundle.events.push({ mission_id: eventId, nom: `Événement ${i}` });
+    for (let j = 0; j < 3; j += 1) {
+      bundle.journees.push({
+        journee_id: `D${i}-${j}`, mission_id: eventId, stock_mission_id: missionId,
+        date: i === 299 ? date(5) : date(-30 - j)
+      });
+    }
+  }
+  app.store.set("lugdurum_pending_writes", JSON.stringify([{
+    action: "saveVenteRapideBundle",
+    payload: { transaction: { transaction_id: "pending", stock_mission_id: "M6", journee_id: "D6-0" } }
+  }]));
+  const before = Buffer.byteLength(JSON.stringify(bundle));
+  const compacted = app.api.compactSaleContextBundle(bundle);
+  const after = Buffer.byteLength(JSON.stringify(compacted));
+  assert.ok(after < before);
+  assert.equal(compacted.missionsStock.some((mission) => mission.mission_id === "M0"), true);
+  assert.equal(compacted.missionsStock.some((mission) => mission.mission_id === "M299"), true, "mission liée à une journée future conservée");
+  assert.equal(compacted.missionsStock.some((mission) => mission.mission_id === "M6"), true, "mission de la vente en attente conservée");
+  assert.equal(compacted.journees.some((day) => day.journee_id === "D6-0"), true);
+  assert.equal(compacted.missionsStock.some((mission) => mission.mission_id === "M100"), false, "ancienne mission clôturée écartée");
+  console.log(`sale-context-volume: before=${before} after=${after} saved=${before - after} bytes (${((before - after) / before * 100).toFixed(2)}%)`);
+});
+
 test("ecriture hors ligne mise en file : le ticket suivant reste disponible", async () => {
   const app = setup(async () => ({ queued: true }), () => 1);
   await app.api.saveTicket();
   assert.equal(app.calls.length, 1);
   assert.equal(app.api.state.ticketItems.length, 0);
   assert.equal(JSON.parse(app.store.get("lugdurum_transactions_backup")).length, 1);
+});
+
+test("bundle intégralement confirmé : ne conserve pas une sauvegarde transactionnelle redondante", async () => {
+  const app = setup(async (payload) => ({
+    remote_acknowledgement: true,
+    remote_transaction_id: payload.transaction.transaction_id,
+    remote_lignes_count: payload.transaction.lignes.length,
+    remote_mouvements_stock_count: payload.mouvements_stock.length
+  }));
+  app.store.set("lugdurum_transactions_backup", JSON.stringify([
+    { transaction_id: "TX_1778013700489", total_encaisse_ttc: 106.99, vendeur: "Salagnon" }
+  ]));
+  assert.equal(await app.api.saveTicket(), true);
+  assert.deepEqual(JSON.parse(app.store.get("lugdurum_transactions_backup")), [
+    { transaction_id: "TX_1778013700489", total_encaisse_ttc: 106.99, vendeur: "Salagnon" }
+  ], "la confirmation de la vente courante ne retire jamais une sauvegarde historique Salagnon");
 });
 
 test("SumUp : sauvegarde locale immédiate, caisse débloquée sans POST Sheets", async () => {

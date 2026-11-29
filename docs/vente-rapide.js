@@ -1902,6 +1902,14 @@
     writeJson(STORAGE_KEYS.lastTicket, transaction);
   };
 
+  const removeConfirmedTransactionBackup = (transactionId) => {
+    const id = String(transactionId || "").trim();
+    if (!id) return;
+    const backup = readCachedArray(STORAGE_KEYS.localTransactionsBackup);
+    const next = backup.filter((item) => String(item?.transaction_id || "").trim() !== id);
+    if (next.length !== backup.length) writeJson(STORAGE_KEYS.localTransactionsBackup, next);
+  };
+
   const upsertLocalMouvementsStock = (movements) => {
     if (!Array.isArray(movements) || movements.length === 0) return;
 
@@ -2227,11 +2235,18 @@
       try {
         const result = await saveVenteRapideBundleToApi(transaction, movements);
         assertCompleteRemoteBundle(result, transaction, movements);
+        const remotelyConfirmed = result?.queued !== true && result?.remote_acknowledgement === true &&
+          String(result?.remote_transaction_id || "") === String(transaction.transaction_id || "") &&
+          Number(result?.remote_lignes_count) === (Array.isArray(transaction.lignes) ? transaction.lignes.length : 0) &&
+          Number(result?.remote_mouvements_stock_count) === movements.length;
 
         let localCacheError = "";
         try { upsertLocalMouvementsStock(movements); }
         catch (error) { localCacheError = error?.message || "Cache mouvements indisponible"; }
-        try { saveLocalTransactionBackup(transaction); }
+        try {
+          if (remotelyConfirmed) removeConfirmedTransactionBackup(transaction.transaction_id);
+          else saveLocalTransactionBackup(transaction);
+        }
         catch (error) { localCacheError = [localCacheError, error?.message || "Cache transaction indisponible"].filter(Boolean).join(" · "); }
 
         return {
@@ -3371,6 +3386,55 @@
     return false;
   };
 
+  const compactSaleContextBundle = (bundle) => {
+    if (!bundle || !Array.isArray(bundle.missionsStock) || !Array.isArray(bundle.journees)) return null;
+    const terminalStatuses = ["cloture", "cloturee", "termine", "terminee", "annule", "annulee", "refuse", "refusee", "rembourse", "remboursee"];
+    const normalizeStatus = (value) => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+    const pendingMissions = new Set();
+    const pendingDays = new Set();
+    try {
+      const pending = JSON.parse(localStorage.getItem("lugdurum_pending_writes") || "[]");
+      if (!Array.isArray(pending)) return null;
+      const addContext = (row) => {
+        if (!row || typeof row !== "object") return;
+        const missionId = String(row.stock_mission_id || row.mission_stock_id || row.mission_id || "").trim();
+        const dayId = String(row.journee_id || "").trim();
+        if (missionId) pendingMissions.add(missionId);
+        if (dayId) pendingDays.add(dayId);
+      };
+      for (const write of pending) {
+        const payload = write?.payload || {};
+        addContext(payload.transaction);
+        for (const operation of payload.operations || []) addContext(operation?.row || operation?.data);
+      }
+      const sumup = JSON.parse(localStorage.getItem("lugdurum_pending_sumup_ticket") || "null");
+      addContext(sumup?.transaction);
+    } catch { return null; }
+
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
+    const dayDate = (day) => String(day?.date || day?.date_journee || day?.date_debut || "").slice(0, 10);
+    const futureMissionIds = new Set(bundle.journees.filter((day) => !dayDate(day) || dayDate(day) >= today)
+      .map((day) => String(day?.stock_mission_id || day?.mission_stock_id || "").trim()).filter(Boolean));
+    const missions = bundle.missionsStock.filter((mission) => {
+      const id = String(mission?.mission_id || mission?.stock_mission_id || "").trim();
+      return !terminalStatuses.includes(normalizeStatus(mission?.statut || mission?.status)) ||
+        pendingMissions.has(id) || futureMissionIds.has(id);
+    });
+    const activeIds = new Set(missions.map((mission) => String(mission?.mission_id || mission?.stock_mission_id || "").trim()).filter(Boolean));
+    const days = bundle.journees.filter((day) => {
+      const id = String(day?.journee_id || day?.day_id || day?.id || "").trim();
+      const date = dayDate(day);
+      const missionId = String(day?.stock_mission_id || day?.mission_stock_id || "").trim();
+      return !date || date >= today || activeIds.has(missionId) || pendingDays.has(id) || pendingMissions.has(missionId);
+    });
+    const eventIds = new Set(days.map((day) => String(day?.mission_id || day?.evenement_id || "").trim()).filter(Boolean));
+    const events = Array.isArray(bundle.events) ? bundle.events.filter((event) => {
+      const id = String(event?.mission_id || event?.evenement_id || "").trim();
+      return !id || eventIds.has(id);
+    }) : [];
+    return { ...bundle, missionsStock: missions, journees: days, events };
+  };
+
   let contextRequestVersion = 0;
   const loadContext = async () => {
     const requestVersion = ++contextRequestVersion;
@@ -3433,12 +3497,13 @@
       state.journees = remote.journees;
       // Snapshot dédié, sans historique des transactions et sans écraser
       // les caches métiers de Préparation stock / Clôture.
-      writeJson(STORAGE_KEYS.salesContextCache, {
+      const salesContext = compactSaleContextBundle({
         missionsStock: remote.missionsStock,
         journees: remote.journees,
         events: remote.events || [],
         savedAt: new Date().toISOString()
       });
+      if (salesContext) writeJson(STORAGE_KEYS.salesContextCache, salesContext);
 
       const selected = selectSharedSalesContext(
         state.missionsStock, state.journees,

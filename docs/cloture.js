@@ -53,7 +53,7 @@
     closureSnapshot: "lugdurum_cloture_snapshot_v1",
     transactionsCache: "lugdurum_transactions_cache",
     transactionsBackup: "lugdurum_transactions_backup",
-    ventesLignes: "lugdurum_ventes_lignes",
+    ventesLignes: "lugdurum_ventes_lignes_cache",
 
     frais: "lugdurum_frais",
     mouvementsStock: "lugdurum_mouvements_stock",
