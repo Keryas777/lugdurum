@@ -642,6 +642,7 @@ test('les trois paliers Noël restent compacts, proportionnels et recalculés au
   await expect(page.locator('#collectiveGoalIndex')).toHaveText('Objectif 1/3');
   await expect(page.locator('#collectiveGoalRemaining')).toContainText('15 000');
   await expect(page.locator('#collectiveGoalMilestones')).toBeEmpty();
+  await expect(page.locator('#collectiveGoalProgress .collectiveGoalMarker')).toHaveCount(2);
   await expect(page.locator('#collectiveGoal')).toHaveCount(1);
   await expect(page.locator('#collectiveGoalToggle')).toBeVisible();
   await page.locator('#collectiveGoalToggle').click();
@@ -697,6 +698,7 @@ test('les trois paliers Noël restent compacts, proportionnels et recalculés au
       });
       const labelValues = labels.map(node => node.textContent.replace(/\D/g, ''));
       const tickPositions = ticks.map(node => Number.parseFloat(node.style.left));
+      const tickStyles = ticks.map(node => ({ borderStyle: getComputedStyle(node).borderLeftStyle, color: getComputedStyle(node).borderLeftColor }));
       const intersects = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
       return {
         viewportWidth: window.innerWidth,
@@ -710,8 +712,10 @@ test('les trois paliers Noël restent compacts, proportionnels et recalculés au
         labelValues,
         expectedValues: expectedPrevious.map(value => String(value)),
         tickPositions,
-        expectedTickPositions: expectedPrevious.map(value => value / finalTarget * 100),
+        expectedTickPositions: [15000, 16000].map(value => value / finalTarget * 100),
+        tickStyles,
         fillWidth: Number.parseFloat(fill.style.width),
+        expectedFillWidth: Math.min(100, Math.max(0, Number(document.querySelector('#collectiveGoalAmount').textContent.replace(/[^0-9,]/g, '').replace(',', '.')) / finalTarget * 100)),
         blue3d: getComputedStyle(fill).backgroundImage.includes('52, 125, 200') && getComputedStyle(fill).boxShadow.includes('inset'),
         green: card.classList.contains('is-complete') && getComputedStyle(fill).backgroundImage.includes('63, 111, 79')
       };
@@ -721,10 +725,12 @@ test('les trois paliers Noël restent compacts, proportionnels et recalculés au
     expect(visualState.titleVisible && visualState.indexVisible && visualState.percentVisible).toBe(true);
     expect(visualState.labelsOverlap).toBe(false);
     expect(visualState.labelValues).toEqual(visualState.expectedValues);
-    expect(visualState.tickPositions).toHaveLength(visualState.expectedTickPositions.length);
+    expect(visualState.tickPositions).toHaveLength(2);
+    expect(visualState.tickStyles.every(style => style.borderStyle === 'dashed' && style.color === 'rgba(255, 255, 255, 0.96)')).toBe(true);
     visualState.tickPositions.forEach((position, index) => {
       expect(Math.round(position * 1e4) / 1e4).toBe(Math.round(visualState.expectedTickPositions[index] * 1e4) / 1e4);
     });
+    expect(Math.abs(visualState.fillWidth - visualState.expectedFillWidth)).toBeLessThan(0.02);
     expect(visualState.fillWidth).toBeGreaterThanOrEqual(0);
     expect(visualState.fillWidth).toBeLessThanOrEqual(100);
     if (milestone.complete) expect(visualState.green).toBe(true);
