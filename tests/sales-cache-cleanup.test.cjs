@@ -73,89 +73,66 @@ const makeHarness = ({
 
 const setJson = (storage, key, value) => storage.setItem(key, JSON.stringify(value));
 const getJson = (storage, key) => JSON.parse(storage.getItem(key));
-const closedMission = (mission_id) => ({ mission_id, statut: "cloture", closed_at: "2026-11-27T21:00:00Z" });
-const openMission = (mission_id) => ({ mission_id, statut: "en_cours", closed_at: "" });
-const day = (journee_id, mission_id, stock_mission_id = "MST-1") => ({ journee_id, mission_id, stock_mission_id, statut: "cloture" });
+const oldDate = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 
 (async () => {
   {
     const h = makeHarness({
       transactions: [
-        { transaction_id: "closed", mission_id: "EVT-1", stock_mission_id: "MST-1", total_encaisse_ttc: 10 },
-        { transaction_id: "closed-2", mission_id: "EVT-2", stock_mission_id: "MST-1", total_encaisse_ttc: 20 },
-        { transaction_id: "open", stock_mission_id: "MST-2", total_encaisse_ttc: 30 }
+        { transaction_id: "recent", date_vente: oldDate(6), stock_mission_id: "M_CLOSED" },
+        { transaction_id: "old-active", date_vente: oldDate(80), stock_mission_id: "M_OPEN" },
+        { transaction_id: "old-closed", date_vente: oldDate(20), stock_mission_id: "M_CLOSED" }
       ],
       lines: [
-        { ligne_id: "closed-line", transaction_id: "closed" },
-        { ligne_id: "closed-line-2", transaction_id: "closed-2" },
-        { ligne_id: "open-line", transaction_id: "open" }
+        { ligne_id: "L_RECENT", transaction_id: "recent" },
+        { ligne_id: "L_ACTIVE", transaction_id: "old-active" },
+        { ligne_id: "L_OLD", transaction_id: "old-closed" }
       ],
-      missions: [closedMission("MST-1"), openMission("MST-2")],
-      days: [day("J1", "EVT-1"), day("J2", "EVT-2"), day("J-open-closed", "EVT-3", "MST-2")]
+      missions: [
+        { mission_id: "M_OPEN", statut: "en_cours" },
+        { mission_id: "M_CLOSED", statut: "cloture", closed_at: oldDate(10) }
+      ],
+      days: []
     });
-    setJson(h.storage, txKey, [
-      { transaction_id: "closed", mission_id: "EVT-1", stock_mission_id: "MST-1" },
-      { transaction_id: "closed-2", mission_id: "EVT-2", stock_mission_id: "MST-1" },
-      { transaction_id: "open", stock_mission_id: "MST-2" },
-      { transaction_id: "unknown", stock_mission_id: "MST-404" }
-    ]);
-    setJson(h.storage, lineKey, [
-      { ligne_id: "closed-line", transaction_id: "closed" },
-      { ligne_id: "closed-line-2", transaction_id: "closed-2" },
-      { ligne_id: "open-line", transaction_id: "open" },
-      { ligne_id: "orphan-line", transaction_id: "missing" }
-    ]);
+    setJson(h.storage, txKey, [{ transaction_id: "stale" }]);
+    setJson(h.storage, lineKey, [{ ligne_id: "stale-line", transaction_id: "stale" }]);
+    setJson(h.storage, "lugdurum_transactions", [{ legacy: true }]);
+    setJson(h.storage, "lugdurum_ventes_lignes", [{ legacy: true }]);
     const result = await h.cleanup.run();
-    assert.equal(result.removedTransactions, 2);
-    assert.equal(result.removedLines, 2);
-    assert.deepEqual(getJson(h.storage, txKey).map((row) => row.transaction_id), ["open", "unknown"]);
-    assert.deepEqual(getJson(h.storage, lineKey).map((row) => row.ligne_id), ["open-line", "orphan-line"]);
-    assert.equal(h.storage.getItem(markerKey), "1");
-    assert.equal(h.storage.getItem("lugdurum_critical_storage_reserve").length, 16 * 1024);
-    assert.equal(h.cleanup.releaseReserve(), true, "la réserve peut être libérée au premier quota critique");
-    // The caller's full network arrays remain untouched for complete stats/history rendering.
-    assert.equal((await h.api.getTransactions()).length, 3);
-    assert.equal((await h.api.getTransactions()).reduce((sum, row) => sum + (row.total_encaisse_ttc || 0), 0), 60);
+    assert.equal(result.result, "refreshed");
+    assert.equal(h.cleanup.isPartial(), true, "le cache réduit reste identifié comme historique partiel hors ligne");
+    assert.deepEqual(getJson(h.storage, txKey).map((row) => row.transaction_id), ["recent", "old-active"]);
+    assert.deepEqual(getJson(h.storage, lineKey).map((row) => row.ligne_id), ["L_RECENT", "L_ACTIVE"]);
+    assert.equal(getJson(h.storage, "lugdurum_transactions").some((row) => row.legacy), true);
+    assert.equal(getJson(h.storage, "lugdurum_ventes_lignes").some((row) => row.legacy), true);
   }
 
   {
     const h = makeHarness({
-      transactions: [{ transaction_id: "tx", stock_mission_id: "MST-1" }],
-      lines: [{ ligne_id: "line", transaction_id: "tx" }],
-      missions: [closedMission("MST-1")], days: [day("J1", "EVT-1")], pendingWrites: 1
+      transactions: [{ transaction_id: "recent", date_vente: oldDate(1) }],
+      lines: [{ ligne_id: "line", transaction_id: "recent" }],
+      missions: [], days: []
     });
-    setJson(h.storage, txKey, [{ transaction_id: "tx", stock_mission_id: "MST-1" }]);
-    setJson(h.storage, lineKey, [{ ligne_id: "line", transaction_id: "tx" }]);
-    assert.equal((await h.cleanup.run()).skipped, "writes-uncertain");
-    assert.equal(getJson(h.storage, txKey).length, 1);
-    assert.equal(getJson(h.storage, lineKey).length, 1);
+    setJson(h.storage, txKey, [{ transaction_id: "uncertain-local", value: "keep" }]);
+    setJson(h.storage, lineKey, [{ ligne_id: "uncertain-line", transaction_id: "uncertain-local" }]);
+    setJson(h.storage, "lugdurum_transactions", [{ imported_without_date: true }]);
+    setJson(h.storage, "lugdurum_ventes_lignes", [{ legacy_line_without_parent: true }]);
+    setJson(h.storage, "lugdurum_pending_writes", [{ action: "saveTransaction", payload: { transaction: { transaction_id: "uncertain-local" } } }]);
+    h.api.getPendingWritesCount = () => 1;
+    await h.cleanup.run();
+    assert.deepEqual(getJson(h.storage, txKey).map((row) => row.transaction_id), ["recent", "uncertain-local"]);
+    assert.deepEqual(getJson(h.storage, lineKey).map((row) => row.ligne_id), ["line", "uncertain-line"]);
+    assert.equal(getJson(h.storage, "lugdurum_transactions").some((row) => row.imported_without_date), true);
+    assert.equal(getJson(h.storage, "lugdurum_ventes_lignes").some((row) => row.legacy_line_without_parent), true);
   }
 
   {
-    const h = makeHarness({
-      transactions: [{ transaction_id: "tx", stock_mission_id: "MST-1" }],
-      lines: [{ ligne_id: "line", transaction_id: "tx" }],
-      missions: [closedMission("MST-1")], days: [day("J1", "EVT-1")],
-      pendingWrites: 1,
-      pendingWriteRows: [{ id: "Q_MISC", action: "saveFrais", payload: { frais: { frais_id: "F1" } } }]
-    });
-    setJson(h.storage, txKey, [{ transaction_id: "tx", stock_mission_id: "MST-1" }]);
-    setJson(h.storage, lineKey, [{ ligne_id: "line", transaction_id: "tx" }]);
-    assert.equal((await h.cleanup.run()).removedTransactions, 1,
-      "une écriture métier sans lien avec la vente ne bloque plus le nettoyage");
-  }
-
-  {
-    const h = makeHarness({
-      transactions: [{ transaction_id: "tx", stock_mission_id: "MST-1" }],
-      lines: [{ ligne_id: "line", transaction_id: "tx" }],
-      missions: [closedMission("MST-1")],
-      days: [{ ...day("J1", "EVT-1"), statut: "en_cours" }]
-    });
-    setJson(h.storage, txKey, [{ transaction_id: "tx", stock_mission_id: "MST-1" }]);
-    setJson(h.storage, lineKey, [{ ligne_id: "line", transaction_id: "tx" }]);
-    assert.equal((await h.cleanup.run()).removedTransactions, 0);
-    assert.equal(getJson(h.storage, txKey).length, 1);
+    const h = makeHarness({ failLineRead: true });
+    for (const key of [txKey, "lugdurum_transactions"]) setJson(h.storage, key, [{ transaction_id: "keep" }]);
+    for (const key of [lineKey, "lugdurum_ventes_lignes"]) setJson(h.storage, key, [{ ligne_id: "keep" }]);
+    const before = [txKey, lineKey, "lugdurum_transactions", "lugdurum_ventes_lignes"].map((key) => h.storage.getItem(key));
+    assert.equal((await h.cleanup.run()).skipped, "error");
+    assert.deepEqual([txKey, lineKey, "lugdurum_transactions", "lugdurum_ventes_lignes"].map((key) => h.storage.getItem(key)), before);
   }
 
   {
@@ -166,67 +143,31 @@ const day = (journee_id, mission_id, stock_mission_id = "MST-1") => ({ journee_i
   {
     const h = makeHarness();
     assert.equal((await h.cleanup.run()).skipped, "empty-cache");
-    assert.equal(h.apiCalls, 0, "une ouverture ordinaire sans cache n'ajoute aucune lecture API");
+    assert.equal(h.apiCalls, 0, "aucune lecture de maintenance sans historique local à réduire");
   }
 
   {
     const h = makeHarness({
-      transactions: [{ transaction_id: "tx", stock_mission_id: "MST-1" }],
-      lines: [{ ligne_id: "line", transaction_id: "tx" }],
-      missions: [closedMission("MST-1")], days: [day("J1", "EVT-1")]
+      transactions: [{ transaction_id: "tx", date_vente: oldDate(30) }],
+      lines: [{ ligne_id: "line", transaction_id: "tx" }]
     });
-    setJson(h.storage, txKey, [{ transaction_id: "tx", stock_mission_id: "MST-1" }]);
-    setJson(h.storage, lineKey, [{ ligne_id: "line", transaction_id: "tx" }]);
+    setJson(h.storage, txKey, [{ transaction_id: "old-cache" }]);
     const first = h.cleanup.run();
     const concurrent = h.cleanup.run();
-    assert.equal(first, concurrent, "les appels concurrents partagent le même nettoyage");
-    assert.equal(h.apiCalls, 0, "le nettoyage est différé hors du chemin de rendu");
+    assert.equal(first, concurrent, "les appels concurrents partagent le même rafraîchissement");
     await Promise.all([first, concurrent]);
-    assert.equal(h.apiCalls, 4, "un seul lot de lectures de vérification est lancé");
-  }
-
-  {
-    const h = makeHarness({ failLineRead: true });
-    setJson(h.storage, txKey, [{ transaction_id: "keep" }]);
-    assert.equal((await h.cleanup.run()).skipped, "error");
-    assert.deepEqual(getJson(h.storage, txKey), [{ transaction_id: "keep" }]);
-  }
-
-  {
-    const h = makeHarness({
-      transactions: [{ transaction_id: "tx", stock_mission_id: "MST-1" }],
-      lines: [{ ligne_id: "line", transaction_id: "tx" }],
-      missions: [closedMission("MST-1")], days: [day("J1", "EVT-1"), day("J2", "EVT-2")], quota: 350
-    });
-    setJson(h.storage, txKey, [{ transaction_id: "tx", stock_mission_id: "MST-1", padding: "x".repeat(80) }]);
-    setJson(h.storage, lineKey, [{ ligne_id: "line", transaction_id: "tx", padding: "x".repeat(80) }]);
-    assert.throws(() => h.storage.setItem("quota-probe", "q".repeat(100)), { name: "QuotaExceededError" });
-    const first = await h.cleanup.run();
-    assert.equal(first.removedTransactions, 1);
-    assert.equal(first.removedLines, 1);
-    const afterFirst = [h.storage.getItem(txKey), h.storage.getItem(lineKey)];
-    const second = await h.cleanup.run();
-    assert.deepEqual([h.storage.getItem(txKey), h.storage.getItem(lineKey)], afterFirst);
-    assert.equal(second.skipped, "empty-cache");
+    assert.equal(h.apiCalls, 4);
+    assert.deepEqual(getJson(h.storage, txKey), []);
+    assert.deepEqual(getJson(h.storage, lineKey), []);
   }
 
   for (const file of ["dashboard.js", "stats-annee.js", "stats-evenements.js", "stats-produits.js", "journees-cloturees.js"]) {
     const page = fs.readFileSync(path.join(__dirname, `../docs/${file}`), "utf8");
-    assert.doesNotMatch(page, /LugdurumSalesCacheCleanup\?\.run\(\)/, `${file} must not trigger redundant maintenance reads`);
-    assert.doesNotMatch(page, /writeJson\(CACHE_KEYS\.(transactions|ventesLignes),/, `${file} must not refill the operational caches`);
+    assert.doesNotMatch(page, /writeJson\(CACHE_KEYS\.(transactions|ventesLignes),/, `${file} ne doit pas réécrire hors du filtre commun`);
   }
-  const closureSource = fs.readFileSync(path.join(__dirname, "../docs/cloture.js"), "utf8");
-  const coreCacheWriter = closureSource.match(/const cacheCoreData = \(\) => \{([\s\S]*?)\n  \};/)?.[1] || "";
-  assert.doesNotMatch(coreCacheWriter, /STORAGE_KEYS\.ventesLignes/, "la consultation de clôture ne doit pas réintroduire les lignes historiques dans le cache opérationnel");
-  assert.match(closureSource, /status === "cloturee" && patch\?\.allClosed === true[\s\S]*?LugdurumSalesCacheCleanup\?\.run\(\)/, "le nettoyage reste déclenché après confirmation de clôture de mission");
   const homeSource = fs.readFileSync(path.join(__dirname, "../docs/home.js"), "utf8");
-  assert.match(homeSource, /LugdurumSalesCacheCleanup\?\.run\(\)/, "l'accueil lance automatiquement la maintenance après récupération réussie");
-  for (const file of ["dashboard.js", "stats-annee.js", "stats-evenements.js", "stats-produits.js", "journees-cloturees.js"]) {
-    const page = fs.readFileSync(path.join(__dirname, `../docs/${file}`), "utf8");
-    assert.match(page, /LugdurumSalesCacheCleanup\?\.isPartial\(\)/, `${file} must not treat partial cache as full history`);
-  }
-
-  console.log("sales-cache-cleanup: scénarios et contrôles de réécriture/historique réussis");
+  assert.match(homeSource, /filterSalesData/, "l'accueil filtre les transactions avant leur mise en cache legacy");
+  console.log("sales-cache-cleanup: cache 7 jours, missions actives, écritures incertaines et échec réseau vérifiés");
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;

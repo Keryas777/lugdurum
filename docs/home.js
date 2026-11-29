@@ -800,7 +800,8 @@
 
       try {
         const result = await api()[name]();
-        return Array.isArray(result) ? result : [];
+        if (!Array.isArray(result)) throw new Error(`Réponse API invalide : ${name}`);
+        return result;
       } catch (error) {
         lastError = error;
       }
@@ -1024,7 +1025,17 @@
     writeJson(STORAGE_KEYS.events, data.events);
     writeJson(STORAGE_KEYS.stockMissions, data.stockMissions);
     writeJson(STORAGE_KEYS.journees, data.journees);
-    writeJson(STORAGE_KEYS.transactions, data.transactions);
+    const filteredSales = window.LugdurumSalesCacheCleanup?.filterSalesData?.({
+      transactions: data.transactions,
+      stockMissions: data.stockMissions,
+      days: data.journees,
+      lines: []
+    });
+    // Une réponse partielle ou des écritures locales incertaines ne doivent
+    // jamais remplacer le cache transactionnel déjà présent.
+    if (data.__salesCacheEligible === true && filteredSales) {
+      writeJson(STORAGE_KEYS.transactions, filteredSales.transactions);
+    }
     writeJson(STORAGE_KEYS.mouvementsStock, data.mouvementsStock);
   };
 
@@ -1270,7 +1281,7 @@
     state.apiGeneratedAt = "";
     state.apiDurationMs = null;
 
-    return normalizeRemoteData({
+    const normalized = normalizeRemoteData({
       inscriptions: normalizeCoreArray(coreData, "inscriptions", ["inscriptions_evenements"]),
       events: normalizeCoreArray(coreData, "missions", ["missions_vente"]),
       stockMissions: normalizeCoreArray(coreData, "missionsStock", ["missions_stock"]),
@@ -1278,6 +1289,11 @@
       transactions: normalizeCoreArray(coreData, "transactions"),
       mouvementsStock: normalizeCoreArray(coreData, "mouvementsStock", ["mouvements_stock", "stock_mouvements"])
     });
+    normalized.__salesCacheEligible =
+      Array.isArray(coreData.transactions) &&
+      Array.isArray(coreData.missionsStock || coreData.missions_stock) &&
+      Array.isArray(coreData.journees || coreData.journees_vente);
+    return normalized;
   };
 
   const loadRemoteDataWithSeparateCalls = async (isCurrent = () => true) => {
