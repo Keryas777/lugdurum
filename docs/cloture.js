@@ -295,10 +295,12 @@
       status.includes("refuse") ||
       status.includes("rembourse") ||
       status.includes("attente") ||
+      status.includes("partiellement_paye") ||
       paymentStatus.includes("annule") ||
       paymentStatus.includes("refuse") ||
       paymentStatus.includes("rembourse") ||
       paymentStatus.includes("attente") ||
+      paymentStatus.includes("partiellement_paye") ||
       paymentStatus.includes("lance")
     );
   };
@@ -488,6 +490,17 @@
 
   const getPaymentSummary = () => {
     return state.transactions.reduce((map, transaction) => {
+      if (String(transaction.mode_paiement || "").toUpperCase() === "MIXTE" && window.LugdurumPayment) {
+        const breakdown = window.LugdurumPayment.getBreakdown(transaction);
+        [["ESP", breakdown.ESP], ["CB", breakdown.CB], ["CHQ", breakdown.CHQ]].forEach(([key, cents]) => {
+          if (cents <= 0) return;
+          const current = map.get(key) || { key, label: PAYMENT_LABELS[key] || key, total: 0, count: 0 };
+          current.total += cents / 100;
+          current.count += 1;
+          map.set(key, current);
+        });
+        return map;
+      }
       const key = getPaymentKey(transaction);
       const current = map.get(key) || {
         key,

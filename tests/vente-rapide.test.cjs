@@ -5,6 +5,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const paymentContext = { window: {} };
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "docs", "lugdurum-payment.js"), "utf8"), paymentContext);
+const LugdurumPayment = paymentContext.window.LugdurumPayment;
 
 // Banc de test DOM minimal : aucune connexion au vrai Google Sheets ni a SumUp.
 const source = fs.readFileSync(
@@ -21,7 +24,7 @@ const code = source.replace(
     "confirmSumupFailure, reopenSumup, launchSumupPayment, buildTransaction, " +
     "showExternalCbConfirm, closeExternalCbConfirm, confirmExternalCbSale, " +
     "selectSharedSalesContext, compactSaleContextBundle, restoreTodayContextFromCache, loadContext, computeEventSummaryFromTransactions, " +
-    "addBottle, offerOneBottle, renderProducts };\n})();"
+    "addBottle, offerOneBottle, renderProducts, buildSumupUrl };\n})();"
 );
 
 function element() {
@@ -71,9 +74,11 @@ function setup(saveBundle, pendingCount = () => 0, options = {}) {
     crypto: { randomUUID: () => "device-" + id + "-uuid-" + ++seq },
     LugdurumDayContext: {
       parisDateIso: () => new Date().toISOString().slice(0, 10),
+      isOpen: () => true,
       isAuthorized: () => true,
       canSell: (day, userId, stock) => ({ allowed: Boolean(day && stock), reason: "" })
     },
+    LugdurumPayment,
     setTimeout(fn) { timers.push(fn); return timers.length; },
     clearTimeout() {},
     addEventListener() {},
@@ -139,6 +144,31 @@ function setup(saveBundle, pendingCount = () => 0, options = {}) {
   return { api, calls, queuedSales, store, timers, window, options };
 }
 
+
+test("paiement mixte : une transaction, ventilation réelle et montant CB seul transmis à SumUp", () => {
+  const app = setup(async () => ({ ok: true }));
+  app.api.state.paymentMode = "MIXTE";
+  app.api.state.mixedPayment = { cashCents: 2000, chequeCents: 0, cbCents: 500, transactionId: "TX_MIXTE_TEST" };
+  const transaction = app.api.buildTransaction({
+    provider: "SUMUP", paymentStatus: "PARTIELLEMENT_PAYE", status: "paiement_en_attente", foreignTxId: "LUG_CB_TEST"
+  });
+  assert.equal(transaction.transaction_id, "TX_MIXTE_TEST");
+  assert.equal(transaction.mode_paiement, "MIXTE");
+  assert.equal(transaction.total_encaisse_ttc, 20);
+  assert.equal(transaction.montant_esp, 20);
+  assert.equal(transaction.montant_cb, 0);
+  assert.equal(transaction.montant_chq, 0);
+  assert.deepEqual(JSON.parse(transaction.paiement_repartition_prevue_json), { especes: 20, cheque: 0, cb: 5 });
+  assert.equal(transaction.lignes.length, 1);
+  assert.equal(new URL(app.api.buildSumupUrl(transaction, "LUG_CB_TEST")).searchParams.get("amount"), "5.00");
+  assert.equal(LugdurumPayment.isPartial(transaction), true);
+
+  const paid = app.api.buildTransaction({ provider: "SUMUP", paymentStatus: "PAYE", status: "validee", foreignTxId: "LUG_CB_TEST" });
+  assert.equal(paid.total_encaisse_ttc, 25);
+  assert.equal(paid.remise_totale, 0);
+  assert.equal(paid.montant_esp + paid.montant_cb + paid.montant_chq, paid.total_encaisse_ttc);
+  assert.equal(LugdurumPayment.isPartial(paid), false);
+});
 
 const bottle20 = (code, order = 1) => ({
   sku_id: code + "_20",
@@ -524,7 +554,7 @@ test("2 téléphones : J1, stock disponible depuis mouvements et CA commun retro
     await phone.api.loadContext();
 
     assert.equal(phone.api.state.contextLoaded, true);
-    assert.deepEqual(requestedTables[0], ["missionsStock", "journees"],
+    assert.deepEqual(requestedTables[0], ["missionsStock", "journees", "missions"],
       "Les transactions ne doivent pas bloquer la confirmation de la journée");
     // Le CA est intentionnellement lancé après la résolution du contexte,
     // dans une autre promesse (parcours terrain plus rapide).
@@ -564,7 +594,7 @@ test("CA retardé : J2 est utilisable sans attendre les statistiques", async () 
   assert.equal(phone.api.state.daySummary.isLoading, true);
   assert.equal(phone.api.state.daySummary.isLoaded, false);
   assert.deepEqual(tablesRequested, [
-    ["missionsStock", "journees"],
+    ["missionsStock", "journees", "missions"],
     ["transactions"],
     ["mouvementsStock"]
   ]);

@@ -728,6 +728,7 @@ function writeVenteShouldCreateStockMovementsForTransaction_(transactionRow) {
     [
       "paiement_en_attente",
       "sumup_lance",
+      "partiellement_paye",
       "en_attente",
       "attente"
     ].indexOf(statut) >= 0
@@ -739,6 +740,7 @@ function writeVenteShouldCreateStockMovementsForTransaction_(transactionRow) {
     [
       "paiement_en_attente",
       "sumup_lance",
+      "partiellement_paye",
       "en_attente",
       "attente"
     ].indexOf(paiementStatut) >= 0

@@ -1060,9 +1060,9 @@
     const transactionId = getTransactionId(transaction);
     const foreignId = String(transaction.sumup_foreign_tx_id || "").trim();
 
-    if (!transactionId || transactionId !== foreignId ||
+    if (!transactionId || (transaction.mode_paiement !== "MIXTE" && transactionId !== foreignId) || !foreignId ||
         transaction.paiement_provider !== "SUMUP" ||
-        transaction.mode_paiement !== "CB" ||
+        !["CB", "MIXTE"].includes(transaction.mode_paiement) ||
         transaction.statut !== "validee" ||
         transaction.paiement_statut !== "PAYE") {
       throw new Error("Ticket SumUp invalide : sauvegarde locale refusée.");

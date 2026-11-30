@@ -119,12 +119,14 @@
     mouvementsStock: "lugdurum_mouvements_stock",
     sumupPending: "lugdurum_pending_sumup_ticket",
     saleAttempt: "lugdurum_critical_sale_attempt",
+    mixedPaymentPartial: "lugdurum_mixed_payment_partial",
     sumupAffiliateKey: "lugdurum_sumup_affiliate_key"
   };
 
   const state = {
     selectedMode: "BOTTLE_50",
     paymentMode: "ESP",
+    mixedPayment: null,
     ticketItems: [],
     draftPack: [],
     amountManuallyEdited: false,
@@ -218,7 +220,17 @@
     sumupPendingReference: document.getElementById("sumupPendingReference"),
     sumupConfirmSuccessBtn: document.getElementById("sumupConfirmSuccessBtn"),
     sumupConfirmFailBtn: document.getElementById("sumupConfirmFailBtn"),
-    sumupReturnBtn: document.getElementById("sumupReturnBtn")
+    sumupReturnBtn: document.getElementById("sumupReturnBtn"),
+    mixedPaymentOverlay: document.getElementById("mixedPaymentOverlay"),
+    mixedPaymentTotal: document.getElementById("mixedPaymentTotal"),
+    mixedCashInput: document.getElementById("mixedCashInput"),
+    mixedChequeInput: document.getElementById("mixedChequeInput"),
+    mixedCardAmount: document.getElementById("mixedCardAmount"),
+    mixedPaymentRemaining: document.getElementById("mixedPaymentRemaining"),
+    mixedExternalCb: document.getElementById("mixedExternalCb"),
+    mixedPaymentConfirmBtn: document.getElementById("mixedPaymentConfirmBtn"),
+    mixedPaymentCancelBtn: document.getElementById("mixedPaymentCancelBtn"),
+    mixedPaymentCancelPartialBtn: document.getElementById("mixedPaymentCancelPartialBtn")
   };
 
   const api = () => window.LugdurumAPI || null;
@@ -249,6 +261,16 @@
 
   const formatAmountInput = (value) =>
     (Math.round((value + Number.EPSILON) * 100) / 100).toFixed(2);
+
+  const moneyToCents = (value) => {
+    const normalized = String(value ?? "").trim().replace(/\s/g, "").replace(",", ".");
+    if (!normalized) return 0;
+    if (!/^\d+(?:\.\d{0,2})?$/.test(normalized)) return null;
+    const [whole, fraction = ""] = normalized.split(".");
+    return Number(whole) * 100 + Number((fraction + "00").slice(0, 2));
+  };
+
+  const centsToAmount = (cents) => Math.round(Number(cents) || 0) / 100;
 
   const escapeHtml = (value) =>
     String(value ?? "")
@@ -840,12 +862,18 @@
     return id;
   };
 
-  const getPaymentLabel = (transaction) => ({
-    ESP: "Espèces",
-    CB: "CB",
-    CHQ: "Chèque"
-  }[String(transaction?.mode_paiement || "").trim().toUpperCase()] ||
-    String(transaction?.mode_paiement || "Paiement non renseigné"));
+  const getPaymentLabel = (transaction) => {
+    const mode = String(transaction?.mode_paiement || "").trim().toUpperCase();
+    if (mode === "MIXTE" && window.LugdurumPayment) {
+      const breakdown = window.LugdurumPayment.getBreakdown(transaction);
+      const parts = [["ESP", "Espèces"], ["CB", "CB"], ["CHQ", "Chèque"]]
+        .filter(([key]) => breakdown[key] > 0)
+        .map(([key, label]) => `${label} ${formatCurrency(breakdown[key] / 100)}`);
+      return parts.length ? `Mixte · ${parts.join(" · ")}` : "Mixte";
+    }
+    return ({ ESP: "Espèces", CB: "CB", CHQ: "Chèque", MIXTE: "Mixte" }[mode] ||
+      String(transaction?.mode_paiement || "Paiement non renseigné"));
+  };
 
   const getTicketTime = (transaction) => {
     const raw = transaction?.date_heure || transaction?.created_at || "";
@@ -922,11 +950,22 @@
       prior.amount += getTransactionAmount(tx);
       sellers.set(sellerKey, prior);
 
-      const key = String(tx.mode_paiement || "").trim().toUpperCase() || "NON_RENSEIGNE";
-      const payment = payments.get(key) || { label: getPaymentLabel(tx), count: 0, amount: 0 };
-      payment.count += 1;
-      payment.amount += getTransactionAmount(tx);
-      payments.set(key, payment);
+      if (String(tx.mode_paiement || "").trim().toUpperCase() === "MIXTE" && window.LugdurumPayment) {
+        const breakdown = window.LugdurumPayment.getBreakdown(tx);
+        [["ESP", breakdown.ESP], ["CB", breakdown.CB], ["CHQ", breakdown.CHQ]].forEach(([key, cents]) => {
+          if (cents <= 0) return;
+          const payment = payments.get(key) || { label: getPaymentLabel(tx), count: 0, amount: 0 };
+          payment.count += 1;
+          payment.amount += cents / 100;
+          payments.set(key, payment);
+        });
+      } else {
+        const key = String(tx.mode_paiement || "").trim().toUpperCase() || "NON_RENSEIGNE";
+        const payment = payments.get(key) || { label: getPaymentLabel(tx), count: 0, amount: 0 };
+        payment.count += 1;
+        payment.amount += getTransactionAmount(tx);
+        payments.set(key, payment);
+      }
 
       const items = readTicketItems(tx);
       if (items.length) detailedTickets += 1;
@@ -1653,9 +1692,11 @@
       button.classList.toggle("isActive", button.dataset.payment === state.paymentMode);
     });
 
-    const isCb = state.paymentMode === "CB";
+    const isCb = state.paymentMode === "CB" || (state.paymentMode === "MIXTE" && (state.mixedPayment?.cbCents || 0) > 0);
 
-    els.saveTicketBtn.textContent = isCb
+    els.saveTicketBtn.textContent = state.paymentMode === "MIXTE"
+      ? (state.mixedPayment ? (isCb ? "Encaisser la partie CB" : "Enregistrer le paiement mixte") : "Répartir le paiement")
+      : isCb
       ? "Encaisser avec SumUp"
       : "Enregistrer le ticket";
 
@@ -1666,12 +1707,14 @@
     // la vérification en cours (notamment au passage J1 → J2).
     els.saveTicketBtn.disabled =
       !state.contextLoaded || !hasActiveSalesContext() || !hasSelectedSeller() ||
-      state.journeeActive?.can_sell !== true || hasUnpricedBottle() || state.saveInProgress;
+      state.journeeActive?.can_sell !== true || hasUnpricedBottle() || state.saveInProgress || Boolean(getPendingSumup());
+    const amountOverride = document.querySelector(".amountOverride");
+    if (amountOverride) amountOverride.hidden = state.paymentMode === "MIXTE";
     if (els.externalCbBtn) {
       els.externalCbBtn.hidden = !isCb;
       els.externalCbBtn.disabled =
         !state.contextLoaded || !hasActiveSalesContext() || !hasSelectedSeller() ||
-        state.journeeActive?.can_sell !== true || hasUnpricedBottle() || state.saveInProgress;
+        state.journeeActive?.can_sell !== true || hasUnpricedBottle() || state.saveInProgress || Boolean(getPendingSumup());
     }
     if (els.externalCbConfirmBtn) els.externalCbConfirmBtn.disabled = state.saveInProgress;
     if (els.externalCbCancelBtn) els.externalCbCancelBtn.disabled = state.saveInProgress;
@@ -1679,6 +1722,45 @@
     if (els.sumupConfirmSuccessBtn) els.sumupConfirmSuccessBtn.disabled = state.saveInProgress || state.sumupManualBlocked;
     if (els.sumupConfirmFailBtn) els.sumupConfirmFailBtn.disabled = state.saveInProgress;
     if (els.sumupReturnBtn) els.sumupReturnBtn.disabled = state.saveInProgress;
+  };
+
+  const updateMixedPaymentPreview = () => {
+    const totalCents = moneyToCents(formatAmountInput(getTicketTotal()));
+    const cashCents = moneyToCents(els.mixedCashInput?.value);
+    const chequeCents = moneyToCents(els.mixedChequeInput?.value);
+    const validInputs = cashCents !== null && chequeCents !== null && cashCents >= 0 && chequeCents >= 0;
+    const split = validInputs && window.LugdurumPayment
+      ? window.LugdurumPayment.validateSplit(totalCents, cashCents, chequeCents)
+      : { cbCents: validInputs ? totalCents - cashCents - chequeCents : -1, valid: false, methods: 0 };
+    const cbCents = split.cbCents;
+    if (els.mixedPaymentTotal) els.mixedPaymentTotal.textContent = formatCurrency(centsToAmount(totalCents));
+    if (els.mixedCardAmount) els.mixedCardAmount.textContent = cbCents >= 0 ? formatCurrency(centsToAmount(cbCents)) : "—";
+    const complete = validInputs && cbCents >= 0 && cashCents + chequeCents + cbCents === totalCents;
+    const methods = split.methods;
+    if (els.mixedPaymentRemaining) {
+      els.mixedPaymentRemaining.textContent = !validInputs ? "Saisis des montants valides (maximum 2 décimales)."
+        : cbCents < 0 ? "Espèces et chèques dépassent le total du panier."
+          : methods < 2 ? "Sélectionne au moins deux moyens de paiement."
+            : `Reste à répartir : ${formatCurrency(centsToAmount(totalCents - cashCents - chequeCents - cbCents))}`;
+    }
+    if (els.mixedPaymentConfirmBtn) els.mixedPaymentConfirmBtn.disabled = !complete || !split.valid || state.saveInProgress;
+    return { totalCents, cashCents, chequeCents, cbCents, valid: complete && split.valid };
+  };
+
+  const openMixedPayment = () => {
+    if (!els.mixedPaymentOverlay) return;
+    const previous = state.mixedPayment;
+    els.mixedPaymentTotal.textContent = formatCurrency(getTicketTotal());
+    els.mixedCashInput.value = previous ? formatAmountInput(centsToAmount(previous.cashCents)) : "0.00";
+    els.mixedChequeInput.value = previous ? formatAmountInput(centsToAmount(previous.chequeCents)) : "0.00";
+    els.mixedCashInput.readOnly = Boolean(previous?.transactionId);
+    els.mixedChequeInput.readOnly = Boolean(previous?.transactionId);
+    els.mixedExternalCb.checked = Boolean(previous?.externalCb);
+    if (els.mixedPaymentCancelPartialBtn) {
+      els.mixedPaymentCancelPartialBtn.hidden = !previous?.transactionId || !(previous.cashCents > 0 || previous.chequeCents > 0);
+    }
+    els.mixedPaymentOverlay.hidden = false;
+    updateMixedPaymentPreview();
   };
 
   const renderAll = ({ refreshProducts = false, deferProductRefresh = false } = {}) => {
@@ -1873,6 +1955,7 @@
   const clearTicket = () => {
     state.ticketItems = [];
     state.draftPack = [];
+    state.mixedPayment = null;
     els.amountPaidInput.value = "";
     state.amountManuallyEdited = false;
     setStatus("");
@@ -1932,6 +2015,7 @@
   };
 
   const getSourceForPayment = ({ provider = "" } = {}) => {
+    if (state.paymentMode === "MIXTE") return provider === "SUMUP" ? "WEBAPP_MIXTE_SUMUP" : "WEBAPP_MIXTE";
     if (state.paymentMode === "ESP") return "WEBAPP_ESPECES";
     if (state.paymentMode === "CHQ") return "WEBAPP_CHEQUE";
     if (state.paymentMode === "CB" && provider === "SUMUP") return "SUMUP";
@@ -2137,12 +2221,22 @@
     status = "validee",
     foreignTxId = ""
   } = {}) => {
-    const transactionId = foreignTxId || createLocalTransactionId();
+    const mixed = state.paymentMode === "MIXTE" ? state.mixedPayment : null;
+    const transactionId = mixed?.transactionId || foreignTxId || createLocalTransactionId();
     const totalCatalogue = getTicketTotal();
     const amountText = String(els.amountPaidInput.value).trim().replace(",", ".");
     const amountInput = amountText === "" ? NaN : Number(amountText);
     const totalEncaisse =
       Number.isFinite(amountInput) && amountInput >= 0 ? amountInput : totalCatalogue;
+    const plannedOrPaid = mixed ? {
+      especes: centsToAmount(mixed.cashCents),
+      cheque: centsToAmount(mixed.chequeCents),
+      cb: centsToAmount(mixed.cbCents)
+    } : null;
+    const mixedActualCents = mixed
+      ? mixed.cashCents + mixed.chequeCents + (paymentStatus === "PAYE" ? mixed.cbCents : 0)
+      : 0;
+    const actualTotal = mixed ? centsToAmount(mixedActualCents) : totalEncaisse;
 
     const createdAt = new Date().toISOString();
 
@@ -2162,9 +2256,13 @@
       total_catalogue_ttc: formatAmount(totalCatalogue),
       total_catalogue_ht: formatAmount(totalCatalogue),
       total_tva: 0,
-      total_encaisse_ttc: formatAmount(totalEncaisse),
-      remise_totale: formatAmount(totalCatalogue - totalEncaisse),
-      motif_remise: totalCatalogue !== totalEncaisse ? "Montant encaissé modifié" : "",
+      total_encaisse_ttc: formatAmount(actualTotal),
+      montant_esp: mixed ? plannedOrPaid.especes : undefined,
+      montant_cb: mixed ? (paymentStatus === "PAYE" ? plannedOrPaid.cb : 0) : undefined,
+      montant_chq: mixed ? plannedOrPaid.cheque : undefined,
+      paiement_repartition_prevue_json: mixed ? JSON.stringify(plannedOrPaid) : "",
+      remise_totale: formatAmount(totalCatalogue - actualTotal),
+      motif_remise: totalCatalogue !== actualTotal ? "Montant encaissé modifié" : "",
       statut: status,
       note: "",
       detail_ticket: JSON.stringify(state.ticketItems),
@@ -2327,7 +2425,14 @@
     const affiliateKey = getSumupAffiliateKey();
     const params = new URLSearchParams();
 
-    params.set("amount", formatAmountInput(transaction.total_encaisse_ttc));
+    let mixedPlanned = {};
+    if (transaction.mode_paiement === "MIXTE") {
+      try { mixedPlanned = JSON.parse(transaction.paiement_repartition_prevue_json || "{}"); } catch { mixedPlanned = {}; }
+    }
+    const sumupAmount = transaction.mode_paiement === "MIXTE"
+      ? toNumber(mixedPlanned.cb, toNumber(transaction.montant_cb, 0))
+      : toNumber(transaction.total_encaisse_ttc, 0);
+    params.set("amount", formatAmountInput(sumupAmount));
     params.set("currency", SUMUP_CONFIG.currency);
     params.set("affiliate-key", affiliateKey);
     params.set("title", `${SUMUP_CONFIG.titlePrefix} - Ticket`);
@@ -2472,7 +2577,11 @@
       els.sumupConfirmSuccessBtn.disabled = state.saveInProgress || state.sumupManualBlocked;
     }
 
-    els.sumupPendingAmount.textContent = formatCurrency(pending.transaction.total_encaisse_ttc);
+    let sumupAmount = pending.transaction.total_encaisse_ttc;
+    if (pending.transaction.mode_paiement === "MIXTE") {
+      try { sumupAmount = JSON.parse(pending.transaction.paiement_repartition_prevue_json || "{}").cb; } catch { sumupAmount = pending.transaction.montant_cb; }
+    }
+    els.sumupPendingAmount.textContent = formatCurrency(sumupAmount);
     els.sumupPendingReference.textContent =
       pending.foreign_tx_id ? `Réf. ${pending.foreign_tx_id}` : "Référence SumUp en attente";
 
@@ -2526,6 +2635,17 @@
 
     state.draftPack = [];
     state.paymentMode = transaction.mode_paiement || "CB";
+    if (state.paymentMode === "MIXTE") {
+      let planned = {};
+      try { planned = JSON.parse(transaction.paiement_repartition_prevue_json || "{}"); } catch { planned = {}; }
+      state.mixedPayment = {
+        cashCents: moneyToCents(planned.especes ?? transaction.montant_esp ?? 0) || 0,
+        cbCents: moneyToCents(planned.cb ?? transaction.montant_cb ?? 0) || 0,
+        chequeCents: moneyToCents(planned.cheque ?? transaction.montant_chq ?? 0) || 0,
+        externalCb: transaction.paiement_provider === "EXTERNE",
+        transactionId: transaction.transaction_id
+      };
+    } else state.mixedPayment = null;
     state.amountManuallyEdited = true;
     els.amountPaidInput.value = formatAmountInput(transaction.total_encaisse_ttc || 0);
   };
@@ -2583,9 +2703,13 @@
       sumupVerificationAttempts + "/" + SUMUP_CONFIG.verificationMaxAttempts +
       "). La confirmation manuelle reste disponible.");
 
+    let expectedAmount = pending.transaction.total_encaisse_ttc;
+    if (pending.transaction.mode_paiement === "MIXTE") {
+      try { expectedAmount = JSON.parse(pending.transaction.paiement_repartition_prevue_json || "{}").cb; } catch { expectedAmount = pending.transaction.montant_cb; }
+    }
     sumupVerificationPromise = api().verifySumupPayment({
       foreignTxId: expectedId,
-      amount: pending.transaction.total_encaisse_ttc,
+      amount: expectedAmount,
       currency: SUMUP_CONFIG.currency
     });
 
@@ -2769,9 +2893,12 @@
     resetSumupVerification();
     state.sumupManualBlocked = false;
     const foreignTxId = buildForeignTxId();
+    if (state.paymentMode === "MIXTE" && !state.mixedPayment?.transactionId) {
+      state.mixedPayment.transactionId = createLocalTransactionId();
+    }
     const transaction = buildTransaction({
       provider: "SUMUP",
-      paymentStatus: "SUMUP_LANCE",
+      paymentStatus: state.paymentMode === "MIXTE" ? "PARTIELLEMENT_PAYE" : "SUMUP_LANCE",
       status: "paiement_en_attente",
       foreignTxId
     });
@@ -2883,6 +3010,19 @@
           : "Paiement confirmé manuellement dans Lugdurum"
       ].filter(Boolean).join("\n")
     };
+    if (transaction.mode_paiement === "MIXTE") {
+      let planned = {};
+      try { planned = JSON.parse(transaction.paiement_repartition_prevue_json || "{}"); } catch { planned = {}; }
+      transaction.montant_esp = toNumber(planned.especes, 0);
+      transaction.montant_cb = toNumber(planned.cb, 0);
+      transaction.montant_chq = toNumber(planned.cheque, 0);
+      transaction.total_encaisse_ttc = centsToAmount(
+        moneyToCents(planned.especes || 0) + moneyToCents(planned.cb || 0) + moneyToCents(planned.cheque || 0)
+      );
+      transaction.remise_totale = formatAmount(toNumber(transaction.total_catalogue_ttc, transaction.total_encaisse_ttc) - transaction.total_encaisse_ttc);
+      transaction.motif_remise = transaction.remise_totale !== 0 ? "Montant encaissé modifié" : "";
+      delete transaction.paiement_repartition_prevue_json;
+    }
 
     if (!transactionHasValidContext(transaction)) {
       setStatus(
@@ -2921,6 +3061,9 @@
       // Le bundle est maintenant sauvegardé durablement dans la file locale.
       // Libérer le ticket AVANT les caches secondaires (éventuellement saturés).
       clearPendingSumup();
+      if (transaction.mode_paiement === "MIXTE") {
+        try { localStorage.removeItem(STORAGE_KEYS.mixedPaymentPartial); } catch { /* Le bundle final reste enregistré. */ }
+      }
       state.lastQueuedSumupId = transaction.transaction_id;
       try { api().showWriteResult?.(result); }
       catch (error) { console.warn("Vente SumUp conservée ; retour visuel de synchronisation indisponible.", error); }
@@ -2949,6 +3092,7 @@
 
       state.ticketItems = [];
       state.draftPack = [];
+      state.mixedPayment = null;
       els.amountPaidInput.value = "";
       state.amountManuallyEdited = false;
       renderAll();
@@ -2980,12 +3124,23 @@
       restoreTicketFromTransaction(pending.transaction);
     }
 
+    if (pending?.transaction?.mode_paiement === "MIXTE") {
+      try {
+        localStorage.setItem(STORAGE_KEYS.mixedPaymentPartial, JSON.stringify({
+          transaction: { ...pending.transaction, statut: "paiement_en_attente", paiement_statut: "PARTIELLEMENT_PAYE", montant_cb: 0 },
+          saved_at: new Date().toISOString()
+        }));
+      } catch (error) {
+        setStatus("La tentative CB reste conservée : impossible de sécuriser la reprise locale. Ne ferme pas cette page et réessaie.", "isError");
+        return;
+      }
+    }
     clearPendingSumup();
     state.sumupManualBlocked = false;
     hideSumupConfirm();
 
     setStatus(
-      "Paiement SumUp non validé. Le panier est conservé : tu peux réessayer ou changer le paiement.",
+      "Paiement CB non validé. La répartition et les sommes déjà reçues sont conservées pour reprise ou annulation explicite.",
       "isError"
     );
     if (state.deferredLoadForSumup) schedulePostSumupDataLoad();
@@ -3009,7 +3164,7 @@
   // CB encaissee sur un autre telephone (Tap to Pay / autre terminal).
   // Ne pas initier de paiement bancaire ni attribuer une verification SumUp.
   const showExternalCbConfirm = () => {
-    if (state.saveInProgress || state.paymentMode !== "CB") return;
+    if (state.saveInProgress || (state.paymentMode !== "CB" && !(state.paymentMode === "MIXTE" && state.mixedPayment?.externalCb))) return;
     if (!hasActiveSalesContext()) {
       showMissingContextStatus();
       return;
@@ -3037,7 +3192,9 @@
 
     const amountText = String(els.amountPaidInput.value).trim().replace(",", ".");
     const inputAmount = amountText === "" ? NaN : Number(amountText);
-    const total = Number.isFinite(inputAmount) && inputAmount >= 0
+    const total = state.paymentMode === "MIXTE" && state.mixedPayment
+      ? centsToAmount(state.mixedPayment.cbCents)
+      : Number.isFinite(inputAmount) && inputAmount >= 0
       ? inputAmount : getTicketTotal();
     els.externalCbAmount.textContent = formatCurrency(total);
     els.externalCbStatus.textContent = "";
@@ -3051,7 +3208,7 @@
 
   const confirmExternalCbSale = async () => {
     if (state.saveInProgress || !els.externalCbOverlay || els.externalCbOverlay.hidden) return;
-    if (state.paymentMode !== "CB" || getPendingSumup()) return;
+    if ((state.paymentMode !== "CB" && state.paymentMode !== "MIXTE") || getPendingSumup()) return;
     const saved = await saveTicket({ externalCb: true });
     if (saved) {
       els.externalCbOverlay.hidden = true;
@@ -3071,6 +3228,10 @@
 
   const saveTicket = async ({ externalCb = false } = {}) => {
     if (state.saveInProgress) return false;
+    if (getPendingSumup()) {
+      setStatus("Une tentative SumUp est toujours en attente. Confirme son résultat avant de créer une autre transaction.", "isError");
+      return false;
+    }
     if (!state.contextLoaded) {
       setStatus("Vérification de la journée en cours. Attends la confirmation avant d'encaisser.", "isError");
       return false;
@@ -3089,11 +3250,19 @@
       return false;
     }
 
+    if (state.paymentMode === "MIXTE" && !state.mixedPayment) {
+      openMixedPayment();
+      return false;
+    }
     if (state.paymentMode === "CB" && !externalCb) {
       launchSumupPayment();
       return false;
     }
-    if (externalCb && (state.paymentMode !== "CB" || getPendingSumup())) {
+    if (state.paymentMode === "MIXTE" && state.mixedPayment?.cbCents > 0 && !externalCb) {
+      launchSumupPayment();
+      return false;
+    }
+    if (externalCb && ((state.paymentMode !== "CB" && state.paymentMode !== "MIXTE") || getPendingSumup())) {
       setStatus("Paiement CB externe impossible : mode incorrect ou tentative SumUp encore en attente.", "isError");
       return false;
     }
@@ -3123,6 +3292,10 @@
           paymentStatus: "PAYE",
           status: "validee"
         });
+
+    if (transaction.mode_paiement === "MIXTE" && transaction.paiement_statut === "PAYE") {
+      delete transaction.paiement_repartition_prevue_json;
+    }
 
     // Une CB externe est declaree par le vendeur, jamais verifiee par l'API SumUp.
     if (externalCb && transaction.paiement_provider === "EXTERNE") {
@@ -3159,6 +3332,8 @@
 
       state.ticketItems = [];
       state.draftPack = [];
+      state.mixedPayment = null;
+      try { localStorage.removeItem(STORAGE_KEYS.mixedPaymentPartial); } catch { /* Le ticket final reste sauvegardé. */ }
       els.amountPaidInput.value = "";
       state.amountManuallyEdited = false;
       renderAll();
@@ -3785,9 +3960,19 @@
 
     const paymentButton = event.target.closest(".paymentBtn");
     if (paymentButton) {
+      if (getPendingSumup() && paymentButton.dataset.payment !== state.paymentMode) {
+        setStatus("Une tentative SumUp est en cours. Confirme son résultat avant de changer de paiement.", "isError");
+        return;
+      }
+      if (state.mixedPayment?.transactionId && paymentButton.dataset.payment !== "MIXTE") {
+        setStatus("Ce paiement mixte contient déjà des sommes encaissées. Termine la CB ou utilise l’annulation explicite.", "isError");
+        return;
+      }
       state.paymentMode = paymentButton.dataset.payment;
+      if (state.paymentMode !== "MIXTE") state.mixedPayment = null;
       setStatus("");
       renderPayment();
+      if (state.paymentMode === "MIXTE") openMixedPayment();
       return;
     }
 
@@ -3824,6 +4009,59 @@
     state.amountManuallyEdited = els.amountPaidInput.value.trim() !== "";
   });
 
+  [els.mixedCashInput, els.mixedChequeInput].forEach((input) =>
+    input?.addEventListener("input", updateMixedPaymentPreview)
+  );
+  els.mixedPaymentCancelBtn?.addEventListener("click", () => {
+    if (state.mixedPayment?.transactionId && (state.mixedPayment.cashCents > 0 || state.mixedPayment.chequeCents > 0)) {
+      setStatus("Des espèces ou un chèque ont déjà été encaissés. Utilise l’annulation explicite du paiement fractionné.", "isError");
+      return;
+    }
+    els.mixedPaymentOverlay.hidden = true;
+    state.paymentMode = "ESP";
+    state.mixedPayment = null;
+    renderPayment();
+  });
+  els.mixedPaymentCancelPartialBtn?.addEventListener("click", () => {
+    const transaction = readJson(STORAGE_KEYS.mixedPaymentPartial, null)?.transaction || null;
+    if (!transaction || !window.confirm("Des espèces ou un chèque sont déjà encaissés. Confirme que tu as rendu ces sommes au client ou que leur remboursement est en cours. Cette annulation sera conservée pour rapprochement.")) return;
+    try {
+      const key = "lugdurum_mixed_payment_cancellations";
+      const cancellations = readJson(key, []);
+      cancellations.push({ transaction_id: transaction.transaction_id, statut: "ANNULATION_APRES_ENCAISSEMENT", montant_esp: transaction.montant_esp, montant_chq: transaction.montant_chq, montant_cb: 0, total_catalogue_ttc: transaction.total_catalogue_ttc, date_heure: new Date().toISOString(), transaction });
+      writeJson(key, cancellations);
+      localStorage.removeItem(STORAGE_KEYS.mixedPaymentPartial);
+      localStorage.removeItem(STORAGE_KEYS.saleAttempt);
+      els.mixedPaymentOverlay.hidden = true;
+      state.ticketItems = [];
+      state.draftPack = [];
+      state.mixedPayment = null;
+      state.paymentMode = "ESP";
+      renderAll();
+      setStatus("Annulation conservée localement pour rapprochement. Vérifie que le remboursement des espèces/chèques a bien été effectué.", "isError");
+    } catch (error) {
+      setStatus(`Annulation non sécurisée : ${error.message}. Ne ferme pas la page et ne supprime pas le paiement en attente.`, "isError");
+    }
+  });
+  els.mixedPaymentConfirmBtn?.addEventListener("click", async () => {
+    const split = updateMixedPaymentPreview();
+    if (!split.valid) return;
+    state.mixedPayment = {
+      cashCents: split.cashCents,
+      chequeCents: split.chequeCents,
+      cbCents: split.cbCents,
+      externalCb: Boolean(els.mixedExternalCb?.checked),
+      transactionId: state.mixedPayment?.transactionId || createLocalTransactionId()
+    };
+    els.mixedPaymentOverlay.hidden = true;
+    renderPayment();
+    if (state.mixedPayment.externalCb && split.cbCents > 0) {
+      showExternalCbConfirm();
+      return;
+    }
+    await saveTicket();
+  });
+
   els.clearDraftPackBtn.addEventListener("click", () => {
     if (state.saveInProgress) return;
     state.draftPack = [];
@@ -3832,8 +4070,14 @@
   });
 
   els.addPackBtn.addEventListener("click", () => { if (!state.saveInProgress) addPackToTicket(); });
-  els.clearTicketBtn.addEventListener("click", () => { if (!state.saveInProgress) clearTicket(); });
-  els.undoBtn.addEventListener("click", () => { if (!state.saveInProgress) undoLast(); });
+  els.clearTicketBtn.addEventListener("click", () => {
+    if (state.saveInProgress || getPendingSumup()) return;
+    clearTicket();
+  });
+  els.undoBtn.addEventListener("click", () => {
+    if (state.saveInProgress || getPendingSumup()) return;
+    undoLast();
+  });
   els.saveTicketBtn.addEventListener("click", () => saveTicket());
   els.openDayDetailsBtn?.addEventListener("click", () => openDetails("day"));
   els.eventRevenueStrip?.addEventListener("click", () => openDetails("event"));
@@ -4019,6 +4263,19 @@
     renderAll();
     checkPendingSumup();
   } else {
+    const mixedPartial = readJson(STORAGE_KEYS.mixedPaymentPartial, null);
+    if (mixedPartial?.transaction?.mode_paiement === "MIXTE") {
+      const transaction = mixedPartial.transaction;
+      restoreTicketFromTransaction(transaction);
+      state.journeeActive = {
+        ...state.journeeActive,
+        mission_id: transaction.stock_mission_id || transaction.mission_id || "",
+        journee_id: transaction.journee_id || "",
+        user_id: transaction.user_id || state.journeeActive.user_id,
+        label: "Reprise d’un paiement mixte",
+        date_label: "Sommes espèces/chèque déjà conservées ; seule la CB reste à régler."
+      };
+    }
     loadContext();
     loadData();
     checkPendingSumup();
