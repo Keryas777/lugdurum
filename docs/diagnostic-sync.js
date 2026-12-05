@@ -43,6 +43,8 @@
     runtimeScriptVersions: document.getElementById("runtimeScriptVersions"),
     runtimeCleanupVersion: document.getElementById("runtimeCleanupVersion"),
     runtimeServiceWorker: document.getElementById("runtimeServiceWorker"),
+    freeStorage: document.getElementById("freeStorageBtn"),
+    storageRecoveryStatus: document.getElementById("storageRecoveryStatus"),
     status: document.getElementById("diagnosticStatus"),
     list: document.getElementById("legacyTransactionsList"),
 
@@ -470,7 +472,7 @@
           return value === null ? 0 : (key.length + value.length) * 2;
         } catch { return null; }
       };
-      const formatOptional = (bytes) => bytes === null ? "indisponible" : formatSize(bytes);
+      const formatOptional = (bytes) => Number.isFinite(bytes) ? formatSize(bytes) : "indisponible";
       const txBytes = safeGetSize("lugdurum_transactions_cache");
       const lineBytes = safeGetSize("lugdurum_ventes_lignes_cache");
       const pendingCount = hasApi() && typeof api().getPendingWritesCount === "function"
@@ -519,12 +521,45 @@
             `gain par clé : ${formatKeyBreakdown(Object.fromEntries(Object.keys(cleanup.beforeBytesByKey || {}).map((key) => [key, Number.isFinite(cleanup.beforeBytesByKey?.[key]) && Number.isFinite(cleanup.afterBytesByKey?.[key]) ? cleanup.beforeBytesByKey[key] - cleanup.afterBytesByKey[key] : null])))}`,
             `réserve critique ${cleanup.critical_reserve_available ? formatOptional(cleanup.critical_reserve_bytes || 0) : "absente"}`,
             cleanup.last_quota_error_at ? `dernier quota ${cleanup.last_quota_error_at} · clé ${cleanup.quota_key || "inconnue"} · étape ${cleanup.quota_stage || "inconnue"} · récupération ${cleanup.recovery_result || "inconnue"}` : "aucune exception de quota journalisée",
-            `caches ciblés : transactions ${formatOptional(txBytes)} · lignes ${formatOptional(lineBytes)}`,
+            `caches ciblés : transactions ${formatOptional(txBytes)} · lignes ${formatOptional(lineBytes)} · mouvements ${formatOptional(safeGetSize("lugdurum_mouvements_stock"))} · copie secondaire ${formatOptional(safeGetSize("lugdurum_mouvements_stock_cache"))}`,
             `écritures critiques en attente ${pendingCount} · tentative de vente incertaine ${saleAttempt} · paiement SumUp en attente ${pendingSumup}`,
             `paiement mixte partiel ${mixedPartialDiagnostic} · annulations à rapprocher ${mixedCancellationsDiagnostic.length ? mixedCancellationsDiagnostic.join(", ") : "aucune"}`
           ].filter(Boolean).join(" · ")
-        : `Moteur ${window.LugdurumSalesCacheCleanup?.version || "indisponible"} · aucune tentative enregistrée · réserve critique ${criticalReserveBytes === null ? "indisponible" : criticalReserveBytes > 0 ? formatOptional(criticalReserveBytes) : "absente"} · caches ciblés : transactions ${formatOptional(txBytes)} · lignes ${formatOptional(lineBytes)} · écritures critiques en attente ${pendingCount} · tentative de vente incertaine ${saleAttempt} · paiement SumUp en attente ${pendingSumup} · paiement mixte partiel ${mixedPartialDiagnostic} · annulations à rapprocher ${mixedCancellationsDiagnostic.length ? mixedCancellationsDiagnostic.join(", ") : "aucune"}`;
+        : `Moteur ${window.LugdurumSalesCacheCleanup?.version || "indisponible"} · aucune tentative enregistrée · réserve critique ${criticalReserveBytes === null ? "indisponible" : criticalReserveBytes > 0 ? formatOptional(criticalReserveBytes) : "absente"} · caches ciblés : transactions ${formatOptional(txBytes)} · lignes ${formatOptional(lineBytes)} · mouvements ${formatOptional(safeGetSize("lugdurum_mouvements_stock"))} · copie secondaire ${formatOptional(safeGetSize("lugdurum_mouvements_stock_cache"))} · écritures critiques en attente ${pendingCount} · tentative de vente incertaine ${saleAttempt} · paiement SumUp en attente ${pendingSumup} · paiement mixte partiel ${mixedPartialDiagnostic} · annulations à rapprocher ${mixedCancellationsDiagnostic.length ? mixedCancellationsDiagnostic.join(", ") : "aucune"}`;
       setText(els.salesCacheDiagnostic, summary);
+    }
+  };
+
+  const formatStorageAmount = (bytes) => {
+    if (!Number.isFinite(bytes)) return "indisponible";
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} Mio`;
+    return `${(bytes / 1024).toFixed(1).replace(".", ",")} Kio`;
+  };
+
+  const freeStorageSpace = () => {
+    if (!els.freeStorage) return;
+    els.freeStorage.disabled = true;
+    setText(els.storageRecoveryStatus, "Récupération des caches locaux…");
+    try {
+      const result = window.LugdurumSalesCacheCleanup?.recoverImmediate?.();
+      if (!result) throw new Error("Le moteur de récupération n’est pas chargé.");
+      const writes = Number.isFinite(result.pendingWrites)
+        ? result.pendingWrites > 0
+          ? `${result.pendingWrites} écriture(s) en attente conservée(s)`
+          : "aucune écriture en attente détectée"
+        : "état des écritures indéterminé ; les caches ambigus ont été conservés";
+      const reserve = result.critical_reserve_available
+        ? "réserve critique disponible"
+        : "réserve critique indisponible";
+      setText(
+        els.storageRecoveryStatus,
+        `${formatStorageAmount(result.removedBytes)} libéré — stockage restant : ${formatStorageAmount(result.afterBytes)} — ${writes} — ${reserve}.`
+      );
+      renderStorageDiagnostics();
+    } catch (error) {
+      setText(els.storageRecoveryStatus, `Récupération interrompue : ${error?.message || "erreur de stockage"}.`);
+    } finally {
+      els.freeStorage.disabled = false;
     }
   };
 
@@ -953,6 +988,7 @@
   };
 
   const bindEvents = () => {
+    els.freeStorage?.addEventListener("click", freeStorageSpace);
     els.refresh?.addEventListener("click", refresh);
     els.cleanSynced?.addEventListener("click", cleanSynced);
     els.sendSelected?.addEventListener("click", sendSelected);
@@ -979,6 +1015,19 @@
   };
 
   const init = async () => {
+    const storageOnly = new URLSearchParams(window.location.search).get("storage_only") === "1";
+    if (storageOnly) {
+      document.body.classList.add("storageRecoveryOnly");
+      const title = document.getElementById("diagnosticPageTitle");
+      const subtitle = document.getElementById("diagnosticPageSubtitle");
+      if (title) title.textContent = "Libérer de l’espace";
+      if (subtitle) subtitle.textContent = "Récupérer les caches locaux reconstructibles en préservant les ventes et opérations en attente.";
+      els.freeStorage?.addEventListener("click", freeStorageSpace);
+      setText(els.storageRecoveryStatus, "Aucune donnée critique ne sera supprimée.");
+      renderStorageDiagnostics();
+      return;
+    }
+
     bindEvents();
     loadLocal();
     render();

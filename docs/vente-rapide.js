@@ -2100,8 +2100,17 @@
     });
 
     const next = [...byId.values()];
-    state.mouvementsStock = next;
-    writeCachedArray(STORAGE_KEYS.mouvementsStock, next);
+    const filtered = window.LugdurumSalesCacheCleanup?.filterStockMovements?.({
+      movements: next,
+      stockMissions: state.missionsStock,
+      days: state.journees,
+      // L'absence d'une opération dans la file et le lien explicite vers une
+      // mission terminée sont requis avant de compacter l'ancien cache.
+      serverConfirmed: true
+    });
+    if (!filtered) return;
+    state.mouvementsStock = filtered;
+    writeCachedArray(STORAGE_KEYS.mouvementsStock, filtered);
   };
 
   const getSourceForPayment = ({ provider = "" } = {}) => {
@@ -2555,13 +2564,25 @@
       return localStorage.getItem(STORAGE_KEYS.sumupPending) === serialized;
     } catch (error) {
       error.storageKey = STORAGE_KEYS.sumupPending;
-      window.LugdurumSalesCacheCleanup?.reportStorageFailure?.({
-        key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
-        error: error?.message || error, recovery: "will-attempt"
-      });
+      if (isQuotaStorageError(error)) {
+        window.LugdurumSalesCacheCleanup?.reportStorageFailure?.({
+          key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
+          error: error?.message || error, recovery: "will-attempt"
+        });
+      }
       throw error;
     }
   };
+
+  const isQuotaStorageError = (error) =>
+    window.LugdurumSalesCacheCleanup?.isQuotaException?.(error) === true ||
+    String(error?.name || "").toLowerCase() === "quotaexceedederror" ||
+    String(error?.name || "").toLowerCase() === "ns_error_dom_quota_reached" ||
+    Number(error?.code) === 22 || Number(error?.code) === 1014 ||
+    (() => {
+      const message = String(error?.message || "").toLowerCase();
+      return message.includes("quota") && (message.includes("exceed") || message.includes("full"));
+    })();
 
   const persistPendingSumup = (payload) => {
     try {
@@ -2569,37 +2590,38 @@
       try { window.LugdurumSalesCacheCleanup?.ensureReserve?.(); } catch { /* Best effort. */ }
       return saved;
     } catch (error) {
-      const quota = error?.name === "QuotaExceededError" || error?.code === 22 || error?.code === 1014;
-      if (!quota || typeof window.LugdurumSalesCacheCleanup?.run !== "function") throw error;
-      return (async () => {
-        const recovered = await window.LugdurumSalesCacheCleanup.run();
-        const reserveReleased = window.LugdurumSalesCacheCleanup.releaseReserve?.() === true;
-        if (!recovered || (recovered.skipped && !reserveReleased) ||
-            (!(recovered.removedBytes > 0) && !reserveReleased)) {
-          window.LugdurumSalesCacheCleanup.reportStorageFailure?.({
-            key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
-            error: error?.message || error, recovery: recovered?.skipped || "no-space-reclaimed"
-          });
-          throw error;
+      const quota = isQuotaStorageError(error);
+      const cleanup = window.LugdurumSalesCacheCleanup;
+      if (!quota || typeof cleanup?.recoverImmediate !== "function") throw error;
+      const recovered = cleanup.recoverImmediate();
+      const reserveReleased = cleanup.releaseReserve?.() === true;
+      const reclaimed = Boolean(recovered?.removedBytes > 0 || recovered?.changedKeys?.length);
+      if (!reclaimed && !reserveReleased) {
+        cleanup.reportStorageFailure?.({
+          key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
+          error: error?.message || error, recovery: recovered?.reason || "no-safe-space-reclaimed"
+        });
+        throw error;
+      }
+      try {
+        const saved = setPendingSumup(payload);
+        if (!saved || localStorage.getItem(STORAGE_KEYS.sumupPending) !== JSON.stringify(payload)) {
+          throw new Error("Relecture de la tentative SumUp incohérente.");
         }
-        try {
-          const saved = setPendingSumup(payload);
-          if (!saved) throw new Error("Relecture de la tentative SumUp incohérente.");
-          try { window.LugdurumSalesCacheCleanup.ensureReserve?.(); } catch { /* Best effort. */ }
-          window.LugdurumSalesCacheCleanup.reportStorageFailure?.({
-            key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
-            error: error?.message || error,
-            recovery: reserveReleased ? "reserve-released-and-retried" : "space-reclaimed-and-retried"
-          });
-          return saved;
-        } catch (retryError) {
-          window.LugdurumSalesCacheCleanup.reportStorageFailure?.({
-            key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
-            error: retryError?.message || retryError, recovery: "retry-failed"
-          });
-          throw retryError;
-        }
-      })();
+        try { cleanup.ensureReserve?.(); } catch { /* The ticket stays durable if reserve rebuild is still impossible. */ }
+        cleanup.reportStorageFailure?.({
+          key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
+          error: error?.message || error,
+          recovery: reserveReleased ? "reserve-released-retried" : "cache-compacted-retried"
+        });
+        return true;
+      } catch (retryError) {
+        cleanup.reportStorageFailure?.({
+          key: STORAGE_KEYS.sumupPending, stage: "sumup-prelaunch-pending",
+          error: retryError?.message || retryError, recovery: "retry-failed"
+        });
+        throw retryError;
+      }
     }
   };
 
@@ -2613,19 +2635,22 @@
       if (!write()) throw new Error("Relecture de la tentative de vente incohérente.");
       return true;
     } catch (error) {
-      const quota = error?.name === "QuotaExceededError" || error?.code === 22 || error?.code === 1014;
-      window.LugdurumSalesCacheCleanup?.reportStorageFailure?.({
-        key: STORAGE_KEYS.saleAttempt, stage: "sale-before-api-write",
-        error: error?.message || error, recovery: quota ? "will-attempt" : "not-attempted"
-      });
-      if (!quota || typeof window.LugdurumSalesCacheCleanup?.run !== "function") throw error;
-      const recovered = await window.LugdurumSalesCacheCleanup.run();
-      const reserveReleased = window.LugdurumSalesCacheCleanup.releaseReserve?.() === true;
-      if (!recovered || (recovered.skipped && !reserveReleased) ||
-          (!(recovered.removedBytes > 0) && !reserveReleased)) throw error;
+      const quota = isQuotaStorageError(error);
+      if (quota) {
+        window.LugdurumSalesCacheCleanup?.reportStorageFailure?.({
+          key: STORAGE_KEYS.saleAttempt, stage: "sale-before-api-write",
+          error: error?.message || error, recovery: "will-attempt"
+        });
+      }
+      const cleanup = window.LugdurumSalesCacheCleanup;
+      if (!quota || typeof cleanup?.recoverImmediate !== "function") throw error;
+      const recovered = cleanup.recoverImmediate();
+      const reserveReleased = cleanup.releaseReserve?.() === true;
+      if (!(recovered?.removedBytes > 0 || recovered?.changedKeys?.length) && !reserveReleased) throw error;
       try {
         const saved = write();
-        window.LugdurumSalesCacheCleanup.reportStorageFailure?.({
+        cleanup.ensureReserve?.();
+        cleanup.reportStorageFailure?.({
           key: STORAGE_KEYS.saleAttempt, stage: "sale-before-api-write",
           error: error?.message || error,
           recovery: saved ? reserveReleased ? "reserve-released-and-retried" : "space-reclaimed-and-retried" : "retry-readback-failed"
@@ -2633,7 +2658,7 @@
         if (!saved) throw new Error("Relecture de la tentative de vente incohérente.");
         return true;
       } catch (retryError) {
-        window.LugdurumSalesCacheCleanup.reportStorageFailure?.({
+        cleanup.reportStorageFailure?.({
           key: STORAGE_KEYS.saleAttempt, stage: "sale-before-api-write",
           error: retryError?.message || retryError, recovery: "retry-failed"
         });

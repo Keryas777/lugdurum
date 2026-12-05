@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
   <link rel="stylesheet" href="./style.css?v=25" />
-  <link rel="stylesheet" href="./diagnostic-sync.css?v=4" />
+  <link rel="stylesheet" href="./diagnostic-sync.css?v=6" />
 </head>
 <body class="page-diagnostic-sync">
   <main class="appShell diagnosticShell">
@@ -24,13 +24,13 @@
         <img class="brandLogo" src="./assets/icons/icon-192.png" alt="" loading="lazy" />
         <div class="brandBlock">
           <p class="brandName">Lugdurum</p>
-          <h1>Diagnostic synchro</h1>
-          <p class="diagnosticSubtitle">Retrouver, comparer, réenvoyer ou supprimer les anciennes ventes locales.</p>
+          <h1 id="diagnosticPageTitle">Diagnostic synchro</h1>
+          <p class="diagnosticSubtitle" id="diagnosticPageSubtitle">Retrouver, comparer, réenvoyer ou supprimer les anciennes ventes locales.</p>
         </div>
       </div>
     </header>
 
-    <section class="diagnosticHero" aria-labelledby="diagnosticTitle">
+    <section class="diagnosticHero" data-full-diagnostic aria-labelledby="diagnosticTitle">
       <div>
         <p class="sectionEyebrow">Trousse de secours</p>
         <h2 id="diagnosticTitle">Transactions locales legacy</h2>
@@ -51,7 +51,7 @@
       </div>
     </section>
 
-    <section class="diagnosticKpis" aria-label="Résumé diagnostic">
+    <section class="diagnosticKpis" data-full-diagnostic aria-label="Résumé diagnostic">
       <article>
         <span>Résidus locaux</span>
         <strong id="legacyCount">—</strong>
@@ -70,7 +70,7 @@
       </article>
     </section>
 
-    <section class="diagnosticPanel">
+    <section class="diagnosticPanel" data-full-diagnostic>
       <div class="panelHeaderLine">
         <div>
           <p class="sectionEyebrow">Comparaison</p>
@@ -103,13 +103,17 @@
 
     <section class="diagnosticPanel" aria-labelledby="storageDiagnosticTitle">
       <p class="sectionEyebrow">Stockage du navigateur</p>
-      <h2 id="storageDiagnosticTitle">Occupation locale (lecture seule)</h2>
+      <h2 id="storageDiagnosticTitle">Occupation du stockage local</h2>
+      <button class="diagnosticBtn isPrimary" id="freeStorageBtn" type="button">
+        Libérer de l’espace
+      </button>
+      <p class="diagnosticStatus" id="storageRecoveryStatus" role="status" aria-live="polite"></p>
       <p id="storageDiagnosticSummary" aria-live="polite">Analyse du stockage…</p>
       <ul class="storageDiagnosticKeys" id="storageDiagnosticKeys"></ul>
       <p id="salesCacheDiagnostic" aria-live="polite">Diagnostic du cache des ventes indisponible.</p>
       <p class="storageDiagnosticHint">
         Estimations UTF-16 : ce ne sont pas les quotas exacts de Safari.
-        Aucun cache ni aucune vente en attente n’est supprimé.
+        La récupération ne supprime que des caches reconstructibles vérifiés et conserve les écritures critiques.
       </p>
       <div class="runtimeDiagnostic" aria-labelledby="runtimeDiagnosticTitle">
         <p class="sectionEyebrow">Environnement</p>
@@ -127,7 +131,7 @@
       </div>
     </section>
 
-    <section class="diagnosticPanel isHelp">
+    <section class="diagnosticPanel isHelp" data-full-diagnostic>
       <p class="sectionEyebrow">Mode d’emploi</p>
       <h2>Comment l’utiliser</h2>
       <div class="helpGrid">
@@ -148,8 +152,9 @@
   </main>
 
   <script src="./pwa.js" defer></script>
-  <script src="./lugdurum-api.js?v=29" defer></script>
-  <script src="./sales-cache-cleanup.js?v=5" defer></script>
-  <script src="./diagnostic-sync.js?v=5" defer></script>
+  <script src="./lugdurum-api.js?v=30" defer></script>
+  <script src="./home-cache-optimizer.js?v=3" defer></script>
+  <script src="./sales-cache-cleanup.js?v=6" defer></script>
+  <script src="./diagnostic-sync.js?v=7" defer></script>
 </body>
 </html>

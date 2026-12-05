@@ -933,6 +933,28 @@
   box-shadow: 0 24px 70px rgba(31, 27, 22, 0.28);
 }
 
+/* Le clavier mobile peut réduire la zone visible pendant la répartition mixte.
+   Garder les champs dans une modale défilable pour pouvoir saisir le chèque. */
+@media (max-width: 640px) {
+  #mixedPaymentOverlay {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  #mixedPaymentOverlay .mixedPaymentDialog {
+    max-height: calc(100vh - 36px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  @supports (height: 100dvh) {
+    #mixedPaymentOverlay .mixedPaymentDialog {
+      max-height: calc(100dvh - 36px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    }
+  }
+}
+
 .sumupDialogHeader h2 {
   margin: 0;
   color: var(--text);

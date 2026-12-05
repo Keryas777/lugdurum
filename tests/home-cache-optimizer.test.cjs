@@ -57,16 +57,21 @@ test("cache accueil : limite les ventes, conserve les mouvements sans base de st
       }
     }
   };
-  const compacted = optimizer.compact(source, { now });
+  const compacted = optimizer.compact(source, { now, serverConfirmedMovements: true });
   const tables = compacted.homeData.tables;
-  assert.deepEqual(tables.transactions.map((row) => row.transaction_id), ["recent", "old-active", "unknown"]);
-  assert.deepEqual(tables.mouvementsStock.map((row) => row.mouvement_stock_id), ["MV_ACTIVE", "MV_OLD", "MV_UNKNOWN"], "les mouvements restent intacts faute d'état de stock de référence fiable");
-  assert.deepEqual(compacted.homeData.active.transactions, [], "les transactions imbriquées anciennes sont filtrées");
-  assert.deepEqual(compacted.homeData.active.ventesLignes.map((row) => row.label), ["recent", "unknown relation"], "lignes liées filtrées et données sans relation préservées");
+  assert.deepEqual(Array.from(tables.transactions, (row) => row.transaction_id), ["recent", "old-active", "unknown"]);
+  assert.deepEqual(Array.from(tables.mouvementsStock, (row) => row.mouvement_stock_id), ["MV_ACTIVE", "MV_UNKNOWN"], "l'ancien mouvement confirmé d'une mission terminée est retiré; les missions actives et les liens inconnus restent");
+  assert.equal(compacted.homeData.active.transactions, undefined, "les copies de ventes imbriquées sont retirées après canonicalisation");
+  assert.equal(compacted.homeData.active.ventesLignes, undefined, "les copies de lignes imbriquées sont retirées après canonicalisation");
   assert.equal(compacted.homeData.transaction_ids_complete, false);
   assert.equal(compacted.homeData.transactionIds, undefined);
   assert.equal(source.homeData.tables.transactions.length, 4, "la réponse réseau originale reste intacte");
   assert.equal(optimizer.compact({ homeData: { tables: { transactions: [] } } }, { now }), null);
+  let repeated = compacted;
+  for (let cycle = 0; cycle < 5; cycle += 1) {
+    repeated = optimizer.compact(repeated, { now, serverConfirmedMovements: true });
+    assert.equal(JSON.stringify(repeated), JSON.stringify(compacted), `le cycle ${cycle + 1} ne réintroduit ni ne duplique l'historique`);
+  }
 });
 
 test("cache accueil : mesure une réduction nette sur un historique représentatif", () => {
@@ -90,9 +95,11 @@ test("cache accueil : mesure une réduction nette sur un historique représentat
     transactionIds: transactions.map((row) => row.transaction_id), transaction_ids_complete: true
   } };
   const before = Buffer.byteLength(JSON.stringify(payload));
-  const compacted = optimizer.compact(payload, { now });
+  const compacted = optimizer.compact(payload, { now, serverConfirmedMovements: true });
   const after = Buffer.byteLength(JSON.stringify(compacted));
   assert.ok(after < before, "le cache compacté réduit le volume sérialisé");
   assert.equal(compacted.data.transactions.some((row) => row.transaction_id === "T0"), true, "mission active ancienne conservée");
+  assert.equal(compacted.data.mouvementsStock.some((row) => row.mouvement_stock_id === "MV0"), true, "mouvement ancien d'une mission active conservé");
+  assert.equal(compacted.data.mouvementsStock.some((row) => row.mouvement_stock_id === "MV8"), false, "mouvement ancien confirmé d'une mission terminée supprimé");
   console.log(`home-cache-volume: before=${before} after=${after} saved=${before - after} bytes (${((before - after) / before * 100).toFixed(2)}%)`);
 });

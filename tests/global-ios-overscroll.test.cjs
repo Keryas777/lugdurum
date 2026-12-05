@@ -24,7 +24,7 @@ test("Toutes les pages HTML utilisent le correctif anti-rebond", () => {
     // Les fichiers de fragments HTML ne sont pas des pages de l’application.
     if (!/<!doctype html/i.test(html)) continue;
     if (name === "diagnostic-sync.html") {
-      assert.match(html, /href="\.\/diagnostic-sync\.css\?v=4"/);
+      assert.match(html, /href="\.\/diagnostic-sync\.css\?v=6"/);
     } else if (name === "api-test.html") {
       assert.match(html, /html,\s*body\s*\{\s*overscroll-behavior-y:\s*none;/);
     } else {

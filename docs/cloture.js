@@ -111,6 +111,7 @@
     transactions: [],
     frais: [],
     mouvementsStock: [],
+    mouvementsStockFromServer: false,
     clotures: [],
 
     stockRows: [],
@@ -1398,7 +1399,7 @@
       );
     });
 
-    writeJson(STORAGE_KEYS.mouvementsStock, state.mouvementsStock);
+    cacheMouvementsStock();
   };
 
   const validateCountsBeforeClose = () => {
@@ -2022,13 +2023,50 @@
     writeJson(STORAGE_KEYS.stockMissions, state.stockMissions);
     writeJson(STORAGE_KEYS.journees, state.journees);
     writeJson(STORAGE_KEYS.frais, state.frais);
-    writeJson(STORAGE_KEYS.mouvementsStock, state.mouvementsStock);
+    cacheMouvementsStock();
     writeJson(STORAGE_KEYS.clotures, state.clotures);
   };
 
   const cacheTargetedClosureData = () => {
     const active = getActiveIds();
     if (!active.journeeId || !active.missionId) return;
+    const movements = getFilteredMovements(state.mouvementsStock);
+    if (!Array.isArray(movements)) return false;
+    let transactions = state.allTransactions;
+    let ventesLignes = state.ventesLignes;
+    if (state.mouvementsStockFromServer === true) {
+      const filtered = window.LugdurumSalesCacheCleanup?.filterSalesData?.({
+        transactions: state.allTransactions,
+        lines: state.ventesLignes,
+        stockMissions: state.stockMissions,
+        days: state.journees
+      });
+      if (filtered) {
+        const activeDayTransactions = state.allTransactions.filter((transaction) =>
+          String(transaction?.journee_id || "").trim() === active.journeeId
+        );
+        const activeTransactionIds = new Set(activeDayTransactions.map((transaction) =>
+          String(transaction?.transaction_id || "").trim()
+        ).filter(Boolean));
+        const byTransaction = new Map(filtered.transactions.map((transaction) => [
+          String(transaction?.transaction_id || "").trim(), transaction
+        ]).filter(([id]) => id));
+        activeDayTransactions.forEach((transaction) => byTransaction.set(
+          String(transaction.transaction_id).trim(), transaction
+        ));
+        transactions = [...byTransaction.values()];
+
+        const byLine = new Map(filtered.lines.map((line) => [
+          String(line?.ligne_id || line?.vente_ligne_id || line?.id || "").trim(), line
+        ]).filter(([id]) => id));
+        state.ventesLignes.filter((line) => activeTransactionIds.has(
+          String(line?.transaction_id || line?.vente_id || "").trim()
+        )).forEach((line) => byLine.set(
+          String(line?.ligne_id || line?.vente_ligne_id || line?.id || "").trim(), line
+        ));
+        ventesLignes = [...byLine.values()];
+      }
+    }
     // Cache strictement dédié à la clôture : ne jamais remplacer les
     // caches globaux missions/journées par des tableaux filtrés.
     writeJson(STORAGE_KEYS.closureSnapshot, {
@@ -2039,16 +2077,35 @@
         missions: state.events,
         missionsStock: state.stockMissions,
         journees: state.journees,
-        transactions: state.allTransactions,
-        ventesLignes: state.ventesLignes,
+        transactions,
+        ventesLignes,
         frais: state.frais,
-        mouvementsStock: state.mouvementsStock,
+        mouvementsStock: movements,
         clotures: state.clotures
       }
     });
+    return true;
+  };
+
+  const getFilteredMovements = (movements = state.mouvementsStock, protectedMissionIds = []) =>
+    window.LugdurumSalesCacheCleanup?.filterStockMovements?.({
+      movements,
+      stockMissions: state.stockMissions,
+      days: state.journees,
+      serverConfirmed: state.mouvementsStockFromServer === true,
+      protectedMissionIds
+    }) || null;
+
+  const cacheMouvementsStock = () => {
+    const filtered = getFilteredMovements();
+    if (!filtered) return false;
+    state.mouvementsStock = filtered;
+    writeJson(STORAGE_KEYS.mouvementsStock, filtered);
+    return true;
   };
 
   const loadLocalData = () => {
+    state.mouvementsStockFromServer = false;
     const cachedTransactions = getArray(STORAGE_KEYS.transactionsCache);
     // À l'ouverture, seules les transactions du dernier cache principal
     // sont prévisualisées. Les sauvegardes legacy ne doivent pas faire
@@ -2346,6 +2403,7 @@
     // Après lecture confirmée, le serveur est autoritaire : ne pas
     // ressusciter un ancien mouvement ou une ancienne clôture locale.
     state.mouvementsStock = mergeById([remote.mouvementsStock], "mouvement_stock_id");
+    state.mouvementsStockFromServer = true;
     state.clotures = mergeById([
       remote.clotures.map((closure) => ({
         ...closure,

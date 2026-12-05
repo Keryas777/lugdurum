@@ -1039,12 +1039,22 @@
     if (data.__salesCacheEligible === true && filteredSales) {
       writeJson(STORAGE_KEYS.transactions, filteredSales.transactions);
     }
-    writeJson(STORAGE_KEYS.mouvementsStock, data.mouvementsStock);
+    const filteredMovements = window.LugdurumSalesCacheCleanup?.filterStockMovements?.({
+      movements: data.mouvementsStock,
+      stockMissions: data.stockMissions,
+      days: data.journees,
+      serverConfirmed: data.__stockMovementsComplete === true
+    });
+    // Un getter optionnel incomplet ne doit jamais remplacer le cache stock
+    // opérationnel ni y réintroduire un historique non vérifié.
+    if (data.__stockMovementsComplete === true && filteredMovements) {
+      writeJson(STORAGE_KEYS.mouvementsStock, filteredMovements);
+    }
   };
 
   const cacheHomeDataPayload = (payload) => {
     if (!payload || typeof payload !== "object") return;
-    const compacted = window.LugdurumHomeCacheOptimizer?.compact?.(payload);
+    const compacted = window.LugdurumHomeCacheOptimizer?.compact?.(payload, { serverConfirmedMovements: true });
     if (!compacted) return;
 
     writeJson(STORAGE_KEYS.homeDataCache, {
@@ -1298,10 +1308,25 @@
       Array.isArray(coreData.transactions) &&
       Array.isArray(coreData.missionsStock || coreData.missions_stock) &&
       Array.isArray(coreData.journees || coreData.journees_vente);
+    normalized.__stockMovementsComplete = Array.isArray(
+      coreData.mouvementsStock || coreData.mouvements_stock || coreData.stock_mouvements
+    );
     return normalized;
   };
 
   const loadRemoteDataWithSeparateCalls = async (isCurrent = () => true) => {
+    let stockMovementsComplete = false;
+    const readStockMovements = async () => {
+      if (typeof api()?.getMouvementsStock !== "function") return [];
+      try {
+        const result = await api().getMouvementsStock();
+        if (Array.isArray(result)) {
+          stockMovementsComplete = true;
+          return result;
+        }
+      } catch { /* Keep the previous local operational cache. */ }
+      return [];
+    };
     const [
       inscriptions,
       events,
@@ -1315,7 +1340,7 @@
       callArray("getMissionsStock"),
       callArray(["getJournees", "getJourneesVente"]),
       callArray("getTransactions", { required: false }),
-      callArray("getMouvementsStock", { required: false })
+      readStockMovements()
     ]);
     if (!isCurrent()) return null;
 
@@ -1328,7 +1353,7 @@
     state.apiGeneratedAt = "";
     state.apiDurationMs = null;
 
-    return normalizeRemoteData({
+    const normalized = normalizeRemoteData({
       inscriptions,
       events,
       stockMissions,
@@ -1336,6 +1361,8 @@
       transactions,
       mouvementsStock
     });
+    normalized.__stockMovementsComplete = stockMovementsComplete;
+    return normalized;
   };
 
   const loadRemoteData = async (isCurrent = () => true) => {
@@ -2176,10 +2203,26 @@
     if (!parent) return;
 
     parent.querySelector("#diagnosticSyncLink")?.remove();
-
-    if (!shouldShowDiagnosticSyncLink()) return;
+    parent.querySelector("#storageRecoveryLink")?.remove();
 
     ensureDiagnosticSyncLinkStyle();
+
+    const storageLink = document.createElement("a");
+    storageLink.id = "storageRecoveryLink";
+    storageLink.className = "diagnosticSyncLink";
+    storageLink.href = "./diagnostic-sync.html?storage_only=1";
+    storageLink.innerHTML = `
+      <span class="diagnosticSyncLinkIcon" aria-hidden="true">🧹</span>
+      <span class="diagnosticSyncLinkText">
+        <strong>Libérer de l’espace</strong>
+        <span>Récupérer du stockage local sans toucher aux ventes en attente.</span>
+      </span>
+      <span class="diagnosticSyncLinkArrow" aria-hidden="true">→</span>
+    `;
+
+    parent.appendChild(storageLink);
+
+    if (!shouldShowDiagnosticSyncLink()) return;
 
     const link = document.createElement("a");
     link.id = "diagnosticSyncLink";
