@@ -148,7 +148,7 @@ jobs:
             });
             if (differences.length) throw new Error('Sources déployées différentes du candidat: ' + differences.join(', '));
             console.log('Sources déployées identiques au candidat (' + paths.length + ' fichiers normalisés).');
-            NODE
+          NODE
           else
             node candidate/ops/apps-script-preflight.cjs \
               --current "$REMOTE_CURRENT" \
