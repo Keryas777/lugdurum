@@ -14,8 +14,11 @@
     const getAccessToken = options.getAccessToken;
     const fetchImpl = options.fetch || globalThis.fetch;
     const now = typeof options.now === "function" ? options.now : () => new Date();
+    const ownerId = String(options.ownerId || globalThis.crypto?.randomUUID?.() ||
+      `sync-${Math.random().toString(36).slice(2)}-${Date.now()}`);
     if (!storage || typeof storage.listPendingOperations !== "function" ||
-      typeof storage.updateOperation !== "function" || typeof storage.confirmOperation !== "function") {
+      typeof storage.updateOperation !== "function" || typeof storage.claimOperation !== "function" ||
+      typeof storage.confirmOperation !== "function") {
       throw new TypeError("LugdurumStorage V3 avec file et confirmation atomique requis.");
     }
     if (!baseUrl || typeof getAccessToken !== "function" || typeof fetchImpl !== "function") {
@@ -35,6 +38,8 @@
         state: "retry",
         attempts,
         last_error: errorCode,
+        claimed_by: "",
+        lease_until: "",
         next_attempt_at: nextAttempt
       });
       return { state: "retry", operation_id: operation.operation_id, attempts, next_attempt_at: nextAttempt };
@@ -45,6 +50,8 @@
         state,
         attempts: Number(operation.attempts) || 0,
         last_error: errorCode,
+        claimed_by: "",
+        lease_until: "",
         needs_intervention_at: currentTime().toISOString()
       });
       return { state, operation_id: operation.operation_id, error: errorCode };
@@ -57,12 +64,24 @@
       if (!accessToken) return { ok: false, blocked: "authentication_required", processed: 0, results: [] };
 
       const limit = Math.max(1, Math.min(100, Number(optionsForRun.limit) || 25));
-      const queued = await storage.listPendingOperations(limit);
+      const queued = await storage.listPendingOperations(limit, currentTime().toISOString());
       const results = [];
       for (const operation of queued) {
         const dueAt = Date.parse(operation.next_attempt_at || "");
         if (Number.isFinite(dueAt) && dueAt > currentTime().getTime()) {
           results.push({ state: "deferred", operation_id: operation.operation_id });
+          continue;
+        }
+        const claim = await storage.claimOperation(operation.operation_id, ownerId, {
+          now: currentTime(),
+          leaseMs: 60 * 1000
+        });
+        if (!claim.claimed) {
+          results.push({
+            state: claim.reason === "lease_active" ? "in_progress" :
+              claim.reason === "retry_not_due" ? "deferred" : "skipped",
+            operation_id: operation.operation_id
+          });
           continue;
         }
         if (String(operation.type) !== "sale.create") {

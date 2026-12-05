@@ -78,7 +78,7 @@ async function saleHarness({ enabled = true } = {}) {
     journee_id: transaction.journee_id, sku_id: 'TEST_SKU_OC_50', quantite: 1,
     prix_unitaire_ttc: 18, prix_unitaire_ht: 18, total_catalogue_ligne_ttc: 18,
     total_catalogue_ligne_ht: 18, parfum_code: 'TEST_OC', parfum_nom: 'Orange cannelle — fixture',
-    format_cl: 50, statut: 'valide', source: 'WEBAPP_ESPECES'
+    format_cl: 50, statut: 'valide', source: 'WEBAPP_ESPECES', note: 'Ligne test fixture'
   }];
   const request = (body, pathname = '/api/v3/sync/sales') => new Request(`https://dev.example${pathname}`, {
     method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
@@ -258,6 +258,7 @@ test('sale bundle writes transaction, lines, movements, idempotency and change c
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?').get('TEST_TX_V3_002').n, 1);
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM ventes_lignes WHERE transaction_id=?').get('TEST_TX_V3_002').n, 1);
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM mouvements_stock WHERE transaction_id=?').get('TEST_TX_V3_002').n, 1);
+  assert.equal(h.database.prepare('SELECT note FROM mouvements_stock WHERE transaction_id=?').get('TEST_TX_V3_002').note, 'Ligne test fixture');
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?').get('op:worker-sale-0002').n, 3);
   assert.equal(h.database.prepare('SELECT server_cursor FROM sync_operations WHERE operation_id=?').get('op:worker-sale-0002').server_cursor, created.server_cursor);
 });

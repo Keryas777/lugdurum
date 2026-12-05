@@ -166,3 +166,28 @@ test('does not confirm a queued operation if its local transaction is missing', 
   const operation = await storage.get('pending_operations', 'TEST_OP_ACK_MISSING');
   assert.equal(operation.state, 'pending');
 });
+
+test('claims a sync operation atomically and allows recovery after its lease expires', async () => {
+  const storage = makeStorage();
+  const createdAt = new Date();
+  const start = new Date(createdAt.getTime() + 1000);
+  const bundle = saleBundle('LEASE');
+  bundle.operation.created_at = createdAt.toISOString();
+  bundle.operation.next_attempt_at = createdAt.toISOString();
+  await storage.persistSaleBundle(bundle);
+
+  const claims = await Promise.all([
+    storage.claimOperation(bundle.operation.operation_id, 'tab-a', { now: start }),
+    storage.claimOperation(bundle.operation.operation_id, 'tab-b', { now: start })
+  ]);
+  assert.equal(claims.filter((result) => result.claimed).length, 1);
+  assert.equal(claims.filter((result) => result.reason === 'lease_active').length, 1);
+  assert.equal((await storage.listPendingOperations(10, new Date(start.getTime() + 30_000).toISOString())).length, 0);
+
+  const recoveredAt = new Date(start.getTime() + 61_000);
+  const recoveredQueue = await storage.listPendingOperations(10, recoveredAt.toISOString());
+  assert.equal(recoveredQueue.length, 1);
+  const recovery = await storage.claimOperation(bundle.operation.operation_id, 'tab-c', { now: recoveredAt });
+  assert.equal(recovery.claimed, true);
+  assert.equal(recovery.operation.claimed_by, 'tab-c');
+});

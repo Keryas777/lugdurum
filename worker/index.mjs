@@ -556,6 +556,7 @@ function validateSaleShape(body, authUser) {
       transaction_id: transactionId,
       ligne_id: line.ligne_id,
       statut: "valide",
+      note: line.note || "",
       user_id: authUser.user_id,
       created_at: line.created_at || transaction.created_at || transaction.date_heure,
       updated_at: transaction.updated_at || transaction.date_heure

@@ -61,6 +61,10 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 - Le client envoie l'identifiant stable de l'opération, la transaction et ses
   lignes. Le Worker recrée les mouvements de vente selon les identifiants
   historiques `MVT_<ligne_id>_VENTE`; un rejeu identique est idempotent.
+- Chaque onglet réserve l'opération par une transition IndexedDB atomique et un
+  bail court. Les autres onglets laissent la requête active tranquille; un bail
+  expiré après fermeture ou interruption permet à la prochaine ouverture de
+  reprendre l'envoi.
 - Après une réponse serveur confirmée, la file et le statut `sync_status` de la
   transaction sont mis à jour dans une transaction IndexedDB locale. Si cet
   accusé local échoue, l'opération reste rejouable : l'idempotence serveur

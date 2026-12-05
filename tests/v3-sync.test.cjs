@@ -167,3 +167,23 @@ test('future retry time defers the operation without network traffic', async () 
   assert.equal(result.deferred, 1);
   assert.equal(requests, 0);
 });
+
+test('two sync runs from separate tabs claim and send the same sale only once', async () => {
+  const storage = makeStorage();
+  const bundle = await queueSale(storage, 'TWO_TABS');
+  let requests = 0;
+  const fetch = async () => {
+    requests += 1;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return new Response(JSON.stringify({ ok: true, status: 'confirmed', idempotent: false, server_cursor: 75 }), {
+      status: 201, headers: { 'content-type': 'application/json' }
+    });
+  };
+  const syncA = createSync(storage, fetch);
+  const syncB = createSync(storage, fetch);
+
+  const results = await Promise.all([syncA.syncOnce(), syncB.syncOnce()]);
+  assert.equal(requests, 1);
+  assert.equal(results.reduce((sum, result) => sum + result.processed, 0), 1);
+  assert.equal((await storage.get('pending_operations', bundle.operation.operation_id)).state, 'confirmed');
+});

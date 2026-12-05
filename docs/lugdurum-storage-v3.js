@@ -338,6 +338,64 @@
       return updated;
     }
 
+    async function claimOperation(operationId, ownerId, options = {}) {
+      const safeOperationId = String(operationId || "").trim();
+      const safeOwnerId = String(ownerId || "").trim();
+      const now = new Date(options.now || nowIso());
+      const leaseMs = Math.max(1000, Math.min(5 * 60 * 1000, Number(options.leaseMs) || 60 * 1000));
+      if (!safeOperationId || !safeOwnerId || !Number.isFinite(now.getTime())) {
+        throw new TypeError("Identifiant d'opération, propriétaire et date valides requis pour le bail.");
+      }
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction("pending_operations", "readwrite");
+        const store = transaction.objectStore("pending_operations");
+        const request = store.get(safeOperationId);
+        let answer = { claimed: false, reason: "operation_unavailable", operation_id: safeOperationId };
+        let failure;
+        request.onsuccess = () => {
+          const current = request.result;
+          if (!current) return;
+          const state = String(current.state || "");
+          const nextAttempt = Date.parse(current.next_attempt_at || "");
+          const leaseUntil = Date.parse(current.lease_until || "");
+          if (!["pending", "retry", "syncing"].includes(state)) {
+            answer = { claimed: false, reason: "operation_not_pending", operation_id: safeOperationId };
+            return;
+          }
+          if (["pending", "retry"].includes(state) && Number.isFinite(nextAttempt) && nextAttempt > now.getTime()) {
+            answer = { claimed: false, reason: "retry_not_due", operation_id: safeOperationId };
+            return;
+          }
+          if (state === "syncing" && Number.isFinite(leaseUntil) && leaseUntil > now.getTime()) {
+            answer = { claimed: false, reason: "lease_active", operation_id: safeOperationId };
+            return;
+          }
+          const updated = {
+            ...current,
+            state: "syncing",
+            claimed_by: safeOwnerId,
+            claimed_at: now.toISOString(),
+            lease_until: new Date(now.getTime() + leaseMs).toISOString()
+          };
+          try {
+            store.put(updated);
+            answer = { claimed: true, operation: updated };
+          } catch (error) {
+            failure = error;
+            try { transaction.abort(); } catch {}
+          }
+        };
+        request.onerror = () => {
+          failure = request.error;
+          try { transaction.abort(); } catch {}
+        };
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Réservation de synchronisation annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
     async function confirmOperation(operationId, serverReceipt = {}) {
       const safeOperationId = String(operationId || "").trim();
       if (!safeOperationId) throw new TypeError("operation_id manquant pour confirmer la synchronisation.");
@@ -374,6 +432,8 @@
           const updatedOperation = {
             ...operation,
             state: "confirmed",
+            claimed_by: "",
+            lease_until: "",
             confirmed_at: confirmedAt,
             server_cursor: serverCursor,
             server_receipt: {
@@ -417,10 +477,16 @@
       });
     }
 
-    async function listPendingOperations(limit = 100) {
+    async function listPendingOperations(limit = 100, asOf = nowIso()) {
       const rows = await getAll("pending_operations", { limit: 5000 });
+      const nowMs = Date.parse(asOf);
       return rows
-        .filter((row) => ["pending", "retry"].includes(String(row.state)))
+        .filter((row) => {
+          const state = String(row.state);
+          if (["pending", "retry"].includes(state)) return true;
+          const leaseUntil = Date.parse(row.lease_until || "");
+          return state === "syncing" && (!Number.isFinite(leaseUntil) || !Number.isFinite(nowMs) || leaseUntil <= nowMs);
+        })
         .sort((left, right) => String(left.created_at).localeCompare(String(right.created_at)))
         .slice(0, Math.max(0, Math.min(500, Number(limit) || 100)));
     }
@@ -522,6 +588,7 @@
       persistSaleBundle,
       enqueueOperation,
       updateOperation,
+      claimOperation,
       confirmOperation,
       listPendingOperations,
       migrateLegacyStorage,
