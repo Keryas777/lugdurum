@@ -14,7 +14,7 @@ assert.match(source, bootstrap, "Bootstrap de la page introuvable");
 
 const instrumented = source.replace(
   bootstrap,
-  "\n  window.__test = { renderDetailProducts, renderDayCard };\n})();"
+  "\n  window.__test = { renderDetailProducts, renderDayCard, buildDaySummaries, state };\n})();"
 );
 
 const window = {};
@@ -24,7 +24,7 @@ vm.runInNewContext(instrumented, {
   console
 }, { filename: "journees-cloturees.js" });
 
-const { renderDetailProducts, renderDayCard } = window.__test;
+const { renderDetailProducts, renderDayCard, buildDaySummaries, state } = window.__test;
 
 const products = [
   { parfum_code: "MV", gamme: "Collection", q50: 0, q20: 1, autres: 0 },
@@ -68,7 +68,7 @@ test("Les références sont échappées et les CSS sont reliés à la page", () 
   const page = fs.readFileSync(path.join(docs, "journees-cloturees.html"), "utf8");
   assert.match(css, /\.closedSalesTable \.closedSalesRow td/);
   assert.match(page, /journees-cloturees\.css\?v=4/);
-  assert.match(page, /journees-cloturees\.js\?v=5/);
+  assert.match(page, /journees-cloturees\.js\?v=6/);
   assert.match(page, /class="detailBlock isSalesTable"/);
 });
 
@@ -176,4 +176,93 @@ test("Vraie panne API : le statut distingue le réseau du stockage local", async
   assert.equal(h.state.source, "local");
   assert.match(h.status.textContent, /Lecture API impossible/);
   assert.match(h.status.textContent, /Google indisponible/);
+});
+
+function dayFixture(overrides = {}) {
+  Object.assign(state, {
+    missions: [
+      { mission_id: "EVT_C", nom: "Marché de Noël de Colombier-Saugnieu", ville: "Colombier-Saugnieu" },
+      { mission_id: "EVT_COM", nom: "Marché de Noël de Communay", ville: "Communay" },
+      { mission_id: "EVT_L", nom: "Marché de Noël de Luzinay", ville: "Luzinay" }
+    ],
+    missionsStock: [
+      { mission_id: "MST_W", nom: "Stock déporté William" },
+      { mission_id: "MST_COM", nom: "Marché de Noël de Communay" }
+    ],
+    journees: [
+      { journee_id: "C1", mission_id: "EVT_C", stock_mission_id: "MST_W", jour_label: "J1", date: "2026-11-28", statut: "cloture" },
+      { journee_id: "C2", mission_id: "EVT_C", stock_mission_id: "MST_W", jour_label: "J2", date: "2026-11-29", statut: "cloturee" },
+      { journee_id: "COM", mission_id: "EVT_COM", stock_mission_id: "MST_COM", jour_label: "J1", date: "2026-11-28", statut: "cloture" },
+      { journee_id: "L", mission_id: "EVT_L", stock_mission_id: "MST_COM", jour_label: "J1", date: "2026-11-29", statut: "pret" }
+    ],
+    transactions: [
+      { transaction_id: "T1", journee_id: "C1", mission_id: "MST_W", stock_mission_id: "MST_W", total_encaisse_ttc: 1922.49, mode_paiement: "CB" },
+      { transaction_id: "T2", journee_id: "C2", mission_id: "EVT_C", stock_mission_id: "MST_W", total_encaisse_ttc: 1348.75, mode_paiement: "ESP" },
+      { transaction_id: "T3", journee_id: "COM", mission_id: "EVT_COM", stock_mission_id: "MST_COM", total_encaisse_ttc: 1057.73 },
+      { transaction_id: "T4", journee_id: "L", mission_id: "EVT_L", stock_mission_id: "MST_COM", total_encaisse_ttc: 605.88 },
+      { transaction_id: "T5", journee_id: "ABSENT", mission_id: "EVT_L", total_encaisse_ttc: 1 }
+    ],
+    frais: [{ journee_id: "L", mission_id: "EVT_L", montant_ttc: 10 }],
+    lignes: [{ transaction_id: "T4", sku_id: "VT_50", quantite: 1 }],
+    catalogue: [],
+    ...overrides
+  });
+}
+
+test("Colombier J1/J2 : titre et ville issus de la journée, même avec un ancien ID stock dans le ticket", () => {
+  dayFixture();
+  const days = buildDaySummaries();
+  const j1 = days.find(d => d.journee_id === "C1");
+  const j2 = days.find(d => d.journee_id === "C2");
+  assert.equal(j1.label, "Marché de Noël de Colombier-Saugnieu — J1");
+  assert.equal(j2.label, "Marché de Noël de Colombier-Saugnieu — J2");
+  assert.equal(j1.ville, "Colombier-Saugnieu");
+  assert.equal(j1.mission_id, "EVT_C");
+  assert.equal(j1.ca, 1922.49);
+  assert.equal(j2.ca, 1348.75);
+  assert.equal(j1.tickets, 1);
+  assert.equal(j1.paiements[0].total, 1922.49);
+  assert.match(renderDayCard(j1), /Colombier-Saugnieu/);
+  assert.doesNotMatch(renderDayCard(j1), /Stock déporté/);
+});
+
+test("Luzinay ouverte : ventes, frais et lignes ne suffisent jamais à clôturer une journée", () => {
+  for (const statut of ["pret", "en_cours", "annule", "", "brouillon"]) {
+    dayFixture();
+    state.journees[3].statut = statut;
+    const days = buildDaySummaries();
+    assert.equal(days.length, 3);
+    assert.ok(!days.some(d => ["L", "ABSENT"].includes(d.journee_id)));
+    assert.equal(Math.round(days.reduce((n, d) => n + d.ca, 0) * 100), 432897);
+  }
+});
+
+test("Luzinay clôturée : J1 indépendant de Communay et agrégats conservés", () => {
+  dayFixture();
+  state.journees[3].statut = "cloture";
+  const days = buildDaySummaries();
+  const l = days.find(d => d.journee_id === "L");
+  assert.equal(l.label, "Marché de Noël de Luzinay — J1");
+  assert.equal(l.ca, 605.88);
+  assert.equal(l.frais, 10);
+  assert.equal(l.products[0].q50, 1);
+  assert.equal(days.find(d => d.journee_id === "COM").label, "Marché de Noël de Communay — J1");
+});
+
+test("Journée moderne clôturée sans référentiel événement : jamais de faux titre stock", () => {
+  dayFixture({ missions: [], transactions: [], lignes: [], frais: [] });
+  assert.equal(buildDaySummaries().find(d => d.journee_id === "C1").label, "Journée — J1");
+});
+
+test("Historique explicite sans journée et journée clôturée sans vente restent consultables", () => {
+  dayFixture({
+    missions: [{ mission_id: "EVT_HIST_TEST", nom: "Historique" }, { mission_id: "E0", nom: "Sans vente" }],
+    journees: [{ journee_id: "J0", mission_id: "E0", statut: "cloture", jour_label: "J1", date: "2026-11-28" }],
+    transactions: [{ transaction_id: "TH", journee_id: "J_HIST_TEST", mission_id: "EVT_HIST_TEST", total_encaisse_ttc: 15, date_heure: "2025-11-28", source: "SAISIE_HISTORIQUE" }],
+    lignes: [], frais: []
+  });
+  const days = buildDaySummaries();
+  assert.equal(days.length, 2);
+  assert.equal(days.find(d => d.journee_id === "J_HIST_TEST").label, "Historique");
+  assert.equal(days.find(d => d.journee_id === "J0").ca, 0);
 });
