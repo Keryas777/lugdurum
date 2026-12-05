@@ -1832,8 +1832,8 @@
     if (!els.mixedPaymentOverlay) return;
     const previous = state.mixedPayment;
     els.mixedPaymentTotal.textContent = formatCurrency(getTicketTotal());
-    els.mixedCashInput.value = previous ? formatAmountInput(centsToAmount(previous.cashCents)) : "0.00";
-    els.mixedChequeInput.value = previous ? formatAmountInput(centsToAmount(previous.chequeCents)) : "0.00";
+    els.mixedCashInput.value = previous ? formatAmountInput(centsToAmount(previous.cashCents)) : "";
+    els.mixedChequeInput.value = previous ? formatAmountInput(centsToAmount(previous.chequeCents)) : "";
     els.mixedCashInput.readOnly = Boolean(previous?.transactionId);
     els.mixedChequeInput.readOnly = Boolean(previous?.transactionId);
     els.mixedExternalCb.checked = Boolean(previous?.externalCb);
@@ -4179,9 +4179,15 @@
     state.amountManuallyEdited = els.amountPaidInput.value.trim() !== "";
   });
 
-  [els.mixedCashInput, els.mixedChequeInput].forEach((input) =>
-    input?.addEventListener("input", updateMixedPaymentPreview)
-  );
+  [els.mixedCashInput, els.mixedChequeInput].forEach((input) => {
+    input?.addEventListener("focus", () => {
+      if (!input.readOnly && !input.disabled && input.value !== "" && moneyToCents(input.value) === 0) {
+        input.value = "";
+        updateMixedPaymentPreview();
+      }
+    });
+    input?.addEventListener("input", updateMixedPaymentPreview);
+  });
   els.mixedPaymentCancelBtn?.addEventListener("click", () => {
     if (state.mixedPayment?.transactionId && (state.mixedPayment.cashCents > 0 || state.mixedPayment.chequeCents > 0)) {
       setStatus("Des espèces ou un chèque ont déjà été encaissés. Utilise l’annulation explicite du paiement fractionné.", "isError");

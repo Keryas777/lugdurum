@@ -68,7 +68,23 @@ test('Paiement mixte : la modale mobile calcule le complément CB en centimes', 
   await expect(page.locator('#mixedPaymentTotal')).toContainText('31,99');
   await expect(page.locator('#mixedCardAmount')).toContainText('31,99');
 
-  await page.locator('#mixedCashInput').fill('20.00');
+  const cash = page.locator('#mixedCashInput');
+  const cheque = page.locator('#mixedChequeInput');
+  await expect(cash).toHaveValue('');
+  await expect(cheque).toHaveValue('');
+  await cash.click();
+  await cash.pressSequentially('20');
+  await expect(cash).toHaveValue('20');
+  await cheque.fill('0.00');
+  await cash.click();
+  await expect(cash).toHaveValue('20');
+  await cheque.click();
+  await expect(cheque).toHaveValue('');
+  await cash.fill('0');
+  await cheque.click();
+  await cash.click();
+  await expect(cash).toHaveValue('');
+  await cash.pressSequentially('20');
   await expect(page.locator('#mixedCardAmount')).toContainText('11,99');
   await expect(page.locator('#mixedPaymentRemaining')).toHaveText(/Reste à répartir\s*:\s*0(?:,00)?\s*€/);
   await expect(page.locator('#mixedPaymentConfirmBtn')).toBeEnabled();
