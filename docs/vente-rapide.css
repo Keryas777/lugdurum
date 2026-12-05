@@ -847,6 +847,11 @@
   line-height: 1;
 }
 
+/* Keep the next sale button clear of the transient write toast. */
+.sumupOverlay.isConfirmed {
+  place-items: center;
+}
+
 .sumupOverlay.isConfirmed .sumupDialog {
   border-color: rgba(63, 111, 79, 0.42);
   background: linear-gradient(165deg, #e2f7ea, #f6f1e8 82%);
