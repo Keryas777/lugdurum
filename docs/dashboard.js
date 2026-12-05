@@ -257,7 +257,8 @@
     ].includes(statut);
   };
 
-  const isValidStatus = (item) => !isCancelledStatus(item);
+  const isValidStatus = (item) => !isCancelledStatus(item) &&
+    !(String(item?.mode_paiement || "").toUpperCase() === "MIXTE" && window.LugdurumPayment?.isPartial(item));
 
   const isClosedStatus = (item) => {
     const statut = normalizeText(item?.statut);

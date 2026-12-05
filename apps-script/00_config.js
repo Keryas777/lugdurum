@@ -55,7 +55,7 @@ const SHEETS = {
   mouvementsMatieres: "mouvements_matieres"
 };
 
-const API_VERSION = "V17_HOME_EVENT_SELECTOR_FIX_NAMES";
+const API_VERSION = "V18_MIXED_PAYMENT_CAPABILITY";
 
 const SHEET_CONFIG = {
   inscriptions: {
@@ -412,6 +412,9 @@ const HOME_COLUMNS = {
     "mode_paiement",
     "paiement_provider",
     "paiement_statut",
+    "montant_esp",
+    "montant_cb",
+    "montant_chq",
     "total_encaisse_ttc",
     "total_encaisse",
     "total_catalogue_ttc",

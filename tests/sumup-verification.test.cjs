@@ -335,7 +335,8 @@ function createSumupFrontendHarness(verifiedResult, verificationEnabled = true, 
   }, { filename: "vente-rapide.js" });
   const app = window.__test;
   app.state.journeeActive = {
-    mission_id: "MS_TEST", journee_id: "JV_TEST", user_id: "U_TEST"
+    mission_id: "MS_TEST", stock_mission_id: "MS_TEST", event_id: "EV_TEST",
+    journee_id: "JV_TEST", user_id: "U_TEST"
   };
   app.state.ticketItems = [{
     item_id: "1", type: "bottle", sku_id: "S", parfum_code: "P",
@@ -666,6 +667,27 @@ test("LugdurumAPI : retry du même paiement n'ajoute pas une seconde vente", () 
   h.api.queueSumupSale(h.makeBundle(otherId));
   assert.equal(h.api.getPendingWritesCount(), 2, "Autre vendeur : ticket distinct");
   assert.throws(() => h.api.queueSumupSale(h.makeBundle(ID, 99)), /incohérent/);
+});
+
+test("LugdurumAPI : paiement mixte garde un seul transaction_id et un seul bundle stock idempotent", () => {
+  const h = createApiQueueHarness();
+  const bundle = h.makeBundle("TX_MIXTE_STABLE", 31.99);
+  bundle.transaction.mode_paiement = "MIXTE";
+  bundle.transaction.sumup_foreign_tx_id = "LUG_CB_ATTEMPT_2";
+  bundle.transaction.montant_esp = 20;
+  bundle.transaction.montant_cb = 11.99;
+  bundle.transaction.montant_chq = 0;
+  const result = h.api.queueSumupSale(bundle);
+  const replay = h.api.queueSumupSale(bundle);
+  assert.equal(result.queued, true);
+  assert.equal(replay.already_queued, true);
+  assert.equal(h.api.getPendingWritesCount(), 1);
+  assert.equal(h.networkCalls, 0);
+  const writes = JSON.parse(h.memory.get("lugdurum_pending_writes"));
+  assert.equal(writes[0].payload.transaction.transaction_id, "TX_MIXTE_STABLE");
+  assert.equal(writes[0].payload.transaction.sumup_foreign_tx_id, "LUG_CB_ATTEMPT_2");
+  assert.equal(writes[0].payload.transaction.lignes.length, 1);
+  assert.equal(writes[0].payload.mouvements_stock.length, 1);
 });
 
 test("LugdurumAPI : refus si paiement non validé ou référence différente", () => {
