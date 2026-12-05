@@ -120,6 +120,7 @@
     sumupPending: "lugdurum_pending_sumup_ticket",
     saleAttempt: "lugdurum_critical_sale_attempt",
     mixedPaymentPartial: "lugdurum_mixed_payment_partial",
+    mixedBackendCapability: "lugdurum_mixed_backend_capability_v1",
     sumupAffiliateKey: "lugdurum_sumup_affiliate_key"
   };
 
@@ -236,6 +237,29 @@
 
   const api = () => window.LugdurumAPI || null;
   const hasApi = () => Boolean(api());
+  const MIXED_BACKEND_VERSION = "V18_MIXED_PAYMENT_CAPABILITY";
+  const ensureMixedBackendCapability = async () => {
+    const cached = readJson(STORAGE_KEYS.mixedBackendCapability, null);
+    const cachedOk = cached?.version === MIXED_BACKEND_VERSION;
+    if (navigator.onLine === false) {
+      if (cachedOk) return true;
+      throw new Error("Paiement mixte bloqué hors ligne : la compatibilité Apps Script doit d’abord être confirmée en ligne.");
+    }
+    try {
+      if (!api() || typeof api().ping !== "function") throw new Error("Réponse de compatibilité Apps Script absente.");
+      const response = await api().ping();
+      if (response?.version !== MIXED_BACKEND_VERSION) {
+        try { localStorage.removeItem(STORAGE_KEYS.mixedBackendCapability); } catch {}
+        throw new Error("Paiement mixte bloqué : Apps Script n’annonce pas la capacité requise.");
+      }
+      writeCriticalJson(STORAGE_KEYS.mixedBackendCapability, { version: MIXED_BACKEND_VERSION, confirmed_at: new Date().toISOString() });
+      return true;
+    } catch (error) {
+      if (String(error?.message || "").includes("n’annonce pas")) throw error;
+      if (cachedOk) return true;
+      throw new Error("Paiement mixte bloqué : impossible de confirmer la compatibilité Apps Script. " + (error?.message || ""));
+    }
+  };
 
   const readJson = (key, fallback) => {
     try {
@@ -2378,6 +2402,7 @@
   };
 
   const saveTransactionToApi = async (transaction) => {
+    if (transaction?.mode_paiement === "MIXTE") await ensureMixedBackendCapability();
     const pendingSumup = getPendingSumup();
     const confirmingSavedSumup = Boolean(
       pendingSumup?.transaction?.transaction_id &&
@@ -4168,6 +4193,8 @@
   });
   els.mixedPaymentCancelPartialBtn?.addEventListener("click", cancelMixedPartialAfterRefund);
   els.mixedPaymentConfirmBtn?.addEventListener("click", async () => {
+    try { await ensureMixedBackendCapability(); }
+    catch (error) { setStatus(error.message, "isError"); return; }
     const split = updateMixedPaymentPreview();
     if (!split.valid) return;
     state.mixedPayment = {
