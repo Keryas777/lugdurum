@@ -119,6 +119,7 @@
     existingClosure: null,
 
     isSaving: false,
+    writeUncertain: false,
     dataLoaded: false,
     hasEditedCounts: false
   };
@@ -150,6 +151,8 @@
     saveDraftBtn: document.getElementById("saveDraftBtn"),
     closeDayBtn: document.getElementById("closeDayBtn"),
     carryNextDayBtn: document.getElementById("carryNextDayBtn"),
+    closedDayActions: document.getElementById("closedDayActions"),
+    closedDayMessage: document.getElementById("closedDayMessage"),
     closeNoteInput: document.getElementById("closeNoteInput"),
     closeStatus: document.getElementById("closeStatus"),
     mixedPartialClosureAlert: document.getElementById("mixedPartialClosureAlert"),
@@ -375,15 +378,7 @@
   const setSaving = (isSaving) => {
     state.isSaving = isSaving;
 
-    [
-      els.fillTheoreticalBtn,
-      els.clearCountsBtn,
-      els.saveDraftBtn,
-      els.closeDayBtn,
-      els.carryNextDayBtn
-    ].forEach((button) => {
-      if (button) button.disabled = isSaving;
-    });
+    renderClosureActions();
   };
 
   const getPendingWritesCount = () => {
@@ -1018,16 +1013,6 @@
     setPanelHidden(els.feesPanel, !hasContext);
     setPanelHidden(els.finalPanel, !hasContext);
 
-    [
-      els.saveDraftBtn,
-      els.closeDayBtn,
-      els.fillTheoreticalBtn,
-      els.clearCountsBtn,
-      els.carryNextDayBtn
-    ].forEach((button) => {
-      if (button) button.disabled = !hasContext || state.isSaving;
-    });
-
     if (hasContext) return;
 
     els.closeStatusLabel.textContent = "Aucune journée active";
@@ -1067,9 +1052,64 @@
       const received = toNumber(partial.transaction.montant_esp, 0) + toNumber(partial.transaction.montant_chq, 0);
       alert.textContent = `Clôture bloquée : un paiement mixte non résolu (transaction ${partial.transaction.transaction_id}) a déjà reçu ${formatCurrency(received)}. Reprends le règlement ou rends effectivement les sommes avant de clôturer cette journée.`;
     }
-    if (els.closeDayBtn) els.closeDayBtn.disabled = state.isSaving || Boolean(partial);
-    if (els.carryNextDayBtn) els.carryNextDayBtn.disabled = state.isSaving || Boolean(partial);
     return Boolean(partial);
+  };
+
+  // Une seule source de vérité pour les boutons et leurs garde-fous.
+  // Une clôture partielle (journee OU ligne de clôture) n'est jamais éditable.
+  const isDayClosed = () =>
+    ["cloture", "cloturee"].includes(normalizeStatus(state.journee?.statut)) ||
+    ["cloture", "cloturee"].includes(normalizeStatus(state.existingClosure?.statut));
+
+  const getClosureActionState = () => {
+    const hasContext = Boolean(state.mission && state.journee);
+    const closed = hasContext && isDayClosed();
+    const confirmedClosed = closed && state.dataLoaded &&
+      normalizeStatus(state.journee.statut) === "cloture" &&
+      normalizeStatus(state.existingClosure?.statut) === "cloturee";
+    const pending = getPendingWritesCount() > 0;
+    const partial = hasContext && Boolean(getMixedPartialForDay(state.journee.journee_id));
+    const canEdit = hasContext && !closed && !state.isSaving && !state.writeUncertain &&
+      (state.dataLoaded || !pending);
+    const missionId = String(state.mission?.mission_id || "").trim();
+    const nextDayId = String(state.nextDay?.journee_id || "").trim();
+    const hasNextDay = Boolean(missionId && nextDayId && canCountPhysicalStock());
+    const alreadyReported = hasNextDay &&
+      getExistingCarryoverMovements(missionId, nextDayId).length > 0;
+    const showCarry = confirmedClosed && hasNextDay && !alreadyReported;
+    return {
+      hasContext, closed, confirmedClosed, pending, partial, canEdit,
+      canClose: canEdit && state.dataLoaded && !partial && !pending,
+      alreadyReported, showCarry,
+      canCarry: showCarry && !state.isSaving && !state.writeUncertain && !pending && !partial
+    };
+  };
+
+  const renderClosureActions = () => {
+    const actions = getClosureActionState();
+    els.saveDraftBtn.hidden = !actions.hasContext || actions.closed;
+    els.closeDayBtn.hidden = !actions.hasContext || actions.closed;
+    els.saveDraftBtn.disabled = !actions.canEdit;
+    els.closeDayBtn.disabled = !actions.canClose;
+    els.fillTheoreticalBtn.disabled = !actions.canEdit;
+    els.clearCountsBtn.disabled = !actions.canEdit;
+    els.closeNoteInput.readOnly = !actions.canEdit;
+    els.stockCloseRows.querySelectorAll("[data-count-sku]").forEach((input) => {
+      input.readOnly = !actions.canEdit;
+    });
+    els.carryNextDayBtn.hidden = !actions.showCarry;
+    els.carryNextDayBtn.disabled = !actions.canCarry;
+    els.closedDayActions.hidden = !actions.closed;
+    if (actions.closed) {
+      els.closedDayMessage.classList.toggle("isSuccess", actions.confirmedClosed);
+      els.closedDayMessage.textContent = !actions.confirmedClosed
+        ? "Journée déjà clôturée ou état partiel. Vérifie la synchronisation avant toute action sur le stock."
+        : actions.alreadyReported
+          ? "Journée clôturée. Le stock a déjà été reporté vers la prochaine journée."
+          : actions.showCarry
+            ? "Journée clôturée. Souhaites-tu conserver le stock pour " + getDayTitle(state.nextDay) + " ?"
+            : "Journée clôturée. Consultation en lecture seule.";
+    }
   };
 
   const renderHero = () => {
@@ -1086,7 +1126,7 @@
     const eventLabel = getDayTitle(state.journee);
 
     els.closeStatusLabel.textContent =
-      normalizeStatus(state.journee.statut) === "cloture"
+      isDayClosed()
         ? "Journée déjà clôturée"
         : "Journée active";
 
@@ -1103,9 +1143,6 @@
         ? `${totals.gap > 0 ? "+" : ""}${totals.gap}`
         : "—";
 
-    if (els.carryNextDayBtn) {
-      els.carryNextDayBtn.hidden = !state.nextDay;
-    }
   };
 
   const renderPayments = () => {
@@ -1253,12 +1290,13 @@
     renderNoContext();
     renderMixedPartialWarning();
 
-    if (!state.mission || !state.journee) return;
-
-    renderHero();
-    renderPayments();
-    renderStockRows();
-    renderFees();
+    if (state.mission && state.journee) {
+      renderHero();
+      renderPayments();
+      renderStockRows();
+      renderFees();
+    }
+    renderClosureActions();
   };
 
   const buildClosure = (status) => {
@@ -1697,6 +1735,11 @@
 
   const saveClosure = async (status) => {
     if (!state.mission || !state.journee || state.isSaving) return null;
+    if (!getClosureActionState().canEdit) {
+      renderClosureActions();
+      setStatus("Modification bloquée : journée déjà clôturée ou enregistrement à vérifier.", "isError");
+      return null;
+    }
     if (window.LugdurumUsers && !getCurrentUser()) {
       setStatus("Clôture bloquée : sélectionne un vendeur actif pour cette journée.", "isError");
       return null;
@@ -1705,6 +1748,7 @@
     if (status === "cloturee") {
       if (renderMixedPartialWarning()) {
         setStatus("Clôture finale bloquée : un paiement mixte partiel de cette journée reste à résoudre.", "isError");
+        renderClosureActions();
         return null;
       }
       hideLegacyRecovery();
@@ -1750,6 +1794,7 @@
 
       if (response.queued) {
         state.dataLoaded = false;
+        state.writeUncertain = true;
         renderDataFreshness("Clôture en attente de synchronisation · données à revérifier");
         setStatus(
           "Clôture mise en attente, non confirmée dans Google Sheets. Attends la synchronisation puis rouvre cette page avant de reporter le stock.",
@@ -1788,6 +1833,7 @@
       // Bloquer toute nouvelle clôture ou report jusqu'à une nouvelle
       // lecture Sheets et conserver les quantités saisies à l'écran.
       state.dataLoaded = false;
+      state.writeUncertain = true;
       renderDataFreshness("Enregistrement non confirmé · actualisation nécessaire");
       setStatus(
         `Enregistrement non confirmé dans Google Sheets : ${error.message}. Rouvre la clôture pour vérifier l'état serveur avant toute nouvelle tentative.`,
@@ -1893,6 +1939,12 @@
       return;
     }
 
+    if (!canCountPhysicalStock() || getMixedPartialForDay(state.journee?.journee_id) || state.writeUncertain) {
+      renderClosureActions();
+      setStatus("Report bloqué : inventaire non autorisé ou enregistrement à vérifier.", "isError");
+      return;
+    }
+
     const missionId = String(state.mission?.mission_id || "").trim();
     const fromDayId = String(state.journee?.journee_id || "").trim();
     const nextDayId = String(state.nextDay?.journee_id || "").trim();
@@ -1958,6 +2010,7 @@
       const response = await saveCarryoverToApi({ movements });
       if (response.queued) {
         state.dataLoaded = false;
+        state.writeUncertain = true;
         renderDataFreshness("Report du stock en attente de synchronisation");
         setStatus(
           "Report mis en attente, non confirmé dans Google Sheets. Attends la synchronisation et recharge la page avant toute nouvelle action.",
@@ -1993,6 +2046,7 @@
       setStatus("Stock reporté et confirmé dans Google Sheets pour la prochaine journée.", "isSuccess");
     } catch (error) {
       state.dataLoaded = false;
+      state.writeUncertain = true;
       renderDataFreshness("Report non confirmé · relecture Sheets nécessaire");
       setStatus(
         "Report non confirmé : " + error.message + ". Ne relance pas le report avant de vérifier Google Sheets.",
@@ -2004,6 +2058,7 @@
   };
 
   const fillTheoreticalCounts = () => {
+    if (!getClosureActionState().canEdit) return;
     state.stockRows.forEach((row) => {
       state.counts.set(row.sku_id, Math.max(0, row.stock_theorique));
     });
@@ -2013,6 +2068,7 @@
   };
 
   const clearCounts = () => {
+    if (!getClosureActionState().canEdit) return;
     state.counts = new Map();
     setStatus("");
     renderAll();
@@ -2477,7 +2533,7 @@
 
   document.addEventListener("input", (event) => {
     const input = event.target.closest("[data-count-sku]");
-    if (!input) return;
+    if (!input || !getClosureActionState().canEdit) return;
 
     const skuId = input.dataset.countSku;
 
@@ -2517,6 +2573,7 @@
     if (pendingCount > 0) {
       setStatus(`${pendingCount} écriture(s) en attente de synchronisation.`, "isError");
     }
+    renderClosureActions();
   });
 
   const init = async () => {
@@ -2534,7 +2591,7 @@
       const editedDayId = state.journee?.journee_id;
       const editedCounts = state.hasEditedCounts ? new Map(state.counts) : null;
       loadContext();
-      if (editedCounts && editedDayId === state.journee?.journee_id) {
+      if (editedCounts && !isDayClosed() && editedDayId === state.journee?.journee_id) {
         const skus = new Set(state.stockRows.map((row) => row.sku_id));
         editedCounts.forEach((value, sku) => {
           if (skus.has(sku)) state.counts.set(sku, value);
@@ -2544,6 +2601,7 @@
       renderDataFreshness();
       setStatus("");
     } catch (error) {
+      renderClosureActions();
       renderDataFreshness("Impossible de vérifier Sheets · stock local provisoire");
       setStatus(
         `Lecture Sheets impossible. Données locales affichées : ${error.message}`,

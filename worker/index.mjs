@@ -1,5 +1,9 @@
+import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
+
 const API_VERSION = "lugdurum-api-v3-dev.1";
 const MAX_PAGE_SIZE = 500;
+const MAX_SALE_BYTES = 256 * 1024;
+const MAX_SALE_LINES = 100;
 const TABLE_NAMES = Object.freeze([
   "utilisateurs", "catalogue", "offres_vente", "inscriptions_evenements",
   "missions_vente", "missions_stock", "journees_vente", "mouvements_stock",
@@ -111,6 +115,325 @@ async function getChanges(url, env) {
   });
 }
 
+const quoteIdentifier = (identifier) => {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(identifier)) throw new TypeError("invalid_column");
+  return `"${identifier}"`;
+};
+
+function normalizeTextValue(value) {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "string") return value;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new TypeError("invalid_number");
+    return String(value);
+  }
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (Array.isArray(value) || typeof value === "object") return JSON.stringify(value);
+  throw new TypeError("invalid_value");
+}
+
+function moneyToCents(value, field) {
+  if (typeof value !== "number" && typeof value !== "string") throw new TypeError(`invalid_money:${field}`);
+  const text = String(value).trim();
+  if (!/^-?(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(text)) throw new TypeError(`invalid_money:${field}`);
+  const negative = text.startsWith("-");
+  const [whole, fraction = ""] = (negative ? text.slice(1) : text).split(".");
+  const cents = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  if (!Number.isSafeInteger(cents)) throw new TypeError(`invalid_money:${field}`);
+  return negative ? -cents : cents;
+}
+
+function canonicalize(value) {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalize(value[key])]));
+}
+
+async function sha256(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function prepareSourceRow(tableName, input, overrides = {}) {
+  const table = SOURCE_TABLES[tableName];
+  if (!table || !input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("invalid_row");
+  const combined = { ...input, ...overrides };
+  const allowed = new Set(table.columns);
+  const row = {};
+  for (const column of table.columns) {
+    if (combined[column] !== undefined) row[column] = normalizeTextValue(combined[column]);
+  }
+  if (!String(row[table.keyField] || "").trim()) throw new TypeError(`missing_key:${tableName}`);
+
+  for (const field of MONEY_FIELDS[tableName] || []) {
+    if (combined[field] !== undefined && combined[field] !== null && combined[field] !== "") {
+      row[`_${field}_centimes`] = String(moneyToCents(combined[field], field));
+    }
+  }
+  const unsupported = Object.keys(input).filter((key) => !allowed.has(key) &&
+    !["lignes", "lines", "ventes_lignes", "ventesLignes", "paiement_repartition_prevue_json"].includes(key));
+  if (unsupported.length) throw new TypeError(`unknown_column:${tableName}`);
+  return row;
+}
+
+function makeInsert(tableName, row, { operationId, fingerprint } = {}) {
+  const table = SOURCE_TABLES[tableName];
+  const fields = Object.keys(row);
+  if (tableName === "referentiel") fields.push("_source_record_key");
+  fields.push("_source_row_number", "_source_values_json", "_source_import_id", "_revision");
+  const values = fields.map((field) => {
+    if (field === "_source_row_number") return "0";
+    if (field === "_source_import_id") return "'api-v3'";
+    if (field === "_revision") return "1";
+    if (field === "_source_values_json") return "?";
+    if (field === "_source_record_key") return "?";
+    return "?";
+  });
+  const params = [...Object.values(row), JSON.stringify(row)];
+  if (tableName === "referentiel") params.push(String(row._source_record_key || ""));
+  const suffix = operationId
+    ? ` WHERE EXISTS (SELECT 1 FROM sync_operations WHERE operation_id = ? AND payload_fingerprint = ?)`
+    : "";
+  if (operationId) params.push(operationId, fingerprint);
+  return {
+    sql: `INSERT INTO ${quoteIdentifier(tableName)} (${fields.map(quoteIdentifier).join(", ")}) SELECT ${values.join(", ")}${suffix}`,
+    params
+  };
+}
+
+function parseAuthorizedVendors(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function truthyDatabaseValue(value) {
+  return ["true", "1", "oui", "yes"].includes(String(value ?? "").trim().toLowerCase());
+}
+
+function validateSaleShape(body, authUser) {
+  const operationId = String(body?.operation_id || "").trim();
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(operationId)) throw new TypeError("invalid_operation_id");
+  const rawTransaction = body?.transaction;
+  const rawLines = body?.lines;
+  if (!rawTransaction || typeof rawTransaction !== "object" || Array.isArray(rawTransaction)) throw new TypeError("invalid_transaction");
+  if (!Array.isArray(rawLines) || !rawLines.length || rawLines.length > MAX_SALE_LINES) throw new TypeError("invalid_lines");
+
+  const transaction = prepareSourceRow("transactions", rawTransaction);
+  if (String(transaction.user_id || "").trim() !== authUser.user_id) throw new TypeError("user_mismatch");
+  const transactionId = String(transaction.transaction_id).trim();
+  const eventId = String(transaction.mission_id || "").trim();
+  const dayId = String(transaction.journee_id || "").trim();
+  const stockId = String(transaction.stock_mission_id || "").trim();
+  if (!eventId || !dayId || !stockId) throw new TypeError("sale_context_required");
+  if (!transaction.date_heure || !Number.isFinite(Date.parse(transaction.date_heure))) throw new TypeError("invalid_sale_date");
+  if (String(transaction.paiement_statut || "").trim().toUpperCase() !== "PAYE") throw new TypeError("payment_not_confirmed");
+  if (!new Set(["validee", "valide"]).has(String(transaction.statut || "").trim().toLowerCase())) throw new TypeError("sale_not_finalized");
+
+  const paymentMode = String(transaction.mode_paiement || "").trim().toUpperCase();
+  if (!new Set(["ESP", "ESPECES", "CHQ", "CHEQUE", "CB", "MIXTE"]).has(paymentMode)) throw new TypeError("unsupported_payment_mode");
+  const provider = String(transaction.paiement_provider || "").trim().toUpperCase();
+  if (provider === "SUMUP" || String(transaction.sumup_foreign_tx_id || "").trim()) {
+    throw new TypeError("payment_verification_required");
+  }
+  if (!new Set(["", "EXTERNE"]).has(provider)) throw new TypeError("unsupported_payment_provider");
+  const expectedSource = paymentMode === "CB" ? "WEBAPP_CB_MANUEL"
+    : paymentMode === "MIXTE" ? "WEBAPP_MIXTE"
+      : ["CHQ", "CHEQUE"].includes(paymentMode) ? "WEBAPP_CHEQUE" : "WEBAPP_ESPECES";
+  if (String(transaction.source || "").trim() !== expectedSource) throw new TypeError("payment_source_mismatch");
+  const totalCents = moneyToCents(transaction.total_encaisse_ttc, "total_encaisse_ttc");
+  if (totalCents <= 0) throw new TypeError("invalid_paid_total");
+  if (paymentMode === "CB" && (provider !== "EXTERNE" || !String(transaction.note || "").trim())) {
+    throw new TypeError("external_card_confirmation_required");
+  }
+
+  const lines = rawLines.map((input) => {
+    const line = prepareSourceRow("ventes_lignes", input);
+    if (String(line.transaction_id || "").trim() !== transactionId) throw new TypeError("line_transaction_mismatch");
+    for (const [field, expected] of [["mission_id", eventId], ["journee_id", dayId], ["stock_mission_id", stockId]]) {
+      if (String(line[field] || "").trim() !== expected) throw new TypeError(`line_${field}_mismatch`);
+    }
+    if (!String(line.sku_id || "").trim()) throw new TypeError("line_sku_required");
+    const quantity = Number(line.quantite);
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new TypeError("invalid_line_quantity");
+    if (new Set(["annule", "annulee", "annulee", "cancelled", "canceled"]).has(String(line.statut || "").trim().toLowerCase())) {
+      throw new TypeError("cancelled_line");
+    }
+    return line;
+  });
+  if (new Set(lines.map((line) => line.ligne_id)).size !== lines.length) throw new TypeError("duplicate_line_id");
+
+  if (paymentMode === "MIXTE") {
+    const cash = moneyToCents(transaction.montant_esp ?? 0, "montant_esp");
+    const card = moneyToCents(transaction.montant_cb ?? 0, "montant_cb");
+    const cheque = moneyToCents(transaction.montant_chq ?? 0, "montant_chq");
+    if (cash < 0 || card < 0 || cheque < 0 || cash + card + cheque !== totalCents || [cash, card, cheque].filter((part) => part > 0).length < 2) {
+      throw new TypeError("invalid_mixed_payment");
+    }
+    if (card > 0 && provider !== "EXTERNE") throw new TypeError("payment_verification_required");
+    if (card > 0 && !String(transaction.note || "").trim()) throw new TypeError("external_card_confirmation_required");
+    if (card === 0 && provider === "EXTERNE") throw new TypeError("payment_provider_mismatch");
+  }
+
+  const lineCatalogCents = lines.reduce((sum, line) => {
+    if (line.total_catalogue_ligne_ttc === undefined) throw new TypeError("line_total_required");
+    return sum + moneyToCents(line.total_catalogue_ligne_ttc, "line_total");
+  }, 0);
+  if (transaction.total_catalogue_ttc !== undefined &&
+      lineCatalogCents !== moneyToCents(transaction.total_catalogue_ttc, "total_catalogue_ttc")) {
+    throw new TypeError("sale_line_total_mismatch");
+  }
+  if (transaction.remise_totale !== undefined) {
+    const discountCents = moneyToCents(transaction.remise_totale, "remise_totale");
+    if (discountCents < 0 || lineCatalogCents - discountCents !== totalCents) throw new TypeError("sale_discount_mismatch");
+  }
+
+  const lineIds = lines.map((line) => String(line.ligne_id).trim());
+  const movements = lines.map((line, index) => {
+    const movementId = `MVT_${line.ligne_id}_VENTE`;
+    return prepareSourceRow("mouvements_stock", {
+      mouvement_stock_id: movementId,
+      date_heure: transaction.date_heure,
+      mission_id: eventId,
+      stock_mission_id: stockId,
+      journee_id: dayId,
+      type_mouvement: "vente",
+      sens: "SORTIE",
+      sku_id: line.sku_id,
+      parfum_code: line.parfum_code || "",
+      parfum_nom: line.parfum_nom || "",
+      format_cl: line.format_cl || "",
+      quantite: line.quantite,
+      source: transaction.source || "WEBAPP",
+      source_id: transaction.source_id || transactionId,
+      transaction_id: transactionId,
+      ligne_id: line.ligne_id,
+      statut: "valide",
+      user_id: authUser.user_id,
+      created_at: line.created_at || transaction.created_at || transaction.date_heure,
+      updated_at: transaction.updated_at || transaction.date_heure
+    });
+  });
+  if (new Set(movements.map((movement) => movement.mouvement_stock_id)).size !== lines.length || lineIds.length !== lines.length) {
+    throw new TypeError("duplicate_movement_id");
+  }
+  return { operationId, transaction, lines, movements, eventId, dayId, stockId, transactionId };
+}
+
+function saleContextGuardSql() {
+  return `EXISTS (
+    SELECT 1 FROM utilisateurs u, journees_vente j, missions_stock s
+    WHERE u.user_id = ? AND lower(coalesce(u.actif,'')) IN ('true','1','oui','yes')
+      AND lower(coalesce(u.role,'')) IN ('admin','vendeur')
+      AND lower(coalesce(u.role,'')) = ?
+      AND j.journee_id = ? AND coalesce(j.mission_id,'') = ?
+      AND coalesce(j.stock_mission_id,'') = ?
+      AND lower(coalesce(j.statut,'')) NOT LIKE '%clotur%'
+      AND lower(coalesce(j.statut,'')) NOT LIKE '%annul%'
+      AND coalesce(j.closed_at,'') = ''
+      AND EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_valid(j.vendeurs_autorises) THEN j.vendeurs_autorises ELSE '[]' END) vendor
+        WHERE coalesce(json_extract(vendor.value,'$.user_id'), vendor.value) = ?
+      )
+      AND s.mission_id = ?
+      AND lower(coalesce(s.statut,'')) NOT LIKE '%clotur%'
+      AND lower(coalesce(s.statut,'')) NOT LIKE '%annul%'
+      AND coalesce(s.closed_at,'') = ''
+      AND (lower(coalesce(s.stock_prepare,'')) IN ('true','1','oui','yes') OR lower(coalesce(s.statut,'')) IN ('pret','en_cours'))
+  )`;
+}
+
+async function saveSaleBundle(request, env, authUser) {
+  if (env.ENVIRONMENT !== "development" || env.SALES_WRITE_ENABLED !== "true") {
+    return json({ ok: false, error: "sale_write_disabled" }, 503);
+  }
+  if (!env.DB || typeof env.DB.batch !== "function") return json({ ok: false, error: "d1_batch_unavailable" }, 503);
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_SALE_BYTES) return json({ ok: false, error: "payload_too_large" }, 413);
+  let body;
+  try { body = JSON.parse(rawBody); }
+  catch { return json({ ok: false, error: "invalid_json" }, 400); }
+
+  let sale;
+  try { sale = validateSaleShape(body, authUser); }
+  catch (error) {
+    const code = String(error?.message || "invalid_sale");
+    const status = code === "payment_verification_required" ? 409 : 400;
+    return json({ ok: false, error: code.split(":")[0] }, status);
+  }
+
+  const payloadJson = JSON.stringify(canonicalize({ transaction: sale.transaction, lines: sale.lines }));
+  const fingerprint = await sha256(payloadJson);
+  const now = new Date().toISOString();
+  const resultJson = JSON.stringify({ transaction_id: sale.transactionId, line_count: sale.lines.length, movement_count: sale.movements.length });
+  const guard = saleContextGuardSql();
+  const statements = [];
+  statements.push(env.DB.prepare(`INSERT OR IGNORE INTO sync_operations
+    (operation_id, operation_type, user_id, payload_json, payload_fingerprint, status, result_json, created_at, updated_at, server_cursor)
+    SELECT ?, 'sale.create', ?, ?, ?, 'confirmed', ?, ?, ?, NULL
+    WHERE ${guard}`)
+    .bind(sale.operationId, authUser.user_id, payloadJson, fingerprint, resultJson, now, now,
+      authUser.user_id, authUser.role, sale.dayId, sale.eventId, sale.stockId, authUser.user_id, sale.stockId));
+
+  const tx = makeInsert("transactions", sale.transaction, { operationId: sale.operationId, fingerprint });
+  statements.push(env.DB.prepare(tx.sql).bind(...tx.params));
+  for (const line of sale.lines) {
+    const insert = makeInsert("ventes_lignes", line, { operationId: sale.operationId, fingerprint });
+    statements.push(env.DB.prepare(insert.sql).bind(...insert.params));
+  }
+  for (const movement of sale.movements) {
+    const insert = makeInsert("mouvements_stock", movement, { operationId: sale.operationId, fingerprint });
+    statements.push(env.DB.prepare(insert.sql).bind(...insert.params));
+  }
+  const changes = [
+    ["transactions", sale.transactionId],
+    ...sale.lines.map((line) => ["ventes_lignes", line.ligne_id]),
+    ...sale.movements.map((movement) => ["mouvements_stock", movement.mouvement_stock_id])
+  ];
+  for (const [entityType, recordId] of changes) {
+    statements.push(env.DB.prepare(`INSERT INTO change_log (entity_type, record_id, change_type, revision, changed_at, operation_id)
+      SELECT ?, ?, 'create', 1, ?, ? WHERE EXISTS (SELECT 1 FROM sync_operations WHERE operation_id = ? AND payload_fingerprint = ?)`)
+      .bind(entityType, recordId, now, sale.operationId, sale.operationId, fingerprint));
+  }
+  statements.push(env.DB.prepare(`UPDATE sync_operations SET server_cursor = (
+      SELECT max(cursor) FROM change_log WHERE operation_id = ?
+    ), updated_at = ? WHERE operation_id = ? AND payload_fingerprint = ?`)
+    .bind(sale.operationId, now, sale.operationId, fingerprint));
+
+  try {
+    const result = await env.DB.batch(statements);
+    const changesWritten = Number(result?.[0]?.meta?.changes || 0);
+    const txWritten = Number(result?.[1]?.meta?.changes || 0);
+    if (!changesWritten) return json({ ok: false, error: "sale_context_not_valid" }, 409);
+    if (txWritten !== 1) return json({ ok: false, error: "sale_write_incomplete" }, 500);
+    const cursor = await env.DB.prepare("SELECT max(cursor) AS cursor FROM change_log WHERE operation_id = ?")
+      .bind(sale.operationId).first();
+    return json({ ok: true, status: "confirmed", idempotent: false, ...JSON.parse(resultJson), server_cursor: Number(cursor?.cursor || 0) }, 201);
+  } catch {
+    try {
+      const existing = await env.DB.prepare("SELECT operation_type, user_id, payload_fingerprint, status, result_json, server_cursor FROM sync_operations WHERE operation_id = ?")
+        .bind(sale.operationId).first();
+      if (existing && existing.operation_type === "sale.create" && existing.user_id === authUser.user_id &&
+          existing.payload_fingerprint === fingerprint && existing.status === "confirmed") {
+        const transactionExists = await env.DB.prepare("SELECT transaction_id FROM transactions WHERE transaction_id = ?")
+          .bind(sale.transactionId).first();
+        if (transactionExists) return json({ ok: true, status: "confirmed", idempotent: true,
+          ...(existing.result_json ? JSON.parse(existing.result_json) : {}), server_cursor: Number(existing.server_cursor || 0) });
+      }
+      if (existing) return json({ ok: false, error: "idempotency_conflict" }, 409);
+      const transactionExists = await env.DB.prepare("SELECT transaction_id FROM transactions WHERE transaction_id = ?")
+        .bind(sale.transactionId).first();
+      if (transactionExists) return json({ ok: false, error: "transaction_id_conflict" }, 409);
+    } catch { /* Do not expose SQL or record contents to clients. */ }
+    return json({ ok: false, error: "sale_write_failed" }, 503);
+  }
+}
+
 export async function handleRequest(request, env = {}) {
   const url = new URL(request.url);
   if (request.method === "OPTIONS") {
@@ -140,6 +463,8 @@ export async function handleRequest(request, env = {}) {
   } else if (request.method === "GET" && url.pathname === "/api/v3/changes") {
     try { response = await getChanges(url, env); }
     catch { response = json({ ok: false, error: "change_feed_unavailable" }, 503); }
+  } else if (request.method === "POST" && url.pathname === "/api/v3/sync/sales") {
+    response = await saveSaleBundle(request, env, auth.user);
   } else {
     response = json({ ok: false, error: "route_not_migrated" }, 501);
   }

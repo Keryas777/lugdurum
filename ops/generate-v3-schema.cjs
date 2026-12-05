@@ -4,6 +4,7 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const inventoryPath = path.join(root, 'docs/architecture/lugdurum-v3-sheets-inventory.md');
 const outputPath = path.join(root, 'db/migrations/0001_v3_schema.sql');
+const workerSchemaPath = path.join(root, 'worker/source-schema.generated.mjs');
 
 const primaryKeys = Object.freeze({
   utilisateurs: 'user_id',
@@ -151,13 +152,27 @@ function buildMigration(tables) {
   return `${statements.join('\n\n')}\n`;
 }
 
+function buildWorkerSchema(tables) {
+  const sourceTables = Object.fromEntries(tables.map((table) => [table.name, {
+    keyField: table.keyField,
+    columns: table.columns.map((column) => column.target)
+  }]));
+  return [
+    '// Généré par npm run generate:v3:schema à partir de l’inventaire réel des onglets.',
+    `export const SOURCE_TABLES = Object.freeze(${JSON.stringify(sourceTables, null, 2)});`,
+    `export const MONEY_FIELDS = Object.freeze(${JSON.stringify(moneyFields, null, 2)});`,
+    ''
+  ].join('\n');
+}
+
 if (require.main === module) {
   const inventory = fs.readFileSync(inventoryPath, 'utf8');
   const tables = parseInventory(inventory);
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   const sql = buildMigration(tables);
   fs.writeFileSync(outputPath, sql);
+  fs.writeFileSync(workerSchemaPath, buildWorkerSchema(tables));
   process.stdout.write(`Migration générée : ${path.relative(root, outputPath)} (${tables.length} tables métier, ${tables.reduce((sum, table) => sum + table.columns.length, 0)} colonnes sources).\n`);
 }
 
-module.exports = { parseInventory, primaryKeys };
+module.exports = { parseInventory, primaryKeys, buildWorkerSchema };

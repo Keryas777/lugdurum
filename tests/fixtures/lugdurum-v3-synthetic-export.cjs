@@ -33,7 +33,8 @@ const fixture = {
     }),
     journees_vente: exportTable('journees_vente', {
       journee_id: 'TEST_DAY_20261205', mission_id: 'TEST_EVENT_20261205', stock_mission_id: 'TEST_STOCK_20261205',
-      date: '2026-12-05', statut: 'EN_COURS', source: 'fixture', vendeurs_autorises: 'TEST_USER_JEROME'
+      date: '2026-12-05', statut: 'EN_COURS', source: 'fixture',
+      vendeurs_autorises: JSON.stringify([{ user_id: 'TEST_USER_JEROME' }])
     }),
     transactions: exportTable('transactions', {
       transaction_id: 'TEST_TX_20261205_001', mission_id: 'TEST_EVENT_20261205', stock_mission_id: 'TEST_STOCK_20261205',

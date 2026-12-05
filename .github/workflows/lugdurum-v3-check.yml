@@ -32,11 +32,12 @@ jobs:
         run: |
           node --check docs/lugdurum-storage-v3.js
           node --check worker/index.mjs
+          node --check worker/source-schema.generated.mjs
           node --check ops/generate-v3-schema.cjs
           node --check ops/prepare-v3-import.cjs
       - name: Vérifier la génération déterministe du schéma
         run: |
           npm run generate:v3:schema
-          git diff --exit-code -- db/migrations/0001_v3_schema.sql
+          git diff --exit-code -- db/migrations/0001_v3_schema.sql worker/source-schema.generated.mjs
       - name: Valider les tests métier V2 et les fondations V3
         run: node --test tests/*.test.cjs

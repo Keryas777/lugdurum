@@ -1,6 +1,93 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const { prepareImport } = require('../ops/prepare-v3-import.cjs');
 const { handleRequest } = require('../worker/index.mjs');
+
+const root = path.resolve(__dirname, '..');
+const schemaSql = fs.readFileSync(path.join(root, 'db/migrations/0001_v3_schema.sql'), 'utf8');
+
+function d1For(database) {
+  const prepared = (sql, args = []) => ({
+    sql,
+    args,
+    bind(...values) { this.args = values; return this; },
+    first() { return database.prepare(this.sql).get(...this.args) || null; },
+    all() { return { results: database.prepare(this.sql).all(...this.args) }; },
+    run() {
+      const result = database.prepare(this.sql).run(...this.args);
+      return { meta: { changes: Number(result.changes || 0), last_row_id: Number(result.lastInsertRowid || 0) } };
+    }
+  });
+  return {
+    prepare: (sql) => prepared(sql),
+    async batch(statements) {
+      database.exec('BEGIN');
+      try {
+        const results = statements.map((statement) => statement.run());
+        database.exec('COMMIT');
+        return results;
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
+    }
+  };
+}
+
+function encodeBase64Url(value) {
+  return Buffer.from(value).toString('base64url');
+}
+
+async function signedToken(secret, claims) {
+  const header = encodeBase64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payload = encodeBase64Url(JSON.stringify(claims));
+  const message = `${header}.${payload}`;
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+  return `${message}.${Buffer.from(signature).toString('base64url')}`;
+}
+
+async function saleHarness({ enabled = true } = {}) {
+  const database = new DatabaseSync(':memory:');
+  database.exec(schemaSql);
+  const fixture = JSON.parse(require('node:child_process').execFileSync(process.execPath,
+    [path.join(__dirname, 'fixtures/lugdurum-v3-synthetic-export.cjs')], { encoding: 'utf8' }));
+  const plan = prepareImport({ input: fixture, importId: 'fixture:worker-test' });
+  for (const statement of plan.batches.flat()) database.exec(statement);
+  const secret = 'worker-test-secret';
+  const token = await signedToken(secret, {
+    aud: 'lugdurum-v3', sub: 'TEST_USER_JEROME', role: 'vendeur',
+    exp: Math.floor(Date.now() / 1000) + 3600
+  });
+  const DB = d1For(database);
+  const env = { DB, AUTH_SECRET: secret, ENVIRONMENT: 'development', SALES_WRITE_ENABLED: enabled ? 'true' : 'false' };
+  const transaction = {
+    transaction_id: 'TEST_TX_V3_002', date_heure: '2026-12-05T11:00:00+01:00',
+    mission_id: 'TEST_EVENT_20261205', stock_mission_id: 'TEST_STOCK_20261205',
+    journee_id: 'TEST_DAY_20261205', user_id: 'TEST_USER_JEROME',
+    mode_paiement: 'ESP', paiement_provider: '', paiement_statut: 'PAYE',
+    total_catalogue_ttc: 18, total_catalogue_ht: 18, total_tva: 0,
+    total_encaisse_ttc: 18, remise_totale: 0, statut: 'validee', source: 'WEBAPP_ESPECES'
+  };
+  const lines = [{
+    ligne_id: 'TEST_TX_V3_002_L01', transaction_id: transaction.transaction_id,
+    mission_id: transaction.mission_id, stock_mission_id: transaction.stock_mission_id,
+    journee_id: transaction.journee_id, sku_id: 'TEST_SKU_OC_50', quantite: 1,
+    prix_unitaire_ttc: 18, prix_unitaire_ht: 18, total_catalogue_ligne_ttc: 18,
+    total_catalogue_ligne_ht: 18, parfum_code: 'TEST_OC', parfum_nom: 'Orange cannelle — fixture',
+    format_cl: 50, statut: 'valide', source: 'WEBAPP_ESPECES'
+  }];
+  const request = (body, pathname = '/api/v3/sync/sales') => new Request(`https://dev.example${pathname}`, {
+    method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const post = (body) => handleRequest(request(body), env);
+  const body = () => ({ operation_id: 'op:worker-sale-0002', transaction: structuredClone(transaction), lines: structuredClone(lines) });
+  return { database, env, post, request, body };
+}
 
 test('health reports the isolated D1 schema without exposing business data', async () => {
   const queries = [];
@@ -69,4 +156,102 @@ test('CORS only reflects an explicitly configured origin', async () => {
   });
   assert.equal(rejected.status, 403);
   assert.equal((await rejected.json()).error, 'origin_not_allowed');
+});
+
+test('sale write route stays disabled unless the isolated development gate is enabled', async () => {
+  const h = await saleHarness({ enabled: false });
+  const response = await h.post(h.body());
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'sale_write_disabled');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?').get('TEST_TX_V3_002').n, 0);
+});
+
+test('sale bundle writes transaction, lines, movements, idempotency and change cursor atomically', async () => {
+  const h = await saleHarness();
+  const first = await h.post(h.body());
+  assert.equal(first.status, 201);
+  const created = await first.json();
+  assert.equal(created.status, 'confirmed');
+  assert.equal(created.idempotent, false);
+  assert.equal(created.line_count, 1);
+  assert.equal(created.movement_count, 1);
+  assert.ok(created.server_cursor > 0);
+
+  const duplicate = await h.post(h.body());
+  assert.equal(duplicate.status, 200);
+  assert.equal((await duplicate.json()).idempotent, true);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?').get('TEST_TX_V3_002').n, 1);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM ventes_lignes WHERE transaction_id=?').get('TEST_TX_V3_002').n, 1);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM mouvements_stock WHERE transaction_id=?').get('TEST_TX_V3_002').n, 1);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?').get('op:worker-sale-0002').n, 3);
+  assert.equal(h.database.prepare('SELECT server_cursor FROM sync_operations WHERE operation_id=?').get('op:worker-sale-0002').server_cursor, created.server_cursor);
+});
+
+test('sale writes reject unverified SumUp returns and invalid mixed-payment splits', async () => {
+  const h = await saleHarness();
+  const sumup = h.body();
+  sumup.transaction.mode_paiement = 'CB';
+  sumup.transaction.paiement_provider = 'SUMUP';
+  sumup.transaction.sumup_foreign_tx_id = 'SUMUP_UNVERIFIED';
+  const sumupResponse = await h.post(sumup);
+  assert.equal(sumupResponse.status, 409);
+  assert.equal((await sumupResponse.json()).error, 'payment_verification_required');
+
+  const mixed = h.body();
+  mixed.transaction.mode_paiement = 'MIXTE';
+  mixed.transaction.source = 'WEBAPP_MIXTE';
+  mixed.transaction.montant_esp = 10;
+  mixed.transaction.montant_cb = 5;
+  mixed.transaction.montant_chq = 0;
+  const mixedResponse = await h.post(mixed);
+  assert.equal(mixedResponse.status, 400);
+  assert.equal((await mixedResponse.json()).error, 'invalid_mixed_payment');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?').get('TEST_TX_V3_002').n, 0);
+});
+
+test('sale route accepts explicit external CB and a fully matched mixed payment', async () => {
+  const cardHarness = await saleHarness();
+  const card = cardHarness.body();
+  card.transaction.mode_paiement = 'CB';
+  card.transaction.paiement_provider = 'EXTERNE';
+  card.transaction.source = 'WEBAPP_CB_MANUEL';
+  card.transaction.note = 'CB encaissée sur un autre appareil, confirmée manuellement.';
+  const cardResponse = await cardHarness.post(card);
+  assert.equal(cardResponse.status, 201);
+
+  const mixedHarness = await saleHarness();
+  const mixed = mixedHarness.body();
+  mixed.transaction.mode_paiement = 'MIXTE';
+  mixed.transaction.paiement_provider = 'EXTERNE';
+  mixed.transaction.source = 'WEBAPP_MIXTE';
+  mixed.transaction.note = 'Part CB encaissée sur un autre appareil.';
+  mixed.transaction.montant_esp = 10;
+  mixed.transaction.montant_cb = 8;
+  mixed.transaction.montant_chq = 0;
+  const mixedResponse = await mixedHarness.post(mixed);
+  assert.equal(mixedResponse.status, 201);
+});
+
+test('sale context guard blocks a non-authorized seller and leaves no partial writes', async () => {
+  const h = await saleHarness();
+  h.database.prepare('UPDATE journees_vente SET vendeurs_autorises=? WHERE journee_id=?')
+    .run(JSON.stringify([{ user_id: 'OTHER_USER' }]), 'TEST_DAY_20261205');
+  const response = await h.post(h.body());
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, 'sale_context_not_valid');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM sync_operations WHERE operation_id=?').get('op:worker-sale-0002').n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?').get('TEST_TX_V3_002').n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM ventes_lignes WHERE transaction_id=?').get('TEST_TX_V3_002').n, 0);
+});
+
+test('sale batch rolls back all rows if any movement id collides', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO mouvements_stock
+    (mouvement_stock_id, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?,0,'{}','test')`).run('MVT_TEST_TX_V3_002_L01_VENTE');
+  const response = await h.post(h.body());
+  assert.equal(response.status, 503);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM sync_operations WHERE operation_id=?').get('op:worker-sale-0002').n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?').get('TEST_TX_V3_002').n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM ventes_lignes WHERE transaction_id=?').get('TEST_TX_V3_002').n, 0);
 });
