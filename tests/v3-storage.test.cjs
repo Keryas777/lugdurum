@@ -136,3 +136,33 @@ test('concurrent retries of one queued operation are idempotent and reject a cha
     { name: 'ConflictError' }
   );
 });
+
+test('confirms the server receipt and local transaction atomically in IndexedDB', async () => {
+  const storage = makeStorage();
+  await storage.persistSaleBundle(saleBundle('ACK'));
+
+  const confirmation = await storage.confirmOperation('TEST_OP_ACK', {
+    status: 'confirmed', idempotent: false, server_cursor: 42
+  });
+  const operation = await storage.get('pending_operations', 'TEST_OP_ACK');
+  const transaction = await storage.get('transactions', 'TEST_TX_ACK');
+  const repeated = await storage.confirmOperation('TEST_OP_ACK', { server_cursor: 42 });
+
+  assert.equal(confirmation.confirmed, true);
+  assert.equal(confirmation.server_cursor, 42);
+  assert.equal(operation.state, 'confirmed');
+  assert.equal(operation.server_cursor, 42);
+  assert.equal(transaction.sync_status, 'confirmed');
+  assert.equal(transaction.server_cursor, 42);
+  assert.equal(repeated.idempotent, true);
+});
+
+test('does not confirm a queued operation if its local transaction is missing', async () => {
+  const storage = makeStorage();
+  await storage.persistSaleBundle(saleBundle('ACK_MISSING'));
+  await storage.deleteEntity('transactions', 'TEST_TX_ACK_MISSING');
+
+  await assert.rejects(storage.confirmOperation('TEST_OP_ACK_MISSING'));
+  const operation = await storage.get('pending_operations', 'TEST_OP_ACK_MISSING');
+  assert.equal(operation.state, 'pending');
+});

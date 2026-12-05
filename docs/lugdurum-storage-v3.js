@@ -338,6 +338,85 @@
       return updated;
     }
 
+    async function confirmOperation(operationId, serverReceipt = {}) {
+      const safeOperationId = String(operationId || "").trim();
+      if (!safeOperationId) throw new TypeError("operation_id manquant pour confirmer la synchronisation.");
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["pending_operations", "transactions"], "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const salesStore = transaction.objectStore("transactions");
+        const operationRequest = operationStore.get(safeOperationId);
+        let operation;
+        let sale;
+        let answer;
+        let failure;
+
+        const decide = () => {
+          if (!operation) {
+            failure = new Error(`Opération locale inconnue : ${safeOperationId}`);
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          if (String(operation.state) === "confirmed") {
+            answer = { confirmed: true, idempotent: true, operation_id: safeOperationId };
+            return;
+          }
+          const transactionId = String(operation.payload?.transaction?.transaction_id || "").trim();
+          if (operation.type !== "sale.create" || !transactionId || !sale) {
+            failure = new Error("L'accusé local doit retrouver la vente complète liée à l'opération.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+
+          const serverCursor = Number(serverReceipt.server_cursor) || 0;
+          const confirmedAt = nowIso();
+          const updatedOperation = {
+            ...operation,
+            state: "confirmed",
+            confirmed_at: confirmedAt,
+            server_cursor: serverCursor,
+            server_receipt: {
+              status: String(serverReceipt.status || "confirmed"),
+              idempotent: Boolean(serverReceipt.idempotent),
+              server_cursor: serverCursor
+            },
+            last_error: ""
+          };
+          const updatedSale = {
+            ...sale,
+            sync_status: "confirmed",
+            synced_at: confirmedAt,
+            server_cursor: serverCursor
+          };
+          operationStore.put(updatedOperation);
+          salesStore.put(updatedSale);
+          answer = { confirmed: true, idempotent: false, operation_id: safeOperationId, server_cursor: serverCursor };
+        };
+
+        operationRequest.onsuccess = () => {
+          operation = operationRequest.result;
+          if (String(operation?.state) === "confirmed") {
+            answer = { confirmed: true, idempotent: true, operation_id: safeOperationId };
+            return;
+          }
+          const transactionId = String(operation?.payload?.transaction?.transaction_id || "").trim();
+          if (!transactionId) {
+            failure = new Error("Payload de vente absent de l'opération locale.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          const saleRequest = salesStore.get(transactionId);
+          saleRequest.onsuccess = () => { sale = saleRequest.result; decide(); };
+          saleRequest.onerror = () => { failure = saleRequest.error; try { transaction.abort(); } catch {} };
+        };
+        operationRequest.onerror = () => { failure = operationRequest.error; try { transaction.abort(); } catch {} };
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Confirmation locale de synchronisation annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
     async function listPendingOperations(limit = 100) {
       const rows = await getAll("pending_operations", { limit: 5000 });
       return rows
@@ -443,6 +522,7 @@
       persistSaleBundle,
       enqueueOperation,
       updateOperation,
+      confirmOperation,
       listPendingOperations,
       migrateLegacyStorage,
       diagnostics

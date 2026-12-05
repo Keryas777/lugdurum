@@ -1,0 +1,146 @@
+(() => {
+  "use strict";
+
+  const MAX_RETRY_MS = 5 * 60 * 1000;
+  const RETRYABLE_STATUSES = new Set([408, 425, 429]);
+  const CONFIGURATION_ERRORS = new Set([
+    "auth_not_configured", "sale_write_disabled", "user_not_authorized",
+    "authentication_required", "invalid_token", "invalid_token_signature"
+  ]);
+
+  function createSync(options = {}) {
+    const storage = options.storage;
+    const baseUrl = String(options.baseUrl || "").trim().replace(/\/+$/, "");
+    const getAccessToken = options.getAccessToken;
+    const fetchImpl = options.fetch || globalThis.fetch;
+    const now = typeof options.now === "function" ? options.now : () => new Date();
+    if (!storage || typeof storage.listPendingOperations !== "function" ||
+      typeof storage.updateOperation !== "function" || typeof storage.confirmOperation !== "function") {
+      throw new TypeError("LugdurumStorage V3 avec file et confirmation atomique requis.");
+    }
+    if (!baseUrl || typeof getAccessToken !== "function" || typeof fetchImpl !== "function") {
+      throw new TypeError("URL API, fournisseur de jeton et fetch requis.");
+    }
+
+    const currentTime = () => {
+      const value = now();
+      return value instanceof Date ? value : new Date(value);
+    };
+
+    async function recordRetry(operation, errorCode) {
+      const attempts = (Number(operation.attempts) || 0) + 1;
+      const delay = Math.min(MAX_RETRY_MS, 1000 * (2 ** Math.min(attempts - 1, 16)));
+      const nextAttempt = new Date(currentTime().getTime() + delay).toISOString();
+      await storage.updateOperation(operation.operation_id, {
+        state: "retry",
+        attempts,
+        last_error: errorCode,
+        next_attempt_at: nextAttempt
+      });
+      return { state: "retry", operation_id: operation.operation_id, attempts, next_attempt_at: nextAttempt };
+    }
+
+    async function recordIntervention(operation, errorCode, state = "needs_intervention") {
+      await storage.updateOperation(operation.operation_id, {
+        state,
+        attempts: Number(operation.attempts) || 0,
+        last_error: errorCode,
+        needs_intervention_at: currentTime().toISOString()
+      });
+      return { state, operation_id: operation.operation_id, error: errorCode };
+    }
+
+    async function syncOnce(optionsForRun = {}) {
+      let accessToken;
+      try { accessToken = String(await getAccessToken() || "").trim(); }
+      catch { accessToken = ""; }
+      if (!accessToken) return { ok: false, blocked: "authentication_required", processed: 0, results: [] };
+
+      const limit = Math.max(1, Math.min(100, Number(optionsForRun.limit) || 25));
+      const queued = await storage.listPendingOperations(limit);
+      const results = [];
+      for (const operation of queued) {
+        const dueAt = Date.parse(operation.next_attempt_at || "");
+        if (Number.isFinite(dueAt) && dueAt > currentTime().getTime()) {
+          results.push({ state: "deferred", operation_id: operation.operation_id });
+          continue;
+        }
+        if (String(operation.type) !== "sale.create") {
+          results.push(await recordIntervention(operation, "operation_type_not_supported"));
+          continue;
+        }
+        const transaction = operation.payload?.transaction;
+        const lines = operation.payload?.lines;
+        if (!transaction?.transaction_id || !Array.isArray(lines) || !lines.length) {
+          results.push(await recordIntervention(operation, "sale_payload_incomplete"));
+          continue;
+        }
+
+        let response;
+        try {
+          response = await fetchImpl(`${baseUrl}/api/v3/sync/sales`, {
+            method: "POST",
+            credentials: "omit",
+            headers: {
+              authorization: `Bearer ${accessToken}`,
+              "content-type": "application/json"
+            },
+            body: JSON.stringify({
+              operation_id: operation.operation_id,
+              transaction,
+              lines
+            })
+          });
+        } catch {
+          results.push(await recordRetry(operation, "network_unavailable"));
+          continue;
+        }
+
+        let body;
+        try { body = await response.json(); }
+        catch { body = null; }
+        const errorCode = String(body?.error || "api_response_invalid");
+        if (response.ok && body?.ok === true && body.status === "confirmed") {
+          try {
+            await storage.confirmOperation(operation.operation_id, body);
+            results.push({ state: "confirmed", operation_id: operation.operation_id, idempotent: Boolean(body.idempotent) });
+          } catch {
+            // Keep the queue item retryable. Server idempotence makes a replay safe.
+            results.push({ state: "local_ack_pending", operation_id: operation.operation_id });
+            break;
+          }
+          continue;
+        }
+        if (CONFIGURATION_ERRORS.has(errorCode)) {
+          results.push(await recordIntervention(operation, errorCode));
+          continue;
+        }
+        if (response.status === 409) {
+          results.push(await recordIntervention(operation, errorCode, "conflict"));
+          continue;
+        }
+        if (RETRYABLE_STATUSES.has(response.status) || response.status >= 500) {
+          results.push(await recordRetry(operation, errorCode));
+          continue;
+        }
+        results.push(await recordIntervention(operation, errorCode));
+      }
+
+      return {
+        ok: true,
+        processed: results.filter((item) => item.state === "confirmed").length,
+        retried: results.filter((item) => item.state === "retry").length,
+        conflicts: results.filter((item) => item.state === "conflict").length,
+        needs_intervention: results.filter((item) => item.state === "needs_intervention").length,
+        deferred: results.filter((item) => item.state === "deferred").length,
+        results
+      };
+    }
+
+    return Object.freeze({ syncOnce });
+  }
+
+  const api = Object.freeze({ create: createSync });
+  globalThis.LugdurumSyncV3 = api;
+  if (typeof module === "object" && module.exports) module.exports = api;
+})();
