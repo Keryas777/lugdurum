@@ -134,8 +134,21 @@ jobs:
           (cd "$REMOTE_CURRENT" && clasp pull)
           (cd "$REMOTE_VERSION" && clasp pull --versionNumber "$EXPECTED_VERSION")
           if [[ "$ACTION_MODE" == "verify" ]]; then
-            diff -qr --exclude=.clasp.json "$REMOTE_CURRENT" candidate/apps-script
-            echo "Sources déployées identiques au candidat."
+            node - "$REMOTE_CURRENT" <<'NODE'
+            const { collectProject } = require('./candidate/ops/apps-script-preflight.cjs');
+            const remote = collectProject(process.argv[2]);
+            const candidate = collectProject('candidate/apps-script');
+            if (JSON.stringify(remote.manifest) !== JSON.stringify(candidate.manifest)) {
+              throw new Error('Le manifeste distant diffère du candidat.');
+            }
+            const paths = [...new Set([...remote.sources.keys(), ...candidate.sources.keys()])].sort();
+            const differences = paths.filter(file => {
+              const left = remote.sources.get(file), right = candidate.sources.get(file);
+              return !left || !right || !left.equals(right);
+            });
+            if (differences.length) throw new Error('Sources déployées différentes du candidat: ' + differences.join(', '));
+            console.log('Sources déployées identiques au candidat (' + paths.length + ' fichiers normalisés).');
+            NODE
           else
             node candidate/ops/apps-script-preflight.cjs \
               --current "$REMOTE_CURRENT" \
