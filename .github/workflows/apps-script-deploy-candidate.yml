@@ -21,7 +21,7 @@ on:
         required: true
         default: preflight
         type: choice
-        options: [preflight, deploy]
+        options: [preflight, verify, deploy]
       confirmation:
         description: "Saisir DEPLOYER_LUGDURUM:<SHA complet>"
         required: true
@@ -52,7 +52,7 @@ jobs:
           [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]
           [[ "$EXPECTED_VERSION" =~ ^[0-9]+$ ]]
           [[ "$CONFIRMATION" == "DEPLOYER_LUGDURUM:$CANDIDATE_SHA" ]]
-          [[ "$ACTION_MODE" == "preflight" || "$ACTION_MODE" == "deploy" ]]
+          [[ "$ACTION_MODE" == "preflight" || "$ACTION_MODE" == "verify" || "$ACTION_MODE" == "deploy" ]]
           PR_JSON=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
           [[ "$(jq -r '.state' <<<"$PR_JSON")" == "open" ]]
           [[ "$(jq -r '.head.sha' <<<"$PR_JSON")" == "$CANDIDATE_SHA" ]]
@@ -98,6 +98,7 @@ jobs:
       - name: Vérifier l'URL API, le déploiement et les sources distantes avant toute écriture
         env:
           EXPECTED_VERSION: ${{ inputs.expected_production_version }}
+          ACTION_MODE: ${{ inputs.action }}
         run: |
           node <<'NODE'
           const fs = require('node:fs');
@@ -132,10 +133,15 @@ jobs:
           ' "$RUNNER_TEMP/deployments.txt" "$DEPLOYMENT_ID" "$EXPECTED_VERSION"
           (cd "$REMOTE_CURRENT" && clasp pull)
           (cd "$REMOTE_VERSION" && clasp pull --versionNumber "$EXPECTED_VERSION")
-          node candidate/ops/apps-script-preflight.cjs \
-            --current "$REMOTE_CURRENT" \
-            --production "$REMOTE_VERSION" \
-            --candidate candidate/apps-script
+          if [[ "$ACTION_MODE" == "verify" ]]; then
+            diff -qr --exclude=.clasp.json "$REMOTE_CURRENT" candidate/apps-script
+            echo "Sources déployées identiques au candidat."
+          else
+            node candidate/ops/apps-script-preflight.cjs \
+              --current "$REMOTE_CURRENT" \
+              --production "$REMOTE_VERSION" \
+              --candidate candidate/apps-script
+          fi
 
       - name: Écrire et publier sur le déploiement existant
         id: publish
@@ -164,7 +170,7 @@ jobs:
           ' "$RUNNER_TEMP/deployments-after.txt" "$DEPLOYMENT_ID" "$EXPECTED_VERSION"
 
       - name: Vérifier les lectures de production sans écriture de données
-        if: inputs.action == 'deploy'
+        if: inputs.action == 'deploy' || inputs.action == 'verify'
         run: |
           node <<'NODE'
           const fs=require('node:fs');
@@ -181,11 +187,14 @@ jobs:
             return JSON.parse(match[1]);
           }
           (async()=>{
+            const ping=await read('ping',{});
+            if(String(ping.version||ping.api_version||'')!=='V18_MIXED_PAYMENT_CAPABILITY') throw new Error('Backend incapable du paiement mixte.');
+            console.log('ping OK; capacité V18_MIXED_PAYMENT_CAPABILITY confirmée.');
             const payload=await read('getCollectiveGoal',{goal_id:'noel-2026'});
             const data=payload.goal||payload.data||payload.result||payload;
             if(data.available===false || !Number.isFinite(Number(data.amount)) ||
-              Number(data.target)!==14000 || Number(data.eligible_day_count)!==21) throw new Error('Agrégat collectif invalide.');
-            console.log('getCollectiveGoal OK; montant réel: '+Number(data.amount)+' EUR; cible: 14000 EUR.');
+              ![15000,16000,17500].includes(Number(data.target)) || Number(data.eligible_day_count)!==21) throw new Error('Agrégat collectif invalide.');
+            console.log('getCollectiveGoal OK; montant réel: '+Number(data.amount)+' EUR; cible Noël: 15 000 / 16 000 / 17 500 EUR.');
             const home=await read('getHomeData',{user_id:'U_JEROME'});
             if(home.success===false || home.error) throw new Error('getHomeData en échec après publication.');
             console.log('getHomeData reste opérationnel en lecture seule.');
