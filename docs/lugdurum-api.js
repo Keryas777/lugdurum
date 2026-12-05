@@ -1327,6 +1327,23 @@
         if (batch.length === 0) break;
 
         try {
+          const containsMixedBundle = batch.some((item) =>
+            item.action === "saveVenteRapideBundle" &&
+            String(item.payload?.transaction?.mode_paiement || "").toUpperCase() === "MIXTE"
+          );
+          if (containsMixedBundle) {
+            const capability = await requestGet("ping", {}, {
+              flushBeforeRead: false,
+              schedulePendingFlush: false,
+              maintenance: true
+            });
+            if (capability?.version !== "V18_MIXED_PAYMENT_CAPABILITY") {
+              try { localStorage.removeItem("lugdurum_mixed_backend_capability_v1"); } catch {}
+              const error = new Error("Écriture mixte conservée en attente : le backend ne confirme plus la capacité Mixte.");
+              error.queueable = false;
+              throw error;
+            }
+          }
           const batchPayload = {
             actions: batch.map((item) => ({
               queue_id: item.id,
