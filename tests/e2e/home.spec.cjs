@@ -830,8 +830,33 @@ test('la modale vendeur reste en lecture seule et bascule entre total et journé
   await page.locator('[data-seller-id="U_ANTHONY"]').click();
   await expect(page.locator('#sellerGoalOverlay')).toBeVisible();
   await expect(page.locator('#sellerGoalName')).toHaveText('Anthony');
-  await expect(page.locator('#sellerGoalContent')).toContainText('463,86');
+  await expect(page.locator('.sellerGoalPeriod button').first()).toHaveAttribute('data-period','daily');
+  await expect(page.locator('.sellerGoalPeriod button').last()).toHaveAttribute('data-period','total');
+  await expect(page.locator('[data-period="daily"]')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('[data-period="total"]')).toHaveAttribute('aria-pressed','false');
+  await expect(page.locator('#sellerGoalContent')).toContainText('46,12');
   await expect(page.locator('#sellerGoalContent')).toContainText('Vanille Bleue');
+  await page.locator('[data-period="total"]').click();
+  await expect(page.locator('[data-period="total"]')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('#sellerGoalContent')).toContainText('463,86');
+  await expect(page.locator('#sellerGoalContent')).toContainText('Abricot Tonka');
+  await expect(page.locator('.sellerGoalPayCard').first().locator('span')).toHaveText('Carte bancaire');
+  await expect(page.locator('.sellerGoalPayCard').first().locator('strong')).toContainText('300,00');
+  const layout = await page.locator('#sellerGoalContent').evaluate(root => {
+    const label = root.querySelector('.sellerGoalPayCard > span').getBoundingClientRect();
+    const amount = root.querySelector('.sellerGoalPayCard > strong').getBoundingClientRect();
+    const row = root.querySelector('.saleDetailsProductRow');
+    const code = row.querySelector('.saleDetailsProductCode').getBoundingClientRect();
+    const name = row.querySelector('.saleDetailsProductName > span:last-child').getBoundingClientRect();
+    const quantity = row.querySelector('strong').getBoundingClientRect();
+    return {
+      stackedPayment: amount.top > label.bottom,
+      separatedProduct: code.right < name.left && name.right < quantity.left,
+      noBullets: getComputedStyle(row.parentElement).listStyleType === 'none',
+      cardGap: root.querySelector('.sellerGoalFormat').getBoundingClientRect().top > root.querySelector('.sellerGoalPayGrid').getBoundingClientRect().bottom
+    };
+  });
+  expect(layout).toEqual({ stackedPayment:true, separatedProduct:true, noBullets:true, cardGap:true });
   await page.locator('[data-period="daily"]').click();
   await expect(page.locator('[data-period="daily"]')).toHaveAttribute('aria-pressed','true');
   await expect(page.locator('#sellerGoalContent')).toContainText('Journée du');
@@ -839,6 +864,8 @@ test('la modale vendeur reste en lecture seule et bascule entre total et journé
   await page.clock.fastForward(30000);
   await expect(page.locator('[data-period="daily"]')).toHaveAttribute('aria-pressed','true');
   await expect.poll(() => page.evaluate(() => window.__LUGDURUM_FIXTURE_STATE__.sellerDetailsCalls.length)).toBe(2);
+  await page.locator('[data-period="total"]').click();
+  await expect(page.locator('#sellerGoalContent')).toContainText('463,86');
   await page.locator('#sellerGoalClose').click();
   await expect(page.locator('#sellerGoalOverlay')).toBeHidden();
   await expect(page.locator('#collectiveGoalDetails')).toBeVisible();
@@ -846,11 +873,13 @@ test('la modale vendeur reste en lecture seule et bascule entre total et journé
   expect(await page.evaluate(() => window.__LUGDURUM_FIXTURE_STATE__.sellerDetailsCalls.length)).toBe(2);
   await page.locator('[data-seller-id="U_JEROME"]').click();
   await expect(page.locator('#sellerGoalName')).toHaveText('Jérôme');
-  await expect(page.locator('[data-period="total"]')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('[data-period="daily"]')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('[data-period="total"]')).toHaveAttribute('aria-pressed','false');
   await expect(page.locator('#sellerGoalAvatar')).toHaveAttribute('src', /jerome\.webp$/);
   await page.locator('#sellerGoalClose').click();
   await page.locator('[data-seller-id="U_WILL"]').click();
   await expect(page.locator('#sellerGoalName')).toHaveText('William');
+  await expect(page.locator('[data-period="daily"]')).toHaveAttribute('aria-pressed','true');
   await expect(page.locator('#sellerGoalAvatar')).toHaveAttribute('src', /william\.webp$/);
   await page.locator('#sellerGoalClose').click();
   await expect(page.locator('#collectiveGoal')).toHaveAttribute('aria-labelledby','collectiveGoalTitle');
