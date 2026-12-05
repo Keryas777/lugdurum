@@ -7,7 +7,8 @@ Dernière mise à jour : 5 décembre 2026. Document de suivi du chantier isolé 
 - Dépôt : `Keryas777/lugdurum`.
 - `main` relu au démarrage : `1b9f6f0630f0c34b5c31dc4052bc8f0aeccfac58` (correctif de rétention des mouvements de stock, PR #77).
 - Branche de travail : `work/lugdurum-v3-indexeddb-d1`.
-- PR : brouillon à ouvrir après le premier commit de fondations.
+- PR principale : [#78 — brouillon](https://github.com/Keryas777/lugdurum/pull/78).
+- Dernier SHA distant constaté : `bb9c1f6d4fa8981970d4af9783ac22f74d97f9b9` (fondations initiales).
 - Production : aucune modification des pages, Apps Script, Google Sheets, SumUp ou PWA.
 - Workflows examinés : les workflows PR sont des validations ; les deux workflows Apps Script de déploiement sont déclenchés manuellement (`workflow_dispatch`). La branche V3 ne déclenche pas ces déploiements.
 
@@ -68,7 +69,7 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 | Vérifier le `main` réel et l'isolation CI | Terminé | SHA `1b9f6f0…`; workflows et déclencheurs lus |
 | Vérifier l'identité Cloudflare Lugdurum et l'absence de ressources existantes | Terminé | profil, compte, D1 et Workers lus en GET |
 | Inventorier les onglets et en-têtes réels du classeur | Terminé (lecture seule) | 27 onglets, colonnes et anomalies agrégées consignés |
-| Ouvrir la PR de suivi | En cours | branche locale créée ; premier commit puis publication de la PR brouillon |
+| Ouvrir la PR de suivi | Terminé | PR brouillon #78, branche dédiée ; aucun déploiement de production associé |
 | Créer D1/Worker de développement | Terminé (santé seulement) | D1/Worker dédiés créés dans le compte Lugdurum ; aucun secret, jeu de données ni accès de production |
 | Implémenter migrations, API, stockage local, synchronisation et tests | En cours | schéma source, fondation IDB, santé/contrat de base Worker et garde-fous CI ajoutés ; routes métier et migration complète restent à faire |
 | Import, réconciliation et benchmark | À faire | fixtures synthétiques d'abord ; aucun import réel dans la base de test sans rapport préalable |
@@ -80,7 +81,7 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 - Migration `0001_v3_schema.sql` : 27 tables métier + tables de version, mapping de colonnes, opérations idempotentes, journal différentiel, imports, erreurs d'import et conflits. Clés étrangères volontairement différées jusqu'au rapport d'anomalies, afin de ne pas faire rejeter silencieusement l'historique.
 - IndexedDB : 27 object stores métier et 5 stores techniques (file durable, tentatives de paiement, import local, état de migration, méta de synchro). La vente locale transaction/lignes/mouvements/file est écrite atomiquement et rejouable par identifiants stables.
 - Worker : `/api/v3/health`, `/api/v3/bootstrap` et `/api/v3/changes`; authentification JWT de base, CORS par liste d'origines, pagination différentielle. Les routes bootstrap/changes nécessitent un secret serveur ; aucun endpoint métier n'est encore transposé.
-- Tests locaux : `node --test tests/*.test.cjs` — 231 réussis, 0 échec ; génération de schéma déterministe vérifiée ; migration SQL exécutée sur SQLite. Le test Playwright de stockage est prêt, mais le navigateur Chromium de l'environnement local est incomplet et son téléchargement est refusé ; le workflow navigateur existant exécutera ces tests après ouverture de la PR.
+- Tests locaux : `node --test tests/*.test.cjs` — 231 réussis, 0 échec ; génération de schéma déterministe vérifiée ; migration SQL exécutée sur SQLite. Le navigateur Chromium local est incomplet et son téléchargement est refusé ; les workflows GitHub navigateur et V3 ont démarré sur la PR et restent à confirmer.
 - Aucun benchmark V2/V3, import, rapport de réconciliation ni test iPhone physique à ce jalon.
 - Point bloquant de conception avant données réelles : le profil vendeur V2 n'est pas une identité serveur. Définir la distribution des identifiants d'authentification aux vendeurs sans exposer de secret dans l'application statique ; continuer entre-temps avec des fixtures synthétiques et routes fermées.
 
