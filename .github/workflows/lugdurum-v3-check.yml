@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "db/migrations/**"
+      - "docs/lugdurum-api.js"
       - "docs/lugdurum-storage-v3.js"
       - "docs/lugdurum-sync-v3.js"
       - "docs/architecture/lugdurum-v3-*.md"
@@ -31,6 +32,7 @@ jobs:
       - run: npm ci
       - name: Vérifier la syntaxe des modules V3
         run: |
+          node --check docs/lugdurum-api.js
           node --check docs/lugdurum-storage-v3.js
           node --check docs/lugdurum-sync-v3.js
           node --check worker/index.mjs

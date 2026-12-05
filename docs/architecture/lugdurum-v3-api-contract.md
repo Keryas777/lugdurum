@@ -80,8 +80,12 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 
 Cette route est une première lecture bornée, pas encore l'implémentation
 complète de `getHomeData`, `getVenteRapideData`, des statistiques ou des lectures
-de facturation/production. Le client `LugdurumAPI` et les pages ne l'appellent
-pas encore. La pagination doit être consommée explicitement par la future
+de facturation/production. La façade `LugdurumAPI` sait appeler cette route
+uniquement avec `{ backend: "v3" }`; elle exige un environnement de développement,
+l'origine exacte du Worker Lugdurum et `window.LugdurumV3Auth.getAccessToken`.
+Elle n'envoie pas les cookies et ne revient pas à Apps Script en cas d'erreur.
+Aucun module métier ni aucune page n'utilise encore ce mode. La pagination doit
+être consommée explicitement par la future
 couche de stockage V3; un premier lot seul ne représente pas un historique
 complet. Le flux `/changes` devra gagner un filtrage de portée avant toute
 utilisation par les vendeurs.

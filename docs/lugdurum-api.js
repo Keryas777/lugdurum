@@ -1704,6 +1704,93 @@
     }
   };
 
+  // Transport V3 explicitement opt-in. Il reste inactif tant qu'une page de
+  // préproduction ne fournit pas sa configuration et un fournisseur d'identité.
+  // Aucun repli vers Apps Script n'est effectué après une erreur V3.
+  const requestCoreDataV3 = async (tables = [], options = {}) => {
+    const config = window.LugdurumV3Config || {};
+    if (config.environment !== "development") {
+      throw new Error("La configuration API V3 de développement est absente ou invalide.");
+    }
+
+    let endpoint;
+    try {
+      endpoint = new URL(String(config.apiBaseUrl || ""));
+    } catch {
+      throw new Error("URL de l'API V3 de développement invalide.");
+    }
+    if (endpoint.protocol !== "https:" ||
+        endpoint.hostname !== "lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev" ||
+        !["", "/"].includes(endpoint.pathname) ||
+        endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+      throw new Error("L'API V3 doit utiliser une origine Workers HTTPS de développement.");
+    }
+
+    const auth = window.LugdurumV3Auth;
+    if (!auth || typeof auth.getAccessToken !== "function") {
+      throw new Error("Authentification V3 indisponible : aucun fournisseur de jeton.");
+    }
+    let accessToken = "";
+    try {
+      accessToken = String(await auth.getAccessToken() || "").trim();
+    } catch {
+      accessToken = "";
+    }
+    if (!accessToken) throw new Error("Authentification V3 requise.");
+
+    const startedAt = Date.now();
+    const url = new URL("/api/v3/core-data", endpoint.origin);
+    const normalizedTables = normalizeCoreTablesParam(tables);
+    url.searchParams.set("tables", normalizedTables.join(","));
+    const limit = Number(options.limit);
+    if (Number.isInteger(limit) && limit > 0) url.searchParams.set("limit", String(limit));
+    if (options.cursor !== undefined && options.cursor !== null && options.cursor !== "") {
+      url.searchParams.set("cursor", typeof options.cursor === "string"
+        ? options.cursor
+        : JSON.stringify(options.cursor));
+    }
+
+    try {
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timeout = controller
+        ? window.setTimeout(() => controller.abort(), Math.max(1000, Number(options.timeoutMs) || 15000))
+        : null;
+      let response;
+      try {
+        response = await fetch(url.toString(), {
+          method: "GET",
+          cache: "no-store",
+          credentials: "omit",
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${accessToken}`
+          },
+          ...(controller ? { signal: controller.signal } : {})
+        });
+      } finally {
+        if (timeout !== null) window.clearTimeout(timeout);
+      }
+      let result;
+      try {
+        result = await response.json();
+      } catch {
+        throw new Error("Réponse JSON V3 invalide.");
+      }
+      if (!response.ok || result?.ok !== true) {
+        const error = new Error(String(result?.error || `Erreur API V3 HTTP ${response.status}`));
+        error.status = response.status;
+        error.api_result = result;
+        error.action = "getCoreData";
+        throw error;
+      }
+      markDataOnline("getCoreData V3", Date.now() - startedAt);
+      return result;
+    } catch (error) {
+      markDataLocalAfterReadError("getCoreData V3", error);
+      throw error;
+    }
+  };
+
   const afterSuccessfulDirectWrite = (action) => {
     // Un POST direct a réussi : la connexion est probablement rétablie.
     // Ne pas conserver le délai de repli d'une précédente erreur réseau.
@@ -3012,6 +3099,7 @@
     getRecettesMatieresData,
 
     getCoreData(tables = [], options = {}) {
+      if (options.backend === "v3") return requestCoreDataV3(tables, options);
       return requestGet(
         "getCoreData",
         {
@@ -3019,6 +3107,10 @@
         },
         options
       );
+    },
+
+    getCoreDataV3(tables = [], options = {}) {
+      return requestCoreDataV3(tables, options);
     },
 
     // Lecture ciblée de la clôture, à utiliser en priorité après déploiement

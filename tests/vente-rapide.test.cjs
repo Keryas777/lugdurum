@@ -39,6 +39,7 @@ function element() {
 }
 
 let nextDevice = 0;
+const todayIsoParis = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
 
 function setup(saveBundle, pendingCount = () => 0, options = {}) {
   const id = ++nextDevice;
@@ -74,7 +75,7 @@ function setup(saveBundle, pendingCount = () => 0, options = {}) {
     history: { replaceState() {} },
     crypto: { randomUUID: () => "device-" + id + "-uuid-" + ++seq },
     LugdurumDayContext: {
-      parisDateIso: () => new Date().toISOString().slice(0, 10),
+      parisDateIso: () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date()),
       isOpen: () => true,
       isAuthorized: () => true,
       canSell: (day, userId, stock) => ({ allowed: Boolean(day && stock), reason: "" })
@@ -124,7 +125,7 @@ function setup(saveBundle, pendingCount = () => 0, options = {}) {
   }, { filename: "vente-rapide.js" });
 
   const api = window.__test;
-  const testDate = new Date().toISOString().slice(0, 10);
+  const testDate = todayIsoParis();
   api.state.journeeActive = {
     mission_id: "MS_TEST", stock_mission_id: "MS_TEST",
     event_id: "EV_TEST", journee_id: "JV_TEST",
@@ -569,13 +570,8 @@ test("CB externe après refus de SumUp : panier restauré et pas de paiement lan
   assert.equal(app.calls[0].transaction.sumup_foreign_tx_id, "");
 });
 
-const todayIsoLocal = () => {
-  const date = new Date();
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-};
-
 const gerzatSharedFixture = () => {
-  const date = todayIsoLocal();
+  const date = todayIsoParis();
   const missionsStock = [
     { mission_id: "MST_OLD", nom: "Gerzat (doublon)", statut: "annule",
       total_bouteilles_preparees: 0 },
@@ -702,7 +698,7 @@ test("URL de l’accueil vers une journée sans stock ne bascule pas vers une au
   const fixture = gerzatSharedFixture();
   fixture.journees.push({
     journee_id: "J_NO_STOCK", mission_id: "EV_NO_STOCK",
-    date: todayIsoLocal(), statut: "prevu"
+    date: todayIsoParis(), statut: "prevu"
   });
   const result = phone.api.selectSharedSalesContext(
     fixture.missionsStock, fixture.journees,
@@ -716,7 +712,7 @@ test("le cache hors ligne ne remplace pas une journée explicite par celle du jo
   const fixture = gerzatSharedFixture();
   fixture.journees.push({
     journee_id: "J_NO_STOCK", mission_id: "EV_NO_STOCK",
-    date: todayIsoLocal(), statut: "prevu"
+    date: todayIsoParis(), statut: "prevu"
   });
   phone.api.state.journeeActive.user_id = "U_JEROME";
   phone.store.set("lugdurum_missions_stock", JSON.stringify(fixture.missionsStock));
@@ -734,7 +730,7 @@ test("Plusieurs journées aujourd'hui : aucune mission sélectionnée au hasard"
   fixture.missionsStock.push({ mission_id: "MST_OTHER", statut: "pret" });
   fixture.journees.push({
     journee_id: "J_OTHER", stock_mission_id: "MST_OTHER",
-    date: todayIsoLocal(), statut: "pret"
+    date: todayIsoParis(), statut: "pret"
   });
   const result = phone.api.selectSharedSalesContext(
     fixture.missionsStock, fixture.journees, {}
