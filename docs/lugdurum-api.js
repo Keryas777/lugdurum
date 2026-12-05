@@ -2438,6 +2438,7 @@
         single_action: true
       };
     } catch (error) {
+      if (String(payload?.transaction?.mode_paiement || "").toUpperCase() === "MIXTE") throw error;
       if (isUnknownPostActionError(error, "saveVenteRapideBundle")) {
         console.warn(
           "saveVenteRapideBundle indisponible côté Apps Script, fallback détaillé utilisé.",
