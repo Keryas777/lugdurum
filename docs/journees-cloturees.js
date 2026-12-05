@@ -2,7 +2,7 @@
   "use strict";
 
   /*
-    Journées clôturées V5 :
+    Journées clôturées V6 :
     - Vue détail : ventes par produit en tableau Ref / 50 cL / 20 cL.
     - Regroupement par gamme : Prestige / Exception / Collection.
     - Le CA par parfum reste calculé mais n’est plus affiché dans le détail produit.
@@ -221,8 +221,20 @@
       !["annule", "annulee", "annulé", "annulée", "refuse", "refusé", "refusee", "refusée"].includes(statut);
   };
 
+  // mission_id identifies the commercial event; stock_mission_id is logistics.
   const getMissionId = (item) =>
-    String(item?.stock_mission_id || item?.mission_id || item?.evenement_id || "").trim();
+    String(item?.mission_id || item?.evenement_id || "").trim();
+
+  const getStockMissionId = (item) =>
+    String(item?.stock_mission_id || "").trim();
+
+  const isClosedDay = (item) =>
+    ["cloture", "cloturee"].includes(normalizeText(item?.statut));
+
+  const isHistorical = (item) =>
+    normalizeText(item?.source) === "saisie_historique" ||
+    /^(J_HIST_|EVT_HIST_|MST_HIST_)/i.test(getJourneeId(item)) ||
+    /^(EVT_HIST_|MST_HIST_)/i.test(getMissionId(item));
 
   const getJourneeId = (item) =>
     String(item?.journee_id || item?.day_id || "").trim();
@@ -313,11 +325,11 @@
     return "Collection";
   };
 
-  const getMissionMap = () => {
+  const getMissionMap = (missions) => {
     const map = new Map();
 
-    [...state.missions, ...state.missionsStock].forEach((mission) => {
-      const id = getMissionId(mission);
+    missions.forEach((mission) => {
+      const id = getMissionId(mission) || getStockMissionId(mission);
       if (id) map.set(id, mission);
     });
 
@@ -353,6 +365,8 @@
             lines.push({
               transaction_id: transactionId,
               mission_id: getMissionId(transaction),
+              stock_mission_id: getStockMissionId(transaction),
+              source: transaction.source,
               journee_id: getJourneeId(transaction),
               sku_id: item.sku_id,
               parfum_code: item.parfum_code,
@@ -374,6 +388,8 @@
               lines.push({
                 transaction_id: transactionId,
                 mission_id: getMissionId(transaction),
+              stock_mission_id: getStockMissionId(transaction),
+              source: transaction.source,
                 journee_id: getJourneeId(transaction),
                 sku_id: product.sku_id,
                 parfum_code: product.parfum_code,
@@ -429,7 +445,9 @@
 
         return {
           transaction_id: String(line.transaction_id || "").trim(),
-          mission_id: getMissionId(line) || getMissionId(transaction || {}),
+          mission_id: getMissionId(line) || getMissionId(transaction),
+          stock_mission_id: getStockMissionId(line) || getStockMissionId(transaction),
+          source: line.source || transaction?.source,
           journee_id: getJourneeId(line) || getJourneeId(transaction || {}),
           sku_id: skuId,
           parfum_code: String(line.parfum_code || catalogue?.parfum_code || parsed.parfum_code || "?").toUpperCase(),
@@ -516,15 +534,28 @@
   };
 
   const buildDaySummaries = () => {
-    const missionMap = getMissionMap();
+    const missionMap = getMissionMap(state.missions);
+    const stockMissionMap = getMissionMap(state.missionsStock);
     const journeeMap = getJourneeMap();
     const map = new Map();
 
-    const getOrCreate = ({ journeeId = "", missionId = "", date = "" }) => {
-      const key = journeeId || `${missionId || "NO_MISSION"}_${date || "NO_DATE"}`;
+    const getOrCreate = ({ journeeId = "", missionId = "", stockMissionId = "", date = "", source = "" }) => {
       const journee = journeeId ? journeeMap.get(journeeId) : null;
-      const resolvedMissionId = missionId || getMissionId(journee || {});
+      const resolvedMissionId = getMissionId(journee) || missionId;
+      const resolvedStockId = getStockMissionId(journee) || stockMissionId;
+      const historical = isHistorical(journee) || isHistorical({
+        journee_id: journeeId, mission_id: resolvedMissionId, source
+      });
+
+      // A known day must actually be closed. An orphaned historical import
+      // is the only compatibility exception, never an ordinary live sale.
+      if (journee ? !isClosedDay(journee) : !historical) return null;
+
+      const key = journeeId || `${resolvedMissionId || resolvedStockId || "NO_MISSION"}_${date || "NO_DATE"}`;
       const mission = missionMap.get(resolvedMissionId) || null;
+      const legacyStock = historical
+        ? stockMissionMap.get(resolvedStockId || resolvedMissionId)
+        : null;
       const resolvedDate = journee?.date || date || "";
 
       if (!map.has(key)) {
@@ -534,10 +565,10 @@
           mission_id: resolvedMissionId,
           date: resolvedDate,
           year: getYearFromDate(resolvedDate),
-          label: [mission?.nom || journee?.nom || journee?.evenement || "Journée", journee?.jour_label || ""]
+          label: [mission?.nom || journee?.nom || journee?.evenement || legacyStock?.nom || "Journée", journee?.jour_label || ""]
             .filter(Boolean)
             .join(" — "),
-          ville: mission?.ville || journee?.ville || "",
+          ville: mission?.ville || journee?.ville || legacyStock?.ville || "",
           statut: journee?.statut || "",
           ca: 0,
           frais: 0,
@@ -565,11 +596,13 @@
     };
 
     state.journees
-      .filter((journee) => normalizeText(journee.statut) === "cloture")
+      .filter(isClosedDay)
       .forEach((journee) => {
         getOrCreate({
           journeeId: getJourneeId(journee),
           missionId: getMissionId(journee),
+          stockMissionId: getStockMissionId(journee),
+          source: journee.source,
           date: journee.date || ""
         });
       });
@@ -584,8 +617,11 @@
         const summary = getOrCreate({
           journeeId,
           missionId,
+          stockMissionId: getStockMissionId(transaction),
+          source: transaction.source,
           date: journeeId ? "" : transactionDate
         });
+        if (!summary) return;
 
         summary.ca += getTransactionAmount(transaction);
         summary.tickets += 1;
@@ -606,8 +642,11 @@
         const summary = getOrCreate({
           journeeId,
           missionId,
+          stockMissionId: getStockMissionId(item),
+          source: item.source,
           date: journeeId ? "" : fraisDate
         });
+        if (!summary) return;
 
         addFrais(summary, item);
 
@@ -619,20 +658,16 @@
       const summary = getOrCreate({
         journeeId: line.journee_id,
         missionId: line.mission_id,
+        stockMissionId: line.stock_mission_id,
+        source: line.source,
         date: ""
       });
+      if (!summary) return;
 
       addProduct(summary, line);
     });
 
     return [...map.values()]
-      .filter((summary) => (
-        normalizeText(summary.statut) === "cloture" ||
-        summary.ca > 0 ||
-        summary.tickets > 0 ||
-        summary.products.size > 0 ||
-        summary.frais > 0
-      ))
       .map((summary) => ({
         ...summary,
         paiements: [...summary.paiements.values()].sort((a, b) => b.total - a.total),
