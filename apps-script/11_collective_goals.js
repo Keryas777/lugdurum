@@ -160,13 +160,8 @@ function getCollectiveGoalSellerDetails_(params) {
     targets.forEach(function (period) {
       period.revenue += amount;
       var mode = String(tx.mode_paiement || "").trim().toUpperCase();
-      if (mode === "MIXTE" && [tx.montant_esp, tx.montant_cb, tx.montant_chq].some(function (v) { return v !== "" && v != null; })) {
-        period.cash += collectiveGoalToNumber_(tx.montant_esp, 0);
-        period.card += collectiveGoalToNumber_(tx.montant_cb, 0);
-        period.other += collectiveGoalToNumber_(tx.montant_chq, 0);
-      } else if (mode === "CB") period.card += amount;
+      if (mode === "CB") period.card += amount;
       else if (mode === "ESP") period.cash += amount;
-      else if (mode === "CHQ") period.other += amount;
       else period.other += amount;
       collectiveGoalSellerItems_(tx.detail_ticket).forEach(function (item) {
         var composition = Array.isArray(item && item.composition) ? item.composition : null;
@@ -213,7 +208,7 @@ function isCollectiveGoalTransactionEligible_(transaction) {
   if (!transaction || typeof transaction !== "object") return false;
   var status = collectiveGoalNormalizeStatus_(transaction.statut);
   var paymentStatus = collectiveGoalNormalizeStatus_(transaction.paiement_statut);
-  var excluded = ["annule", "refuse", "rembourse", "sumup_lance", "partiellement_paye", "en_attente", "attente", "lance"];
+  var excluded = ["annule", "refuse", "rembourse", "sumup_lance", "en_attente", "attente", "lance"];
   if (excluded.some(function (marker) { return status.indexOf(marker) >= 0 || paymentStatus.indexOf(marker) >= 0; })) return false;
 
   return ["validee", "valide", "cloture", "cloturee"].indexOf(status) >= 0 ||

@@ -4,6 +4,7 @@ const vm = require("node:vm");
 const path = require("node:path");
 
 const source = fs.readFileSync(path.join(__dirname, "../docs/sales-cache-cleanup.js"), "utf8");
+const homeOptimizerSource = fs.readFileSync(path.join(__dirname, "../docs/home-cache-optimizer.js"), "utf8");
 const txKey = "lugdurum_transactions_cache";
 const lineKey = "lugdurum_ventes_lignes_cache";
 const markerKey = "lugdurum_sales_cache_partial";
@@ -14,13 +15,14 @@ const makeHarness = ({
 } = {}) => {
   const data = new Map();
   let used = 0;
+  let maxQuota = quota;
   let apiCalls = 0;
   const storage = {
     getItem(key) { return data.has(key) ? data.get(key) : null; },
     setItem(key, value) {
       value = String(value);
       const nextUsed = used - (data.get(key)?.length || 0) + value.length;
-      if (nextUsed > quota) {
+      if (nextUsed > maxQuota) {
         const error = new Error("Quota exceeded");
         error.name = "QuotaExceededError";
         throw error;
@@ -31,7 +33,9 @@ const makeHarness = ({
     removeItem(key) {
       if (data.has(key)) used -= data.get(key).length;
       data.delete(key);
-    }
+    },
+    key(index) { return [...data.keys()][index] ?? null; },
+    get length() { return data.size; }
   };
   const api = {
     async getTransactions() { apiCalls += 1; return transactions; },
@@ -53,7 +57,12 @@ const makeHarness = ({
     navigator: { onLine: online },
     console
   });
-  return { storage, api, cleanup: window.LugdurumSalesCacheCleanup, get apiCalls() { return apiCalls; } };
+  vm.runInNewContext(homeOptimizerSource, { window, localStorage: storage, Date, Set, Map, console });
+  return {
+    storage, api, cleanup: window.LugdurumSalesCacheCleanup,
+    setQuota(value) { maxQuota = value; }, get used() { return used; },
+    get apiCalls() { return apiCalls; }
+  };
 };
 
 {
@@ -71,11 +80,258 @@ const makeHarness = ({
   assert.equal(h.cleanup.ensureReserve(), false);
 }
 
+{
+  const h = makeHarness();
+  assert.equal(h.cleanup.isQuotaException({ name: "QuotaExceededError" }), true);
+  assert.equal(h.cleanup.isQuotaException({ message: "The quota has been exceeded." }), true);
+  assert.equal(h.cleanup.isQuotaException({ code: 1014 }), true);
+  assert.equal(h.cleanup.isQuotaException(new Error("Network timeout")), false);
+}
+
 const setJson = (storage, key, value) => storage.setItem(key, JSON.stringify(value));
 const getJson = (storage, key) => JSON.parse(storage.getItem(key));
 const oldDate = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 
 (async () => {
+  {
+    const h = makeHarness();
+    const dayOld = oldDate(90);
+    const activeOld = oldDate(45);
+    const recent = oldDate(2);
+    const missions = [
+      { mission_id: "M_DONE", statut: "cloture" },
+      { mission_id: "M_OPEN", statut: "en_cours" }
+    ];
+    const days = [
+      { journee_id: "J_DONE", mission_id: "EV_DONE", stock_mission_id: "M_DONE", date: dayOld },
+      { journee_id: "J_SHARED", mission_id: "EV_TWO", stock_mission_id: "M_OPEN", date: activeOld }
+    ];
+    const movement = (id, missionId, date, note = "") => ({
+      mouvement_stock_id: id, stock_mission_id: missionId, created_at: date,
+      sku_id: "SKU_VAN_50", quantite: -1, note
+    });
+    const oldMovements = Array.from({ length: 4700 }, (_, i) =>
+      movement(`MV_OLD_${i}`, "M_DONE", dayOld)
+    );
+    const mustKeep = [
+      movement("MV_ACTIVE_OLD", "M_OPEN", activeOld),
+      { ...movement("MV_SHARED_EVENT_ID", "", activeOld), mission_id: "EV_TWO", journee_id: "J_SHARED" },
+      movement("MV_RECENT", "M_DONE", recent),
+      movement("MV_BAD_DATE", "M_DONE", "date-invalid"),
+      { mouvement_stock_id: "MV_UNKNOWN_MISSION", created_at: dayOld, quantite: -1 }
+    ];
+    const movements = [...oldMovements, ...mustKeep];
+    setJson(h.storage, "lugdurum_missions_stock", missions);
+    setJson(h.storage, "lugdurum_journees", days);
+    setJson(h.storage, "lugdurum_mouvements_stock", movements);
+    setJson(h.storage, "lugdurum_mouvements_stock_cache", Array.from({ length: 850 }, (_, i) =>
+      movement(`MV_SECONDARY_${i}`, "M_DONE", dayOld)
+    ));
+
+    const oldTransactions = Array.from({ length: 250 }, (_, i) => ({
+      transaction_id: `TX_HOME_${i}`, stock_mission_id: "M_DONE", journee_id: "J_DONE",
+      date_vente: dayOld, detail_ticket: "sale".repeat(55)
+    }));
+    const oldLines = oldTransactions.map((row) => ({
+      ligne_id: `${row.transaction_id}_L01`, transaction_id: row.transaction_id,
+      sku_id: "SKU_VAN_50", detail: "line".repeat(22)
+    }));
+    const homeMovements = oldMovements.slice(0, 400);
+    setJson(h.storage, "lugdurum_home_data_cache", {
+      saved_at: new Date().toISOString(),
+      payload: { homeData: {
+        tables: { transactions: oldTransactions, ventesLignes: oldLines, stockMissions: missions, journees: days, mouvementsStock: homeMovements },
+        active: { transactions: oldTransactions.slice(0, 180), ventesLignes: oldLines.slice(0, 180), mouvementsStock: homeMovements }
+      } }
+    });
+
+    const snapshotTransactions = Array.from({ length: 280 }, (_, i) => ({
+      transaction_id: `TX_SNAPSHOT_${i}`, stock_mission_id: "M_DONE", journee_id: "J_DONE",
+      date_vente: dayOld, detail_ticket: "snapshot".repeat(34)
+    }));
+    const snapshotLines = snapshotTransactions.map((row) => ({
+      ligne_id: `${row.transaction_id}_L01`, transaction_id: row.transaction_id,
+      detail: "snapshot-line".repeat(12)
+    }));
+    setJson(h.storage, "lugdurum_cloture_snapshot_v1", {
+      journee_id: "J_SHARED", stock_mission_id: "M_OPEN", checked_at: new Date().toISOString(),
+      data: {
+        missions: [], missionsStock: missions, journees: days,
+        transactions: snapshotTransactions, ventesLignes: snapshotLines,
+        mouvementsStock: oldMovements.slice(0, 400), frais: [], clotures: []
+      }
+    });
+
+    const canonicalTransactions = Array.from({ length: 850 }, (_, i) => ({
+      transaction_id: `TX_CACHE_${i}`, date_vente: dayOld, stock_mission_id: "M_DONE",
+      detail_ticket: "cache".repeat(34)
+    }));
+    setJson(h.storage, txKey, canonicalTransactions);
+    setJson(h.storage, lineKey, canonicalTransactions.slice(0, 730).map((row) => ({
+      ligne_id: `${row.transaction_id}_L01`, transaction_id: row.transaction_id,
+      detail: "cache-line".repeat(25)
+    })));
+    setJson(h.storage, "lugdurum_transactions_backup", canonicalTransactions.slice(0, 640));
+    setJson(h.storage, "lugdurum_commandes_lignes_cache", Array.from({ length: 295 }, (_, i) => ({
+      ligne_id: `CMD_LINE_${i}`, detail: "c".repeat(280)
+    })));
+
+    const pendingMovement = movement("MV_PENDING", "M_DONE", dayOld);
+    oldMovements.push(pendingMovement);
+    // L'ajout d'un mouvement pending au cache canonique simule une vente
+    // locale dont l'écriture serveur n'est pas encore confirmée.
+    setJson(h.storage, "lugdurum_mouvements_stock", [...oldMovements, ...mustKeep]);
+    setJson(h.storage, "lugdurum_pending_writes", [{
+      id: "Q_STOCK_PENDING", action: "batchUpsert", payload: { operations: [{
+        sheetKey: "mouvementsStock", row: pendingMovement
+      }] }
+    }]);
+    setJson(h.storage, "lugdurum_mixed_payment_partial", {
+      transaction: { transaction_id: "TX_MIXED_OPEN", stock_mission_id: "M_OPEN", mode_paiement: "MIXTE" }
+    });
+    setJson(h.storage, "lugdurum_mixed_payment_cancellations", [{
+      transaction_id: "TX_CANCEL_OPEN", rapprochement_statut: "A_RAPPROCHER"
+    }]);
+    setJson(h.storage, "lugdurum_pending_sumup_ticket", {
+      transaction: { transaction_id: "TX_SUMUP_OPEN", stock_mission_id: "M_OPEN" }
+    });
+    setJson(h.storage, "lugdurum_critical_sale_attempt", {
+      transaction: { transaction_id: "TX_ATTEMPT_OPEN", stock_mission_id: "M_OPEN" }
+    });
+
+    const size = () => {
+      let total = 0;
+      for (let i = 0; i < h.storage.length; i += 1) {
+        const key = h.storage.key(i);
+        const value = h.storage.getItem(key);
+        total += (key.length + value.length) * 2;
+      }
+      return total;
+    };
+    const targetBytes = 5190 * 1024;
+    h.storage.removeItem("lugdurum_critical_storage_reserve");
+    const currentBytes = size();
+    if (currentBytes < targetBytes) {
+      h.storage.setItem("lugdurum_other_unclassified_cache", "x".repeat(Math.ceil((targetBytes - currentBytes) / 2)));
+    }
+    const before = size();
+    assert.ok(Math.abs(before - targetBytes) < 4 * 1024, `fixture proche des 5 190 Kio (${before} octets)`);
+    h.setQuota(h.used);
+
+    const criticalBefore = [
+      "lugdurum_pending_writes", "lugdurum_pending_sumup_ticket", "lugdurum_critical_sale_attempt",
+      "lugdurum_mixed_payment_partial", "lugdurum_mixed_payment_cancellations"
+    ].map((key) => h.storage.getItem(key));
+    const recovered = h.cleanup.recoverImmediate();
+    const after = size();
+    const remainingMovements = getJson(h.storage, "lugdurum_mouvements_stock").map((row) => row.mouvement_stock_id);
+    assert.equal(recovered.beforeBytes, before);
+    assert.equal(recovered.afterBytes, after);
+    assert.ok(recovered.removedBytes > 2 * 1024 * 1024, `gain mesuré supérieur à 2 Mio (${recovered.removedBytes})`);
+    assert.ok(after < 3 * 1024 * 1024, `occupation courante sous 3 Mio (${after})`);
+    assert.ok(!remainingMovements.includes("MV_OLD_0"), "mouvement ancien confirmé d'une mission terminée retiré");
+    for (const id of ["MV_ACTIVE_OLD", "MV_SHARED_EVENT_ID", "MV_RECENT", "MV_BAD_DATE", "MV_UNKNOWN_MISSION", "MV_PENDING"]) {
+      assert.ok(remainingMovements.includes(id), `${id} préservé`);
+    }
+    assert.deepEqual(
+      ["lugdurum_pending_writes", "lugdurum_pending_sumup_ticket", "lugdurum_critical_sale_attempt",
+        "lugdurum_mixed_payment_partial", "lugdurum_mixed_payment_cancellations"]
+        .map((key) => h.storage.getItem(key)),
+      criticalBefore,
+      "file d'attente et états critiques conservés octet pour octet"
+    );
+    assert.equal(recovered.critical_reserve_available, true, "réserve critique disponible après récupération");
+    assert.equal(h.storage.getItem("lugdurum_other_unclassified_cache") !== null, true, "cache non qualifié conservé");
+    const secondRecovery = h.cleanup.recoverImmediate();
+    assert.ok(size() <= after, "un second cycle à froid ne regonfle pas les caches nettoyés");
+    assert.deepEqual(secondRecovery.beforeBytesByKey, secondRecovery.afterBytesByKey, "aucun cache métier n'est modifié au second passage");
+    assert.ok(secondRecovery.removedBytes < 1024, "le second passage ne peut réduire que le petit journal de récupération");
+    console.log(`offline-recovery-volume: before=${before} after=${after} saved=${recovered.removedBytes} bytes`);
+  }
+
+  {
+    const now = Date.now();
+    const h = makeHarness({
+      pendingWriteRows: [{ action: "saveVenteRapideBundle", payload: {
+        transaction: { transaction_id: "TX_P", stock_mission_id: "M_DONE" },
+        mouvements_stock: [{ mouvement_stock_id: "MV_P", transaction_id: "TX_P", stock_mission_id: "M_DONE", created_at: oldDate(90) }]
+      } }]
+    });
+    const filtered = h.cleanup.filterStockMovements({
+      movements: [
+        { mouvement_stock_id: "MV_OLD", stock_mission_id: "M_DONE", created_at: oldDate(90) },
+        { mouvement_stock_id: "MV_P", transaction_id: "TX_P", stock_mission_id: "M_DONE", created_at: oldDate(90) },
+        { mouvement_stock_id: "MV_ACTIVE", stock_mission_id: "M_OPEN", created_at: oldDate(90) },
+        { mouvement_stock_id: "MV_RECENT", stock_mission_id: "M_DONE", created_at: new Date(now - 1000).toISOString() }
+      ],
+      stockMissions: [{ mission_id: "M_DONE", statut: "cloture" }, { mission_id: "M_OPEN", statut: "en_cours" }],
+      days: [], now, serverConfirmed: true
+    });
+    assert.deepEqual(Array.from(filtered, (row) => row.mouvement_stock_id), ["MV_P", "MV_ACTIVE", "MV_RECENT"]);
+  }
+
+  {
+    const now = Date.now();
+    const old = oldDate(90);
+    const h = makeHarness({ pendingWriteRows: [{ action: "upsertMouvementStock", payload: {
+      mouvement: { mouvement_stock_id: "MV_QUEUED_DIRECT", transaction_id: "TX_QUEUED_DIRECT", stock_mission_id: "M_DONE", created_at: old }
+    } }] });
+    const filtered = h.cleanup.filterStockMovements({
+      movements: [
+        { mouvement_stock_id: "MV_QUEUED_DIRECT", transaction_id: "TX_QUEUED_DIRECT", stock_mission_id: "M_DONE", created_at: old },
+        { mouvement_stock_id: "MV_CONFIRMED_OLD", stock_mission_id: "M_DONE", created_at: old }
+      ],
+      stockMissions: [{ mission_id: "M_DONE", statut: "cloture" }],
+      days: [], now, serverConfirmed: true
+    });
+    assert.deepEqual(Array.from(filtered, (row) => row.mouvement_stock_id), ["MV_QUEUED_DIRECT"]);
+  }
+
+  {
+    const h = makeHarness();
+    const canonical = [{ mouvement_stock_id: "MV_SHARED", stock_mission_id: "M_DONE", quantite: -1 }];
+    setJson(h.storage, "lugdurum_mouvements_stock", canonical);
+    setJson(h.storage, "lugdurum_mouvements_stock_cache", canonical);
+    h.cleanup.recoverImmediate();
+    assert.equal(h.storage.getItem("lugdurum_mouvements_stock_cache"), null, "la copie secondaire identique est retirée");
+
+    setJson(h.storage, "lugdurum_mouvements_stock_cache", [{ ...canonical[0], note: "contenu secondaire distinct" }]);
+    h.cleanup.recoverImmediate();
+    assert.notEqual(h.storage.getItem("lugdurum_mouvements_stock_cache"), null, "la copie secondaire divergente reste intacte");
+  }
+
+  {
+    const h = makeHarness();
+    const now = Date.now();
+    const old = oldDate(90);
+    const frenchOld = new Date(now - 90 * 24 * 60 * 60 * 1000);
+    const french = `${String(frenchOld.getUTCDate()).padStart(2, "0")}/${String(frenchOld.getUTCMonth() + 1).padStart(2, "0")}/${frenchOld.getUTCFullYear()}`;
+    const filtered = h.cleanup.filterStockMovements({
+      movements: [
+        { mouvement_stock_id: "MV_ISO_OLD", stock_mission_id: "M_DONE", created_at: old },
+        { mouvement_stock_id: "MV_FR_OLD", stock_mission_id: "M_DONE", date_heure: french },
+        { mouvement_stock_id: "MV_INVALID_ISO", stock_mission_id: "M_DONE", created_at: "2026-02-31" },
+        { mouvement_stock_id: "MV_AMBIGUOUS_DATE", stock_mission_id: "M_DONE", created_at: "12/31/2026" },
+        { mouvement_stock_id: "MV_AMBIGUOUS_MISSION", stock_mission_id: "M_DUP", created_at: old },
+        { mouvement_stock_id: "MV_AMBIGUOUS_DAY", journee_id: "J_DUP", mission_id: "EV_UNKNOWN", created_at: old }
+      ],
+      stockMissions: [
+        { mission_id: "M_DONE", statut: "cloture" },
+        { mission_id: "M_DUP", statut: "cloture" },
+        { mission_id: "M_DUP", statut: "en_cours" }
+      ],
+      days: [
+        { journee_id: "J_DUP", mission_id: "EV_UNKNOWN", stock_mission_id: "M_DONE" },
+        { journee_id: "J_DUP", mission_id: "EV_OTHER", stock_mission_id: "M_ACTIVE" }
+      ],
+      now,
+      serverConfirmed: true
+    });
+    assert.deepEqual(Array.from(filtered, (row) => row.mouvement_stock_id), [
+      "MV_INVALID_ISO", "MV_AMBIGUOUS_DATE", "MV_AMBIGUOUS_MISSION", "MV_AMBIGUOUS_DAY"
+    ]);
+  }
+
   {
     const h = makeHarness({
       transactions: [

@@ -5,13 +5,14 @@
   const MISSION_KEYS = ["stockMissions", "missionsStock", "missions_stock"];
   const DAY_KEYS = ["journees", "journees_vente"];
   const LINE_KEYS = ["ventesLignes", "ventes_lignes", "lignesVente", "lignes_vente", "salesLines", "sales_lines", "lines"];
+  const MOVEMENT_KEYS = ["mouvementsStock", "mouvements_stock", "stock_mouvements", "currentMouvementsStock", "mouvementsStockMission", "mouvements_stock_mission"];
 
   const pickArray = (source, keys) => {
     for (const key of keys) if (Array.isArray(source?.[key])) return source[key];
     return [];
   };
 
-  const compact = (payload, { now = Date.now() } = {}) => {
+  const compact = (payload, { now = Date.now(), serverConfirmedMovements = false } = {}) => {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
     const envelopeKey = ["homeData", "home_data", "home"].find((key) =>
       payload[key] && typeof payload[key] === "object" && !Array.isArray(payload[key])
@@ -38,6 +39,9 @@
     const allLines = transactionContainers.flatMap((container) =>
       LINE_KEYS.flatMap((key) => Array.isArray(container[key]) ? container[key] : [])
     );
+    const allMovements = transactionContainers.flatMap((container) =>
+      MOVEMENT_KEYS.flatMap((key) => Array.isArray(container[key]) ? container[key] : [])
+    );
     const uniqueRows = (rows, getId) => {
       const byId = new Map();
       for (const row of rows) {
@@ -51,7 +55,8 @@
     };
     const transactions = uniqueRows(allTransactions, (row) => row?.transaction_id || row?.id);
     const lines = uniqueRows(allLines, (row) => row?.ligne_id || row?.vente_ligne_id || row?.id);
-    if (!transactions || !lines) return null;
+    const movements = uniqueRows(allMovements, (row) => row?.mouvement_stock_id || row?.movement_id || row?.id);
+    if (!transactions || !lines || !movements) return null;
     const filteredSales = window.LugdurumSalesCacheCleanup?.filterSalesData?.({
       transactions,
       lines,
@@ -60,32 +65,30 @@
       now
     });
     if (!filteredSales) return null;
-    const retainedIds = new Set(filteredSales.transactions.map((row) =>
-      String(row?.transaction_id || row?.id || "").trim()
-    ).filter(Boolean));
-    const retainedLineIds = new Set(filteredSales.lines.map((line) =>
-      String(line?.ligne_id || line?.vente_ligne_id || line?.id || "").trim()
-    ).filter(Boolean));
-    for (const container of transactionContainers) {
-      for (const key of TRANSACTION_KEYS) {
-        if (!Array.isArray(container[key])) continue;
-        container[key] = container[key].filter((row) => {
-          const id = String(row?.transaction_id || row?.id || "").trim();
-          return !id || retainedIds.has(id);
-        });
-      }
-      for (const key of LINE_KEYS) {
-        if (!Array.isArray(container[key])) continue;
-        container[key] = container[key].filter((line) => {
-          const transactionId = String(line?.transaction_id || line?.vente_id || line?.ticket_id || "").trim();
-          const lineId = String(line?.ligne_id || line?.vente_ligne_id || line?.id || "").trim();
-          return !transactionId || retainedIds.has(transactionId) || (lineId && retainedLineIds.has(lineId));
-        });
-      }
+    const filteredMovements = window.LugdurumSalesCacheCleanup?.filterStockMovements?.({
+      movements,
+      stockMissions: missions,
+      days,
+      now,
+      serverConfirmed: serverConfirmedMovements
+    });
+    if (!filteredMovements) return null;
+
+    // Un seul tableau canonique par type : la réponse serveur imbriquait les
+    // mêmes tickets et mouvements sous tables, active et plusieurs alias.
+    tables.transactions = filteredSales.transactions;
+    tables.ventesLignes = filteredSales.lines;
+    tables.mouvementsStock = filteredMovements;
+    for (const key of [...TRANSACTION_KEYS, ...LINE_KEYS, ...MOVEMENT_KEYS]) {
+      if (!["transactions", "ventesLignes", "mouvementsStock"].includes(key)) delete tables[key];
     }
 
     const compactEnvelope = { ...envelope, [tablesKey]: tables };
     if (active) compactEnvelope[activeKey] = active;
+    for (const key of [...TRANSACTION_KEYS, ...LINE_KEYS, ...MOVEMENT_KEYS]) delete compactEnvelope[key];
+    if (active) {
+      for (const key of [...TRANSACTION_KEYS, ...LINE_KEYS, ...MOVEMENT_KEYS]) delete compactEnvelope[activeKey][key];
+    }
     for (const key of ["transactionIds", "transaction_ids", "allTransactionIds", "all_transaction_ids"]) {
       if (Array.isArray(compactEnvelope[key])) delete compactEnvelope[key];
     }
@@ -103,5 +106,5 @@
     return envelopeKey ? { ...payload, [envelopeKey]: compactEnvelope } : compactEnvelope;
   };
 
-  window.LugdurumHomeCacheOptimizer = Object.freeze({ compact, version: "1-home-cache-compact" });
+  window.LugdurumHomeCacheOptimizer = Object.freeze({ compact, version: "2-home-stock-retention" });
 })();

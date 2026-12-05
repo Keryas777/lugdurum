@@ -416,9 +416,6 @@ function normalizeTransactionRow(row, index) {
     paiement_provider: normalizersString_(row.paiement_provider),
     paiement_statut: normalizersString_(row.paiement_statut),
     sumup_foreign_tx_id: normalizersString_(row.sumup_foreign_tx_id),
-    montant_esp: row.montant_esp == null || row.montant_esp === "" ? "" : normalizersNumber_(row.montant_esp, 0),
-    montant_cb: row.montant_cb == null || row.montant_cb === "" ? "" : normalizersNumber_(row.montant_cb, 0),
-    montant_chq: row.montant_chq == null || row.montant_chq === "" ? "" : normalizersNumber_(row.montant_chq, 0),
 
     source: normalizersString_(row.source),
     source_id: normalizersString_(row.source_id),

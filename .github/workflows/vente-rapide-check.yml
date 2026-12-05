@@ -13,7 +13,6 @@ on:
       - "apps-script/10_sumup_verification.gs"
       - "tests/sumup-verification.test.cjs"
       - "tests/vente-rapide.test.cjs"
-      - "tests/mixed-payment.test.cjs"
       - "tests/stock-report.test.cjs"
       - ".github/workflows/vente-rapide-check.yml"
   push:
@@ -31,7 +30,6 @@ on:
       - "apps-script/10_sumup_verification.gs"
       - "tests/sumup-verification.test.cjs"
       - "tests/vente-rapide.test.cjs"
-      - "tests/mixed-payment.test.cjs"
       - "tests/stock-report.test.cjs"
       - ".github/workflows/vente-rapide-check.yml"
 
@@ -54,8 +52,6 @@ jobs:
           node --check docs/diagnostic-sync.js
       - name: Tester la vente rapide en simulation
         run: node --test tests/vente-rapide.test.cjs
-      - name: Tester les répartitions de paiement mixte
-        run: node --test tests/mixed-payment.test.cjs
       - name: Tester le report de stock Gerzat J2
         run: node --test tests/stock-report.test.cjs
       - name: Tester le routeur et la verification SumUp (simulation)

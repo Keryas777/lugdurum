@@ -205,7 +205,7 @@
       .trim()
       .toLowerCase();
 
-    return !(String(item?.mode_paiement || "").toUpperCase() === "MIXTE" && window.LugdurumPayment?.isPartial(item)) && ![
+    return ![
       "annule",
       "annulee",
       "annulé",
@@ -376,17 +376,6 @@
   };
 
   const addPayment = (summary, transaction) => {
-    if (String(transaction.mode_paiement || "").toUpperCase() === "MIXTE" && window.LugdurumPayment) {
-      const breakdown = window.LugdurumPayment.getBreakdown(transaction);
-      [["ESP", breakdown.ESP], ["CB", breakdown.CB], ["CHQ", breakdown.CHQ]].forEach(([key, cents]) => {
-        if (cents <= 0) return;
-        const current = summary.paiements.get(key) || { key, label: PAYMENT_LABELS[key] || key, total: 0, count: 0 };
-        current.total += cents / 100;
-        current.count += 1;
-        summary.paiements.set(key, current);
-      });
-      return;
-    }
     const key = getPaymentKey(transaction);
 
     const current = summary.paiements.get(key) || {

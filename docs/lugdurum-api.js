@@ -1002,8 +1002,14 @@
     };
   };
 
-  const isQuotaFailure = (error) =>
-    error?.name === "QuotaExceededError" || error?.code === 22 || error?.code === 1014;
+  const isQuotaFailure = (error) => window.LugdurumSalesCacheCleanup?.isQuotaException?.(error) === true ||
+    String(error?.name || "").toLowerCase() === "quotaexceedederror" ||
+    String(error?.name || "").toLowerCase() === "ns_error_dom_quota_reached" ||
+    Number(error?.code) === 22 || Number(error?.code) === 1014 ||
+    (() => {
+      const message = String(error?.message || "").toLowerCase();
+      return message.includes("quota") && (message.includes("exceed") || message.includes("full"));
+    })();
 
   let storageRecoveryInFlight = null;
   const maintainCriticalStorageReserve = () => {
@@ -1018,15 +1024,39 @@
       return queued;
     } catch (error) {
       if (!isQuotaFailure(error) || typeof window.LugdurumSalesCacheCleanup?.run !== "function") throw error;
+      const cleanup = window.LugdurumSalesCacheCleanup;
+      if (typeof cleanup.recoverImmediate === "function") {
+        const immediate = cleanup.recoverImmediate();
+        const reserveReleased = cleanup.releaseReserve?.() === true;
+        if (immediate?.removedBytes > 0 || immediate?.changedKeys?.length || reserveReleased) {
+          try {
+            const queued = enqueueWrite(action, payload, reason);
+            maintainCriticalStorageReserve();
+            cleanup.reportStorageFailure?.({
+              key: STORAGE_KEYS.pendingWrites, stage: action,
+              error: error?.message || error,
+              recovery: reserveReleased ? "reserve-released-retried" : "offline-cache-compacted-retried"
+            });
+            return queued;
+          } catch (retryError) {
+            cleanup.reportStorageFailure?.({
+              key: STORAGE_KEYS.pendingWrites, stage: action,
+              error: retryError?.message || retryError, recovery: "offline-retry-failed"
+            });
+            if (!isQuotaFailure(retryError)) throw retryError;
+            // An online reconciliation can still prove old sales reconstructible.
+          }
+        }
+      }
       if (!storageRecoveryInFlight) {
-        storageRecoveryInFlight = window.LugdurumSalesCacheCleanup.run()
+        storageRecoveryInFlight = cleanup.run()
           .finally(() => { storageRecoveryInFlight = null; });
       }
       const recovered = await storageRecoveryInFlight;
-      const reserveReleased = window.LugdurumSalesCacheCleanup?.releaseReserve?.() === true;
+      const reserveReleased = cleanup.releaseReserve?.() === true;
       if (!recovered || (recovered.skipped && !reserveReleased) ||
           (!(recovered.removedBytes > 0) && !reserveReleased)) {
-        window.LugdurumSalesCacheCleanup?.reportStorageFailure?.({
+        cleanup.reportStorageFailure?.({
           key: STORAGE_KEYS.pendingWrites, stage: action,
           error: error?.message || error,
           recovery: recovered?.skipped || "no-space-reclaimed"
@@ -1036,14 +1066,14 @@
       try {
         const queued = enqueueWrite(action, payload, reason);
         maintainCriticalStorageReserve();
-        window.LugdurumSalesCacheCleanup?.reportStorageFailure?.({
+        cleanup.reportStorageFailure?.({
           key: STORAGE_KEYS.pendingWrites, stage: action,
           error: error?.message || error,
           recovery: reserveReleased ? "reserve-released-retried-rebuilt" : "space-reclaimed-retried-reserve-checked"
         });
         return queued;
       } catch (retryError) {
-        window.LugdurumSalesCacheCleanup?.reportStorageFailure?.({
+        cleanup.reportStorageFailure?.({
           key: STORAGE_KEYS.pendingWrites, stage: action,
           error: retryError?.message || retryError, recovery: "retry-failed"
         });

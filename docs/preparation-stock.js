@@ -82,6 +82,7 @@
     journees: [],
     catalogue: [],
     mouvementsStock: [],
+    mouvementsStockFromServer: false,
     quantities: new Map(),
     dataLoaded: false,
     isSaving: false,
@@ -298,10 +299,20 @@
   };
 
   const cacheMouvementsStock = () => {
-    writeJson(STORAGE_KEYS.mouvementsStock, state.mouvementsStock);
+    const filtered = window.LugdurumSalesCacheCleanup?.filterStockMovements?.({
+      movements: state.mouvementsStock,
+      stockMissions: state.stockMissions,
+      days: state.journees,
+      serverConfirmed: state.mouvementsStockFromServer === true
+    });
+    if (filtered) {
+      state.mouvementsStock = filtered;
+      writeJson(STORAGE_KEYS.mouvementsStock, filtered);
+    }
   };
 
   const loadLocalCaches = () => {
+    state.mouvementsStockFromServer = false;
     state.events = readJson(STORAGE_KEYS.events, []);
     state.stockMissions = readJson(STORAGE_KEYS.stockMissions, []);
     state.journees = readJson(STORAGE_KEYS.journees, []);
@@ -1141,17 +1152,18 @@
       throw new Error("lugdurum-api.js n’est pas chargé.");
     }
 
-    const optional = async (fnName, fallback = []) => {
-      if (typeof api()[fnName] !== "function") return fallback;
-
+    let mouvementsStockFromServer = false;
+    const readMouvementsStock = async () => {
+      if (typeof api().getMouvementsStock !== "function") return state.mouvementsStock;
       try {
-        const result = await api()[fnName]();
-        return Array.isArray(result) ? result : fallback;
-      } catch {
-        return fallback;
-      }
+        const result = await api().getMouvementsStock();
+        if (Array.isArray(result)) {
+          mouvementsStockFromServer = true;
+          return result;
+        }
+      } catch { /* Preserve the prior cache on a partial or failed read. */ }
+      return state.mouvementsStock;
     };
-
     const [
       events,
       stockMissions,
@@ -1163,13 +1175,14 @@
       api().getMissionsStock(),
       api().getJournees(),
       api().getCatalogue(),
-      optional("getMouvementsStock", state.mouvementsStock)
+      readMouvementsStock()
     ]);
 
     state.events = Array.isArray(events) ? events : [];
     state.stockMissions = Array.isArray(stockMissions) ? stockMissions : [];
     state.journees = Array.isArray(journees) ? journees : [];
     state.mouvementsStock = Array.isArray(mouvementsStock) ? mouvementsStock : [];
+    state.mouvementsStockFromServer = mouvementsStockFromServer;
 
     state.catalogue = Array.isArray(catalogue)
       ? catalogue

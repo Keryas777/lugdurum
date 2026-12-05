@@ -11,9 +11,14 @@
     diagnostics: "lugdurum_sales_cache_cleanup_diagnostic",
     criticalReserve: "lugdurum_critical_storage_reserve",
     mixedPaymentPartial: "lugdurum_mixed_payment_partial",
-    mixedPaymentCancellations: "lugdurum_mixed_payment_cancellations"
+    mixedPaymentCancellations: "lugdurum_mixed_payment_cancellations",
+    movements: "lugdurum_mouvements_stock",
+    movementsSecondary: "lugdurum_mouvements_stock_cache",
+    homeData: "lugdurum_home_data_cache",
+    closureSnapshot: "lugdurum_cloture_snapshot_v1",
+    transactionBackup: "lugdurum_transactions_backup"
   };
-  const VERSION = "5-protect-mixed-payment-records";
+  const VERSION = "6-offline-stock-retention";
   const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
   const RESERVE_CHARS = 16 * 1024;
 
@@ -23,6 +28,13 @@
     .replace(/[\u0300-\u036f]/g, "")
     .trim()
     .toLowerCase();
+  const isQuotaException = (error) => {
+    const name = String(error?.name || "").toLowerCase();
+    const message = String(error?.message || "").toLowerCase();
+    return name === "quotaexceedederror" || name === "ns_error_dom_quota_reached" ||
+      error?.code === 22 || error?.code === 1014 ||
+      (message.includes("quota") && (message.includes("exceed") || message.includes("full")));
+  };
 
   const readArray = (key) => {
     const raw = localStorage.getItem(key);
@@ -52,6 +64,35 @@
   const getLineId = (row) => asId(row?.ligne_id || row?.vente_ligne_id || row?.id);
   const getStockMissionId = (row) => asId(row?.stock_mission_id || row?.mission_stock_id);
   const getLineTransactionId = (row) => asId(row?.transaction_id || row?.vente_id);
+  const getMovementId = (row) => asId(row?.mouvement_stock_id || row?.movement_id || row?.id);
+  const getMovementTransactionId = (row) => asId(row?.transaction_id || row?.vente_id);
+
+  const parseTimestamp = (value) => {
+    const raw = String(value ?? "").trim();
+    const frenchDate = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/);
+    if (frenchDate) {
+      const [, day, month, year, hour = "0", minute = "0", second = "0"] = frenchDate;
+      const timestamp = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second));
+      const date = new Date(timestamp);
+      if (date.getUTCFullYear() === Number(year) && date.getUTCMonth() === Number(month) - 1 &&
+          date.getUTCDate() === Number(day) && Number(hour) < 24 && Number(minute) < 60 && Number(second) < 60) return timestamp;
+      return null;
+    }
+    const isoDate = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ][0-2]\d:[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/);
+    if (!isoDate) return null;
+    const [, year, month, day] = isoDate;
+    const calendarDate = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+    if (calendarDate.getUTCFullYear() !== Number(year) || calendarDate.getUTCMonth() !== Number(month) - 1 ||
+        calendarDate.getUTCDate() !== Number(day)) return null;
+    const timestamp = Date.parse(raw);
+    return Number.isFinite(timestamp) ? timestamp : null;
+  };
+
+  const getMovementTimestamp = (row, dayById) => {
+    const day = dayById.get(asId(row?.journee_id || row?.to_journee_id));
+    return parseTimestamp(row?.date_mouvement || row?.date || row?.date_heure || row?.created_at ||
+      day?.date || day?.date_journee || day?.date_debut);
+  };
 
   const getTransactionDate = (row, dayById) => {
     const direct = row?.date_vente || row?.date || row?.date_heure;
@@ -215,13 +256,369 @@
     return ids;
   };
 
+  const getPendingMovementContext = (api = window.LugdurumAPI) => {
+    const transactionIds = getPendingTransactionIds(api);
+    if (transactionIds === null) return null;
+    const movementIds = new Set();
+    const stockMissionIds = new Set();
+    const addTransaction = (transaction) => {
+      const id = getTransactionId(transaction);
+      if (id) transactionIds.add(id);
+    };
+    const addMovement = (movement) => {
+      const id = getMovementId(movement);
+      if (!id) return false;
+      movementIds.add(id);
+      const transactionId = getMovementTransactionId(movement);
+      if (transactionId) transactionIds.add(transactionId);
+      return true;
+    };
+    const addStockMission = (mission) => {
+      const id = asId(mission?.mission_id || mission?.stock_mission_id);
+      if (!id) return false;
+      stockMissionIds.add(id);
+      return true;
+    };
+    const queue = readArray("lugdurum_pending_writes");
+    for (const write of queue.value) {
+      const action = asId(write?.action);
+      const payload = write?.payload || {};
+      addTransaction(payload.transaction);
+      if (action === "upsertMouvementStock" && !addMovement(payload.mouvement || payload.mouvement_stock)) return null;
+      if (action === "upsertMissionStock" && !addStockMission(payload.mission || payload.mission_stock)) return null;
+      if (action === "saveMissionStockBundle" && !addStockMission(payload.mission_stock || payload.missionStock)) return null;
+      const bundled = [payload.mouvements_stock, payload.mouvementsStock, payload.movements]
+        .flatMap((value) => Array.isArray(value) ? value : []);
+      if (bundled.some((movement) => !addMovement(movement))) return null;
+      if (action === "batchUpsert") {
+        if (!Array.isArray(payload.operations)) return null;
+        for (const operation of payload.operations) {
+          const sheet = normalizeStatus(operation?.sheetKey || operation?.sheet_key || operation?.sheet || operation?.sheet_name);
+          const row = operation?.row || operation?.data;
+          if (["mouvementsstock", "mouvements_stock", "stock_mouvements"].includes(sheet) && !addMovement(row)) return null;
+          if (["missionsstock", "missions_stock"].includes(sheet)) {
+            if (!addStockMission(row)) return null;
+          }
+          if (["transactions", "venteslignes", "ventes_lignes"].includes(sheet)) {
+            const transactionId = getTransactionId(row) || getLineTransactionId(row);
+            if (transactionId) transactionIds.add(transactionId);
+          }
+        }
+      }
+    }
+    for (const key of ["lugdurum_pending_sumup_ticket", "lugdurum_critical_sale_attempt", KEYS.mixedPaymentPartial]) {
+      try { addTransaction(JSON.parse(localStorage.getItem(key) || "null")?.transaction); }
+      catch { return null; }
+    }
+    try {
+      const cancellations = JSON.parse(localStorage.getItem(KEYS.mixedPaymentCancellations) || "[]");
+      if (!Array.isArray(cancellations)) return null;
+      cancellations.forEach((row) => addTransaction(row?.transaction || row));
+    } catch { return null; }
+    return { transactionIds, movementIds, stockMissionIds };
+  };
+
+  const filterStockMovements = ({
+    movements = [], stockMissions = [], days = [], now = Date.now(),
+    serverConfirmed = false, pendingMovementIds = null, pendingTransactionIds = null,
+    protectedMissionIds = []
+  } = {}) => {
+    if (![movements, stockMissions, days].every(Array.isArray)) return null;
+    let pending;
+    try { pending = getPendingMovementContext(window.LugdurumAPI); }
+    catch { return null; }
+    if (!pending) return null;
+    const pendingMovementSet = pendingMovementIds instanceof Set ? pendingMovementIds : pending.movementIds;
+    const pendingTransactionSet = pendingTransactionIds instanceof Set ? pendingTransactionIds : pending.transactionIds;
+    const protectedMissions = new Set([
+      ...pending.stockMissionIds,
+      ...(Array.isArray(protectedMissionIds) ? protectedMissionIds.map(asId) : [])
+    ].filter(Boolean));
+    const missionIds = new Set();
+    const missionsById = new Map();
+    const ambiguousMissionIds = new Set();
+    for (const mission of stockMissions) {
+      const id = asId(mission?.mission_id || mission?.stock_mission_id);
+      if (!id) continue;
+      if (ambiguousMissionIds.has(id)) continue;
+      if (missionIds.has(id) && JSON.stringify(missionsById.get(id)) !== JSON.stringify(mission)) {
+        missionsById.delete(id);
+        missionIds.delete(id);
+        ambiguousMissionIds.add(id);
+        continue;
+      }
+      missionIds.add(id);
+      missionsById.set(id, mission);
+    }
+    const dayById = new Map();
+    const ambiguousDayIds = new Set();
+    for (const day of days) {
+      const id = asId(day?.journee_id || day?.day_id || day?.id);
+      if (!id) continue;
+      if (ambiguousDayIds.has(id)) continue;
+      if (dayById.has(id)) {
+        if (JSON.stringify(dayById.get(id)) !== JSON.stringify(day)) {
+          dayById.delete(id);
+          ambiguousDayIds.add(id);
+        }
+      } else {
+        dayById.set(id, day);
+      }
+    }
+    const terminalStatuses = new Set([
+      "cloture", "cloturee", "termine", "terminee", "annule", "annulee",
+      "refuse", "refusee", "rembourse", "remboursee", "archive", "archivee"
+    ]);
+    const cutoff = now - CACHE_MAX_AGE_MS;
+    const seenMovements = new Map();
+    const deduplicated = [];
+    for (const movement of movements) {
+      const id = getMovementId(movement);
+      if (!id) { deduplicated.push(movement); continue; }
+      if (seenMovements.has(id)) {
+        if (JSON.stringify(seenMovements.get(id)) !== JSON.stringify(movement)) return null;
+        continue;
+      }
+      seenMovements.set(id, movement);
+      deduplicated.push(movement);
+    }
+    return deduplicated.filter((movement) => {
+      if (!movement || typeof movement !== "object" || Array.isArray(movement)) return true;
+      const id = getMovementId(movement);
+      const transactionId = getMovementTransactionId(movement);
+      if (!id || pendingMovementSet.has(id) || (transactionId && pendingTransactionSet.has(transactionId))) return true;
+      if (!serverConfirmed) return true;
+      const timestamp = getMovementTimestamp(movement, dayById);
+      if (timestamp === null || timestamp >= cutoff) return true;
+      const day = dayById.get(asId(movement.journee_id || movement.to_journee_id));
+      let missionId = getStockMissionId(movement);
+      if (!missionId && day) missionId = asId(day.stock_mission_id || day.mission_stock_id);
+      // Older records may carry mission_id as the stock mission ID. Accept it
+      // only when it exactly matches a missions_stock ID; event IDs stay distinct.
+      if (!missionId && missionIds.has(asId(movement.mission_id))) missionId = asId(movement.mission_id);
+      if (!missionId) return true;
+      if (protectedMissions.has(missionId)) return true;
+      if (ambiguousMissionIds.has(missionId)) return true;
+      const mission = missionsById.get(missionId);
+      if (!mission) return true;
+      const status = normalizeStatus(mission.statut || mission.status);
+      return !terminalStatuses.has(status);
+    });
+  };
+
+  const measureStorage = () => {
+    try {
+      let bytes = 0;
+      for (let index = 0; index < localStorage.length; index += 1) {
+        const key = localStorage.key(index);
+        const value = localStorage.getItem(key);
+        if (key !== null && value !== null) bytes += (key.length + value.length) * 2;
+      }
+      return bytes;
+    } catch { return null; }
+  };
+
+  const measureKeys = (keys) => Object.fromEntries(keys.map((key) => [key, keyBytes(key)]));
+
+  const compactJsonKey = (key, transform) => {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return false;
+    let original;
+    let next;
+    try {
+      original = JSON.parse(raw);
+      next = transform(original);
+    } catch { return false; }
+    if (next === null || next === undefined) return false;
+    const serialized = JSON.stringify(next);
+    if (serialized.length >= raw.length) return false;
+    try {
+      localStorage.setItem(key, serialized);
+      return localStorage.getItem(key) === serialized;
+    } catch {
+      try {
+        localStorage.removeItem(key);
+        localStorage.setItem(key, serialized);
+        return localStorage.getItem(key) === serialized;
+      } catch (error) {
+        try {
+          if (localStorage.getItem(key) === null) localStorage.setItem(key, raw);
+        } catch { /* Keep the smaller server-confirmed value if another tab changed quota. */ }
+        reportStorageFailure({ key, stage: "quota-compaction", error: error?.message || error, recovery: "compaction-failed" });
+        return false;
+      }
+    }
+  };
+
+  const compactHomeCache = (now) => {
+    const optimizer = window.LugdurumHomeCacheOptimizer;
+    if (typeof optimizer?.compact !== "function") return false;
+    return compactJsonKey(KEYS.homeData, (cache) => {
+      if (!cache || typeof cache !== "object" || Array.isArray(cache)) return null;
+      const payload = cache.payload || cache;
+      const compacted = optimizer.compact(payload, { now, serverConfirmedMovements: true });
+      if (!compacted) return null;
+      return cache.payload ? { ...cache, payload: compacted } : compacted;
+    });
+  };
+
+  const compactClosureSnapshot = (now, pending) => compactJsonKey(KEYS.closureSnapshot, (snapshot) => {
+    const data = snapshot?.data;
+    if (!data || !Array.isArray(data.mouvementsStock) || !Array.isArray(data.missionsStock) || !Array.isArray(data.journees)) return null;
+    const protectedTransactions = new Set(pending.transactionIds);
+    const dayId = asId(snapshot.journee_id);
+    for (const transaction of Array.isArray(data.transactions) ? data.transactions : []) {
+      if (asId(transaction?.journee_id) === dayId) {
+        const id = getTransactionId(transaction);
+        if (id) protectedTransactions.add(id);
+      }
+    }
+    const filteredMovements = filterStockMovements({
+      movements: data.mouvementsStock,
+      stockMissions: data.missionsStock,
+      days: data.journees,
+      now,
+      serverConfirmed: true,
+      pendingMovementIds: pending.movementIds,
+      pendingTransactionIds: pending.transactionIds
+    });
+    if (!filteredMovements) return null;
+    const nextData = { ...data, mouvementsStock: filteredMovements };
+    const filteredSales = filterSalesData({
+      transactions: Array.isArray(data.transactions) ? data.transactions : [],
+      lines: Array.isArray(data.ventesLignes) ? data.ventesLignes : [],
+      stockMissions: data.missionsStock,
+      days: data.journees,
+      pendingIds: protectedTransactions,
+      now
+    });
+    if (filteredSales) {
+      nextData.transactions = filteredSales.transactions;
+      nextData.ventesLignes = filteredSales.lines;
+    }
+    return { ...snapshot, data: nextData };
+  });
+
+  const compactDuplicateMovementCache = () => {
+    try {
+      const operational = localStorage.getItem(KEYS.movements);
+      const secondary = localStorage.getItem(KEYS.movementsSecondary);
+      if (operational === null || secondary === null) return false;
+      if (operational === secondary) {
+        localStorage.removeItem(KEYS.movementsSecondary);
+        return true;
+      }
+      const canonicalRows = JSON.parse(operational);
+      const secondaryRows = JSON.parse(secondary);
+      if (!Array.isArray(canonicalRows) || !Array.isArray(secondaryRows)) return false;
+      const canonicalById = new Map(canonicalRows.map((row) => [getMovementId(row), row]).filter(([id]) => id));
+      const isRedundantSubset = secondaryRows.every((row) => {
+        const id = getMovementId(row);
+        return Boolean(id && canonicalById.has(id) && JSON.stringify(canonicalById.get(id)) === JSON.stringify(row));
+      });
+      if (isRedundantSubset) {
+        localStorage.removeItem(KEYS.movementsSecondary);
+        return true;
+      }
+    } catch { /* Preserve diverging or unreadable cache copies. */ }
+    return false;
+  };
+
+  const compactMovementCache = (pending) => compactJsonKey(KEYS.movements, (movements) => {
+    if (!Array.isArray(movements)) return null;
+    let missions;
+    let days;
+    try {
+      missions = readArray("lugdurum_missions_stock").value;
+      days = readArray("lugdurum_journees").value;
+    } catch { return null; }
+    const filtered = filterStockMovements({
+      movements, stockMissions: missions, days, serverConfirmed: true,
+      pendingMovementIds: pending.movementIds,
+      pendingTransactionIds: pending.transactionIds
+    });
+    return filtered;
+  });
+
+  const compactDuplicateTransactionBackup = (pending) => compactJsonKey(KEYS.transactionBackup, (backup) => {
+    if (!Array.isArray(backup)) return null;
+    let canonical;
+    try { canonical = readArray(KEYS.transactions).value; } catch { return null; }
+    const byId = new Map(canonical.map((row) => [getTransactionId(row), row]).filter(([id]) => id));
+    const next = backup.filter((row) => {
+      const id = getTransactionId(row);
+      if (!id || pending.transactionIds.has(id)) return true;
+      const cached = byId.get(id);
+      return !cached || JSON.stringify(cached) !== JSON.stringify(row);
+    });
+    return next;
+  });
+
+  const recoverImmediate = ({ rebuildReserve = true } = {}) => {
+    const measuredKeys = [KEYS.homeData, KEYS.closureSnapshot, KEYS.movements,
+      KEYS.movementsSecondary, KEYS.transactions, KEYS.lines, KEYS.transactionBackup];
+    const beforeBytes = measureStorage();
+    const beforeBytesByKey = measureKeys(measuredKeys);
+    let pending = null;
+    try { pending = getPendingMovementContext(window.LugdurumAPI); }
+    catch { /* A damaged critical queue blocks pruning; it does not block the cash UI. */ }
+    let changed = false;
+    const removed = [];
+    if (pending) {
+      if (compactHomeCache(Date.now())) { changed = true; removed.push(KEYS.homeData); }
+      if (compactClosureSnapshot(Date.now(), pending)) { changed = true; removed.push(KEYS.closureSnapshot); }
+      if (compactDuplicateMovementCache()) { changed = true; removed.push(KEYS.movementsSecondary); }
+      if (compactMovementCache(pending)) { changed = true; removed.push(KEYS.movements); }
+      if (compactDuplicateTransactionBackup(pending)) { changed = true; removed.push(KEYS.transactionBackup); }
+    }
+    if (rebuildReserve) ensureReserve();
+    const afterBytes = measureStorage();
+    const afterBytesByKey = measureKeys(measuredKeys);
+    const sizeKnown = Number.isFinite(beforeBytes) && Number.isFinite(afterBytes);
+    const result = {
+      version: VERSION,
+      attempted_at: new Date().toISOString(),
+      result: changed ? "recovered" : "no-safe-cache-reduction",
+      reason: pending ? "" : "critical-write-state-uncertain",
+      beforeBytes,
+      afterBytes,
+      removedBytes: sizeKnown ? Math.max(0, beforeBytes - afterBytes) : null,
+      beforeBytesByKey,
+      afterBytesByKey,
+      changedKeys: [...new Set(removed)],
+      criticalWritesPreserved: pending !== null,
+      pendingWrites: (() => { try { return window.LugdurumAPI?.getPendingWritesCount?.() ?? readArray("lugdurum_pending_writes").value.length; } catch { return null; } })(),
+      critical_reserve_available: (() => { try { return localStorage.getItem(KEYS.criticalReserve)?.length >= RESERVE_CHARS; } catch { return false; } })(),
+      critical_reserve_bytes: (() => { try { return localStorage.getItem(KEYS.criticalReserve)?.length >= RESERVE_CHARS ? RESERVE_CHARS * 2 : 0; } catch { return 0; } })()
+    };
+    // Include the bounded diagnostic record in the final measurement. Rewriting
+    // it after measuring can otherwise make the displayed "after" figure stale.
+    try {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const serialized = JSON.stringify(result);
+        if (localStorage.getItem(KEYS.diagnostics) !== serialized) {
+          localStorage.setItem(KEYS.diagnostics, serialized);
+        }
+        const measuredAfter = measureStorage();
+        if (!Number.isFinite(measuredAfter)) break;
+        result.afterBytes = measuredAfter;
+        result.removedBytes = Number.isFinite(beforeBytes) ? Math.max(0, beforeBytes - measuredAfter) : null;
+      }
+      localStorage.setItem(KEYS.diagnostics, JSON.stringify(result));
+    } catch { /* best effort after freeing space */ }
+    return result;
+  };
+
   const clean = async () => {
     const startedAt = new Date().toISOString();
     const diagnostic = { version: VERSION, attempted_at: startedAt, result: "running", reason: "" };
     const finish = (result) => {
-      const reserveReady = result.skipped ? false : ensureReserve();
+      const reserveReady = ensureReserve();
+      let previous = {};
+      try { previous = JSON.parse(localStorage.getItem(KEYS.diagnostics) || "{}") || {}; }
+      catch { /* Rebuild only this small best-effort diagnostic record. */ }
       const snapshot = {
-        ...diagnostic, ...result,
+        ...previous, ...diagnostic, ...result,
         critical_reserve_available: reserveReady,
         critical_reserve_bytes: reserveReady ? RESERVE_CHARS * 2 : 0,
         result: result.result || (result.skipped ? "skipped" : "completed"),
@@ -455,7 +852,7 @@
       });
     } catch (error) {
       console.warn("Actualisation du cache des ventes ignorée", error);
-      const quota = error?.name === "QuotaExceededError" || error?.code === 22;
+      const quota = isQuotaException(error);
       return finish({ skipped: quota ? "quota" : "error", reason: String(error?.message || error).slice(0, 120) });
     }
   };
@@ -463,6 +860,9 @@
   let inFlight = null;
   const run = () => {
     if (inFlight) return inFlight;
+    // Récupération locale d'abord : elle fonctionne hors réseau et ne doit
+    // jamais attendre getTransactions pour rendre la caisse à nouveau disponible.
+    recoverImmediate();
     inFlight = new Promise((resolve) => {
       const start = () => { clean().then(resolve); };
       if (typeof window.requestIdleCallback === "function") {
@@ -474,13 +874,25 @@
     return inFlight;
   };
 
-  const ensureReserve = () => {
+  const writeReserve = () => {
     try {
       const existing = localStorage.getItem(KEYS.criticalReserve);
       if (existing && existing.length >= RESERVE_CHARS) return true;
       localStorage.setItem(KEYS.criticalReserve, "0".repeat(RESERVE_CHARS));
       return localStorage.getItem(KEYS.criticalReserve)?.length >= RESERVE_CHARS;
     } catch { return false; }
+  };
+
+  let reserveRecoveryInFlight = false;
+  const ensureReserve = () => {
+    if (writeReserve()) return true;
+    if (reserveRecoveryInFlight) return false;
+    reserveRecoveryInFlight = true;
+    try {
+      const result = recoverImmediate({ rebuildReserve: false });
+      return result.removedBytes > 0 && writeReserve();
+    } catch { return false; }
+    finally { reserveRecoveryInFlight = false; }
   };
 
   const releaseReserve = () => {
@@ -521,6 +933,9 @@
   window.LugdurumSalesCacheCleanup = Object.freeze({
     run,
     filterSalesData,
+    filterStockMovements,
+    isQuotaException,
+    recoverImmediate,
     version: VERSION,
     reportStorageFailure,
     releaseReserve,
@@ -542,7 +957,17 @@
     }
   });
 
-  // Prépare la marge locale dès l'ouverture, même si les caches sont vides.
-  // Si le quota est déjà atteint, l'échec est absorbé sans toucher aux ventes.
-  ensureReserve();
+  // Prépare la marge locale dès l'ouverture. Si elle manque ou si l'origine
+  // est déjà très chargée, la récupération est relancée après les scripts
+  // différés afin que l'optimiseur de l'accueil soit lui aussi disponible.
+  const initialReserveReady = writeReserve();
+  const initialStorageBytes = measureStorage();
+  if (!initialReserveReady) recoverImmediate({ rebuildReserve: false });
+  if ((!initialReserveReady || (initialStorageBytes !== null && initialStorageBytes > 3 * 1024 * 1024)) &&
+      typeof window.setTimeout === "function") {
+    window.setTimeout(() => {
+      recoverImmediate({ rebuildReserve: false });
+      ensureReserve();
+    }, 0);
+  }
 })();

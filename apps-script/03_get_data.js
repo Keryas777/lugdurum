@@ -453,7 +453,6 @@ function isValidPaidTransactionForVenteRapideGetData_(transaction) {
     [
       "paiement_en_attente",
       "sumup_lance",
-      "partiellement_paye",
       "en_attente",
       "attente"
     ].indexOf(statut) >= 0
@@ -464,7 +463,6 @@ function isValidPaidTransactionForVenteRapideGetData_(transaction) {
   if (
     [
       "sumup_lance",
-      "partiellement_paye",
       "paiement_en_attente",
       "en_attente",
       "attente"
@@ -512,18 +510,14 @@ function buildVenteRapideResumeGetData_(transactions) {
   }, 0);
 
   const byPayment = safeTransactions.reduce(function (acc, transaction) {
-    const mode = String(transaction.mode_paiement || "AUTRE").trim().toUpperCase() || "AUTRE";
-    const fields = [transaction.montant_esp, transaction.montant_cb, transaction.montant_chq];
-    const hasBreakdown = fields.some(function (value) { return value !== "" && value != null; });
-    const values = mode === "MIXTE" && hasBreakdown
-      ? { ESP: transaction.montant_esp, CB: transaction.montant_cb, CHQ: transaction.montant_chq }
-      : mode === "MIXTE"
-        ? { MIXTE: getTransactionAmountGetData_(transaction) }
-        : (function () { var value = {}; value[mode] = getTransactionAmountGetData_(transaction); return value; })();
+    const key = String(transaction.mode_paiement || "AUTRE")
+      .trim()
+      .toUpperCase() || "AUTRE";
 
-    Object.keys(values).forEach(function (key) {
-      acc[key] = roundAmountGetData_(toNumberGetData_(acc[key], 0) + toNumberGetData_(values[key], 0));
-    });
+    acc[key] = roundAmountGetData_(
+      toNumberGetData_(acc[key], 0) +
+      getTransactionAmountGetData_(transaction)
+    );
 
     return acc;
   }, {});
