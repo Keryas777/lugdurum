@@ -151,9 +151,13 @@ function buildMigration(tables) {
   return `${statements.join('\n\n')}\n`;
 }
 
-const inventory = fs.readFileSync(inventoryPath, 'utf8');
-const tables = parseInventory(inventory);
-fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-const sql = buildMigration(tables);
-fs.writeFileSync(outputPath, sql);
-process.stdout.write(`Migration générée : ${path.relative(root, outputPath)} (${tables.length} tables métier, ${tables.reduce((sum, table) => sum + table.columns.length, 0)} colonnes sources).\n`);
+if (require.main === module) {
+  const inventory = fs.readFileSync(inventoryPath, 'utf8');
+  const tables = parseInventory(inventory);
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  const sql = buildMigration(tables);
+  fs.writeFileSync(outputPath, sql);
+  process.stdout.write(`Migration générée : ${path.relative(root, outputPath)} (${tables.length} tables métier, ${tables.reduce((sum, table) => sum + table.columns.length, 0)} colonnes sources).\n`);
+}
+
+module.exports = { parseInventory, primaryKeys };

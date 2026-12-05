@@ -1,0 +1,132 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const { prepareImport, evaluatePreflight, evaluateVerification } = require('../ops/prepare-v3-import.cjs');
+const { parseInventory } = require('../ops/generate-v3-schema.cjs');
+
+const root = path.resolve(__dirname, '..');
+const schema = new Map(parseInventory(fs.readFileSync(path.join(root, 'docs/architecture/lugdurum-v3-sheets-inventory.md'), 'utf8'))
+  .map((table) => [table.name, table]));
+
+function tableExport(name, rows) {
+  return { headers: schema.get(name).columns.map((column) => column.header), rows };
+}
+
+function syntheticInput() {
+  return {
+    source_name: 'test-fixture',
+    source_revision: 'fixture-v1',
+    tables: {
+      transactions: tableExport('transactions', [
+        ['TX_TEST_1', 'EVT_TEST', 'STOCK_TEST', 'DAY_TEST', 'USER_TEST', '2026-12-05T10:00:00+01:00', '18.00'],
+        []
+      ].map((values) => {
+        const headers = schema.get('transactions').columns.map((column) => column.header);
+        return headers.map((header, index) => {
+          if (header === 'transaction_id') return values[0];
+          if (header === 'mission_id') return values[1];
+          if (header === 'stock_mission_id') return values[2];
+          if (header === 'journee_id') return values[3];
+          if (header === 'user_id') return values[4];
+          if (header === 'date_heure') return values[5];
+          if (header === 'total_encaisse_ttc') return values[6];
+          return null;
+        });
+      }))
+    }
+  };
+}
+
+function readInputFixture() {
+  return JSON.parse(require('node:child_process').execFileSync(process.execPath, [
+    path.join(__dirname, 'fixtures/lugdurum-v3-synthetic-export.cjs')
+  ], { encoding: 'utf8' }));
+}
+
+test('prepares exact headers, stable ids, dry-run report and small resumable batches', () => {
+  const plan = prepareImport({ input: readInputFixture(), importId: 'fixture:2026-12-05', batchSize: 4 });
+  assert.equal(plan.dry_run, true);
+  assert.equal(plan.can_apply, true);
+  assert.equal(plan.total_prepared_rows, 8);
+  assert.equal(plan.table_reports.length, 8);
+  assert.equal(plan.batches.length, 3);
+  assert.equal(plan.errors.length, 0);
+  assert.ok(plan.batches.flat().every((statement) => statement.includes('INSERT OR IGNORE') || statement.includes('UPDATE import_runs')));
+  assert.equal(plan.preflight_queries.length, 8);
+  assert.equal(plan.verification_queries.length, 8);
+});
+
+test('rejects header drift, missing keys and duplicate ids without producing an applicable batch', () => {
+  const input = syntheticInput();
+  const headerMismatch = prepareImport({ input: { ...input, tables: { transactions: { ...input.tables.transactions, headers: ['wrong'] } } }, importId: 'bad:headers' });
+  assert.equal(headerMismatch.can_apply, false);
+  assert.deepEqual(headerMismatch.errors.map((error) => error.code), ['header_mismatch']);
+  assert.equal(headerMismatch.batches.length, 0);
+
+  const duplicate = syntheticInput();
+  duplicate.tables.transactions.rows.push([...duplicate.tables.transactions.rows[0]]);
+  const duplicatePlan = prepareImport({ input: duplicate, importId: 'bad:duplicate' });
+  assert.equal(duplicatePlan.can_apply, false);
+  assert.ok(duplicatePlan.errors.some((error) => error.code === 'duplicate_source_key'));
+  assert.equal(duplicatePlan.batches.length, 0);
+});
+
+test('preserves keyless reference row order with deterministic import keys', () => {
+  const table = schema.get('referentiel');
+  const values = table.columns.map((column) => column.header === 'client_type' ? 'TEST_CLIENT' : null);
+  const input = { tables: { referentiel: tableExport('referentiel', [values]) } };
+  const first = prepareImport({ input, importId: 'ref:v1' });
+  const second = prepareImport({ input, importId: 'ref:v2' });
+  const keyFrom = (plan) => plan.batches.flat().find((statement) => statement.includes('INSERT OR IGNORE INTO "referentiel"'));
+  assert.equal(keyFrom(first), keyFrom(second).replace("'ref:v2'", "'ref:v1'"));
+});
+
+test('generated import batches run in SQLite and replay without duplicate rows', () => {
+  const database = new DatabaseSync(':memory:');
+  database.exec(fs.readFileSync(path.join(root, 'db/migrations/0001_v3_schema.sql'), 'utf8'));
+  const plan = prepareImport({ input: readInputFixture(), importId: 'fixture:sqlite', batchSize: 100 });
+  assert.equal(plan.can_apply, true);
+  assert.equal(evaluatePreflight(plan, plan.preflight_queries.map((query) => database.prepare(query.sql).all())).ok, true);
+  for (const statement of plan.batches.flat()) database.exec(statement);
+  const replay = prepareImport({ input: readInputFixture(), importId: 'fixture:sqlite', batchSize: 100 });
+  assert.equal(evaluatePreflight(replay, replay.preflight_queries.map((query) => database.prepare(query.sql).all())).ok, true);
+  assert.equal(evaluateVerification(plan, plan.verification_queries.map((query) => database.prepare(query.sql).all())).ok, true);
+  for (const statement of replay.batches.flat()) {
+    database.exec(statement);
+  }
+  assert.equal(database.prepare('SELECT count(*) AS n FROM transactions').get().n, 1);
+  assert.equal(database.prepare('SELECT count(*) AS n FROM mouvements_stock').get().n, 1);
+  assert.equal(database.prepare('SELECT status FROM import_runs WHERE import_id=?').get('fixture:sqlite').status, 'complete');
+  assert.equal(database.prepare('SELECT transaction_id FROM ventes_lignes').get().transaction_id, 'TEST_TX_20261205_001');
+
+  const changed = readInputFixture();
+  const tx = changed.tables.transactions;
+  tx.rows[0][tx.headers.indexOf('total_encaisse_ttc')] = '19.00';
+  const conflictPlan = prepareImport({ input: changed, importId: 'fixture:conflict' });
+  const conflictResults = conflictPlan.preflight_queries.map((query) => database.prepare(query.sql).all());
+  const conflictReport = evaluatePreflight(conflictPlan, conflictResults);
+  assert.equal(conflictReport.ok, false);
+  assert.deepEqual(conflictReport.conflicts, [{ table: 'transactions', record_key: 'TEST_TX_20261205_001' }]);
+});
+
+test('escapes apostrophes as data, and reports unknown or malformed rows without leaking cell contents', () => {
+  const input = readInputFixture();
+  const mission = input.tables.missions_vente;
+  const nomIndex = mission.headers.indexOf('nom');
+  mission.rows[0][nomIndex] = "Marché d'essai'; DROP TABLE transactions;--";
+  const plan = prepareImport({ input, selectedTables: ['missions_vente'], importId: 'escape:test' });
+  const statement = plan.batches.flat().find((sql) => sql.includes('INSERT OR IGNORE INTO "missions_vente"'));
+  assert.match(statement, /Marché d''essai/);
+  const database = new DatabaseSync(':memory:');
+  database.exec(fs.readFileSync(path.join(root, 'db/migrations/0001_v3_schema.sql'), 'utf8'));
+  database.exec(statement);
+  assert.equal(database.prepare('SELECT nom FROM missions_vente').get().nom, "Marché d'essai'; DROP TABLE transactions;--");
+  assert.equal(database.prepare('SELECT count(*) AS n FROM transactions').get().n, 0);
+
+  const malformed = prepareImport({ input: { tables: { missing: { headers: [], rows: [] } } }, importId: 'bad:table' });
+  assert.equal(malformed.can_apply, false);
+  assert.equal(malformed.errors[0].code, 'unknown_table');
+  assert.equal(JSON.stringify(malformed.errors).includes('Marché'), false);
+});

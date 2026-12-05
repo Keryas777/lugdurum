@@ -11,3 +11,4 @@ credentials.json
 node_modules/
 test-results/
 playwright-report/
+v3-import-output/

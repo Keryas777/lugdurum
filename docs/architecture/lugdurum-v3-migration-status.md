@@ -8,7 +8,7 @@ Dernière mise à jour : 5 décembre 2026. Document de suivi du chantier isolé 
 - `main` relu au démarrage : `1b9f6f0630f0c34b5c31dc4052bc8f0aeccfac58` (correctif de rétention des mouvements de stock, PR #77).
 - Branche de travail : `work/lugdurum-v3-indexeddb-d1`.
 - PR principale : [#78 — brouillon](https://github.com/Keryas777/lugdurum/pull/78).
-- Dernier SHA distant constaté : `bb9c1f6d4fa8981970d4af9783ac22f74d97f9b9` (fondations initiales).
+- Dernier SHA distant constaté : `f2b1c37831116231ad8a6d100ef0f94ec0044678` (socle d'import en cours d'ajout).
 - Production : aucune modification des pages, Apps Script, Google Sheets, SumUp ou PWA.
 - Workflows examinés : les workflows PR sont des validations ; les deux workflows Apps Script de déploiement sont déclenchés manuellement (`workflow_dispatch`). La branche V3 ne déclenche pas ces déploiements.
 
@@ -17,10 +17,10 @@ Dernière mise à jour : 5 décembre 2026. Document de suivi du chantier isolé 
 - Profil sélectionné : `lugdurum@gmail.com` — connexion « Lugdurum ».
 - Compte vérifié par lecture : `e2d01eb15dd9753c10ea381c46421cb6`, affiché comme `Lugdurum@gmail.com's Account`.
 - Workers et bases D1 présents avant le chantier : aucun.
-- Base D1 `lugdurum-v3-dev` : créée le 5 décembre 2026, UUID `9d65d0be-1e1b-440a-8c37-fa927956800a`, région UE (`EEUR` observée à la création), réplication désactivée. Migration `0001` appliquée ; 27 tables métier et 7 tables techniques vérifiées ; aucun enregistrement métier importé.
+- Base D1 `lugdurum-v3-dev` : créée le 5 décembre 2026, UUID `9d65d0be-1e1b-440a-8c37-fa927956800a`, région UE (`EEUR` observée à la création), réplication désactivée. Migration `0001` appliquée ; 27 tables métier et 7 tables techniques vérifiées. La base ne contient que 8 lignes synthétiques de validation (vendeur, catalogue, évènement, mission de stock, journée, transaction, ligne et mouvement) et aucune donnée métier de production.
 - Sous-domaine Workers de développement : `lugdurum-v3-test.workers.dev` (créé car le compte n'en avait pas).
 - Worker `lugdurum-api-v3-dev` : déployé avec liaison à la base de développement et état `ENVIRONMENT=development`. URL de santé : `https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/health`. Sous-domaine Workers activé seulement pour ce Worker ; URLs de prévisualisation désactivées.
-- Les routes métier sont en échec fermé : aucun `AUTH_SECRET` n'est configuré, aucun endpoint d'écriture n'existe encore et la base ne contient aucune donnée métier.
+- Les routes métier sont en échec fermé : aucun `AUTH_SECRET` n'est configuré et aucun endpoint d'écriture n'existe encore. Les seules lignes de données dans D1 sont les fixtures synthétiques décrites ci-dessus.
 - Aucune option payante ni carte de paiement n'a été activée.
 
 Les limites gratuites consultées dans la documentation Cloudflare au 5 décembre 2026 sont : D1, 5 millions de lignes lues/jour, 100 000 lignes écrites/jour, 500 Mo maximum par base, 5 Go de stockage total par compte et 7 jours de Time Travel ; Workers Free, 100 000 requêtes/jour et 10 ms CPU par requête. Le dépassement des limites D1 Free rend les requêtes indisponibles jusqu'à réinitialisation ; la file locale doit donc rester la voie de continuité. Sources : [limites D1](https://developers.cloudflare.com/d1/platform/limits/) et [limites Workers](https://developers.cloudflare.com/workers/platform/limits/).
@@ -81,8 +81,9 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 - Migration `0001_v3_schema.sql` : 27 tables métier + tables de version, mapping de colonnes, opérations idempotentes, journal différentiel, imports, erreurs d'import et conflits. Clés étrangères volontairement différées jusqu'au rapport d'anomalies, afin de ne pas faire rejeter silencieusement l'historique.
 - IndexedDB : 27 object stores métier et 5 stores techniques (file durable, tentatives de paiement, import local, état de migration, méta de synchro). La vente locale transaction/lignes/mouvements/file est écrite atomiquement et rejouable par identifiants stables.
 - Worker : `/api/v3/health`, `/api/v3/bootstrap` et `/api/v3/changes`; authentification JWT de base, CORS par liste d'origines, pagination différentielle. Les routes bootstrap/changes nécessitent un secret serveur ; aucun endpoint métier n'est encore transposé.
-- Tests locaux : `node --test tests/*.test.cjs` — 231 réussis, 0 échec ; génération de schéma déterministe vérifiée ; migration SQL exécutée sur SQLite. Le navigateur Chromium local est incomplet et son téléchargement est refusé ; les workflows GitHub navigateur et V3 ont démarré sur la PR et restent à confirmer.
-- Aucun benchmark V2/V3, import, rapport de réconciliation ni test iPhone physique à ce jalon.
+- Tests locaux : `node --test tests/*.test.cjs` — 236 réussis, 0 échec ; génération de schéma déterministe vérifiée ; migration SQL exécutée sur SQLite. Les workflows GitHub V3 et navigateur/Playwright sont réussis sur le SHA `f2b1c37831116231ad8a6d100ef0f94ec0044678`. Le navigateur Chromium local reste incomplet ; la suite navigateur est passée sur GitHub Actions.
+- Import synthétique : l'outil `ops/prepare-v3-import.cjs` valide les en-têtes, identifiants, doublons et cellules, prépare un plan en petits lots idempotents, génère les requêtes de précontrôle des conflits et de vérification après import. Huit enregistrements synthétiques ont été chargés dans D1 via un batch ; précontrôle : 0 conflit, vérification après import : 8/8 tables correctes, rejeu : aucun doublon.
+- Aucun benchmark V2/V3, import de données de production, rapport complet de réconciliation ni test iPhone physique à ce jalon.
 - Point bloquant de conception avant données réelles : le profil vendeur V2 n'est pas une identité serveur. Définir la distribution des identifiants d'authentification aux vendeurs sans exposer de secret dans l'application statique ; continuer entre-temps avec des fixtures synthétiques et routes fermées.
 
 ## Données de production
