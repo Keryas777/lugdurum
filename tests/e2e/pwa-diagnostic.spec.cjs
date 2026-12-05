@@ -151,7 +151,9 @@ test('la récupération vendeur fonctionne hors ligne sans exposer les outils de
   await context.setOffline(true);
 
   await expect(page.getByRole('heading', { name: 'Libérer de l’espace' })).toBeVisible();
-  await expect(page.locator('[data-full-diagnostic]')).toBeHidden();
+  await expect.poll(() => page.locator('[data-full-diagnostic]').evaluateAll(nodes =>
+    nodes.length === 4 && nodes.every(node => getComputedStyle(node).display === 'none')
+  )).toBe(true);
   await expect(page.locator('#salesCacheDiagnostic')).toBeHidden();
   await page.getByRole('button', { name: 'Libérer de l’espace' }).click();
   await expect(page.locator('#storageRecoveryStatus')).toContainText('réserve critique disponible');
