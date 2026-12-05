@@ -25,7 +25,7 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 | `GET /api/v3/bootstrap` | Utilisateur authentifié et actif | Identité vérifiée par D1 et noms des entités connues. |
 | `GET /api/v3/core-data?tables=catalogue,offresVente` | Utilisateur authentifié et actif | Lecture de tables autorisées, sous forme de tableaux indexés par les clés V2 demandées. |
 | `GET /api/v3/changes?cursor=0&limit=100` | Administrateur uniquement pour l'instant | Flux borné du journal de changements. Le filtrage différentiel par vendeur reste à implémenter. |
-| `POST /api/v3/sync/sales` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Bundle transaction/lignes/mouvements idempotent et atomique. SumUp non vérifié est refusé. |
+| `POST /api/v3/sync/sales` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Accepte `operation_id`, `transaction` et `lines`. Le Worker écrit transaction, lignes, mouvements dérivés et curseur de changement dans un batch atomique. SumUp non vérifié est refusé. |
 
 ### Lecture `core-data`
 
@@ -53,6 +53,24 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 - Les erreurs utilisent un objet sans contenu sensible : `invalid_tables`,
   `invalid_limit`, `invalid_cursor`, `table_not_authorized` ou
   `core_data_unavailable`.
+
+### Synchronisation d'une vente
+
+- La file locale IndexedDB conserve l'opération et ses données métier jusqu'à
+  l'accusé du Worker. Une absence de jeton bloque l'envoi sans modifier la file.
+- Le client envoie l'identifiant stable de l'opération, la transaction et ses
+  lignes. Le Worker recrée les mouvements de vente selon les identifiants
+  historiques `MVT_<ligne_id>_VENTE`; un rejeu identique est idempotent.
+- Après une réponse serveur confirmée, la file et le statut `sync_status` de la
+  transaction sont mis à jour dans une transaction IndexedDB locale. Si cet
+  accusé local échoue, l'opération reste rejouable : l'idempotence serveur
+  permet de récupérer le même résultat.
+- Les erreurs réseau et serveur temporaires utilisent un délai progressif. Les
+  conflits et erreurs d'identité sont conservés pour intervention; ils ne sont
+  pas rejoués agressivement. Cette file ne confirme jamais un paiement SumUp.
+- Le point d'accès est déployé uniquement dans le Worker de développement et
+  reste fermé tant que l'authentification n'est pas configurée et que
+  `SALES_WRITE_ENABLED` n'est pas explicitement activé dans cet environnement.
 
 ## Limites présentes
 
