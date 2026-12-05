@@ -21,7 +21,7 @@ on:
         required: true
         default: preflight
         type: choice
-        options: [preflight, deploy]
+        options: [preflight, verify, deploy]
       confirmation:
         description: "Saisir DEPLOYER_LUGDURUM:<SHA complet>"
         required: true
@@ -52,7 +52,7 @@ jobs:
           [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]
           [[ "$EXPECTED_VERSION" =~ ^[0-9]+$ ]]
           [[ "$CONFIRMATION" == "DEPLOYER_LUGDURUM:$CANDIDATE_SHA" ]]
-          [[ "$ACTION_MODE" == "preflight" || "$ACTION_MODE" == "deploy" ]]
+          [[ "$ACTION_MODE" == "preflight" || "$ACTION_MODE" == "verify" || "$ACTION_MODE" == "deploy" ]]
           PR_JSON=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
           [[ "$(jq -r '.state' <<<"$PR_JSON")" == "open" ]]
           [[ "$(jq -r '.head.sha' <<<"$PR_JSON")" == "$CANDIDATE_SHA" ]]
@@ -164,7 +164,7 @@ jobs:
           ' "$RUNNER_TEMP/deployments-after.txt" "$DEPLOYMENT_ID" "$EXPECTED_VERSION"
 
       - name: Vérifier les lectures de production sans écriture de données
-        if: inputs.action == 'deploy'
+        if: inputs.action == 'deploy' || inputs.action == 'verify'
         run: |
           node <<'NODE'
           const fs=require('node:fs');
@@ -181,6 +181,9 @@ jobs:
             return JSON.parse(match[1]);
           }
           (async()=>{
+            const ping=await read('ping',{});
+            if(String(ping.version||ping.api_version||'')!=='V18_MIXED_PAYMENT_CAPABILITY') throw new Error('Backend incapable du paiement mixte.');
+            console.log('ping OK; capacité V18_MIXED_PAYMENT_CAPABILITY confirmée.');
             const payload=await read('getCollectiveGoal',{goal_id:'noel-2026'});
             const data=payload.goal||payload.data||payload.result||payload;
             if(data.available===false || !Number.isFinite(Number(data.amount)) ||
