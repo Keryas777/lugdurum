@@ -1,6 +1,6 @@
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.5";
+const API_VERSION = "lugdurum-api-v3-dev.6";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -171,7 +171,12 @@ async function health(env) {
   }
 }
 
-async function getChanges(url, env) {
+const SELLER_CHANGE_DAY_TABLES = new Set([
+  "missions_vente", "missions_stock", "journees_vente", "transactions",
+  "ventes_lignes", "mouvements_stock", "frais", "clotures_journees"
+]);
+
+async function getChanges(url, env, authUser) {
   if (!env.DB) return json({ ok: false, error: "d1_binding_missing" }, 503);
   const cursor = Math.max(0, Number(url.searchParams.get("cursor")) || 0);
   const limit = Math.max(1, Math.min(MAX_PAGE_SIZE, Number(url.searchParams.get("limit")) || 100));
@@ -181,9 +186,42 @@ async function getChanges(url, env) {
   const rows = result.results || [];
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
+  let visible = page;
+  if (authUser?.role !== "admin") {
+    const idsByTable = new Map();
+    for (const change of page) {
+      const tableName = String(change.entity_type || "").trim();
+      if (!SELLER_READ_TABLES.has(tableName)) continue;
+      const table = SOURCE_TABLES[tableName];
+      const keyField = table?.keyField || (tableName === "listes" ? "_source_record_key" : null);
+      if (!keyField) continue;
+      if (!idsByTable.has(tableName)) idsByTable.set(tableName, new Set());
+      idsByTable.get(tableName).add(String(change.record_id || ""));
+    }
+
+    const visibleIdsByTable = new Map();
+    await Promise.all([...idsByTable.entries()].map(async ([tableName, idSet]) => {
+      const ids = [...idSet].filter(Boolean);
+      if (!ids.length) return;
+      const table = SOURCE_TABLES[tableName];
+      const keyField = table?.keyField || "_source_record_key";
+      const scopeSql = sellerScopeSql(tableName);
+      const placeholders = ids.map(() => "?").join(", ");
+      const scoped = SELLER_CHANGE_DAY_TABLES.has(tableName) || tableName === "journees_vente";
+      const bindings = scoped ? [...ids, authUser.user_id] : ids;
+      const found = await env.DB.prepare(`SELECT ${quoteIdentifier(keyField)} AS record_id
+        FROM ${quoteIdentifier(tableName)}
+        WHERE ${quoteIdentifier(keyField)} IN (${placeholders}) AND (${scopeSql})`)
+        .bind(...bindings).all();
+      visibleIdsByTable.set(tableName, new Set((found.results || []).map((row) => String(row.record_id))));
+    }));
+    visible = page.filter((change) => visibleIdsByTable.get(String(change.entity_type || ""))
+      ?.has(String(change.record_id || "")));
+  }
   return json({
     ok: true,
-    changes: page,
+    changes: visible,
+    scanned_count: page.length,
     next_cursor: page.length ? Number(page[page.length - 1].cursor) : cursor,
     has_more: hasMore
   });
@@ -798,9 +836,7 @@ export async function handleRequest(request, env = {}) {
   } else if (request.method === "GET" && url.pathname === "/api/v3/core-data") {
     response = await readCoreData(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/changes") {
-    if (databaseUser.user.role !== "admin") {
-      response = json({ ok: false, error: "change_feed_requires_admin_scope" }, 403);
-    } else try { response = await getChanges(url, env); }
+    try { response = await getChanges(url, env, databaseUser.user); }
     catch { response = json({ ok: false, error: "change_feed_unavailable" }, 503); }
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/sales") {
     response = await saveSaleBundle(request, env, databaseUser.user);

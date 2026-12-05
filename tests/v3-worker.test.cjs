@@ -122,7 +122,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.5');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.6');
   assert.equal(body.schema_version, '0001');
   assert.equal(queries.length, 2);
 });
@@ -153,6 +153,51 @@ test('business endpoints fail closed until server authentication is configured',
   });
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error, 'auth_not_configured');
+});
+
+test('seller change feed returns only visible records and advances over hidden changes', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_DAY_FOREIGN', 'TEST_EVENT_FOREIGN', 'TEST_STOCK_FOREIGN', '2026-12-07', 'EN_COURS',
+      JSON.stringify([{ user_id: 'TEST_USER_OTHER' }]));
+  h.database.prepare(`INSERT INTO transactions
+    (transaction_id, mission_id, stock_mission_id, journee_id, user_id,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_TX_FOREIGN', 'TEST_EVENT_FOREIGN', 'TEST_STOCK_FOREIGN', 'TEST_DAY_FOREIGN', 'TEST_USER_JEROME');
+  h.database.prepare(`INSERT INTO clients
+    (client_id, nom_commercial, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, 0, '{}', 'worker-test')`).run('TEST_CLIENT_PRIVATE', 'Client confidentiel fixture');
+  const log = h.database.prepare(`INSERT INTO change_log
+    (entity_type, record_id, change_type, revision, changed_at) VALUES (?, ?, 'upsert', 1, ?)`);
+  log.run('catalogue', 'TEST_SKU_OC_50', '2026-12-06T00:00:01Z');
+  log.run('transactions', 'TEST_TX_20261205_001', '2026-12-06T00:00:02Z');
+  log.run('transactions', 'TEST_TX_FOREIGN', '2026-12-06T00:00:03Z');
+  log.run('clients', 'TEST_CLIENT_PRIVATE', '2026-12-06T00:00:04Z');
+
+  const getChanges = (token) => handleRequest(new Request('https://dev.example/api/v3/changes?cursor=0&limit=10', {
+    headers: { authorization: `Bearer ${token}` }
+  }), h.env);
+  const sellerResponse = await getChanges(h.token);
+  assert.equal(sellerResponse.status, 200);
+  const seller = await sellerResponse.json();
+  assert.deepEqual(seller.changes.map((change) => change.record_id), ['TEST_SKU_OC_50', 'TEST_TX_20261205_001']);
+  assert.equal(seller.scanned_count, 4);
+  assert.equal(seller.next_cursor, 4);
+  assert.equal(seller.has_more, false);
+
+  h.database.prepare('UPDATE utilisateurs SET role=? WHERE user_id=?').run('admin', 'TEST_USER_JEROME');
+  const adminToken = await signedToken('worker-test-secret', {
+    aud: 'lugdurum-v3', sub: 'TEST_USER_JEROME', role: 'admin', exp: Math.floor(Date.now() / 1000) + 3600
+  });
+  const adminResponse = await getChanges(adminToken);
+  assert.equal(adminResponse.status, 200);
+  const admin = await adminResponse.json();
+  assert.equal(admin.changes.length, 4);
+  assert.equal(admin.next_cursor, 4);
 });
 
 test('seller core-data reads preserve V2 table keys and use bounded keyset pagination', async () => {

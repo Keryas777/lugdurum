@@ -24,7 +24,7 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 | `GET /api/v3/health` | Public, sans contenu métier | Version Worker, environnement et état du schéma D1. |
 | `GET /api/v3/bootstrap` | Utilisateur authentifié et actif | Identité vérifiée par D1 et noms des entités connues. |
 | `GET /api/v3/core-data?tables=catalogue,offresVente` | Utilisateur authentifié et actif | Lecture de tables autorisées, sous forme de tableaux indexés par les clés V2 demandées. |
-| `GET /api/v3/changes?cursor=0&limit=100` | Administrateur uniquement pour l'instant | Flux borné du journal de changements. Le filtrage différentiel par vendeur reste à implémenter. |
+| `GET /api/v3/changes?cursor=0&limit=100` | Utilisateur authentifié et actif | Flux borné du journal de changements. L'administrateur voit tous les changements ; le vendeur ne reçoit que les lignes encore présentes et visibles dans son périmètre. |
 | `POST /api/v3/sync/sales` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Accepte `operation_id`, `transaction` et `lines`. Le Worker écrit transaction, lignes, mouvements dérivés et curseur de changement dans un batch atomique. SumUp non vérifié est refusé. |
 
 ### Lecture `core-data`
@@ -53,6 +53,21 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 - Les erreurs utilisent un objet sans contenu sensible : `invalid_tables`,
   `invalid_limit`, `invalid_cursor`, `table_not_authorized` ou
   `core_data_unavailable`.
+
+### Flux différentiel `changes`
+
+- `cursor` est un curseur D1 monotone et `limit` est borné à 500 entrées
+  examinées. `scanned_count` donne le nombre d'entrées parcourues, y compris
+  celles masquées au vendeur.
+- Le vendeur ne reçoit que les changements de tables autorisées et dont la
+  ligne courante passe le même contrôle de journée que `core-data`. Les
+  identifiants clients, commandes, documents, inscriptions, recettes et matières
+  ne sont jamais renvoyés aux vendeurs.
+- `next_cursor` avance jusqu'à la dernière entrée examinée, même si elle est
+  masquée, et `has_more` permet de poursuivre la page suivante sans boucle.
+- Les suppressions physiques et tombstones ne sont pas encore exposés ; aucune
+  route V3 ne supprime actuellement une ligne métier. Les futurs bundles de
+  suppression devront définir une portée de tombstone avant d'utiliser ce flux.
 
 ### Synchronisation d'une vente
 
@@ -93,7 +108,6 @@ uniquement avec `{ backend: "v3" }`; elle exige un environnement de développeme
 l'origine exacte du Worker Lugdurum et `window.LugdurumV3Auth.getAccessToken`.
 Elle n'envoie pas les cookies et ne revient pas à Apps Script en cas d'erreur.
 Aucun module métier ni aucune page n'utilise encore ce mode. La pagination doit
-être consommée explicitement par la future
-couche de stockage V3; un premier lot seul ne représente pas un historique
-complet. Le flux `/changes` devra gagner un filtrage de portée avant toute
-utilisation par les vendeurs.
+être consommée explicitement par la future couche de stockage V3; un premier lot
+seul ne représente pas un historique complet. Le journal ne couvre à ce jour
+que les ventes créées par le Worker.
