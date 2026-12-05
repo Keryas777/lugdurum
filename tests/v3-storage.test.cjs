@@ -1,0 +1,138 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { IDBFactory } = require('fake-indexeddb');
+const storageApi = require('../docs/lugdurum-storage-v3.js');
+
+let nextDatabase = 0;
+
+function makeStorage(localStorage = createLocalStorage()) {
+  return storageApi.create({
+    name: `lugdurum-v3-node-${++nextDatabase}`,
+    indexedDB: new IDBFactory(),
+    localStorage
+  });
+}
+
+function createLocalStorage(seed = {}) {
+  const values = new Map(Object.entries(seed));
+  return {
+    getItem: (key) => values.has(key) ? values.get(key) : null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: (key) => values.delete(key)
+  };
+}
+
+function saleBundle(suffix = '001') {
+  const transactionId = `TEST_TX_${suffix}`;
+  const stockMissionId = `TEST_STOCK_${suffix}`;
+  return {
+    transaction: {
+      transaction_id: transactionId,
+      journee_id: `TEST_DAY_${suffix}`,
+      stock_mission_id: stockMissionId,
+      user_id: `TEST_VENDOR_${suffix}`,
+      total_encaisse_ttc: 18
+    },
+    lines: [{
+      ligne_id: `TEST_LINE_${suffix}`,
+      transaction_id: transactionId,
+      sku_id: `TEST_SKU_${suffix}`,
+      quantite: 1,
+      total_catalogue_ligne_ttc: 18
+    }],
+    movements: [{
+      mouvement_stock_id: `TEST_MOVE_${suffix}`,
+      transaction_id: transactionId,
+      stock_mission_id: stockMissionId,
+      journee_id: `TEST_DAY_${suffix}`,
+      sku_id: `TEST_SKU_${suffix}`,
+      quantite: -1
+    }],
+    operation: {
+      operation_id: `TEST_OP_${suffix}`,
+      type: 'sale.create',
+      user_id: `TEST_VENDOR_${suffix}`
+    }
+  };
+}
+
+test('creates all métier stores and atomically persists an idempotent sale bundle', async () => {
+  const storage = makeStorage();
+  const db = await storage.open();
+  const expectedStores = [
+    'transactions', 'ventes_lignes', 'mouvements_stock', 'pending_operations',
+    'payment_attempts', 'legacy_imports', 'migration_state'
+  ];
+  const bundle = saleBundle();
+  const first = await storage.persistSaleBundle(bundle);
+  const replay = await storage.persistSaleBundle(bundle);
+  const counts = Object.fromEntries(await Promise.all(
+    ['transactions', 'ventes_lignes', 'mouvements_stock', 'pending_operations']
+      .map(async (store) => [store, (await storage.getAll(store)).length])
+  ));
+
+  assert.equal(db.version, 1);
+  assert.ok(expectedStores.every((store) => db.objectStoreNames.contains(store)));
+  assert.equal(first.saved, true);
+  assert.equal(replay.idempotent, true);
+  assert.deepEqual(counts, { transactions: 1, ventes_lignes: 1, mouvements_stock: 1, pending_operations: 1 });
+});
+
+test('rolls back all parts when an IndexedDB constraint rejects a sale line', async () => {
+  const storage = makeStorage();
+  const bundle = saleBundle('DUP');
+  bundle.lines.push({ ...bundle.lines[0] });
+
+  await assert.rejects(storage.persistSaleBundle(bundle));
+  assert.equal((await storage.getAll('transactions')).length, 0);
+  assert.equal((await storage.getAll('ventes_lignes')).length, 0);
+  assert.equal((await storage.getAll('mouvements_stock')).length, 0);
+  assert.equal((await storage.getAll('pending_operations')).length, 0);
+});
+
+test('rejects malformed bundles before writing any record', async () => {
+  const storage = makeStorage();
+  await assert.rejects(storage.persistSaleBundle({
+    transaction: { transaction_id: 'TEST_TX_BAD' },
+    lines: [{ transaction_id: 'OTHER_TX' }],
+    movements: [],
+    operation: { operation_id: 'TEST_OP_BAD' }
+  }), /ligne_id stable/);
+  assert.equal((await storage.getAll('transactions')).length, 0);
+  assert.equal((await storage.getAll('pending_operations')).length, 0);
+});
+
+test('copies legacy localStorage values durably, verifies them, and keeps the source intact', async () => {
+  const raw = JSON.stringify({ pending: [{ operation_id: 'TEST_OP_MIGRATE' }], revision: 3 });
+  const localStorage = createLocalStorage({ lugdurum_pending_writes: raw });
+  const storage = makeStorage(localStorage);
+  const first = await storage.migrateLegacyStorage(['lugdurum_pending_writes']);
+  const copied = await storage.get('legacy_imports', 'lugdurum_pending_writes');
+  const state = await storage.get('migration_state', 'localStorage:lugdurum_pending_writes');
+  const retry = await storage.migrateLegacyStorage(['lugdurum_pending_writes']);
+
+  assert.equal(first[0].state, 'verified');
+  assert.equal(retry[0].state, 'verified');
+  assert.equal(copied.raw_value, raw);
+  assert.equal(state.state, 'verified');
+  assert.equal(localStorage.getItem('lugdurum_pending_writes'), raw);
+});
+
+test('concurrent retries of one queued operation are idempotent and reject a changed payload', async () => {
+  const storage = makeStorage();
+  const operation = {
+    operation_id: 'TEST_OP_RACE', type: 'sale.create',
+    payload: { transaction_id: 'TEST_TX_RACE', total_encaisse_ttc: 18 }
+  };
+  const [first, second] = await Promise.all([
+    storage.enqueueOperation(operation),
+    storage.enqueueOperation(operation)
+  ]);
+
+  assert.equal([first, second].filter((result) => result.inserted).length, 1);
+  assert.equal((await storage.getAll('pending_operations')).length, 1);
+  await assert.rejects(
+    storage.enqueueOperation({ ...operation, payload: { transaction_id: 'TEST_TX_RACE', total_encaisse_ttc: 19 } }),
+    { name: 'ConflictError' }
+  );
+});

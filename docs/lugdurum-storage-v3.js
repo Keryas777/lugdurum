@@ -1,0 +1,461 @@
+(() => {
+  "use strict";
+
+  const DEFAULT_DATABASE_NAME = "lugdurum-v3";
+  const DATABASE_VERSION = 1;
+
+  const ENTITY_STORES = Object.freeze({
+    utilisateurs: { keyPath: "user_id", indexes: [] },
+    catalogue: { keyPath: "sku_id", indexes: ["parfum_code"] },
+    offres_vente: { keyPath: "offre_id", indexes: ["type_offre"] },
+    inscriptions_evenements: { keyPath: "inscription_id", indexes: ["evenement_id", "statut"] },
+    missions_vente: { keyPath: "mission_id", indexes: ["inscription_id", "statut"] },
+    missions_stock: { keyPath: "mission_id", indexes: ["statut"] },
+    journees_vente: { keyPath: "journee_id", indexes: ["mission_id", "stock_mission_id", "date", "statut"] },
+    mouvements_stock: { keyPath: "mouvement_stock_id", indexes: ["stock_mission_id", "journee_id", "transaction_id", "ligne_id", "sku_id", "date_heure"] },
+    transactions: { keyPath: "transaction_id", indexes: ["mission_id", "stock_mission_id", "journee_id", "user_id", "date_heure", "sumup_foreign_tx_id", "paiement_statut"] },
+    ventes_lignes: { keyPath: "ligne_id", indexes: ["transaction_id", "mission_id", "stock_mission_id", "journee_id", "sku_id", "offre_id"] },
+    frais: { keyPath: "frais_id", indexes: ["mission_id", "stock_mission_id", "journee_id", "date", "user_id"] },
+    clotures_journees: { keyPath: "salon_id", indexes: ["cloture_id", "mission_id", "stock_mission_id", "journee_id", "date"] },
+    clients: { keyPath: "client_id", indexes: ["type_client", "statut"] },
+    commandes_pro: { keyPath: "commande_id", indexes: ["client_id", "statut", "date_commande"] },
+    commandes_pro_lignes: { keyPath: "commande_ligne_id", indexes: ["commande_id", "sku_id"] },
+    documents: { keyPath: "document_id", indexes: ["client_id", "commande_id", "statut", "date_document"] },
+    listes: { keyPath: "_local_id", indexes: ["liste_type", "code"] },
+    referentiel: { keyPath: "key", indexes: [] },
+    recettes: { keyPath: "recette_id", indexes: ["parfum_code", "statut"] },
+    recettes_ingredients: { keyPath: "recette_ingredient_id", indexes: ["recette_id", "ingredient_id"] },
+    ingredients: { keyPath: "ingredient_id", indexes: ["categorie", "actif"] },
+    cuvees: { keyPath: "cuvee_id", indexes: ["recette_id", "statut", "date_lancement"] },
+    cuvees_ingredients_reels: { keyPath: "cuvee_ingredient_id", indexes: ["cuvee_id", "ingredient_id"] },
+    matieres_premieres: { keyPath: "matiere_id", indexes: ["categorie", "actif"] },
+    matieres_lots: { keyPath: "lot_id", indexes: ["matiere_id", "statut", "date_achat"] },
+    cuvees_matieres_consommees: { keyPath: "conso_id", indexes: ["cuvee_id", "lot_id", "matiere_id"] },
+    mouvements_matieres: { keyPath: "mouvement_matiere_id", indexes: ["lot_id", "matiere_id", "source_id", "created_at"] }
+  });
+
+  const TECHNICAL_STORES = Object.freeze({
+    pending_operations: { keyPath: "operation_id", indexes: ["state", "created_at", "next_attempt_at", "type"] },
+    payment_attempts: { keyPath: "attempt_id", indexes: ["transaction_id", "state", "created_at"] },
+    legacy_imports: { keyPath: "storage_key", indexes: ["state", "imported_at"] },
+    migration_state: { keyPath: "key", indexes: ["state"] },
+    sync_meta: { keyPath: "key", indexes: [] }
+  });
+
+  const INDEXES = Object.freeze({ ...ENTITY_STORES, ...TECHNICAL_STORES });
+  const nowIso = () => new Date().toISOString();
+
+  function makeError(name, message) {
+    if (typeof DOMException === "function") return new DOMException(message, name);
+    const error = new Error(message);
+    error.name = name;
+    return error;
+  }
+
+  function requestResult(request) {
+    return new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error("Échec d'une requête IndexedDB."));
+    });
+  }
+
+  function canonicalize(value) {
+    if (Array.isArray(value)) return value.map(canonicalize);
+    if (!value || typeof value !== "object") return value;
+    return Object.keys(value).sort().reduce((result, key) => {
+      result[key] = canonicalize(value[key]);
+      return result;
+    }, {});
+  }
+
+  function stableJson(value) {
+    return JSON.stringify(canonicalize(value));
+  }
+
+  function normalizedEntity(storeName, value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new TypeError(`Un enregistrement ${storeName} doit être un objet.`);
+    }
+    if (storeName === "listes") {
+      const composite = [value.liste_type, value.valeur, value.code]
+        .map((part) => String(part ?? "").trim())
+        .join("\u001f");
+      if (composite === "\u001f\u001f") throw new TypeError("Une ligne listes doit avoir une valeur de référence.");
+      return { ...value, _local_id: composite };
+    }
+    if (storeName === "referentiel") {
+      const key = String(value.key || "").trim();
+      if (!key || !Array.isArray(value.values)) {
+        throw new TypeError("referentiel doit être stocké sous la forme { key, values }.");
+      }
+      return { ...value, key };
+    }
+    return value;
+  }
+
+  function createStorage(options = {}) {
+    const databaseName = String(options.name || DEFAULT_DATABASE_NAME);
+    const indexedDBImpl = options.indexedDB || globalThis.indexedDB;
+    const localStorageImpl = options.localStorage || globalThis.localStorage;
+    if (!indexedDBImpl || typeof indexedDBImpl.open !== "function") {
+      throw new Error("IndexedDB est indisponible dans ce navigateur.");
+    }
+
+    let databasePromise;
+    let database;
+
+    function open() {
+      if (databasePromise) return databasePromise;
+      databasePromise = new Promise((resolve, reject) => {
+        let request;
+        try {
+          request = indexedDBImpl.open(databaseName, DATABASE_VERSION);
+        } catch (error) {
+          reject(error);
+          return;
+        }
+
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          for (const [storeName, definition] of Object.entries(INDEXES)) {
+            const store = db.objectStoreNames.contains(storeName)
+              ? request.transaction.objectStore(storeName)
+              : db.createObjectStore(storeName, { keyPath: definition.keyPath });
+            for (const indexName of definition.indexes) {
+              if (!store.indexNames.contains(indexName)) store.createIndex(indexName, indexName, { unique: false });
+            }
+          }
+        };
+        request.onblocked = () => reject(new Error("Mise à jour IndexedDB bloquée par un autre onglet Lugdurum."));
+        request.onerror = () => reject(request.error || new Error("Impossible d'ouvrir IndexedDB."));
+        request.onsuccess = () => {
+          database = request.result;
+          database.onversionchange = () => database.close();
+          resolve(database);
+        };
+      });
+      return databasePromise;
+    }
+
+    function get(storeName, key) {
+      if (!INDEXES[storeName]) return Promise.reject(new Error(`Object store inconnu : ${storeName}`));
+      return open().then((db) => requestResult(db.transaction(storeName, "readonly").objectStore(storeName).get(key)));
+    }
+
+    function getAll(storeName, options = {}) {
+      if (!INDEXES[storeName]) return Promise.reject(new Error(`Object store inconnu : ${storeName}`));
+      const limit = Math.max(0, Math.min(5000, Number(options.limit) || 1000));
+      return open().then((db) => {
+        const transaction = db.transaction(storeName, "readonly");
+        const store = options.index
+          ? transaction.objectStore(storeName).index(options.index)
+          : transaction.objectStore(storeName);
+        return requestResult(store.getAll(options.query, limit));
+      });
+    }
+
+    async function putEntity(storeName, value) {
+      if (!ENTITY_STORES[storeName]) throw new Error(`Object store métier inconnu : ${storeName}`);
+      const record = normalizedEntity(storeName, value);
+      const keyPath = ENTITY_STORES[storeName].keyPath;
+      if (storeName !== "referentiel" && !String(record[keyPath] || "").trim()) {
+        throw new TypeError(`Identifiant ${keyPath} manquant pour ${storeName}.`);
+      }
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeName, "readwrite");
+        transaction.objectStore(storeName).put(record);
+        transaction.oncomplete = () => resolve(record);
+        transaction.onabort = () => reject(transaction.error || new Error(`Écriture ${storeName} annulée.`));
+        transaction.onerror = () => {};
+      });
+    }
+
+    async function deleteEntity(storeName, key) {
+      if (!ENTITY_STORES[storeName]) throw new Error(`Object store métier inconnu : ${storeName}`);
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeName, "readwrite");
+        transaction.objectStore(storeName).delete(key);
+        transaction.oncomplete = () => resolve(true);
+        transaction.onabort = () => reject(transaction.error || new Error(`Suppression ${storeName} annulée.`));
+        transaction.onerror = () => {};
+      });
+    }
+
+    function validateSaleBundle(bundle) {
+      const transaction = bundle?.transaction;
+      const lines = bundle?.lines;
+      const movements = bundle?.movements;
+      const operation = bundle?.operation;
+      if (!transaction || !String(transaction.transaction_id || "").trim()) {
+        throw new TypeError("La vente doit posséder un transaction_id stable.");
+      }
+      if (!Array.isArray(lines) || !Array.isArray(movements) || !operation || !String(operation.operation_id || "").trim()) {
+        throw new TypeError("La vente doit contenir ses lignes, mouvements et opération de synchronisation.");
+      }
+      if (lines.some((line) => !line?.ligne_id || line.transaction_id !== transaction.transaction_id)) {
+        throw new TypeError("Chaque ligne doit avoir un ligne_id stable et référencer la transaction.");
+      }
+      if (movements.some((movement) => !movement?.mouvement_stock_id ||
+        (movement.transaction_id && movement.transaction_id !== transaction.transaction_id))) {
+        throw new TypeError("Chaque mouvement doit avoir un mouvement_stock_id stable et référencer la vente.");
+      }
+      const lineIds = lines.map((line) => String(line.ligne_id));
+      const movementIds = movements.map((movement) => String(movement.mouvement_stock_id));
+      if (new Set(lineIds).size !== lineIds.length || new Set(movementIds).size !== movementIds.length) {
+        throw new TypeError("Les identifiants de lignes et de mouvements doivent être uniques dans la vente.");
+      }
+      return { transaction, lines, movements, operation };
+    }
+
+    async function persistSaleBundle(bundle) {
+      const { transaction: sale, lines, movements, operation } = validateSaleBundle(bundle);
+      const fingerprint = stableJson({ transaction: sale, lines, movements });
+      const operationRecord = {
+        operation_id: String(operation.operation_id),
+        type: String(operation.type || "sale.create"),
+        payload: { transaction: sale, lines, movements },
+        payload_fingerprint: fingerprint,
+        user_id: String(operation.user_id || sale.user_id || ""),
+        created_at: String(operation.created_at || nowIso()),
+        next_attempt_at: String(operation.next_attempt_at || nowIso()),
+        state: "pending",
+        attempts: 0,
+        last_error: ""
+      };
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const storeNames = ["transactions", "ventes_lignes", "mouvements_stock", "pending_operations"];
+        const idbTransaction = db.transaction(storeNames, "readwrite");
+        const salesStore = idbTransaction.objectStore("transactions");
+        const operationsStore = idbTransaction.objectStore("pending_operations");
+        const saleRequest = salesStore.get(sale.transaction_id);
+        const operationRequest = operationsStore.get(operationRecord.operation_id);
+        let ready = 0;
+        let priorSale;
+        let priorOperation;
+        let answer = { saved: true, local: true, operation_id: operationRecord.operation_id };
+        let failure;
+
+        const decide = () => {
+          ready += 1;
+          if (ready !== 2) return;
+          if (priorOperation || priorSale) {
+            if (priorOperation?.payload_fingerprint === fingerprint && priorSale) {
+              answer = { saved: false, idempotent: true, local: true, operation_id: operationRecord.operation_id };
+              return;
+            }
+            failure = makeError("ConflictError", "Une vente ou opération avec cet identifiant existe déjà avec un contenu différent.");
+            try { idbTransaction.abort(); } catch {}
+            return;
+          }
+
+          try {
+            salesStore.add(sale);
+            const linesStore = idbTransaction.objectStore("ventes_lignes");
+            const movementsStore = idbTransaction.objectStore("mouvements_stock");
+            for (const line of lines) linesStore.add(line);
+            for (const movement of movements) movementsStore.add(movement);
+            operationsStore.add(operationRecord);
+          } catch (error) {
+            failure = error;
+            try { idbTransaction.abort(); } catch {}
+          }
+        };
+        saleRequest.onsuccess = () => { priorSale = saleRequest.result; decide(); };
+        operationRequest.onsuccess = () => { priorOperation = operationRequest.result; decide(); };
+        saleRequest.onerror = () => { failure = saleRequest.error; };
+        operationRequest.onerror = () => { failure = operationRequest.error; };
+        idbTransaction.oncomplete = () => resolve(answer);
+        idbTransaction.onabort = () => reject(failure || idbTransaction.error || new Error("La sauvegarde locale de la vente a échoué."));
+        idbTransaction.onerror = () => { failure = failure || idbTransaction.error; };
+      });
+    }
+
+    async function enqueueOperation(operation) {
+      if (!operation || !String(operation.operation_id || "").trim() || !String(operation.type || "").trim()) {
+        throw new TypeError("Une opération à synchroniser doit avoir un operation_id et un type stables.");
+      }
+      const record = {
+        ...operation,
+        operation_id: String(operation.operation_id),
+        type: String(operation.type),
+        payload_fingerprint: String(operation.payload_fingerprint || stableJson(operation.payload ?? operation)),
+        state: operation.state || "pending",
+        attempts: Number(operation.attempts) || 0,
+        created_at: String(operation.created_at || nowIso()),
+        next_attempt_at: String(operation.next_attempt_at || nowIso())
+      };
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction("pending_operations", "readwrite");
+        const store = transaction.objectStore("pending_operations");
+        let answer;
+        let failure;
+        const existingRequest = store.get(record.operation_id);
+        existingRequest.onsuccess = () => {
+          const existing = existingRequest.result;
+          if (existing) {
+            if (record.payload_fingerprint && record.payload_fingerprint !== existing.payload_fingerprint) {
+              failure = makeError("ConflictError", "operation_id réutilisé avec un payload différent.");
+              try { transaction.abort(); } catch {}
+              return;
+            }
+            answer = { inserted: false, operation: existing };
+            return;
+          }
+          try {
+            store.add(record);
+            answer = { inserted: true, operation: record };
+          } catch (error) {
+            failure = error;
+            try { transaction.abort(); } catch {}
+          }
+        };
+        existingRequest.onerror = () => {
+          failure = existingRequest.error;
+          try { transaction.abort(); } catch {}
+        };
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Ajout à la file de synchronisation annulé."));
+        transaction.onerror = () => {};
+      });
+    }
+
+    async function updateOperation(operationId, changes) {
+      const current = await get("pending_operations", operationId);
+      if (!current) throw new Error(`Opération locale inconnue : ${operationId}`);
+      const updated = { ...current, ...changes, operation_id: current.operation_id };
+      const db = await open();
+      await new Promise((resolve, reject) => {
+        const transaction = db.transaction("pending_operations", "readwrite");
+        transaction.objectStore("pending_operations").put(updated);
+        transaction.oncomplete = resolve;
+        transaction.onabort = () => reject(transaction.error || new Error("Mise à jour de la file annulée."));
+        transaction.onerror = () => {};
+      });
+      return updated;
+    }
+
+    async function listPendingOperations(limit = 100) {
+      const rows = await getAll("pending_operations", { limit: 5000 });
+      return rows
+        .filter((row) => ["pending", "retry"].includes(String(row.state)))
+        .sort((left, right) => String(left.created_at).localeCompare(String(right.created_at)))
+        .slice(0, Math.max(0, Math.min(500, Number(limit) || 100)));
+    }
+
+    async function migrateLegacyStorage(keys, options = {}) {
+      if (!localStorageImpl || typeof localStorageImpl.getItem !== "function") {
+        throw new Error("localStorage n'est pas accessible pour la migration historique.");
+      }
+      const results = [];
+      const list = [...new Set((Array.isArray(keys) ? keys : []).map((key) => String(key || "").trim()).filter(Boolean))];
+      for (const storageKey of list) {
+        let rawValue;
+        try { rawValue = localStorageImpl.getItem(storageKey); }
+        catch (error) {
+          results.push({ key: storageKey, state: "read_error", error: String(error?.message || error) });
+          continue;
+        }
+        if (rawValue === null) {
+          results.push({ key: storageKey, state: "missing" });
+          continue;
+        }
+        const importedAt = nowIso();
+        const imported = {
+          storage_key: storageKey,
+          raw_value: String(rawValue),
+          state: "copied",
+          imported_at: importedAt,
+          source: String(options.source || "localStorage")
+        };
+        const db = await open();
+        await new Promise((resolve, reject) => {
+          const transaction = db.transaction(["legacy_imports", "migration_state"], "readwrite");
+          transaction.objectStore("legacy_imports").put(imported);
+          transaction.objectStore("migration_state").put({
+            key: `localStorage:${storageKey}`,
+            state: "copied",
+            imported_at: importedAt
+          });
+          transaction.oncomplete = resolve;
+          transaction.onabort = () => reject(transaction.error || new Error(`Copie de ${storageKey} annulée.`));
+          transaction.onerror = () => {};
+        });
+        const verified = await get("legacy_imports", storageKey);
+        if (verified?.raw_value !== String(rawValue)) {
+          throw new Error(`La vérification de transfert a échoué pour ${storageKey}.`);
+        }
+        await new Promise((resolve, reject) => {
+          const transaction = db.transaction("migration_state", "readwrite");
+          transaction.objectStore("migration_state").put({
+            key: `localStorage:${storageKey}`,
+            state: "verified",
+            imported_at: importedAt,
+            verified_at: nowIso()
+          });
+          transaction.oncomplete = resolve;
+          transaction.onabort = () => reject(transaction.error || new Error(`Validation de ${storageKey} annulée.`));
+          transaction.onerror = () => {};
+        });
+        results.push({ key: storageKey, state: "verified", bytes: String(rawValue).length });
+      }
+      return results;
+    }
+
+    async function diagnostics() {
+      const db = await open();
+      const counts = {};
+      const names = Array.from(db.objectStoreNames);
+      for (const name of names) {
+        counts[name] = await open().then((current) => requestResult(current.transaction(name, "readonly").objectStore(name).count()));
+      }
+      let estimate = null;
+      try {
+        if (globalThis.navigator?.storage?.estimate) estimate = await globalThis.navigator.storage.estimate();
+      } catch {}
+      return {
+        database_name: databaseName,
+        database_version: db.version,
+        object_stores: counts,
+        storage_estimate: estimate ? { usage: estimate.usage ?? null, quota: estimate.quota ?? null } : null
+      };
+    }
+
+    function close() {
+      if (database) database.close();
+      database = null;
+      databasePromise = null;
+    }
+
+    return Object.freeze({
+      name: databaseName,
+      version: DATABASE_VERSION,
+      stores: Object.freeze(Object.keys(INDEXES)),
+      open,
+      close,
+      get,
+      getAll,
+      putEntity,
+      deleteEntity,
+      persistSaleBundle,
+      enqueueOperation,
+      updateOperation,
+      listPendingOperations,
+      migrateLegacyStorage,
+      diagnostics
+    });
+  }
+
+  const api = Object.freeze({
+    create: createStorage,
+    databaseName: DEFAULT_DATABASE_NAME,
+    databaseVersion: DATABASE_VERSION,
+    entityStores: Object.freeze(Object.keys(ENTITY_STORES)),
+    technicalStores: Object.freeze(Object.keys(TECHNICAL_STORES))
+  });
+  globalThis.LugdurumStorageV3 = api;
+  if (typeof module === "object" && module.exports) module.exports = api;
+})();
