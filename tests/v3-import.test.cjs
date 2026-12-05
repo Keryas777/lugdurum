@@ -49,7 +49,7 @@ test('prepares exact headers, stable ids, dry-run report and small resumable bat
   const plan = prepareImport({ input: readInputFixture(), importId: 'fixture:2026-12-05', batchSize: 4 });
   assert.equal(plan.dry_run, true);
   assert.equal(plan.can_apply, true);
-  assert.equal(plan.total_prepared_rows, 8);
+  assert.equal(plan.total_prepared_rows, 9);
   assert.equal(plan.table_reports.length, 8);
   assert.equal(plan.batches.length, 3);
   assert.equal(plan.errors.length, 0);
@@ -97,7 +97,7 @@ test('generated import batches run in SQLite and replay without duplicate rows',
     database.exec(statement);
   }
   assert.equal(database.prepare('SELECT count(*) AS n FROM transactions').get().n, 1);
-  assert.equal(database.prepare('SELECT count(*) AS n FROM mouvements_stock').get().n, 1);
+  assert.equal(database.prepare('SELECT count(*) AS n FROM mouvements_stock').get().n, 2);
   assert.equal(database.prepare('SELECT status FROM import_runs WHERE import_id=?').get('fixture:sqlite').status, 'complete');
   assert.equal(database.prepare('SELECT transaction_id FROM ventes_lignes').get().transaction_id, 'TEST_TX_20261205_001');
 

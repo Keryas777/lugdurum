@@ -8,7 +8,8 @@ const tables = new Map(parseInventory(fs.readFileSync(path.join(root, 'docs/arch
 
 function exportTable(tableName, record) {
   const headers = tables.get(tableName).columns.map((column) => column.header);
-  return { headers, rows: [headers.map((header) => record[header] ?? null)] };
+  const records = Array.isArray(record) ? record : [record];
+  return { headers, rows: records.map((item) => headers.map((header) => item[header] ?? null)) };
 }
 
 const fixture = {
@@ -47,11 +48,20 @@ const fixture = {
       parfum_code: 'TEST_OC', parfum_nom: 'Orange cannelle — fixture', format_cl: 50, quantite: 1,
       prix_unitaire_ttc: '18.00', total_catalogue_ligne_ttc: '18.00', source: 'fixture'
     }),
-    mouvements_stock: exportTable('mouvements_stock', {
-      mouvement_stock_id: 'TEST_MOVE_20261205_001', mission_id: 'TEST_EVENT_20261205', stock_mission_id: 'TEST_STOCK_20261205',
-      journee_id: 'TEST_DAY_20261205', transaction_id: 'TEST_TX_20261205_001', ligne_id: 'TEST_LINE_20261205_001',
-      sku_id: 'TEST_SKU_OC_50', date_heure: '2026-12-05T10:00:00+01:00', type_mouvement: 'VENTE', quantite: -1, source: 'fixture'
-    })
+    mouvements_stock: exportTable('mouvements_stock', [
+      {
+        mouvement_stock_id: 'TEST_PREPARATION_20261205_001', mission_id: 'TEST_EVENT_20261205', stock_mission_id: 'TEST_STOCK_20261205',
+        journee_id: 'TEST_DAY_20261205', sku_id: 'TEST_SKU_OC_50', parfum_code: 'TEST_OC', parfum_nom: 'Orange cannelle — fixture',
+        format_cl: 50, date_heure: '2026-12-05T09:00:00+01:00', type_mouvement: 'PREPARATION', sens: 'ENTREE', quantite: 20,
+        source: 'fixture', statut: 'valide'
+      },
+      {
+        mouvement_stock_id: 'TEST_MOVE_20261205_001', mission_id: 'TEST_EVENT_20261205', stock_mission_id: 'TEST_STOCK_20261205',
+        journee_id: 'TEST_DAY_20261205', transaction_id: 'TEST_TX_20261205_001', ligne_id: 'TEST_LINE_20261205_001',
+        sku_id: 'TEST_SKU_OC_50', date_heure: '2026-12-05T10:00:00+01:00', type_mouvement: 'VENTE', sens: 'SORTIE', quantite: 1,
+        source: 'fixture', statut: 'valide'
+      }
+    ])
   }
 };
 

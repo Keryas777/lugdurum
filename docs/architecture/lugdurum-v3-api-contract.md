@@ -61,6 +61,14 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 - Le client envoie l'identifiant stable de l'opération, la transaction et ses
   lignes. Le Worker recrée les mouvements de vente selon les identifiants
   historiques `MVT_<ligne_id>_VENTE`; un rejeu identique est idempotent.
+- Le premier insert du batch D1 vérifie la journée, l'affectation du vendeur,
+  l'évènement, la mission de stock et le stock restant par SKU. Il applique les
+  mêmes règles d'ouverture que le calcul actuel du stock (préparation de la
+  première journée ou report de clôture), puis les ventes, réapprovisionnements,
+  pertes et casses de la journée. La vérification et la réservation de
+  l'opération sont dans la même transaction D1 : deux vendeurs ne peuvent pas
+  consommer simultanément la dernière bouteille. `stock_conflict` n'écrit aucun
+  morceau du bundle et laisse la vente locale à réconcilier.
 - Chaque onglet réserve l'opération par une transition IndexedDB atomique et un
   bail court. Les autres onglets laissent la requête active tranquille; un bail
   expiré après fermeture ou interruption permet à la prochaine ouverture de

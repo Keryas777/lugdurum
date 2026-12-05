@@ -1,6 +1,6 @@
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.4";
+const API_VERSION = "lugdurum-api-v3-dev.5";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -591,6 +591,85 @@ function saleContextGuardSql() {
   )`;
 }
 
+function saleStockGuardSql(sale) {
+  const stockId = String(sale.stockId || "");
+  const dayId = String(sale.dayId || "");
+  const dayExpr = (alias) => `coalesce(nullif(trim(${alias}.to_journee_id), ''), trim(coalesce(${alias}.journee_id, '')))`;
+  const stockExpr = (alias) => `coalesce(nullif(trim(${alias}.stock_mission_id), ''), trim(coalesce(${alias}.mission_id, '')))`;
+  const typeExpr = (alias) => `lower(trim(coalesce(${alias}.type_mouvement, '')))`;
+  const statusExpr = (alias) => `lower(trim(coalesce(${alias}.statut, '')))`;
+  const active = (alias) => `${statusExpr(alias)} NOT IN ('annule', 'annulee', 'refuse', 'refusee', 'brouillon')`;
+  const reportTypes = "('report_cloture', 'report', 'stock_report')";
+  const checks = [];
+  const bindings = [];
+  const addReportExists = (alias) => {
+    bindings.push(stockId, dayId);
+    return `EXISTS (
+      SELECT 1 FROM mouvements_stock ${alias}
+      WHERE ${stockExpr(alias)} = ? AND ${active(alias)}
+        AND ${dayExpr(alias)} = ? AND ${typeExpr(alias)} IN ${reportTypes}
+    )`;
+  };
+  const addFirstDay = () => {
+    bindings.push(stockId, dayId);
+    return `(SELECT first_day.journee_id FROM journees_vente first_day
+      WHERE trim(coalesce(first_day.stock_mission_id, '')) = ?
+      ORDER BY coalesce(first_day.date, ''), first_day.journee_id LIMIT 1) = ?`;
+  };
+  const addPreparationExists = (alias, skuId) => {
+    bindings.push(stockId, skuId, dayId);
+    return `EXISTS (
+      SELECT 1 FROM mouvements_stock ${alias}
+      WHERE ${stockExpr(alias)} = ? AND trim(coalesce(${alias}.sku_id, '')) = ?
+        AND ${active(alias)} AND ${typeExpr(alias)} = 'preparation'
+        AND (trim(coalesce(${alias}.journee_id, '')) = '' OR ${alias}.journee_id = ?)
+    )`;
+  };
+
+  const quantitiesBySku = new Map();
+  for (const line of sale.lines) {
+    const skuId = String(line.sku_id || "").trim();
+    quantitiesBySku.set(skuId, (quantitiesBySku.get(skuId) || 0) + Number(line.quantite));
+  }
+
+  for (const [skuId, requiredQuantity] of quantitiesBySku) {
+    const opening = `(${addReportExists("opening_report")} OR (${addFirstDay()} AND ${addPreparationExists("opening_preparation", skuId)}))`;
+    bindings.push(dayId);
+    const reportOpening = `(${dayExpr("m")} = ? AND ${typeExpr("m")} IN ${reportTypes})`;
+
+    bindings.push(dayId);
+    const reportForDay = addReportExists("report_check");
+    const firstDay = addFirstDay();
+    bindings.push(dayId);
+    const preparationOpening = `(${dayExpr("m")} = ? AND NOT ${reportForDay} AND ${firstDay}
+      AND ${typeExpr("m")} = 'preparation'
+      AND (trim(coalesce(m.journee_id, '')) = '' OR m.journee_id = ?))`;
+
+    bindings.push(dayId);
+    const sameDayNonReport = `(${dayExpr("m")} = ? AND ${typeExpr("m")} NOT IN ${reportTypes})`;
+
+    bindings.push(stockId, skuId, requiredQuantity);
+    checks.push(`(
+      SELECT CASE WHEN ${opening} THEN coalesce(sum(CASE
+        WHEN ${reportOpening} THEN coalesce(cast(nullif(m.quantite, '') AS REAL), 0)
+        WHEN ${preparationOpening} THEN coalesce(cast(nullif(m.quantite, '') AS REAL), 0)
+        WHEN ${sameDayNonReport} THEN CASE
+          WHEN ${typeExpr("m")} IN ('preparation', 'cloture_compte') THEN 0
+          WHEN ${typeExpr("m")} = 'vente' OR lower(trim(coalesce(m.sens, ''))) = 'sortie'
+            OR ${typeExpr("m")} IN ('perte', 'casse', 'sortie_stock')
+            THEN -coalesce(cast(nullif(m.quantite, '') AS REAL), 0)
+          WHEN lower(trim(coalesce(m.sens, ''))) = 'entree'
+            OR ${typeExpr("m")} IN ('reappro', 'reapprovisionnement', 'entree_stock')
+            THEN coalesce(cast(nullif(m.quantite, '') AS REAL), 0)
+          ELSE 0 END
+        ELSE 0 END), 0) END
+      FROM mouvements_stock m
+      WHERE ${stockExpr("m")} = ? AND trim(coalesce(m.sku_id, '')) = ? AND ${active("m")}
+    ) >= ?`);
+  }
+  return { sql: checks.join(" AND ") || "0 = 1", params: bindings };
+}
+
 async function saveSaleBundle(request, env, authUser) {
   if (env.ENVIRONMENT !== "development" || env.SALES_WRITE_ENABLED !== "true") {
     return json({ ok: false, error: "sale_write_disabled" }, 503);
@@ -615,13 +694,15 @@ async function saveSaleBundle(request, env, authUser) {
   const now = new Date().toISOString();
   const resultJson = JSON.stringify({ transaction_id: sale.transactionId, line_count: sale.lines.length, movement_count: sale.movements.length });
   const guard = saleContextGuardSql();
+  const stockGuard = saleStockGuardSql(sale);
+  const contextParams = [authUser.user_id, authUser.role, sale.dayId, sale.eventId, sale.stockId, authUser.user_id, sale.stockId];
   const statements = [];
   statements.push(env.DB.prepare(`INSERT OR IGNORE INTO sync_operations
     (operation_id, operation_type, user_id, payload_json, payload_fingerprint, status, result_json, created_at, updated_at, server_cursor)
     SELECT ?, 'sale.create', ?, ?, ?, 'confirmed', ?, ?, ?, NULL
-    WHERE ${guard}`)
+    WHERE ${guard} AND ${stockGuard.sql}`)
     .bind(sale.operationId, authUser.user_id, payloadJson, fingerprint, resultJson, now, now,
-      authUser.user_id, authUser.role, sale.dayId, sale.eventId, sale.stockId, authUser.user_id, sale.stockId));
+      ...contextParams, ...stockGuard.params));
 
   const tx = makeInsert("transactions", sale.transaction, { operationId: sale.operationId, fingerprint });
   statements.push(env.DB.prepare(tx.sql).bind(...tx.params));
@@ -652,7 +733,13 @@ async function saveSaleBundle(request, env, authUser) {
     const result = await env.DB.batch(statements);
     const changesWritten = Number(result?.[0]?.meta?.changes || 0);
     const txWritten = Number(result?.[1]?.meta?.changes || 0);
-    if (!changesWritten) return json({ ok: false, error: "sale_context_not_valid" }, 409);
+    if (!changesWritten) {
+      const context = await env.DB.prepare(`SELECT CASE WHEN ${guard} THEN 1 ELSE 0 END AS valid`)
+        .bind(...contextParams).first();
+      return context?.valid
+        ? json({ ok: false, error: "stock_conflict" }, 409)
+        : json({ ok: false, error: "sale_context_not_valid" }, 409);
+    }
     if (txWritten !== 1) return json({ ok: false, error: "sale_write_incomplete" }, 500);
     const cursor = await env.DB.prepare("SELECT max(cursor) AS cursor FROM change_log WHERE operation_id = ?")
       .bind(sale.operationId).first();
