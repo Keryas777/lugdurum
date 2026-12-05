@@ -191,3 +191,21 @@ test('claims a sync operation atomically and allows recovery after its lease exp
   assert.equal(recovery.claimed, true);
   assert.equal(recovery.operation.claimed_by, 'tab-c');
 });
+
+test('a not-yet-due retry does not crowd a ready sale out of the sync batch', async () => {
+  const storage = makeStorage();
+  const now = new Date('2026-12-05T22:00:00.000Z');
+  const deferred = saleBundle('STARVED');
+  deferred.operation.created_at = now.toISOString();
+  deferred.operation.next_attempt_at = new Date(now.getTime() + 60_000).toISOString();
+  await storage.persistSaleBundle(deferred);
+
+  const ready = saleBundle('READY');
+  ready.operation.created_at = new Date(now.getTime() + 1000).toISOString();
+  ready.operation.next_attempt_at = now.toISOString();
+  await storage.persistSaleBundle(ready);
+
+  const batch = await storage.listPendingOperations(1, now.toISOString());
+  assert.equal(batch.length, 1);
+  assert.equal(batch[0].operation_id, ready.operation.operation_id);
+});

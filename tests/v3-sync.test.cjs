@@ -164,8 +164,9 @@ test('future retry time defers the operation without network traffic', async () 
   const sync = createSync(storage, async () => { requests += 1; });
 
   const result = await sync.syncOnce();
-  assert.equal(result.deferred, 1);
+  assert.equal(result.processed, 0);
   assert.equal(requests, 0);
+  assert.equal((await storage.get('pending_operations', bundle.operation.operation_id)).state, 'retry');
 });
 
 test('two sync runs from separate tabs claim and send the same sale only once', async () => {

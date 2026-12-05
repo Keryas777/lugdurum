@@ -480,15 +480,19 @@
     async function listPendingOperations(limit = 100, asOf = nowIso()) {
       const rows = await getAll("pending_operations", { limit: 5000 });
       const nowMs = Date.parse(asOf);
+      const maxRows = Math.max(0, Math.min(500, Number(limit) || 100));
       return rows
         .filter((row) => {
           const state = String(row.state);
-          if (["pending", "retry"].includes(state)) return true;
+          const nextAttempt = Date.parse(row.next_attempt_at || "");
+          if (["pending", "retry"].includes(state)) {
+            return !Number.isFinite(nextAttempt) || !Number.isFinite(nowMs) || nextAttempt <= nowMs;
+          }
           const leaseUntil = Date.parse(row.lease_until || "");
           return state === "syncing" && (!Number.isFinite(leaseUntil) || !Number.isFinite(nowMs) || leaseUntil <= nowMs);
         })
         .sort((left, right) => String(left.created_at).localeCompare(String(right.created_at)))
-        .slice(0, Math.max(0, Math.min(500, Number(limit) || 100)));
+        .slice(0, maxRows);
     }
 
     async function migrateLegacyStorage(keys, options = {}) {
