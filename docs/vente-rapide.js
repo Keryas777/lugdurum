@@ -2452,6 +2452,7 @@
       } catch (error) {
         const message = String(error?.message || "");
 
+        if (transaction?.mode_paiement === "MIXTE") throw error;
         if (
           !message.includes("Action POST inconnue") &&
           !message.includes("saveVenteRapideBundle indisponible")
