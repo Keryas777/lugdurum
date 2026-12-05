@@ -43,6 +43,10 @@
 .page-home .collectiveGoalSellerBtn { display:flex; align-items:center; width:100%; gap:10px; padding:5px 0; border:0; background:transparent; color:inherit; text-align:left; cursor:pointer; }
 .page-home .collectiveGoalSellerAmounts { display:flex; flex-direction:column; align-items:flex-end; margin-left:auto; font-variant-numeric:tabular-nums; }
 .page-home .collectiveGoalSellerDaily { color:#8a5a2b; font-size:.82em; font-style:italic; }
+.page-home .collectiveGoalTotalDetails { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:44px; margin:10px 0 2px; padding:10px 12px; border:1px solid #a88f68; border-radius:12px; background:#fffaf1; color:#8a5a2b; font:inherit; font-weight:700; cursor:pointer; }
+.page-home .collectiveGoalTotalDetails:active { background:#eadbc3; }
+.sellerGoalPeriod[hidden],.sellerGoalHeader img[hidden] { display:none; }
+.sellerGoalHeaderCopy { min-width:0; }
 .sellerGoalOverlay[hidden] { display:none; }.sellerGoalOverlay { position:fixed; z-index:1000; inset:0; display:grid; place-items:end center; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); background:rgba(20,17,13,.58); }
 .sellerGoalDialog { display:flex; flex-direction:column; width:min(100%,620px); max-height:min(88vh,900px); max-height:min(88dvh,900px); overflow:hidden; border-radius:22px 22px 0 0; background:#f6f1e8; box-shadow:0 12px 40px rgba(0,0,0,.25); }
 .page-home.saleDetailsOpen { overflow:hidden; }
@@ -102,7 +106,7 @@
     <script src="./home-cache-optimizer.js?v=1" defer></script>
     <script src="./lugdurum-users.js?v=3" defer></script>
     <script src="./lugdurum-day-context.js?v=3" defer></script>
-    <script src="./home.js?v=43" defer></script>
+    <script src="./home.js?v=44" defer></script>
     <script src="./pwa.js?v=16" defer></script>
   </head>
 
@@ -171,6 +175,7 @@
             <div class="collectiveGoalSeller"><button class="collectiveGoalSellerBtn" data-seller-id="U_ANTHONY" type="button"><img src="./assets/avatars/anthony.webp" alt="" width="36" height="36"><span>Anthony</span><span class="collectiveGoalSellerAmounts"><strong id="collectiveGoalSeller_U_ANTHONY">—</strong><small class="collectiveGoalSellerDaily" id="collectiveGoalDaily_U_ANTHONY">(—)</small></span><span aria-hidden="true">›</span></button></div>
             <div class="collectiveGoalSeller"><button class="collectiveGoalSellerBtn" data-seller-id="U_JEROME" type="button"><img src="./assets/avatars/jerome.webp" alt="" width="36" height="36"><span>Jérôme</span><span class="collectiveGoalSellerAmounts"><strong id="collectiveGoalSeller_U_JEROME">—</strong><small class="collectiveGoalSellerDaily" id="collectiveGoalDaily_U_JEROME">(—)</small></span><span aria-hidden="true">›</span></button></div>
             <div class="collectiveGoalSeller"><button class="collectiveGoalSellerBtn" data-seller-id="U_WILL" type="button"><img src="./assets/avatars/william.webp" alt="" width="36" height="36"><span>William</span><span class="collectiveGoalSellerAmounts"><strong id="collectiveGoalSeller_U_WILL">—</strong><small class="collectiveGoalSellerDaily" id="collectiveGoalDaily_U_WILL">(—)</small></span><span aria-hidden="true">›</span></button></div>
+            <button type="button" class="collectiveGoalTotalDetails" id="collectiveGoalTotalDetails" aria-haspopup="dialog"><span>Détail du total des ventes</span><span aria-hidden="true">›</span></button>
           </div>
         </section>
 
