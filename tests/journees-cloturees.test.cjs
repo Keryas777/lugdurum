@@ -266,3 +266,26 @@ test("Historique explicite sans journée et journée clôturée sans vente reste
   assert.equal(days.find(d => d.journee_id === "J_HIST_TEST").label, "Historique");
   assert.equal(days.find(d => d.journee_id === "J0").ca, 0);
 });
+
+test("Statistiques annuelles : titres commerciaux distincts, CA inchangé y compris journée ouverte", () => {
+  dayFixture();
+  const annualSource = fs.readFileSync(path.join(docs, "stats-annee.js"), "utf8");
+  assert.match(annualSource, bootstrap);
+  const annualWindow = {};
+  vm.runInNewContext(annualSource.replace(bootstrap, "\n  window.__test = { state, buildDaySummaries };\n})();"), {
+    window: annualWindow,
+    document: { getElementById() { return null; } },
+    console
+  }, { filename: "stats-annee.js" });
+  Object.assign(annualWindow.__test.state, {
+    missions: state.missions, missionsStock: state.missionsStock, journees: state.journees,
+    transactions: state.transactions.filter(t => t.journee_id !== "ABSENT"), frais: state.frais
+  });
+  const days = annualWindow.__test.buildDaySummaries();
+  assert.equal(days.find(d => d.journee_id === "C1").label, "Marché de Noël de Colombier-Saugnieu — J1");
+  assert.equal(days.find(d => d.journee_id === "C2").label, "Marché de Noël de Colombier-Saugnieu — J2");
+  assert.equal(days.find(d => d.journee_id === "COM").label, "Marché de Noël de Communay — J1");
+  assert.equal(days.find(d => d.journee_id === "L").label, "Marché de Noël de Luzinay — J1");
+  assert.equal(Math.round(days.reduce((n, d) => n + d.ca, 0) * 100), 493485);
+  assert.match(fs.readFileSync(path.join(docs, "stats-annee.html"), "utf8"), /stats-annee\.js\?v=3/);
+});
