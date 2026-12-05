@@ -54,7 +54,16 @@ jobs:
         run: node --test tests/vente-rapide.test.cjs
       - name: Tester le report de stock Gerzat J2
         run: node --test tests/stock-report.test.cjs
-      - name: Tester les journées clôturées et quotas Safari (simulation)
-        run: node --test tests/journees-cloturees.test.cjs
       - name: Tester le routeur et la verification SumUp (simulation)
         run: node --test tests/sumup-verification.test.cjs
+  closed-days:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Verifier la syntaxe des journées clôturées
+        run: node --check docs/journees-cloturees.js
+      - name: Tester les journées clôturées et quotas Safari (simulation)
+        run: node --test tests/journees-cloturees.test.cjs

@@ -314,8 +314,8 @@
       null;
 
     const eventMissionId =
-      String(journee?.evenement_id || "").trim() ||
       String(journee?.mission_id || "").trim() ||
+      String(journee?.evenement_id || "").trim() ||
       String(stockMission?.evenement_id || "").trim() ||
       missionId;
 
@@ -341,11 +341,17 @@
       EVENT_TYPE_LABELS[type] ||
       type;
 
+    // Le stock partagé ne doit jamais masquer le nom de l'événement.
+    // Le nom stock reste un secours pour les anciens enregistrements.
+    const historical =
+      normalizeText(journee?.source) === "saisie_historique" ||
+      /^(J_HIST_|EVT_HIST_|MST_HIST_)/i.test(String(journee?.journee_id || "")) ||
+      /^(EVT_HIST_|MST_HIST_)/i.test(eventMissionId);
     const missionName =
-      stockMission?.nom ||
       eventMission?.nom ||
       journee?.nom ||
       journee?.evenement ||
+      (historical || !journee ? stockMission?.nom : "") ||
       "Journée";
 
     const dayLabel = String(journee?.jour_label || "").trim();
