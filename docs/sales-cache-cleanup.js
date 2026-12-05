@@ -9,9 +9,11 @@
     legacyPendingTransactions: "lugdurum_pending_transactions",
     partialMarker: "lugdurum_sales_cache_partial",
     diagnostics: "lugdurum_sales_cache_cleanup_diagnostic",
-    criticalReserve: "lugdurum_critical_storage_reserve"
+    criticalReserve: "lugdurum_critical_storage_reserve",
+    mixedPaymentPartial: "lugdurum_mixed_payment_partial",
+    mixedPaymentCancellations: "lugdurum_mixed_payment_cancellations"
   };
-  const VERSION = "4-consolidated-seven-day-sales-cache";
+  const VERSION = "5-protect-mixed-payment-records";
   const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
   const RESERVE_CHARS = 16 * 1024;
 
@@ -186,6 +188,21 @@
       const id = getTransactionId(sumup?.transaction);
       if (id) ids.add(id);
     } catch { return null; }
+    for (const key of [KEYS.mixedPaymentPartial, "lugdurum_critical_sale_attempt"]) {
+      try {
+        const record = JSON.parse(localStorage.getItem(key) || "null");
+        const id = getTransactionId(record?.transaction);
+        if (id) ids.add(id);
+      } catch { return null; }
+    }
+    try {
+      const cancellations = JSON.parse(localStorage.getItem(KEYS.mixedPaymentCancellations) || "[]");
+      if (!Array.isArray(cancellations)) return null;
+      for (const record of cancellations) {
+        const id = getTransactionId(record?.transaction) || getTransactionId(record);
+        if (id) ids.add(id);
+      }
+    } catch { return null; }
     if (typeof api?.getLegacyPendingTransactions === "function") {
       const legacy = api.getLegacyPendingTransactions();
       if (!Array.isArray(legacy)) return null;
@@ -219,7 +236,23 @@
     let previous;
     let previousPartial = null;
     let beforeBytesByKey = null;
+    let criticalPaymentSnapshots = null;
     try {
+      criticalPaymentSnapshots = Object.fromEntries(
+        [KEYS.mixedPaymentPartial, KEYS.mixedPaymentCancellations].map((key) => [key, localStorage.getItem(key)])
+      );
+      // Données d'encaissement : un cache reconstructible ne peut ni les
+      // supprimer ni démarrer si leur état local est illisible.
+      for (const [key, raw] of Object.entries(criticalPaymentSnapshots)) {
+        if (raw === null) continue;
+        const parsed = JSON.parse(raw);
+        if (key === KEYS.mixedPaymentCancellations && !Array.isArray(parsed)) {
+          return finish({ skipped: "mixed-cancellation-journal-uncertain" });
+        }
+        if (key === KEYS.mixedPaymentPartial && (!parsed || typeof parsed !== "object" || !parsed.transaction?.transaction_id)) {
+          return finish({ skipped: "mixed-payment-partial-uncertain" });
+        }
+      }
       previous = Object.fromEntries(keys.map((key) => [key, readArray(key)]));
       beforeBytesByKey = Object.fromEntries(keys.map((key) => [key, keyBytes(key)]));
       if (keys.every((key) => previous[key].value.length === 0)) {
@@ -374,6 +407,13 @@
         if (legacyLineSafeToRemove) {
           try { localStorage.removeItem(KEYS.legacyLines); } catch { /* Migration retry on next load. */ }
         }
+        for (const [key, raw] of Object.entries(criticalPaymentSnapshots)) {
+          if (localStorage.getItem(key) !== raw) {
+            if (raw === null) localStorage.removeItem(key);
+            else localStorage.setItem(key, raw);
+            if (localStorage.getItem(key) !== raw) throw new Error(`Restauration critique impossible : ${key}`);
+          }
+        }
       } catch (error) {
         for (const key of canonicalKeys) {
           try {
@@ -388,6 +428,15 @@
           if (previousPartial === null) localStorage.removeItem(KEYS.partialMarker);
           else localStorage.setItem(KEYS.partialMarker, previousPartial);
         } catch { /* Best-effort rollback on quota failure. */ }
+        try {
+          for (const [key, raw] of Object.entries(criticalPaymentSnapshots)) {
+            if (raw === null) localStorage.removeItem(key);
+            else localStorage.setItem(key, raw);
+            if (localStorage.getItem(key) !== raw) throw new Error(`Restauration critique impossible : ${key}`);
+          }
+        } catch (criticalError) {
+          error.mixed_payment_restore_error = String(criticalError?.message || criticalError);
+        }
         throw error;
       }
       return finish({

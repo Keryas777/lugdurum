@@ -24,13 +24,21 @@ function projects(t, { remoteExtension = '.gs', candidateExtension = '.js', mani
   const router = `function invokeGetAction_(action, params) {\n  return action;\n}\n`;
   const remoteFiles = {
     'appsscript.json': manifestValue,
+    '00_config.gs': 'const VERSION = 1;\n',
     [`01_http_router${remoteExtension}`]: router,
+    '03_get_data.gs': 'function getData_() { return false; }\n',
+    '06_write_bundles_vente.gs': 'function writeSale_() { return false; }\n',
+    '08_normalizers.gs': 'function normalizePayment_() { return false; }\n',
     '10_existing.gs': 'function existing_() { return true; }\n',
     'README-SUMUP-VERIFICATION.md': 'local docs only\n'
   };
   const candidateFiles = {
     'appsscript.json': manifest,
-    [`01_http_router${candidateExtension}`]: `${router}// collective route\n`,
+    '00_config.js': 'const VERSION = 2;\n',
+    [`01_http_router${candidateExtension}`]: router,
+    '03_get_data.js': 'function getData_() { return true; }\n',
+    '06_write_bundles_vente.js': 'function writeSale_() { return true; }\n',
+    '08_normalizers.js': 'function normalizePayment_() { return true; }\n',
     '10_existing.js': 'function existing_() { return true; }\n',
     '11_collective_goals.js': 'function getCollectiveGoal_() { return { amount: 0 }; }\n',
     'README-SUMUP-VERIFICATION.md': 'docs changed; not deployed\n'
@@ -45,7 +53,13 @@ function projects(t, { remoteExtension = '.gs', candidateExtension = '.js', mani
 test('normalise .gs et .js, exclut le README explicitement et accepte le delta prévu', t => {
   const input = projects(t);
   const result = verifyAppsScriptPreflight(input);
-  assert.deepEqual(result.expectedChanges, ['01_http_router.js', '11_collective_goals.js']);
+  assert.deepEqual(result.expectedChanges, [
+    '00_config.js',
+    '03_get_data.js',
+    '06_write_bundles_vente.js',
+    '08_normalizers.js',
+    '11_collective_goals.js'
+  ]);
 });
 
 test('refuse une collision .gs/.js après normalisation', t => {

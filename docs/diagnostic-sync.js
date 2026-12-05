@@ -486,6 +486,24 @@
       const pendingSumup = pendingSumupBytes === null ? "indisponible" : pendingSumupBytes > 0 ? "oui" : "non";
       const saleAttemptBytes = safeGetSize("lugdurum_critical_sale_attempt");
       const saleAttempt = saleAttemptBytes === null ? "indisponible" : saleAttemptBytes > 0 ? "oui" : "non";
+      const readCriticalJson = (key, fallback) => {
+        try {
+          const raw = localStorage.getItem(key);
+          return raw === null ? fallback : JSON.parse(raw);
+        } catch { return null; }
+      };
+      const mixedPartial = readCriticalJson("lugdurum_mixed_payment_partial", null);
+      const mixedPartialBytes = safeGetSize("lugdurum_mixed_payment_partial");
+      const mixedCancellationRows = readCriticalJson("lugdurum_mixed_payment_cancellations", []);
+      const mixedPartialDiagnostic = mixedPartial === null
+        ? (mixedPartialBytes === null ? "indisponible" : mixedPartialBytes > 0 ? "illisible" : "aucun")
+        : mixedPartial?.transaction?.transaction_id
+          ? `${mixedPartial.transaction.transaction_id} · journée ${mixedPartial.transaction.journee_id || "inconnue"} · vendeur ${mixedPartial.transaction.user_id || "inconnu"} · statut ${mixedPartial.transaction.paiement_statut || "inconnu"} · espèces ${mixedPartial.transaction.montant_esp ?? 0} · chèque ${mixedPartial.transaction.montant_chq ?? 0} · CB réellement encaissée ${mixedPartial.transaction.montant_cb ?? 0}`
+          : "structure invalide";
+      const mixedCancellationsDiagnostic = Array.isArray(mixedCancellationRows)
+        ? mixedCancellationRows.filter((row) => row?.rapprochement_statut === "A_RAPPROCHER" || row?.remboursement_effectue !== true)
+          .map((row) => `${row.transaction_id || row.transaction?.transaction_id || "ID inconnu"} (${row.remboursement_effectue === true ? "remboursement confirmé" : "remboursement à vérifier"})`)
+        : ["journal illisible"];
       const summary = cleanup
         ? [
             `Moteur ${cleanup.version || "inconnu"}`,
@@ -502,9 +520,10 @@
             `réserve critique ${cleanup.critical_reserve_available ? formatOptional(cleanup.critical_reserve_bytes || 0) : "absente"}`,
             cleanup.last_quota_error_at ? `dernier quota ${cleanup.last_quota_error_at} · clé ${cleanup.quota_key || "inconnue"} · étape ${cleanup.quota_stage || "inconnue"} · récupération ${cleanup.recovery_result || "inconnue"}` : "aucune exception de quota journalisée",
             `caches ciblés : transactions ${formatOptional(txBytes)} · lignes ${formatOptional(lineBytes)}`,
-            `écritures critiques en attente ${pendingCount} · tentative de vente incertaine ${saleAttempt} · paiement SumUp en attente ${pendingSumup}`
+            `écritures critiques en attente ${pendingCount} · tentative de vente incertaine ${saleAttempt} · paiement SumUp en attente ${pendingSumup}`,
+            `paiement mixte partiel ${mixedPartialDiagnostic} · annulations à rapprocher ${mixedCancellationsDiagnostic.length ? mixedCancellationsDiagnostic.join(", ") : "aucune"}`
           ].filter(Boolean).join(" · ")
-        : `Moteur ${window.LugdurumSalesCacheCleanup?.version || "indisponible"} · aucune tentative enregistrée · réserve critique ${criticalReserveBytes === null ? "indisponible" : criticalReserveBytes > 0 ? formatOptional(criticalReserveBytes) : "absente"} · caches ciblés : transactions ${formatOptional(txBytes)} · lignes ${formatOptional(lineBytes)} · écritures critiques en attente ${pendingCount} · tentative de vente incertaine ${saleAttempt} · paiement SumUp en attente ${pendingSumup}`;
+        : `Moteur ${window.LugdurumSalesCacheCleanup?.version || "indisponible"} · aucune tentative enregistrée · réserve critique ${criticalReserveBytes === null ? "indisponible" : criticalReserveBytes > 0 ? formatOptional(criticalReserveBytes) : "absente"} · caches ciblés : transactions ${formatOptional(txBytes)} · lignes ${formatOptional(lineBytes)} · écritures critiques en attente ${pendingCount} · tentative de vente incertaine ${saleAttempt} · paiement SumUp en attente ${pendingSumup} · paiement mixte partiel ${mixedPartialDiagnostic} · annulations à rapprocher ${mixedCancellationsDiagnostic.length ? mixedCancellationsDiagnostic.join(", ") : "aucune"}`;
       setText(els.salesCacheDiagnostic, summary);
     }
   };

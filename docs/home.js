@@ -332,7 +332,8 @@
     ].includes(statut);
   };
 
-  const isValidStatus = (item) => !isCancelledStatus(item);
+  const isValidStatus = (item) => !isCancelledStatus(item) &&
+    !(String(item?.mode_paiement || "").toUpperCase() === "MIXTE" && window.LugdurumPayment?.isPartial(item));
 
   const getEventId = (eventItem) =>
     String(eventItem?.mission_id || eventItem?.evenement_id || "").trim();
