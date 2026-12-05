@@ -70,7 +70,7 @@ test('Paiement mixte : la modale mobile calcule le complément CB en centimes', 
 
   await page.locator('#mixedCashInput').fill('20.00');
   await expect(page.locator('#mixedCardAmount')).toContainText('11,99');
-  await expect(page.locator('#mixedPaymentRemaining')).toContainText('0,00');
+  await expect(page.locator('#mixedPaymentRemaining')).toHaveText(/Reste à répartir\s*:\s*0(?:,00)?\s*€/);
   await expect(page.locator('#mixedPaymentConfirmBtn')).toBeEnabled();
 
   await page.screenshot({
