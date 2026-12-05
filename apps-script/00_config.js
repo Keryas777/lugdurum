@@ -55,7 +55,7 @@ const SHEETS = {
   mouvementsMatieres: "mouvements_matieres"
 };
 
-const API_VERSION = "V17_HOME_EVENT_SELECTOR_FIX_NAMES";
+const API_VERSION = "V18_MIXED_PAYMENT_CAPABILITY";
 
 const SHEET_CONFIG = {
   inscriptions: {
