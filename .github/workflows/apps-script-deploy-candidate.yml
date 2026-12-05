@@ -98,6 +98,7 @@ jobs:
       - name: Vérifier l'URL API, le déploiement et les sources distantes avant toute écriture
         env:
           EXPECTED_VERSION: ${{ inputs.expected_production_version }}
+          ACTION_MODE: ${{ inputs.action }}
         run: |
           node <<'NODE'
           const fs = require('node:fs');
@@ -132,10 +133,15 @@ jobs:
           ' "$RUNNER_TEMP/deployments.txt" "$DEPLOYMENT_ID" "$EXPECTED_VERSION"
           (cd "$REMOTE_CURRENT" && clasp pull)
           (cd "$REMOTE_VERSION" && clasp pull --versionNumber "$EXPECTED_VERSION")
-          node candidate/ops/apps-script-preflight.cjs \
-            --current "$REMOTE_CURRENT" \
-            --production "$REMOTE_VERSION" \
-            --candidate candidate/apps-script
+          if [[ "$ACTION_MODE" == "verify" ]]; then
+            diff -qr --exclude=.clasp.json "$REMOTE_CURRENT" candidate/apps-script
+            echo "Sources déployées identiques au candidat."
+          else
+            node candidate/ops/apps-script-preflight.cjs \
+              --current "$REMOTE_CURRENT" \
+              --production "$REMOTE_VERSION" \
+              --candidate candidate/apps-script
+          fi
 
       - name: Écrire et publier sur le déploiement existant
         id: publish
