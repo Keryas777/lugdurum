@@ -2593,7 +2593,7 @@
       U_JEROME: { name:"Jérôme", avatar:"./assets/avatars/jerome.webp" },
       U_WILL: { name:"William", avatar:"./assets/avatars/william.webp" }
     };
-    let sellerId = "", periodKey = "total", payload = null, requestSeq = 0, timer = null, opener = null;
+    let sellerId = "", periodKey = "daily", payload = null, requestSeq = 0, timer = null, opener = null;
     let loading = false, refreshQueued = false;
     const money = value => collectiveGoalSellerFormat.format(Number(value) || 0);
     const escape = value => String(value ?? "").replace(/[&<>\"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -2605,12 +2605,12 @@
         const products = (model.products || []).filter(p => Number(p.format_cl) === format)
           .sort((a,b) => Number(b.quantity)-Number(a.quantity) || String(a.name).localeCompare(String(b.name),"fr"));
         const rows = products.map(p => '<li class="saleDetailsProductRow"><span class="saleDetailsProductName"><span class="saleDetailsProductCode">'+escape(p.code)+'</span><span>'+escape(p.name)+'</span></span><strong>×'+(Number(p.quantity)||0)+'</strong></li>').join("");
-        return '<section class="sellerGoalFormat '+(format===20?'is20':'')+'"><h3>'+format+' cL — '+(Number(model.bottles?.[String(format)])||0)+' bouteilles</h3>'+(rows?'<ul class="saleDetailsList saleDetailsProductList">'+rows+'</ul>':'<p>Aucune bouteille vendue sur cette période.</p>')+'</section>';
+        return '<section class="sellerGoalFormat '+(format===20?'is20':'')+'"><h3><span>'+format+' cL</span><span class="sellerGoalBottleCount">'+(Number(model.bottles?.[String(format)])||0)+' bouteilles</span></h3>'+(rows?'<ul class="saleDetailsList saleDetailsProductList">'+rows+'</ul>':'<p>Aucune bouteille vendue sur cette période.</p>')+'</section>';
       }).join("");
       const periodLabel = periodKey === "daily"
         ? "Journée du " + new Intl.DateTimeFormat("fr-FR", { timeZone:"Europe/Paris", day:"numeric", month:"long", year:"numeric" }).format(new Date(payload.daily_date + "T12:00:00"))
         : "Toutes les journées de l’objectif";
-      content.innerHTML = '<p class="saleDetailsSubtitleDate">'+escape(periodLabel)+'</p><p class="sellerGoalRevenueLabel">Chiffre d’affaires encaissé</p><div class="sellerGoalRevenue">'+money(amount)+'</div><div class="sellerGoalPayGrid"><div class="sellerGoalPayCard">Carte bancaire<strong>'+money(model.card)+'</strong></div><div class="sellerGoalPayCard">Espèces<strong>'+money(model.cash)+'</strong></div></div>'+(Number(model.other)>0?'<p>Autres moyens de paiement : '+money(model.other)+'</p>':'')+(amount===0?'<p class="saleDetailsNotice">Aucune vente enregistrée pour cette période.</p>':'')+parts;
+      content.innerHTML = '<p class="saleDetailsSubtitleDate">'+escape(periodLabel)+'</p><p class="sellerGoalRevenueLabel">Chiffre d’affaires encaissé</p><div class="sellerGoalRevenue">'+money(amount)+'</div><div class="sellerGoalPayGrid"><div class="sellerGoalPayCard"><span>Carte bancaire</span><strong>'+money(model.card)+'</strong></div><div class="sellerGoalPayCard"><span>Espèces</span><strong>'+money(model.cash)+'</strong></div></div>'+(Number(model.other)>0?'<p>Autres moyens de paiement : '+money(model.other)+'</p>':'')+(amount===0?'<p class="saleDetailsNotice">Aucune vente enregistrée pour cette période.</p>':'')+parts;
     };
     const load = async () => {
       if (!navigator.onLine || !sellerId) { if (!payload) render(); return; }
@@ -2634,7 +2634,7 @@
     const close = () => { if (overlay.hidden) return; requestSeq++; overlay.hidden=true; document.body.classList.remove("saleDetailsOpen"); if(timer) clearInterval(timer); timer=null; opener?.focus({preventScroll:true}); };
     document.querySelectorAll(".collectiveGoalSellerBtn").forEach(button => button.addEventListener("click", () => {
       sellerId=button.dataset.sellerId; const seller=sellers[sellerId]; if(!seller) return;
-      opener=button; periodKey="total"; payload=null; qs("#sellerGoalName").textContent=seller.name; qs("#sellerGoalAvatar").src=seller.avatar;
+      opener=button; periodKey="daily"; payload=null; qs("#sellerGoalName").textContent=seller.name; qs("#sellerGoalAvatar").src=seller.avatar;
       overlay.hidden=false; document.body.classList.add("saleDetailsOpen");
       overlay.querySelectorAll("[data-period]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.period===periodKey)));
       content.innerHTML='<p>Chargement des ventes…</p>'; qs("#sellerGoalClose").focus({preventScroll:true}); load();
