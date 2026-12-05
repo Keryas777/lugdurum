@@ -52,3 +52,27 @@ test("Apps Script normalise les colonnes de ventilation et bloque le stock avant
   assert.equal(writer.writeVenteShouldCreateStockMovementsForTransaction_({ statut: "paiement_en_attente", paiement_statut: "PARTIELLEMENT_PAYE" }), false);
   assert.equal(writer.writeVenteShouldCreateStockMovementsForTransaction_({ statut: "validee", paiement_statut: "PAYE" }), true);
 });
+
+test("résumé Apps Script : le CA mixte n'est compté qu'une fois et ventilé selon les encaissements réels", () => {
+  const source = fs.readFileSync("apps-script/03_get_data.js", "utf8");
+  const getFns = new Function(source + "\nreturn { isValidPaidTransactionForVenteRapideGetData_, buildVenteRapideResumeGetData_ };")();
+  const paid = {
+    transaction_id: "TX_SPLIT", statut: "validee", paiement_statut: "PAYE", mode_paiement: "MIXTE",
+    total_encaisse_ttc: 31.99, montant_esp: 20, montant_cb: 11.99, montant_chq: 0
+  };
+  const partial = { ...paid, transaction_id: "TX_PARTIAL", statut: "paiement_en_attente", paiement_statut: "PARTIELLEMENT_PAYE", total_encaisse_ttc: 20, montant_cb: 0 };
+  assert.equal(getFns.isValidPaidTransactionForVenteRapideGetData_(paid), true);
+  assert.equal(getFns.isValidPaidTransactionForVenteRapideGetData_(partial), false);
+  const resume = getFns.buildVenteRapideResumeGetData_([paid]);
+  assert.equal(resume.ca_jour_ttc, 31.99);
+  assert.equal(resume.nb_transactions, 1);
+  assert.deepEqual({ ...resume.by_payment }, { ESP: 20, CB: 11.99, CHQ: 0 });
+});
+
+test("diagnostic synchro : montre le paiement mixte partiel et les annulations à rapprocher", () => {
+  const diagnostic = fs.readFileSync("docs/diagnostic-sync.js", "utf8");
+  assert.match(diagnostic, /lugdurum_mixed_payment_partial/);
+  assert.match(diagnostic, /lugdurum_mixed_payment_cancellations/);
+  assert.match(diagnostic, /rapprochement_statut === "A_RAPPROCHER"/);
+  assert.match(diagnostic, /remboursement à vérifier/);
+});

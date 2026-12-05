@@ -19,14 +19,14 @@
     <title>Lugdurum — Journée de vente</title>
 
     <link rel="stylesheet" href="./style.css?v=26" />
-    <link rel="stylesheet" href="./vente-rapide.css?v=30" />
+    <link rel="stylesheet" href="./vente-rapide.css?v=31" />
 
     <script src="./lugdurum-api.js?v=30" defer></script>
     <script src="./lugdurum-payment.js?v=1" defer></script>
-    <script src="./sales-cache-cleanup.js?v=4" defer></script>
+    <script src="./sales-cache-cleanup.js?v=5" defer></script>
     <script src="./lugdurum-users.js?v=3" defer></script>
     <script src="./lugdurum-day-context.js?v=3" defer></script>
-    <script src="./vente-rapide.js?v=51" defer></script>
+    <script src="./vente-rapide.js?v=52" defer></script>
     <script src="./pwa.js?v=7" defer></script>
   </head>
 
@@ -214,6 +214,7 @@
 
           <div class="paymentBlock">
             <p class="sectionKicker">Paiement</p>
+            <div class="mixedPartialAlert" id="mixedPartialAlert" role="alert" hidden></div>
 
             <div class="paymentTabs" role="group" aria-label="Mode de paiement">
               <button class="paymentBtn isActive" type="button" data-payment="ESP">

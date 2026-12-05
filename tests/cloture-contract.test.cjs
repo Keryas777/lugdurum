@@ -98,3 +98,10 @@ test("getClotureData cible la bonne journée et préserve les frais pertinents",
   ]);
   assert.equal(result.clotures.length, 1);
 });
+
+test("clôture finale : le dossier de paiement mixte partiel bloque la journée d'origine", () => {
+  assert.match(frontend, /const getMixedPartialForDay = \(journeeId\)/);
+  assert.match(frontend, /transaction\.mode_paiement !== "MIXTE"/);
+  assert.match(frontend, /String\(transaction\.journee_id\) === String\(journeeId \|\| ""\)/);
+  assert.match(frontend, /if \(renderMixedPartialWarning\(\)\)\s*\{\s*setStatus\("Clôture finale bloquée/);
+});

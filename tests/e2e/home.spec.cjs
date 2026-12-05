@@ -58,7 +58,7 @@ async function installFixture(page, { selected = D.ch, offline = false, delayed 
         { mission_id: 'MST_COLOMBIER', nom: 'Stock Colombier', statut: 'preparee', stock_prepare: true },
         { mission_id: 'MST_UNPREPARED', nom: 'Stock à préparer', statut: 'a_preparer', stock_prepare: false }
       ],
-      calls: [], coreDataCalls: 0, collectiveGoalAmount: 0, collectiveGoalContributions: { U_ANTHONY: 463.86, U_JEROME: 125.96, U_WILL: 999.72 }, collectiveGoalDailyContributions: { U_ANTHONY: 46.12, U_JEROME: 0, U_WILL: 91.5 }, collectiveGoalLegacyResponse: false, collectiveGoalUnavailable: false, collectiveGoalCalls: 0, collectiveGoalRequestsInFlight: 0, sellerDetailsCalls: []
+      calls: [], coreDataCalls: 0, collectiveGoalAmount: 0, collectiveGoalContributions: { U_ANTHONY: 463.86, U_JEROME: 125.96, U_WILL: 999.72 }, collectiveGoalDailyContributions: { U_ANTHONY: 46.12, U_JEROME: 0, U_WILL: 91.5 }, collectiveGoalLegacyResponse: false, collectiveGoalUnavailable: false, collectiveGoalCalls: 0, collectiveGoalRequestsInFlight: 0, sellerDetailsCalls: [], sellerDetailsOverrides: {}, sellerDetailsFail: ""
     };
     globalThis.__LUGDURUM_FIXTURE_STATE__ = fixtureState;
     globalThis.__LUGDURUM_FIXTURE_CONTROL__ = {
@@ -139,6 +139,8 @@ async function installFixture(page, { selected = D.ch, offline = false, delayed 
       },
       getCollectiveGoalSellerDetails({ seller_id }) {
         fixtureState.sellerDetailsCalls.push(seller_id);
+        if (fixtureState.sellerDetailsFail === seller_id) return Promise.reject(new Error("Fixture indisponible"));
+        if (fixtureState.sellerDetailsOverrides[seller_id]) return Promise.resolve({ available:true, seller_id, goal_id:"noel-2026", periods:{ total:fixtureState.sellerDetailsOverrides[seller_id] } });
         return Promise.resolve({ available:true, seller_id, daily_date:'2026-11-28', periods:{
           total:{revenue:463.86,card:300,cash:150,other:13.86,bottles:{'50':2,'20':3},products:[{format_cl:50,code:'VB',name:'Vanille Bleue',quantity:2},{format_cl:20,code:'AT',name:'Abricot Tonka',quantity:3}]},
           daily:{revenue:46.12,card:40,cash:6.12,other:0,bottles:{'50':1,'20':0},products:[{format_cl:50,code:'VB',name:'Vanille Bleue',quantity:1}]}
@@ -830,8 +832,33 @@ test('la modale vendeur reste en lecture seule et bascule entre total et journé
   await page.locator('[data-seller-id="U_ANTHONY"]').click();
   await expect(page.locator('#sellerGoalOverlay')).toBeVisible();
   await expect(page.locator('#sellerGoalName')).toHaveText('Anthony');
-  await expect(page.locator('#sellerGoalContent')).toContainText('463,86');
+  await expect(page.locator('.sellerGoalPeriod button').first()).toHaveAttribute('data-period','daily');
+  await expect(page.locator('.sellerGoalPeriod button').last()).toHaveAttribute('data-period','total');
+  await expect(page.locator('[data-period="daily"]')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('[data-period="total"]')).toHaveAttribute('aria-pressed','false');
+  await expect(page.locator('#sellerGoalContent')).toContainText('46,12');
   await expect(page.locator('#sellerGoalContent')).toContainText('Vanille Bleue');
+  await page.locator('[data-period="total"]').click();
+  await expect(page.locator('[data-period="total"]')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('#sellerGoalContent')).toContainText('463,86');
+  await expect(page.locator('#sellerGoalContent')).toContainText('Abricot Tonka');
+  await expect(page.locator('.sellerGoalPayCard').first().locator('span')).toHaveText('Carte bancaire');
+  await expect(page.locator('.sellerGoalPayCard').first().locator('strong')).toContainText('300,00');
+  const layout = await page.locator('#sellerGoalContent').evaluate(root => {
+    const label = root.querySelector('.sellerGoalPayCard > span').getBoundingClientRect();
+    const amount = root.querySelector('.sellerGoalPayCard > strong').getBoundingClientRect();
+    const row = root.querySelector('.saleDetailsProductRow');
+    const code = row.querySelector('.saleDetailsProductCode').getBoundingClientRect();
+    const name = row.querySelector('.saleDetailsProductName > span:last-child').getBoundingClientRect();
+    const quantity = row.querySelector('strong').getBoundingClientRect();
+    return {
+      stackedPayment: amount.top > label.bottom,
+      separatedProduct: code.right < name.left && name.right < quantity.left,
+      noBullets: getComputedStyle(row.parentElement).listStyleType === 'none',
+      cardGap: root.querySelector('.sellerGoalFormat').getBoundingClientRect().top > root.querySelector('.sellerGoalPayGrid').getBoundingClientRect().bottom
+    };
+  });
+  expect(layout).toEqual({ stackedPayment:true, separatedProduct:true, noBullets:true, cardGap:true });
   await page.locator('[data-period="daily"]').click();
   await expect(page.locator('[data-period="daily"]')).toHaveAttribute('aria-pressed','true');
   await expect(page.locator('#sellerGoalContent')).toContainText('Journée du');
@@ -839,6 +866,8 @@ test('la modale vendeur reste en lecture seule et bascule entre total et journé
   await page.clock.fastForward(30000);
   await expect(page.locator('[data-period="daily"]')).toHaveAttribute('aria-pressed','true');
   await expect.poll(() => page.evaluate(() => window.__LUGDURUM_FIXTURE_STATE__.sellerDetailsCalls.length)).toBe(2);
+  await page.locator('[data-period="total"]').click();
+  await expect(page.locator('#sellerGoalContent')).toContainText('463,86');
   await page.locator('#sellerGoalClose').click();
   await expect(page.locator('#sellerGoalOverlay')).toBeHidden();
   await expect(page.locator('#collectiveGoalDetails')).toBeVisible();
@@ -846,16 +875,67 @@ test('la modale vendeur reste en lecture seule et bascule entre total et journé
   expect(await page.evaluate(() => window.__LUGDURUM_FIXTURE_STATE__.sellerDetailsCalls.length)).toBe(2);
   await page.locator('[data-seller-id="U_JEROME"]').click();
   await expect(page.locator('#sellerGoalName')).toHaveText('Jérôme');
-  await expect(page.locator('[data-period="total"]')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('[data-period="daily"]')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('[data-period="total"]')).toHaveAttribute('aria-pressed','false');
   await expect(page.locator('#sellerGoalAvatar')).toHaveAttribute('src', /jerome\.webp$/);
   await page.locator('#sellerGoalClose').click();
   await page.locator('[data-seller-id="U_WILL"]').click();
   await expect(page.locator('#sellerGoalName')).toHaveText('William');
+  await expect(page.locator('[data-period="daily"]')).toHaveAttribute('aria-pressed','true');
   await expect(page.locator('#sellerGoalAvatar')).toHaveAttribute('src', /william\.webp$/);
   await page.locator('#sellerGoalClose').click();
   await expect(page.locator('#collectiveGoal')).toHaveAttribute('aria-labelledby','collectiveGoalTitle');
   await expect(page.locator('#homeDaySelect')).toHaveValue(selectedDayBeforeConsultation);
   expect(await page.evaluate(() => window.__LUGDURUM_FIXTURE_STATE__.sellerDetailsCalls)).toEqual(['U_ANTHONY','U_ANTHONY','U_JEROME','U_WILL']);
+});
+
+test('le détail collectif cumule les trois vendeurs par parfum et format sans total partiel', async ({ page }) => {
+  await page.clock.install();
+  await page.goto('./index.html');
+  await page.evaluate(() => {
+    const state = window.__LUGDURUM_FIXTURE_STATE__;
+    const product = (format_cl,code,name,quantity) => ({format_cl,code,name,quantity});
+    state.sellerDetailsOverrides = {
+      U_ANTHONY:{revenue:100.01,card:60.01,cash:40,other:0,bottles:{50:5,20:2},products:[product(50,'VB','Vanille Bleue',2),product(50,'VT','Vanille Tonka',3),product(20,'VB','Vanille Bleue',2)]},
+      U_JEROME:{revenue:200.02,card:100,cash:90.02,other:10,bottles:{50:6,20:4},products:[product(50,'VB','Vanille Bleue',5),product(50,'VT','Vanille Tonka',1),product(20,'VT','Vanille Tonka',4)]},
+      U_WILL:{revenue:300.03,card:200,cash:100.03,other:0,bottles:{50:4,20:5},products:[product(50,'VB','Vanille Bleue',4),product(20,'VB','Vanille Bleue',5)]}
+    };
+  });
+  const button = page.locator('#collectiveGoalTotalDetails');
+  await expect(button).toBeHidden();
+  await page.locator('#collectiveGoalToggle').click();
+  await expect(button).toBeVisible();
+  await expect(page.locator('#collectiveGoalDetails > :last-child')).toHaveAttribute('id','collectiveGoalTotalDetails');
+  await button.click();
+  await expect(page.locator('#sellerGoalName')).toHaveText('Détail du total des ventes');
+  await expect(page.locator('.sellerGoalPeriod')).toBeHidden();
+  await expect(page.locator('#sellerGoalAvatar')).toBeHidden();
+  await expect(page.locator('.sellerGoalRevenue')).toContainText('600,06');
+  await expect(page.locator('.sellerGoalPayCard').first()).toContainText('360,01');
+  await expect(page.locator('.sellerGoalPayCard').last()).toContainText('230,05');
+  await expect(page.locator('#sellerGoalContent')).toContainText('10,00');
+  const formats=page.locator('.sellerGoalFormat');
+  await expect(formats.first().locator('h3')).toContainText('15 bouteilles');
+  await expect(formats.last().locator('h3')).toContainText('11 bouteilles');
+  await expect(formats.first().locator('.saleDetailsProductCode')).toHaveText(['VB','VT']);
+  await expect(formats.first().locator('.saleDetailsProductRow > strong')).toHaveText(['×11','×4']);
+  await expect(formats.last().locator('.saleDetailsProductCode')).toHaveText(['VB','VT']);
+  await expect(formats.last().locator('.saleDetailsProductRow > strong')).toHaveText(['×7','×4']);
+  await expect.poll(() => page.evaluate(() => window.__LUGDURUM_FIXTURE_STATE__.sellerDetailsCalls.slice().sort())).toEqual(['U_ANTHONY','U_JEROME','U_WILL']);
+  await page.evaluate(() => { window.__LUGDURUM_FIXTURE_STATE__.sellerDetailsFail='U_WILL'; });
+  await page.clock.fastForward(30000);
+  await expect(page.locator('#sellerGoalContent')).toContainText('Aucun total partiel affiché');
+  await expect(page.locator('.sellerGoalRevenue')).toHaveCount(0);
+  await page.evaluate(() => { window.__LUGDURUM_FIXTURE_STATE__.sellerDetailsFail=''; });
+  await page.clock.fastForward(30000);
+  await expect(page.locator('.sellerGoalRevenue')).toContainText('600,06');
+  await expect(page.locator('#collectiveGoalDetails > :last-child')).toHaveAttribute('id','collectiveGoalTotalDetails');
+  await page.locator('#sellerGoalClose').click();
+  await expect(button).toBeFocused();
+  await page.locator('[data-seller-id="U_ANTHONY"]').click();
+  await expect(page.locator('.sellerGoalPeriod')).toBeVisible();
+  await expect(page.locator('[data-period="daily"]')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('#sellerGoalAvatar')).toBeVisible();
 });
 
 test('conserve le dernier agrégat hors ligne et signale les ventes en attente de synchronisation', async ({ page, context }) => {

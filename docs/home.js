@@ -2416,7 +2416,7 @@
         .map((id, index) => ({ id, index, amount: contributions[id], row: qs('[data-seller-id="' + id + '"]')?.closest(".collectiveGoalSeller") }))
         .filter(seller => seller.row)
         .sort((a, b) => b.amount - a.amount || a.index - b.index)
-        .forEach(seller => details.appendChild(seller.row));
+        .forEach(seller => details.insertBefore(seller.row, qs("#collectiveGoalTotalDetails")));
     }
     const amount = Number(payload?.amount);
     if (!Number.isFinite(amount)) {
@@ -2594,24 +2594,67 @@
       U_JEROME: { name:"Jérôme", avatar:"./assets/avatars/jerome.webp" },
       U_WILL: { name:"William", avatar:"./assets/avatars/william.webp" }
     };
-    let sellerId = "", periodKey = "total", payload = null, requestSeq = 0, timer = null, opener = null;
+    const collectiveId = "collective";
+    const periodControls = overlay.querySelector(".sellerGoalPeriod");
+    const avatar = qs("#sellerGoalAvatar");
+    let sellerId = "", periodKey = "daily", payload = null, requestSeq = 0, timer = null, opener = null;
     let loading = false, refreshQueued = false;
     const money = value => collectiveGoalSellerFormat.format(Number(value) || 0);
     const escape = value => String(value ?? "").replace(/[&<>\"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+    const loadCollective = async () => {
+      // Reuse the production read-only seller endpoint; never show a partial total.
+      const ids = Object.keys(sellers);
+      const responses = await Promise.all(ids.map(async id => {
+        const response = await api().getCollectiveGoalSellerDetails({goal_id:COLLECTIVE_GOAL.id,seller_id:id});
+        const data = response?.data || response?.goal || response;
+        const total = data?.periods?.total;
+        if (data?.available === false || data?.seller_id !== id ||
+            (data.goal_id && data.goal_id !== COLLECTIVE_GOAL.id) ||
+            !total || !Array.isArray(total.products) ||
+            !["revenue","card","cash","other"].every(key => typeof total[key] === "number" && Number.isFinite(total[key])) ||
+            ![50,20].every(format => typeof total.bottles?.[format] === "number" && Number.isFinite(total.bottles[format]))) {
+          throw new Error("Détail vendeur incomplet.");
+        }
+        return total;
+      }));
+      const cents = { revenue:0, card:0, cash:0, other:0 };
+      const bottles = { "50":0, "20":0 };
+      const products = new Map();
+      for (const total of responses) {
+        for (const key of Object.keys(cents)) cents[key] += Math.round(total[key] * 100);
+        for (const format of [50,20]) bottles[format] += total.bottles[format];
+        for (const p of total.products) {
+          const format = Number(p.format_cl), code = String(p.code || "").trim();
+          const quantity = Number(p.quantity);
+          if (![50,20].includes(format) || !code || !Number.isFinite(quantity) || quantity <= 0) throw new Error("Produit invalide.");
+          const key = format + "|" + code;
+          const previous = products.get(key);
+          if (previous) previous.quantity += quantity;
+          else products.set(key, { format_cl:format, code, name:String(p.name || code), quantity });
+        }
+      }
+      const moneyTotals = Object.fromEntries(Object.entries(cents).map(([key,value]) => [key,value/100]));
+      return { seller_id:collectiveId, periods:{ total:{ ...moneyTotals, bottles, products:[...products.values()] } } };
+    };
     const render = () => {
       const model = payload?.periods?.[periodKey];
-      if (!model) { content.innerHTML = '<p class="saleDetailsNotice">Données détaillées indisponibles. Réessayez lorsque la connexion sera rétablie.</p>'; return; }
+      if (!model) {
+        content.innerHTML = sellerId === collectiveId
+          ? '<p class="saleDetailsNotice">Total des trois vendeurs indisponible. Aucun total partiel affiché. Réessayez lorsque la connexion sera rétablie.</p>'
+          : '<p class="saleDetailsNotice">Données détaillées indisponibles. Réessayez lorsque la connexion sera rétablie.</p>';
+        return;
+      }
       const amount = Number(model.revenue) || 0;
       const parts = [50,20].map(format => {
         const products = (model.products || []).filter(p => Number(p.format_cl) === format)
           .sort((a,b) => Number(b.quantity)-Number(a.quantity) || String(a.name).localeCompare(String(b.name),"fr"));
         const rows = products.map(p => '<li class="saleDetailsProductRow"><span class="saleDetailsProductName"><span class="saleDetailsProductCode">'+escape(p.code)+'</span><span>'+escape(p.name)+'</span></span><strong>×'+(Number(p.quantity)||0)+'</strong></li>').join("");
-        return '<section class="sellerGoalFormat '+(format===20?'is20':'')+'"><h3>'+format+' cL — '+(Number(model.bottles?.[String(format)])||0)+' bouteilles</h3>'+(rows?'<ul class="saleDetailsList saleDetailsProductList">'+rows+'</ul>':'<p>Aucune bouteille vendue sur cette période.</p>')+'</section>';
+        return '<section class="sellerGoalFormat '+(format===20?'is20':'')+'"><h3><span>'+format+' cL</span><span class="sellerGoalBottleCount">'+(Number(model.bottles?.[String(format)])||0)+' bouteilles</span></h3>'+(rows?'<ul class="saleDetailsList saleDetailsProductList">'+rows+'</ul>':'<p>Aucune bouteille vendue sur cette période.</p>')+'</section>';
       }).join("");
       const periodLabel = periodKey === "daily"
         ? "Journée du " + new Intl.DateTimeFormat("fr-FR", { timeZone:"Europe/Paris", day:"numeric", month:"long", year:"numeric" }).format(new Date(payload.daily_date + "T12:00:00"))
-        : "Toutes les journées de l’objectif";
-      content.innerHTML = '<p class="saleDetailsSubtitleDate">'+escape(periodLabel)+'</p><p class="sellerGoalRevenueLabel">Chiffre d’affaires encaissé</p><div class="sellerGoalRevenue">'+money(amount)+'</div><div class="sellerGoalPayGrid"><div class="sellerGoalPayCard">Carte bancaire<strong>'+money(model.card)+'</strong></div><div class="sellerGoalPayCard">Espèces<strong>'+money(model.cash)+'</strong></div></div>'+(Number(model.other)>0?'<p>Autres moyens de paiement : '+money(model.other)+'</p>':'')+(amount===0?'<p class="saleDetailsNotice">Aucune vente enregistrée pour cette période.</p>':'')+parts;
+        : sellerId === collectiveId ? "Les 3 vendeurs · Toutes les journées de l’objectif" : "Toutes les journées de l’objectif";
+      content.innerHTML = '<p class="saleDetailsSubtitleDate">'+escape(periodLabel)+'</p><p class="sellerGoalRevenueLabel">Chiffre d’affaires encaissé</p><div class="sellerGoalRevenue">'+money(amount)+'</div><div class="sellerGoalPayGrid"><div class="sellerGoalPayCard"><span>Carte bancaire</span><strong>'+money(model.card)+'</strong></div><div class="sellerGoalPayCard"><span>Espèces</span><strong>'+money(model.cash)+'</strong></div></div>'+(Number(model.other)>0?'<p>Autres moyens de paiement : '+money(model.other)+'</p>':'')+(amount===0?'<p class="saleDetailsNotice">Aucune vente enregistrée pour cette période.</p>':'')+parts;
     };
     const load = async () => {
       if (!navigator.onLine || !sellerId) { if (!payload) render(); return; }
@@ -2619,7 +2662,9 @@
       loading = true;
       const seq = ++requestSeq;
       try {
-        const result = await api().getCollectiveGoalSellerDetails({goal_id:COLLECTIVE_GOAL.id,seller_id:sellerId});
+        const result = sellerId === collectiveId
+          ? await loadCollective()
+          : await api().getCollectiveGoalSellerDetails({goal_id:COLLECTIVE_GOAL.id,seller_id:sellerId});
         const data = result?.data || result?.goal || result;
         if (seq !== requestSeq || overlay.hidden || data.seller_id !== sellerId) return;
         payload = data; render();
@@ -2633,24 +2678,34 @@
       }
     };
     const close = () => { if (overlay.hidden) return; requestSeq++; overlay.hidden=true; document.body.classList.remove("saleDetailsOpen"); if(timer) clearInterval(timer); timer=null; opener?.focus({preventScroll:true}); };
-    document.querySelectorAll(".collectiveGoalSellerBtn").forEach(button => button.addEventListener("click", () => {
-      sellerId=button.dataset.sellerId; const seller=sellers[sellerId]; if(!seller) return;
-      opener=button; periodKey="total"; payload=null; qs("#sellerGoalName").textContent=seller.name; qs("#sellerGoalAvatar").src=seller.avatar;
+    const open = (id, button) => {
+      const collective = id === collectiveId;
+      const seller = sellers[id];
+      if (!collective && !seller) return;
+      sellerId=id; opener=button; periodKey=collective?"total":"daily"; payload=null;
+      qs("#sellerGoalName").textContent=collective?"Détail du total des ventes":seller.name;
+      avatar.hidden=collective;
+      if (collective) avatar.removeAttribute("src"); else avatar.src=seller.avatar;
+      if (periodControls) periodControls.hidden=collective;
       overlay.hidden=false; document.body.classList.add("saleDetailsOpen");
       overlay.querySelectorAll("[data-period]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.period===periodKey)));
-      content.innerHTML='<p>Chargement des ventes…</p>'; qs("#sellerGoalClose").focus({preventScroll:true}); load();
+      content.innerHTML='<p>Chargement des ventes…</p>'; content.scrollTop=0; qs("#sellerGoalClose").focus({preventScroll:true}); load();
       if(timer) clearInterval(timer); timer=setInterval(()=>{if(!overlay.hidden&&document.visibilityState==="visible"&&navigator.onLine) load();},30000);
-    }));
+    };
+    document.querySelectorAll(".collectiveGoalSellerBtn").forEach(button => button.addEventListener("click", () => open(button.dataset.sellerId,button)));
+    const totalButton=qs("#collectiveGoalTotalDetails");
+    totalButton?.addEventListener("click",()=>open(collectiveId,totalButton));
     overlay.querySelector("#sellerGoalClose")?.addEventListener("click",close);
     overlay.addEventListener("click",event=>{if(event.target===overlay)close();});
     overlay.querySelectorAll("[data-period]").forEach(button=>button.addEventListener("click",()=>{
+      if(sellerId===collectiveId)return;
       periodKey=button.dataset.period; overlay.querySelectorAll("[data-period]").forEach(b=>b.setAttribute("aria-pressed",String(b===button))); render();
     }));
     document.addEventListener("keydown",event=>{
       if(overlay.hidden)return;
       if(event.key==="Escape"){event.preventDefault();close();return;}
       if(event.key==="Tab"){
-        const focusable=[...overlay.querySelectorAll('button:not([disabled]),[href],input:not([disabled]),[tabindex]:not([tabindex="-1"])')];
+        const focusable=[...overlay.querySelectorAll('button:not([disabled]),[href],input:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter(node=>!node.closest("[hidden]"));
         if(!focusable.length)return;
         if(event.shiftKey&&document.activeElement===focusable[0]){event.preventDefault();focusable[focusable.length-1].focus();}
         else if(!event.shiftKey&&document.activeElement===focusable[focusable.length-1]){event.preventDefault();focusable[0].focus();}

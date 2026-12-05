@@ -230,7 +230,8 @@
     mixedExternalCb: document.getElementById("mixedExternalCb"),
     mixedPaymentConfirmBtn: document.getElementById("mixedPaymentConfirmBtn"),
     mixedPaymentCancelBtn: document.getElementById("mixedPaymentCancelBtn"),
-    mixedPaymentCancelPartialBtn: document.getElementById("mixedPaymentCancelPartialBtn")
+    mixedPaymentCancelPartialBtn: document.getElementById("mixedPaymentCancelPartialBtn"),
+    mixedPartialAlert: document.getElementById("mixedPartialAlert")
   };
 
   const api = () => window.LugdurumAPI || null;
@@ -246,6 +247,15 @@
 
   const writeJson = (key, value) => {
     localStorage.setItem(key, JSON.stringify(value));
+  };
+
+  const writeCriticalJson = (key, value) => {
+    const serialized = JSON.stringify(value);
+    localStorage.setItem(key, serialized);
+    if (localStorage.getItem(key) !== serialized) {
+      throw new Error(`Relecture locale incohérente : ${key}`);
+    }
+    return true;
   };
 
   const formatCurrency = (value) =>
@@ -456,7 +466,12 @@
       String(state.journeeActive?.mission_id || "").trim() &&
       String(state.journeeActive?.journee_id || "").trim() &&
       state.journeeActive?.can_sell === true &&
-      activeDayIsToday()
+      (activeDayIsToday() || (() => {
+        const partial = getStoredMixedPartial();
+        return Boolean(partial && String(partial.journee_id) === String(state.journeeActive.journee_id) &&
+          String(partial.stock_mission_id) === String(state.journeeActive.mission_id) &&
+          String(partial.user_id) === String(state.journeeActive.user_id));
+      })())
     );
 
   const transactionHasValidContext = (transaction) =>
@@ -577,6 +592,35 @@
 
   const getTicketTotal = () =>
     state.ticketItems.reduce((sum, item) => sum + getItemTotal(item), 0);
+
+  const getStoredMixedPartial = () => {
+    const record = readJson(STORAGE_KEYS.mixedPaymentPartial, null);
+    const transaction = record?.transaction;
+    return transaction?.mode_paiement === "MIXTE" && transaction?.transaction_id
+      ? transaction : null;
+  };
+
+  const hasReceivedMixedTender = () => {
+    const partial = getStoredMixedPartial();
+    return Boolean(partial || (state.mixedPayment?.transactionId &&
+      (state.mixedPayment.cashCents > 0 || state.mixedPayment.chequeCents > 0)));
+  };
+
+  const blockMixedPartialEdit = () => {
+    if (!hasReceivedMixedTender()) return false;
+    setStatus("Paiement mixte partiel non résolu : panier, prix, quantités, vendeur et journée sont verrouillés. Termine le règlement ou rembourse effectivement les sommes reçues.", "isError");
+    return true;
+  };
+
+  const isSameMixedPartialContext = (transaction) => {
+    const partial = getStoredMixedPartial();
+    return Boolean(partial && transaction &&
+      String(partial.transaction_id) === String(transaction.transaction_id) &&
+      String(partial.journee_id) === String(transaction.journee_id) &&
+      String(partial.stock_mission_id) === String(transaction.stock_mission_id) &&
+      String(partial.mission_id) === String(transaction.mission_id) &&
+      String(partial.user_id) === String(transaction.user_id));
+  };
 
   const hasUnpricedBottle = () => state.ticketItems.some((item) =>
     item.type === "bottle" && !Number.isFinite(item.prix_unitaire_ttc)
@@ -1183,6 +1227,7 @@
     );
 
   const removeOneDraftProduct = (parfumCode) => {
+    if (blockMixedPartialEdit()) return;
     for (let i = state.draftPack.length - 1; i >= 0; i -= 1) {
       if (state.draftPack[i].parfum_code === parfumCode) {
         state.draftPack.splice(i, 1);
@@ -1688,8 +1733,20 @@
   };
 
   const renderPayment = () => {
+    const partial = getStoredMixedPartial();
+    if (els.mixedPartialAlert) {
+      els.mixedPartialAlert.hidden = !partial;
+      if (partial) {
+        let planned = {};
+        try { planned = JSON.parse(partial.paiement_repartition_prevue_json || "{}"); } catch { planned = {}; }
+        const received = moneyToCents(partial.montant_esp || 0) + moneyToCents(partial.montant_chq || 0);
+        const remainingCard = moneyToCents(planned.cb ?? partial.montant_cb ?? 0);
+        els.mixedPartialAlert.textContent = `Paiement mixte non résolu · ${formatCurrency(centsToAmount(received))} déjà reçus, ${formatCurrency(centsToAmount(remainingCard))} de CB à régler. Panier et contexte verrouillés. Journée ${partial.journee_id}.`;
+      }
+    }
     document.querySelectorAll(".paymentBtn").forEach((button) => {
       button.classList.toggle("isActive", button.dataset.payment === state.paymentMode);
+      button.disabled = Boolean(partial) && button.dataset.payment !== "MIXTE";
     });
 
     const isCb = state.paymentMode === "CB" || (state.paymentMode === "MIXTE" && (state.mixedPayment?.cbCents || 0) > 0);
@@ -1799,6 +1856,7 @@
   };
 
   const addBottle = (product) => {
+    if (blockMixedPartialEdit()) return;
     const offer = findBottleOfferForProduct(product);
     const unit20Price = product.format_cl === 20 ? getUnit20PriceTtc(product) : null;
 
@@ -1838,6 +1896,7 @@
   };
 
   const addProductToDraftPack = (product) => {
+    if (blockMixedPartialEdit()) return;
     const mode = getMode();
 
     if (state.draftPack.length >= mode.box_size) {
@@ -1849,6 +1908,7 @@
   };
 
   const addPackToTicket = () => {
+    if (blockMixedPartialEdit()) return;
     const mode = getMode();
 
     if (!isBoxMode() || state.draftPack.length !== mode.box_size) return;
@@ -1888,6 +1948,7 @@
 
 
   const setBottleUnitPrice = (itemId, inputValue) => {
+    if (blockMixedPartialEdit()) return;
     const item = state.ticketItems.find((line) => line.item_id === itemId);
     if (!item || item.type !== "bottle" || item.format_cl !== 20 || item.offert) return;
 
@@ -1908,6 +1969,7 @@
   };
 
   const offerOneBottle = (itemId) => {
+    if (blockMixedPartialEdit()) return;
     const item = state.ticketItems.find((line) => line.item_id === itemId);
     if (!item || item.type !== "bottle" || item.format_cl !== 20 || item.offert) return;
 
@@ -1938,6 +2000,7 @@
   };
 
   const changeBottleQty = (itemId, delta) => {
+    if (blockMixedPartialEdit()) return;
     const item = state.ticketItems.find((line) => line.item_id === itemId);
     if (!item || item.type !== "bottle") return;
 
@@ -1949,10 +2012,12 @@
   };
 
   const removeTicketItem = (itemId) => {
+    if (blockMixedPartialEdit()) return;
     state.ticketItems = state.ticketItems.filter((item) => item.item_id !== itemId);
   };
 
   const clearTicket = () => {
+    if (blockMixedPartialEdit()) return;
     state.ticketItems = [];
     state.draftPack = [];
     state.mixedPayment = null;
@@ -1963,6 +2028,7 @@
   };
 
   const undoLast = () => {
+    if (blockMixedPartialEdit()) return;
     if (state.draftPack.length > 0) {
       state.draftPack.pop();
     } else {
@@ -2222,8 +2288,9 @@
     foreignTxId = ""
   } = {}) => {
     const mixed = state.paymentMode === "MIXTE" ? state.mixedPayment : null;
+    const originalMixed = mixed?.originalTransaction || null;
     const transactionId = mixed?.transactionId || foreignTxId || createLocalTransactionId();
-    const totalCatalogue = getTicketTotal();
+    const totalCatalogue = originalMixed ? toNumber(originalMixed.total_catalogue_ttc, getTicketTotal()) : getTicketTotal();
     const amountText = String(els.amountPaidInput.value).trim().replace(",", ".");
     const amountInput = amountText === "" ? NaN : Number(amountText);
     const totalEncaisse =
@@ -2241,12 +2308,13 @@
     const createdAt = new Date().toISOString();
 
     const transaction = {
+      ...(originalMixed || {}),
       transaction_id: transactionId,
-      date_heure: createdAt,
-      mission_id: state.journeeActive.event_id || "",
-      stock_mission_id: state.journeeActive.mission_id,
-      journee_id: state.journeeActive.journee_id,
-      user_id: state.journeeActive.user_id,
+      date_heure: originalMixed?.date_heure || createdAt,
+      mission_id: originalMixed?.mission_id || state.journeeActive.event_id || "",
+      stock_mission_id: originalMixed?.stock_mission_id || state.journeeActive.mission_id,
+      journee_id: originalMixed?.journee_id || state.journeeActive.journee_id,
+      user_id: originalMixed?.user_id || state.journeeActive.user_id,
       mode_paiement: state.paymentMode,
       paiement_provider: provider,
       paiement_statut: paymentStatus,
@@ -2266,12 +2334,14 @@
       statut: status,
       note: "",
       detail_ticket: JSON.stringify(state.ticketItems),
-      created_at: createdAt,
+      created_at: originalMixed?.created_at || createdAt,
       updated_at: createdAt,
       lignes: []
     };
 
-    transaction.lignes = buildSaleLines(transactionId, { provider });
+    transaction.lignes = Array.isArray(originalMixed?.lignes) && originalMixed.lignes.length
+      ? originalMixed.lignes
+      : buildSaleLines(transactionId, { provider });
 
     return transaction;
   };
@@ -2313,7 +2383,8 @@
       pendingSumup?.transaction?.transaction_id &&
       String(pendingSumup.transaction.transaction_id) === String(transaction?.transaction_id || "")
     );
-    if (!confirmingSavedSumup && !activeDayIsToday()) {
+    const confirmingMixedPartial = transaction?.mode_paiement === "MIXTE" && isSameMixedPartialContext(transaction);
+    if (!confirmingSavedSumup && !confirmingMixedPartial && !activeDayIsToday()) {
       throw new Error("Vente bloquée : la journée active ne correspond plus à la date française. Le ticket reste conservé.");
     }
     if (!confirmingSavedSumup && state.journeeActive?.can_sell !== true) {
@@ -2643,7 +2714,8 @@
         cbCents: moneyToCents(planned.cb ?? transaction.montant_cb ?? 0) || 0,
         chequeCents: moneyToCents(planned.cheque ?? transaction.montant_chq ?? 0) || 0,
         externalCb: transaction.paiement_provider === "EXTERNE",
-        transactionId: transaction.transaction_id
+        transactionId: transaction.transaction_id,
+        originalTransaction: { ...transaction }
       };
     } else state.mixedPayment = null;
     state.amountManuallyEdited = true;
@@ -2744,6 +2816,9 @@
       } else if (["FAILED", "CANCELLED", "REFUNDED", "CHARGEBACK"].includes(status)) {
         sumupVerificationStopped = true;
         state.sumupManualBlocked = true;
+        current.sumup_resolution_status = status;
+        current.sumup_resolved_at = new Date().toISOString();
+        setPendingSumup(current);
         showSumupConfirm(current, "SumUp signale : " + status +
           ". Aucune vente automatique enregistrée.");
       } else if (["UNSUPPORTED_ID", "INVALID_REQUEST", "NOT_CONFIGURED", "NOT_AUTHORIZED"].includes(status)) {
@@ -3120,16 +3195,31 @@
     if (state.saveInProgress) return;
     const pending = getPendingSumup();
 
+    if (pending?.transaction?.mode_paiement === "MIXTE") {
+      const verifiedFailure = ["FAILED", "CANCELLED", "REFUNDED", "CHARGEBACK"].includes(
+        String(pending.sumup_resolution_status || "").toUpperCase()
+      );
+      if (!verifiedFailure && !window.confirm(
+        "N’ouvre pas une nouvelle tentative tant que tu n’as pas vérifié dans SumUp que le débit précédent est refusé ou annulé. Confirme que le statut de cette tentative est bien résolu et qu’aucun débit n’est encore en attente."
+      )) return;
+      if (!verifiedFailure) {
+        pending.sumup_resolution_status = "MANUELLEMENT_VERIFIE_REFUSE_OU_ANNULE";
+        pending.sumup_resolved_at = new Date().toISOString();
+      }
+    }
+
     if (pending?.transaction) {
       restoreTicketFromTransaction(pending.transaction);
     }
 
     if (pending?.transaction?.mode_paiement === "MIXTE") {
       try {
-        localStorage.setItem(STORAGE_KEYS.mixedPaymentPartial, JSON.stringify({
+        writeCriticalJson(STORAGE_KEYS.mixedPaymentPartial, {
           transaction: { ...pending.transaction, statut: "paiement_en_attente", paiement_statut: "PARTIELLEMENT_PAYE", montant_cb: 0 },
+          sumup_resolution_status: pending.sumup_resolution_status || "MANUELLEMENT_VERIFIE_REFUSE_OU_ANNULE",
+          sumup_resolved_at: pending.sumup_resolved_at || new Date().toISOString(),
           saved_at: new Date().toISOString()
-        }));
+        });
       } catch (error) {
         setStatus("La tentative CB reste conservée : impossible de sécuriser la reprise locale. Ne ferme pas cette page et réessaie.", "isError");
         return;
@@ -3146,6 +3236,38 @@
     if (state.deferredLoadForSumup) schedulePostSumupDataLoad();
 
     renderAll({ refreshProducts: true });
+  };
+
+  const cancelMixedPartialAfterRefund = () => {
+    if (getPendingSumup()) {
+      setStatus("Une tentative SumUp reste à résoudre. Vérifie son résultat avant d'annuler le paiement mixte.", "isError");
+      return false;
+    }
+    const transaction = readJson(STORAGE_KEYS.mixedPaymentPartial, null)?.transaction || null;
+    if (!transaction || !window.confirm("Confirme que toutes les sommes espèces/chèque ont déjà été effectivement rendues au client. Si le remboursement est seulement prévu ou en cours, annule cette confirmation : le paiement restera bloqué et la journée ne pourra pas être clôturée.")) return false;
+    try {
+      const key = "lugdurum_mixed_payment_cancellations";
+      const currentJournal = localStorage.getItem(key);
+      const cancellations = currentJournal === null ? [] : JSON.parse(currentJournal);
+      if (!Array.isArray(cancellations)) throw new Error("Le journal des annulations est illisible.");
+      if (!cancellations.some((item) => String(item?.transaction_id || item?.transaction?.transaction_id || "") === String(transaction.transaction_id))) {
+        cancellations.push({ transaction_id: transaction.transaction_id, statut: "ANNULATION_APRES_ENCAISSEMENT", remboursement_effectue: true, rapprochement_statut: "A_RAPPROCHER", montant_esp: transaction.montant_esp, montant_chq: transaction.montant_chq, montant_cb: 0, total_catalogue_ttc: transaction.total_catalogue_ttc, date_heure: new Date().toISOString(), transaction });
+      }
+      writeCriticalJson(key, cancellations);
+      localStorage.removeItem(STORAGE_KEYS.mixedPaymentPartial);
+      localStorage.removeItem(STORAGE_KEYS.saleAttempt);
+      els.mixedPaymentOverlay.hidden = true;
+      state.ticketItems = [];
+      state.draftPack = [];
+      state.mixedPayment = null;
+      state.paymentMode = "ESP";
+      renderAll();
+      setStatus("Annulation conservée localement pour rapprochement. Vérifie que le remboursement des espèces/chèques a bien été effectué.", "isError");
+      return true;
+    } catch (error) {
+      setStatus(`Annulation non sécurisée : ${error.message}. Ne ferme pas la page et ne supprime pas le paiement en attente.`, "isError");
+      return false;
+    }
   };
 
   const reopenSumup = () => {
@@ -3283,7 +3405,9 @@
       setStatus("Une vente précédente reste à confirmer. Ne modifie pas ce panier et réessaie avec le ticket restauré pour éviter un doublon.", "isError");
       return false;
     }
-    const transaction = state.failedTicket?.fingerprint === fingerprint
+    const transaction = externalCb && state.paymentMode === "MIXTE"
+      ? buildTransaction({ provider: "EXTERNE", paymentStatus: "PAYE", status: "validee" })
+      : state.failedTicket?.fingerprint === fingerprint
       ? state.failedTicket.transaction
       : storedAttempt?.fingerprint === fingerprint
         ? storedAttempt.transaction
@@ -3468,6 +3592,13 @@
   };
 
   const restoreTodayContextFromCache = ({ stockMissionId = "", journeeId = "", explicitUrl = false, consultationOnly = false } = {}) => {
+    const mixedPartial = getStoredMixedPartial();
+    if (mixedPartial) {
+      stockMissionId = mixedPartial.stock_mission_id || "";
+      journeeId = mixedPartial.journee_id || "";
+      explicitUrl = true;
+      state.journeeActive.user_id = mixedPartial.user_id || state.journeeActive.user_id;
+    }
     const cache = readJson(STORAGE_KEYS.salesContextCache, null);
     const sources = [
       {
@@ -3489,20 +3620,23 @@
         stockMissionId, journeeId, explicitUrl,
         userId: state.journeeActive.user_id
       });
-      if (explicitUrl && journeeId &&
+      if (!mixedPartial && explicitUrl && journeeId &&
           String(choice?.journee?.date || "").slice(0, 10) !== today) {
         // Un contexte explicite absent, futur ou périmé reste bloqué. Le cache
         // ne doit jamais le remplacer par une autre journée du jour.
         continue;
       }
       // Un lien conservé vers J1 ne doit pas imposer J1 le lendemain.
-      if (String(choice?.journee?.date || "").slice(0, 10) !== today) {
+      if (!mixedPartial && String(choice?.journee?.date || "").slice(0, 10) !== today) {
         choice = selectSharedSalesContext(source.missionsStock, source.journees, {
           stockMissionId, journeeId: "", explicitUrl: false,
           userId: state.journeeActive.user_id
         });
       }
-      if (String(choice?.journee?.date || "").slice(0, 10) !== today) continue;
+      if (!choice) continue;
+      if (mixedPartial && (String(choice.journee.journee_id || "") !== String(mixedPartial.journee_id || "") ||
+          String(choice.mission.mission_id || "") !== String(mixedPartial.stock_mission_id || ""))) continue;
+      if (!mixedPartial && String(choice.journee.date || "").slice(0, 10) !== today) continue;
 
       const resolvedStockId = String(choice.mission.mission_id).trim();
       const resolvedDayId = String(choice.journee.journee_id).trim();
@@ -3515,10 +3649,10 @@
         stock_mission_id: resolvedStockId,
         event_id: String(choice.journee.mission_id || ""),
         journee_id: resolvedDayId,
-        can_sell: !consultationOnly && window.LugdurumDayContext?.canSell(choice.journee, state.journeeActive.user_id, choice.mission).allowed === true,
-        read_only: consultationOnly || window.LugdurumDayContext?.canSell(choice.journee, state.journeeActive.user_id, choice.mission).allowed !== true,
+        can_sell: !consultationOnly && (Boolean(mixedPartial) || window.LugdurumDayContext?.canSell(choice.journee, state.journeeActive.user_id, choice.mission).allowed === true),
+        read_only: consultationOnly || (!mixedPartial && window.LugdurumDayContext?.canSell(choice.journee, state.journeeActive.user_id, choice.mission).allowed !== true),
         label: eventLabelForDay(choice.journee, source.events || []),
-        date_label: formatDisplayDateLong(choice.journee.date) + " · hors ligne"
+        date_label: mixedPartial ? formatDisplayDateLong(choice.journee.date) + " · paiement partiel à reprendre hors ligne" : formatDisplayDateLong(choice.journee.date) + " · hors ligne"
       };
       restoreStockSummaryCache();
       state.daySummary = {
@@ -3614,18 +3748,19 @@
   const loadContext = async () => {
     const requestVersion = ++contextRequestVersion;
     state.contextLoaded = false;
+    const mixedPartial = getStoredMixedPartial();
     const context = readJson(STORAGE_KEYS.preparationContext, null);
     const url = new URLSearchParams(window.location.search || "");
     const urlStockId = url.get("stock_mission_id") || "";
     const urlJourneeId = url.get("journee_id") || "";
     const consultationOnly = url.get("consult") === "1";
-    const stockMissionId = urlStockId ||
+    const stockMissionId = mixedPartial?.stock_mission_id || urlStockId ||
       context?.stock_mission_id || context?.mission_id ||
       localStorage.getItem(STORAGE_KEYS.activeStockMissionId) ||
       localStorage.getItem(STORAGE_KEYS.activeMissionId) || "";
-    const journeeId = urlJourneeId ||
+    const journeeId = mixedPartial?.journee_id || urlJourneeId ||
       context?.journee_id || localStorage.getItem(STORAGE_KEYS.activeJourneeId) || "";
-    const currentUserId = window.LugdurumUsers?.getUserId() ||
+    const currentUserId = mixedPartial?.user_id || window.LugdurumUsers?.getUserId() ||
       (hasApi() && typeof api().getCurrentUserId === "function"
         ? api().getCurrentUserId() : "");
 
@@ -3653,7 +3788,7 @@
       restoreTodayContextFromCache({
         stockMissionId,
         journeeId,
-        explicitUrl: Boolean(urlStockId || urlJourneeId),
+        explicitUrl: Boolean(mixedPartial || urlStockId || urlJourneeId),
         consultationOnly
       });
       state.contextLoaded = true;
@@ -3685,7 +3820,7 @@
         {
           stockMissionId,
           journeeId,
-          explicitUrl: Boolean(urlStockId || urlJourneeId),
+          explicitUrl: Boolean(mixedPartial || urlStockId || urlJourneeId),
           userId: currentUserId
         }
       );
@@ -3722,8 +3857,12 @@
         stock_mission_id: resolvedStockId,
         event_id: String(journee.mission_id || ""),
         journee_id: resolvedDayId,
-        can_sell: !consultationOnly && window.LugdurumDayContext?.canSell(journee, currentUserId, mission).allowed === true,
-        read_only: consultationOnly || window.LugdurumDayContext?.canSell(journee, currentUserId, mission).allowed !== true,
+        can_sell: !consultationOnly && (Boolean(mixedPartial &&
+          String(mixedPartial.journee_id) === resolvedDayId &&
+          String(mixedPartial.stock_mission_id) === resolvedStockId &&
+          String(mixedPartial.user_id) === String(currentUserId)) ||
+          window.LugdurumDayContext?.canSell(journee, currentUserId, mission).allowed === true),
+        read_only: consultationOnly || (!mixedPartial && window.LugdurumDayContext?.canSell(journee, currentUserId, mission).allowed !== true),
         label: eventLabelForDay(journee, remote.events || []),
         date_label: journee.date ? formatDisplayDateLong(journee.date) : ""
       };
@@ -3758,7 +3897,7 @@
       restoreTodayContextFromCache({
         stockMissionId,
         journeeId,
-        explicitUrl: Boolean(urlStockId || urlJourneeId)
+        explicitUrl: Boolean(mixedPartial || urlStockId || urlJourneeId)
       });
     } finally {
       if (requestVersion === contextRequestVersion) {
@@ -3936,6 +4075,7 @@
 
     const modeButton = event.target.closest(".saleModeBtn");
     if (modeButton) {
+      if (blockMixedPartialEdit()) return;
       state.selectedMode = modeButton.dataset.saleMode;
       state.draftPack = [];
       setStatus("");
@@ -3960,6 +4100,10 @@
 
     const paymentButton = event.target.closest(".paymentBtn");
     if (paymentButton) {
+      if (hasReceivedMixedTender() && paymentButton.dataset.payment !== "MIXTE") {
+        blockMixedPartialEdit();
+        return;
+      }
       if (getPendingSumup() && paymentButton.dataset.payment !== state.paymentMode) {
         setStatus("Une tentative SumUp est en cours. Confirme son résultat avant de changer de paiement.", "isError");
         return;
@@ -4022,27 +4166,7 @@
     state.mixedPayment = null;
     renderPayment();
   });
-  els.mixedPaymentCancelPartialBtn?.addEventListener("click", () => {
-    const transaction = readJson(STORAGE_KEYS.mixedPaymentPartial, null)?.transaction || null;
-    if (!transaction || !window.confirm("Des espèces ou un chèque sont déjà encaissés. Confirme que tu as rendu ces sommes au client ou que leur remboursement est en cours. Cette annulation sera conservée pour rapprochement.")) return;
-    try {
-      const key = "lugdurum_mixed_payment_cancellations";
-      const cancellations = readJson(key, []);
-      cancellations.push({ transaction_id: transaction.transaction_id, statut: "ANNULATION_APRES_ENCAISSEMENT", montant_esp: transaction.montant_esp, montant_chq: transaction.montant_chq, montant_cb: 0, total_catalogue_ttc: transaction.total_catalogue_ttc, date_heure: new Date().toISOString(), transaction });
-      writeJson(key, cancellations);
-      localStorage.removeItem(STORAGE_KEYS.mixedPaymentPartial);
-      localStorage.removeItem(STORAGE_KEYS.saleAttempt);
-      els.mixedPaymentOverlay.hidden = true;
-      state.ticketItems = [];
-      state.draftPack = [];
-      state.mixedPayment = null;
-      state.paymentMode = "ESP";
-      renderAll();
-      setStatus("Annulation conservée localement pour rapprochement. Vérifie que le remboursement des espèces/chèques a bien été effectué.", "isError");
-    } catch (error) {
-      setStatus(`Annulation non sécurisée : ${error.message}. Ne ferme pas la page et ne supprime pas le paiement en attente.`, "isError");
-    }
-  });
+  els.mixedPaymentCancelPartialBtn?.addEventListener("click", cancelMixedPartialAfterRefund);
   els.mixedPaymentConfirmBtn?.addEventListener("click", async () => {
     const split = updateMixedPaymentPreview();
     if (!split.valid) return;
@@ -4063,7 +4187,7 @@
   });
 
   els.clearDraftPackBtn.addEventListener("click", () => {
-    if (state.saveInProgress) return;
+    if (state.saveInProgress || blockMixedPartialEdit()) return;
     state.draftPack = [];
     setStatus("");
     renderAll();
@@ -4176,12 +4300,14 @@
     button: els.saleSellerBtn,
     nameElement: els.saleSellerName,
     canChange() {
-      return !state.saveInProgress && !getPendingSumup() && !state.failedTicket;
+      return !state.saveInProgress && !getPendingSumup() && !state.failedTicket && !hasReceivedMixedTender();
     },
     onBlocked() {
-      setStatus("Termine ou annule le paiement en cours avant de changer de vendeur.", "isError");
+      if (hasReceivedMixedTender()) blockMixedPartialEdit();
+      else setStatus("Termine ou annule le paiement en cours avant de changer de vendeur.", "isError");
     },
     onChange(user) {
+      if (blockMixedPartialEdit()) return;
       state.journeeActive.user_id = user.user_id;
       state.journeeActive.vendeur = user.nom;
       const day = state.journees.find((item) => String(item.journee_id || "") === String(state.journeeActive.journee_id || ""));

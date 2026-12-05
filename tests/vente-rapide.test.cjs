@@ -23,8 +23,9 @@ const code = source.replace(
   "  window.__test = { state, els, saveTicket, confirmSumupSuccess, " +
     "confirmSumupFailure, reopenSumup, launchSumupPayment, buildTransaction, " +
     "showExternalCbConfirm, closeExternalCbConfirm, confirmExternalCbSale, " +
+    "cancelMixedPartialAfterRefund, " +
     "selectSharedSalesContext, compactSaleContextBundle, restoreTodayContextFromCache, loadContext, computeEventSummaryFromTransactions, " +
-    "addBottle, offerOneBottle, renderProducts, buildSumupUrl };\n})();"
+    "addBottle, offerOneBottle, removeTicketItem, clearTicket, undoLast, renderProducts, buildSumupUrl };\n})();"
 );
 
 function element() {
@@ -79,6 +80,7 @@ function setup(saveBundle, pendingCount = () => 0, options = {}) {
       canSell: (day, userId, stock) => ({ allowed: Boolean(day && stock), reason: "" })
     },
     LugdurumPayment,
+    confirm: () => false,
     setTimeout(fn) { timers.push(fn); return timers.length; },
     clearTimeout() {},
     addEventListener() {},
@@ -168,6 +170,69 @@ test("paiement mixte : une transaction, ventilation réelle et montant CB seul t
   assert.equal(paid.remise_totale, 0);
   assert.equal(paid.montant_esp + paid.montant_cb + paid.montant_chq, paid.total_encaisse_ttc);
   assert.equal(LugdurumPayment.isPartial(paid), false);
+});
+
+test("paiement mixte partiel : supprimer, annuler ou modifier le mode ne change pas le ticket", () => {
+  const app = setup(async () => ({ ok: true }));
+  const originalItem = app.api.state.ticketItems[0];
+  const original = {
+    transaction_id: "TX_PARTIAL_LOCK", mode_paiement: "MIXTE", paiement_statut: "PARTIELLEMENT_PAYE",
+    mission_id: "EV_TEST", stock_mission_id: "MS_TEST", journee_id: "JV_TEST", user_id: "U_TEST",
+    total_encaisse_ttc: 20, total_catalogue_ttc: 25, montant_esp: 20, montant_cb: 0, montant_chq: 0,
+    detail_ticket: JSON.stringify(app.api.state.ticketItems),
+    paiement_repartition_prevue_json: JSON.stringify({ especes: 20, cb: 5, cheque: 0 })
+  };
+  app.store.set("lugdurum_mixed_payment_partial", JSON.stringify({ transaction: original }));
+  app.api.clearTicket();
+  app.api.undoLast();
+  app.api.removeTicketItem("ITEM_1");
+  assert.equal(app.api.state.ticketItems.length, 1);
+  assert.equal(app.api.state.ticketItems[0], originalItem);
+  assert.equal(app.api.state.journeeActive.journee_id, original.journee_id);
+  assert.equal(app.api.state.journeeActive.mission_id, original.stock_mission_id);
+  assert.equal(app.api.state.journeeActive.user_id, original.user_id);
+  assert.equal(app.calls.length, 0, "aucune vente ni sortie de stock n'est créée pendant le verrouillage");
+});
+
+test("paiement mixte : un échec SumUp non résolu reste en attente, sans nouvelle tentative", () => {
+  const app = setup(async () => ({ ok: true }));
+  app.api.state.paymentMode = "MIXTE";
+  app.api.state.mixedPayment = { cashCents: 2000, chequeCents: 0, cbCents: 500, transactionId: "TX_RETRY_SAFE" };
+  const transaction = app.api.buildTransaction({ provider: "SUMUP", paymentStatus: "PARTIELLEMENT_PAYE", status: "paiement_en_attente", foreignTxId: "LUG_PREVIOUS" });
+  app.store.set("lugdurum_pending_sumup_ticket", JSON.stringify({ transaction, foreign_tx_id: "LUG_PREVIOUS", sumup_url: "sumupmerchant://pay" }));
+  app.api.confirmSumupFailure();
+  assert.ok(app.store.has("lugdurum_pending_sumup_ticket"), "sans résolution certaine, la tentative précédente reste intacte");
+  assert.equal(app.store.has("lugdurum_mixed_payment_partial"), false);
+  assert.equal(app.calls.length, 0);
+});
+
+test("annulation après encaissement : un remboursement seulement annoncé ne libère rien", () => {
+  const app = setup(async () => ({ ok: true }));
+  app.store.set("lugdurum_mixed_payment_partial", JSON.stringify({ transaction: {
+    transaction_id: "TX_REFUND_PENDING", mode_paiement: "MIXTE", user_id: "U_TEST",
+    journee_id: "JV_TEST", mission_id: "EV_TEST", stock_mission_id: "MS_TEST",
+    montant_esp: 20, montant_chq: 0, montant_cb: 0
+  } }));
+  app.window.confirm = () => false;
+  assert.equal(app.api.cancelMixedPartialAfterRefund(), false);
+  assert.ok(app.store.has("lugdurum_mixed_payment_partial"));
+  assert.equal(app.store.has("lugdurum_mixed_payment_cancellations"), false);
+});
+
+test("annulation après encaissement : le remboursement réel est journalisé avant de libérer la tentative", () => {
+  const app = setup(async () => ({ ok: true }));
+  app.store.set("lugdurum_mixed_payment_partial", JSON.stringify({ transaction: {
+    transaction_id: "TX_REFUNDED", mode_paiement: "MIXTE", user_id: "U_TEST",
+    journee_id: "JV_TEST", mission_id: "EV_TEST", stock_mission_id: "MS_TEST",
+    montant_esp: 20, montant_chq: 0, montant_cb: 0
+  } }));
+  app.window.confirm = () => true;
+  assert.equal(app.api.cancelMixedPartialAfterRefund(), true);
+  assert.equal(app.store.has("lugdurum_mixed_payment_partial"), false);
+  const cancellations = JSON.parse(app.store.get("lugdurum_mixed_payment_cancellations"));
+  assert.equal(cancellations.length, 1);
+  assert.equal(cancellations[0].remboursement_effectue, true);
+  assert.equal(cancellations[0].rapprochement_statut, "A_RAPPROCHER");
 });
 
 const bottle20 = (code, order = 1) => ({
