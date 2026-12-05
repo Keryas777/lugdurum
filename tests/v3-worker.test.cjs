@@ -86,7 +86,7 @@ async function saleHarness({ enabled = true } = {}) {
   });
   const post = (body) => handleRequest(request(body), env);
   const body = () => ({ operation_id: 'op:worker-sale-0002', transaction: structuredClone(transaction), lines: structuredClone(lines) });
-  return { database, env, post, request, body };
+  return { database, env, token, post, request, body };
 }
 
 test('health reports the isolated D1 schema without exposing business data', async () => {
@@ -136,6 +136,81 @@ test('business endpoints fail closed until server authentication is configured',
   });
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error, 'auth_not_configured');
+});
+
+test('seller core-data reads preserve V2 table keys and use bounded keyset pagination', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO catalogue
+    (sku_id, parfum_code, parfum_nom, format_cl, gamme_tarif, actif, ordre_affichage,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_SKU_ZZ_20', 'TEST_ZZ', 'Fixture deuxième produit', '20', 'standard', 'true', '2');
+
+  const get = (search) => handleRequest(new Request(`https://dev.example/api/v3/core-data?${search}`, {
+    headers: { authorization: `Bearer ${h.token}` }
+  }), h.env);
+  const firstResponse = await get(new URLSearchParams({ tables: 'catalogue', limit: '1' }));
+  assert.equal(firstResponse.status, 200);
+  const first = await firstResponse.json();
+  assert.equal(first.api_mode, 'getCoreData');
+  assert.equal(first.catalogue.length, 1);
+  assert.equal(first.catalogue[0].sku_id, 'TEST_SKU_OC_50');
+  assert.equal(first.catalogue[0].format_cl, 50);
+  assert.equal(first.catalogue[0].actif, true);
+  assert.equal(first.catalogue[0]._source_values_json, undefined);
+  assert.equal(first.pagination.catalogue.has_more, true);
+
+  const nextCursor = JSON.stringify({ catalogue: first.pagination.catalogue.next_cursor });
+  const secondResponse = await get(new URLSearchParams({ tables: 'catalogue', limit: '1', cursor: nextCursor }));
+  const second = await secondResponse.json();
+  assert.equal(second.catalogue[0].sku_id, 'TEST_SKU_ZZ_20');
+  assert.equal(second.pagination.catalogue.has_more, false);
+});
+
+test('seller core-data is restricted to their authorized days and blocks private tables', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_DAY_OTHER', 'TEST_EVENT_OTHER', 'TEST_STOCK_OTHER', '2026-12-06', 'EN_COURS', '[]');
+  const get = (search) => handleRequest(new Request(`https://dev.example/api/v3/core-data?${search}`, {
+    headers: { authorization: `Bearer ${h.token}` }
+  }), h.env);
+
+  const days = await get(new URLSearchParams({ tables: 'journees' }));
+  assert.equal(days.status, 200);
+  assert.deepEqual((await days.json()).journees.map((day) => day.journee_id), ['TEST_DAY_20261205']);
+
+  const clients = await get(new URLSearchParams({ tables: 'clients' }));
+  assert.equal(clients.status, 403);
+  assert.equal((await clients.json()).error, 'table_not_authorized');
+});
+
+test('seller user listing omits email and exposes active profiles only', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO utilisateurs
+    (user_id, nom, email, role, actif, note, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_USER_INACTIVE', 'Vendeur inactif', 'private@example.invalid', 'vendeur', 'false', 'fixture');
+  const response = await handleRequest(new Request('https://dev.example/api/v3/core-data?tables=utilisateurs', {
+    headers: { authorization: `Bearer ${h.token}` }
+  }), h.env);
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual(result.utilisateurs, [{
+    user_id: 'TEST_USER_JEROME', nom: 'Vendeur synthétique', role: 'vendeur', actif: true
+  }]);
+});
+
+test('core-data requires an active D1 user whose role matches the signed identity', async () => {
+  const h = await saleHarness();
+  h.database.prepare('UPDATE utilisateurs SET actif = ? WHERE user_id = ?').run('false', 'TEST_USER_JEROME');
+  const response = await handleRequest(new Request('https://dev.example/api/v3/core-data?tables=catalogue', {
+    headers: { authorization: `Bearer ${h.token}` }
+  }), h.env);
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error, 'user_not_authorized');
 });
 
 test('CORS only reflects an explicitly configured origin', async () => {

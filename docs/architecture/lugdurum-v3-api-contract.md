@@ -1,0 +1,65 @@
+# Lugdurum V3 — contrat API en cours
+
+Ce document décrit le premier contrat HTTP implémenté dans `worker/index.mjs`.
+Il est versionné avec le Worker. Les actions V2 qui ne sont pas listées ici ne
+sont pas encore transposées.
+
+## Authentification et contrôle d'accès
+
+Toutes les routes métier demandent `Authorization: Bearer <JWT>`. Le Worker
+vérifie la signature HMAC-SHA-256, l'audience `lugdurum-v3`, l'expiration, le
+profil (`admin` ou `vendeur`) et retrouve cet utilisateur dans
+`utilisateurs`. Le compte doit être actif et son rôle D1 doit correspondre au
+rôle signé.
+
+Le choix de profil conservé dans localStorage n'est jamais une preuve d'identité.
+Le Worker de développement n'a pas encore de mécanisme configuré pour émettre
+des jetons : sans `AUTH_SECRET`, toute route métier renvoie
+`auth_not_configured`. Aucun jeton ni secret n'est livré au frontend.
+
+## Routes
+
+| Méthode et route | Accès | Comportement |
+|---|---|---|
+| `GET /api/v3/health` | Public, sans contenu métier | Version Worker, environnement et état du schéma D1. |
+| `GET /api/v3/bootstrap` | Utilisateur authentifié et actif | Identité vérifiée par D1 et noms des entités connues. |
+| `GET /api/v3/core-data?tables=catalogue,offresVente` | Utilisateur authentifié et actif | Lecture de tables autorisées, sous forme de tableaux indexés par les clés V2 demandées. |
+| `GET /api/v3/changes?cursor=0&limit=100` | Administrateur uniquement pour l'instant | Flux borné du journal de changements. Le filtrage différentiel par vendeur reste à implémenter. |
+| `POST /api/v3/sync/sales` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Bundle transaction/lignes/mouvements idempotent et atomique. SumUp non vérifié est refusé. |
+
+### Lecture `core-data`
+
+- `tables` est obligatoire, accepte jusqu'à 20 clés ou alias V2. Les tables
+  physiques présentes dans le schéma peuvent être demandées par un
+  administrateur.
+- `limit` vaut par défaut 500 et est plafonné à 500 par table.
+- `cursor` est un objet JSON encodé dans l'URL, indexé par nom demandé, par
+  exemple `{"catalogue":"SKU_50"}`. Pour une seule table, une valeur simple
+  est également acceptée. La pagination utilise la clé métier; les onglets sans
+  clé métier utilisent `_source_row_number`.
+- La réponse garde les propriétés V2 de premier niveau :
+  `catalogue: [...]`, `offresVente: [...]`. `pagination` donne `has_more` et le
+  `next_cursor` propre à chaque table.
+- Les valeurs numériques et booléennes dont les colonnes sont connues sont
+  reconverties depuis leur stockage source texte. Les colonnes techniques
+  `_source_*` et `_revision` ne sont pas renvoyées.
+- Un vendeur peut lire le catalogue, les offres, les listes de référence, les
+  profils actifs sans adresse courriel, ainsi que les données métier associées
+  aux journées où son `user_id` figure dans `vendeurs_autorises`. Cette portée
+  est calculée côté Worker; le filtre du navigateur n'est pas accepté comme
+  preuve.
+- Les tables clients, commandes, documents, recettes, matières, inscriptions
+  et référentiels larges sont réservées à l'administrateur à ce stade.
+- Les erreurs utilisent un objet sans contenu sensible : `invalid_tables`,
+  `invalid_limit`, `invalid_cursor`, `table_not_authorized` ou
+  `core_data_unavailable`.
+
+## Limites présentes
+
+Cette route est une première lecture bornée, pas encore l'implémentation
+complète de `getHomeData`, `getVenteRapideData`, des statistiques ou des lectures
+de facturation/production. Le client `LugdurumAPI` et les pages ne l'appellent
+pas encore. La pagination doit être consommée explicitement par la future
+couche de stockage V3; un premier lot seul ne représente pas un historique
+complet. Le flux `/changes` devra gagner un filtrage de portée avant toute
+utilisation par les vendeurs.

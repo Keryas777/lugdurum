@@ -1,6 +1,6 @@
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.2";
+const API_VERSION = "lugdurum-api-v3-dev.3";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -13,6 +13,80 @@ const TABLE_NAMES = Object.freeze([
   "cuvees_ingredients_reels", "matieres_premieres", "matieres_lots",
   "cuvees_matieres_consommees", "mouvements_matieres"
 ]);
+
+const CORE_TABLE_ALIASES = Object.freeze({
+  utilisateurs: "utilisateurs",
+  catalogue: "catalogue",
+  offresVente: "offres_vente", offres_vente: "offres_vente",
+  missionsStock: "missions_stock", missions_stock: "missions_stock",
+  journees: "journees_vente", journees_vente: "journees_vente",
+  missions: "missions_vente", missions_vente: "missions_vente",
+  transactions: "transactions",
+  ventesLignes: "ventes_lignes", ventes_lignes: "ventes_lignes",
+  mouvementsStock: "mouvements_stock", mouvements_stock: "mouvements_stock",
+  frais: "frais",
+  clotures: "clotures_journees", clotures_journees: "clotures_journees",
+  inscriptions: "inscriptions_evenements", inscriptions_evenements: "inscriptions_evenements",
+  clients: "clients",
+  commandesPro: "commandes_pro", commandes_pro: "commandes_pro",
+  commandesLignes: "commandes_pro_lignes", commandes_pro_lignes: "commandes_pro_lignes",
+  documents: "documents",
+  referentiels: "referentiel", referentiel: "referentiel",
+  recettes: "recettes",
+  recettesIngredients: "recettes_ingredients", recettes_ingredients: "recettes_ingredients",
+  ingredients: "ingredients",
+  cuvees: "cuvees",
+  cuveesIngredientsReels: "cuvees_ingredients_reels", cuvees_ingredients_reels: "cuvees_ingredients_reels",
+  matieresPremieres: "matieres_premieres", matieres_premieres: "matieres_premieres",
+  matieresLots: "matieres_lots", matieres_lots: "matieres_lots",
+  cuveesMatieresConsommees: "cuvees_matieres_consommees", cuvees_matieres_consommees: "cuvees_matieres_consommees",
+  mouvementsMatieres: "mouvements_matieres", mouvements_matieres: "mouvements_matieres",
+  listes: "listes"
+});
+
+const SELLER_READ_TABLES = new Set([
+  "utilisateurs", "listes", "catalogue", "offres_vente", "missions_vente", "missions_stock", "journees_vente",
+  "transactions", "ventes_lignes", "mouvements_stock", "frais", "clotures_journees"
+]);
+const NUMERIC_COLUMNS = new Set([
+  "format_cl", "quantite", "quantite_bouteilles", "quantite_deposee", "quantite_vendue",
+  "quantite_reprise", "quantite_facturee", "prix_ttc", "prix_ht", "prix_unitaire_ttc",
+  "prix_unitaire_ht", "prix_vente_50_ttc", "prix_vente_20_ttc", "cout_revient",
+  "cout_unitaire", "cout_unitaire_estime", "cout_unitaire_snapshot", "cout_total",
+  "cout_total_reel", "cout_total_impute", "cout_ingredients_specifiques", "cout_matieres_globales",
+  "cout_unitaire_50_estime", "cout_unitaire_20_estime", "marge_brute_ligne",
+  "marge_brute_50_estimee", "marge_brute_20_estimee", "total_catalogue_ttc",
+  "total_catalogue_ht", "total_encaisse_ttc", "total_catalogue_ligne_ttc",
+  "total_catalogue_ligne_ht", "total_ligne_ttc", "total_ligne_ht", "total_total_ttc",
+  "montant", "montant_ttc", "montant_ht", "montant_tva", "montant_esp", "montant_cb",
+  "montant_chq", "remise_totale", "remise_habituelle", "taux_tva", "total_tva",
+  "prix_emplacement", "total_frais_ttc", "ca_total_ttc", "stock_initial_total",
+  "stock_vendu_total", "stock_theorique_total", "stock_compte_total", "stock_ecart_total",
+  "journees_count", "total_bouteilles_preparees", "total_50cl_prepare", "total_20cl_prepare",
+  "parfums_prepare_count", "nb_transactions", "especes_comptees", "cb_sumup", "autre_paiement",
+  "total_reel", "total_tickets_calcule", "ecart", "quantite_par_litre_rhum", "volume_reference_l",
+  "sucre_cible_g_l", "dilution_cible_pct", "volume_final_cible_l", "temps_maceration_jours",
+  "annee_reference", "annee_production", "volume_rhum_l", "volume_final_estime_l",
+  "volume_final_reel_l", "dilution_pct_estimee", "dilution_pct_reelle", "pertes_l",
+  "nombre_bouteilles_50", "nombre_bouteilles_20", "nombre_bouteilles_total", "quantite_prevue",
+  "quantite_reelle", "quantite_initiale", "quantite_restante", "quantite_consommee",
+  "ordre_affichage", "ordre", "version"
+]);
+const BOOLEAN_COLUMNS = new Set([
+  "actif", "vendable_seul", "composable_coffret", "dossier_envoye", "acceptation",
+  "table_fournie", "barnum_fourni", "chaises_fournies", "eclairage_fourni", "electricite_fournie",
+  "stock_prepare", "obligatoire"
+]);
+
+function normalizedDatabaseValue(column, value) {
+  if (value === null || value === undefined) return value;
+  if (BOOLEAN_COLUMNS.has(column)) return truthyDatabaseValue(value);
+  if (NUMERIC_COLUMNS.has(column) && String(value).trim() !== "") {
+    const number = Number(String(value).trim().replace(/\s/g, "").replace(",", "."));
+    if (Number.isFinite(number)) return number;
+  }
+  return value;
+}
 
 const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), {
   status,
@@ -113,6 +187,174 @@ async function getChanges(url, env) {
     next_cursor: page.length ? Number(page[page.length - 1].cursor) : cursor,
     has_more: hasMore
   });
+}
+
+function normalizedRole(value) {
+  const role = String(value || "").trim().toLowerCase();
+  if (["admin", "administrateur", "administrator"].includes(role)) return "admin";
+  if (["vendeur", "seller"].includes(role)) return "vendeur";
+  return "";
+}
+
+async function loadAuthenticatedUser(env, authUser) {
+  if (!env.DB) return { ok: false, status: 503, error: "d1_binding_missing" };
+  try {
+    const row = await env.DB.prepare(
+      "SELECT user_id, role, actif FROM utilisateurs WHERE user_id = ? LIMIT 1"
+    ).bind(authUser.user_id).first();
+    const role = normalizedRole(row?.role);
+    if (!row || !truthyDatabaseValue(row.actif) || !role || role !== authUser.role) {
+      return { ok: false, status: 403, error: "user_not_authorized" };
+    }
+    return { ok: true, user: { user_id: String(row.user_id), role } };
+  } catch {
+    return { ok: false, status: 503, error: "user_authorization_unavailable" };
+  }
+}
+
+function dayAuthorizationSql() {
+  return `EXISTS (
+    SELECT 1 FROM journees_vente AS authorized_day
+    WHERE EXISTS (
+      SELECT 1 FROM json_each(CASE WHEN json_valid(authorized_day.vendeurs_autorises)
+        THEN authorized_day.vendeurs_autorises ELSE '[]' END) AS authorized_vendor
+      WHERE coalesce(json_extract(authorized_vendor.value, '$.user_id'), authorized_vendor.value) = ?
+    )`;
+}
+
+function sellerScopeSql(tableName, userId) {
+  const dayScope = dayAuthorizationSql();
+  if (tableName === "utilisateurs") {
+    return "lower(coalesce(\"utilisateurs\".actif, '')) IN ('true', '1', 'oui', 'yes')";
+  }
+  if (tableName === "journees_vente") {
+    return `EXISTS (
+      SELECT 1 FROM json_each(CASE WHEN json_valid("journees_vente"."vendeurs_autorises")
+        THEN "journees_vente"."vendeurs_autorises" ELSE '[]' END) AS authorized_vendor
+      WHERE coalesce(json_extract(authorized_vendor.value, '$.user_id'), authorized_vendor.value) = ?
+    )`;
+  }
+  if (tableName === "missions_stock") {
+    return `${dayScope}
+      AND authorized_day.stock_mission_id = "missions_stock".mission_id
+    )`;
+  }
+  if (tableName === "missions_vente") {
+    return `${dayScope}
+      AND authorized_day.mission_id = "missions_vente".mission_id
+    )`;
+  }
+  if (["transactions", "ventes_lignes"].includes(tableName)) {
+    return `${dayScope}
+      AND authorized_day.journee_id = "${tableName}".journee_id
+    )`;
+  }
+  if (tableName === "mouvements_stock") {
+    return `${dayScope}
+      AND (authorized_day.journee_id = "mouvements_stock".journee_id
+        OR (coalesce("mouvements_stock".stock_mission_id, '') <> ''
+          AND authorized_day.stock_mission_id = "mouvements_stock".stock_mission_id))
+    )`;
+  }
+  if (["frais", "clotures_journees"].includes(tableName)) {
+    return `${dayScope}
+      AND (authorized_day.journee_id = "${tableName}".journee_id
+        OR (coalesce("${tableName}".stock_mission_id, '') <> ''
+          AND authorized_day.stock_mission_id = "${tableName}".stock_mission_id))
+    )`;
+  }
+  return "1 = 1";
+}
+
+function parsePageCursors(url, requestedNames) {
+  const value = url.searchParams.get("cursor");
+  if (!value) return {};
+  try {
+    const parsed = JSON.parse(value);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid");
+    return parsed;
+  } catch {
+    if (requestedNames.length === 1) return { [requestedNames[0]]: value };
+    throw new TypeError("invalid_cursor");
+  }
+}
+
+async function readCoreData(url, env, authUser) {
+  if (!env.DB) return json({ ok: false, error: "d1_binding_missing" }, 503);
+  const requestedNames = [...new Set(String(url.searchParams.get("tables") || "")
+    .split(",").map((name) => name.trim()).filter(Boolean))];
+  if (!requestedNames.length || requestedNames.length > 20) {
+    return json({ ok: false, error: "invalid_tables" }, 400);
+  }
+  const rawLimit = url.searchParams.get("limit");
+  const limitValue = rawLimit === null ? 500 : Number(rawLimit);
+  if (!Number.isInteger(limitValue) || limitValue < 1) return json({ ok: false, error: "invalid_limit" }, 400);
+  const limit = Math.min(500, limitValue);
+  let cursors;
+  try { cursors = parsePageCursors(url, requestedNames); }
+  catch { return json({ ok: false, error: "invalid_cursor" }, 400); }
+
+  const response = { ok: true, api_mode: "getCoreData", pagination: {} };
+  for (const requestedName of requestedNames) {
+    const tableName = CORE_TABLE_ALIASES[requestedName] ||
+      (SOURCE_TABLES[requestedName] ? requestedName : "");
+    if (!tableName || !SOURCE_TABLES[tableName]) {
+      return json({ ok: false, error: "table_not_available" }, 400);
+    }
+    if (authUser.role === "vendeur" && !SELLER_READ_TABLES.has(tableName)) {
+      return json({ ok: false, error: "table_not_authorized" }, 403);
+    }
+
+    const table = SOURCE_TABLES[tableName];
+    const columns = table.columns.map(quoteIdentifier).join(", ");
+    const where = [];
+    const bindings = [];
+    if (authUser.role === "vendeur") {
+      const scope = sellerScopeSql(tableName, authUser.user_id);
+      where.push(scope);
+      if (scope.includes("?")) bindings.push(authUser.user_id);
+    }
+    const rawCursor = cursors[requestedName];
+    if (rawCursor !== undefined && rawCursor !== null && String(rawCursor) !== "") {
+      if (table.keyField) {
+        where.push(`${quoteIdentifier(table.keyField)} > ?`);
+        bindings.push(String(rawCursor));
+      } else {
+        const numericCursor = Number(rawCursor);
+        if (!Number.isSafeInteger(numericCursor) || numericCursor < 0) {
+          return json({ ok: false, error: "invalid_cursor" }, 400);
+        }
+        where.push('"_source_row_number" > ?');
+        bindings.push(numericCursor);
+      }
+    }
+    const orderBy = table.keyField ? quoteIdentifier(table.keyField) : '"_source_row_number"';
+    const sql = `SELECT ${columns}, "_source_row_number" FROM ${quoteIdentifier(tableName)}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY ${orderBy} LIMIT ?`;
+    bindings.push(limit + 1);
+    try {
+      const result = await env.DB.prepare(sql).bind(...bindings).all();
+      const records = result.results || [];
+      const hasMore = records.length > limit;
+      const page = hasMore ? records.slice(0, limit) : records;
+      const outputColumns = authUser.role === "vendeur" && tableName === "utilisateurs"
+        ? ["user_id", "nom", "role", "actif"]
+        : table.columns;
+      response[requestedName] = page.map((row) => Object.fromEntries(outputColumns
+        .filter((column) => row[column] !== undefined)
+        .map((column) => [column, normalizedDatabaseValue(column, row[column])])));
+      const last = page[page.length - 1];
+      response.pagination[requestedName] = {
+        limit,
+        has_more: hasMore,
+        next_cursor: hasMore && last
+          ? (table.keyField ? String(last[table.keyField] || "") : Number(last._source_row_number || 0))
+          : null
+      };
+    } catch {
+      return json({ ok: false, error: "core_data_unavailable" }, 503);
+    }
+  }
+  return json(response);
 }
 
 const quoteIdentifier = (identifier) => {
@@ -451,20 +693,29 @@ export async function handleRequest(request, env = {}) {
     return withCors(request, env, json({ ok: false, error: auth.code }, auth.status));
   }
 
+  const databaseUser = await loadAuthenticatedUser(env, auth.user);
+  if (!databaseUser.ok) {
+    return withCors(request, env, json({ ok: false, error: databaseUser.error }, databaseUser.status));
+  }
+
   let response;
   if (request.method === "GET" && url.pathname === "/api/v3/bootstrap") {
     response = json({
       ok: true,
       environment: env.ENVIRONMENT || "development",
       api_version: API_VERSION,
-      authenticated_user: auth.user,
+      authenticated_user: databaseUser.user,
       entities: TABLE_NAMES
     });
+  } else if (request.method === "GET" && url.pathname === "/api/v3/core-data") {
+    response = await readCoreData(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/changes") {
-    try { response = await getChanges(url, env); }
+    if (databaseUser.user.role !== "admin") {
+      response = json({ ok: false, error: "change_feed_requires_admin_scope" }, 403);
+    } else try { response = await getChanges(url, env); }
     catch { response = json({ ok: false, error: "change_feed_unavailable" }, 503); }
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/sales") {
-    response = await saveSaleBundle(request, env, auth.user);
+    response = await saveSaleBundle(request, env, databaseUser.user);
   } else {
     response = json({ ok: false, error: "route_not_migrated" }, 501);
   }
