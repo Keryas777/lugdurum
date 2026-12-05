@@ -47,7 +47,7 @@ test('l’accueil donne accès au diagnostic dans la même fenêtre et expose le
   await expect(page.getByRole('heading', { name: 'Diagnostic synchro' })).toBeVisible();
   await expect(page.locator('#runtimeDisplayMode')).toHaveText('PWA autonome');
   await expect(page.locator('#runtimeIosStandalone')).toHaveText('Oui');
-  await expect(page.locator('#runtimeCleanupVersion')).toHaveText('4-consolidated-seven-day-sales-cache');
+  await expect(page.locator('#runtimeCleanupVersion')).toHaveText('5-protect-mixed-payment-records');
   await expect(page.locator('#runtimeScriptVersions')).toContainText('lugdurum-api.js (chargé');
   await expect(page.locator('#runtimeScriptVersions')).toContainText('diagnostic-sync.js (chargé');
   await expect(page.locator('.runtimeDiagnostic')).toContainText('ne permet pas de déterminer');
