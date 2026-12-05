@@ -1,6 +1,6 @@
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.3";
+const API_VERSION = "lugdurum-api-v3-dev.4";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
