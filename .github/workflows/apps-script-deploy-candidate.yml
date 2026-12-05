@@ -184,8 +184,8 @@ jobs:
             const payload=await read('getCollectiveGoal',{goal_id:'noel-2026'});
             const data=payload.goal||payload.data||payload.result||payload;
             if(data.available===false || !Number.isFinite(Number(data.amount)) ||
-              Number(data.target)!==14000 || Number(data.eligible_day_count)!==21) throw new Error('Agrégat collectif invalide.');
-            console.log('getCollectiveGoal OK; montant réel: '+Number(data.amount)+' EUR; cible: 14000 EUR.');
+              ![15000,16000,17500].includes(Number(data.target)) || Number(data.eligible_day_count)!==21) throw new Error('Agrégat collectif invalide.');
+            console.log('getCollectiveGoal OK; montant réel: '+Number(data.amount)+' EUR; cible Noël: 15 000 / 16 000 / 17 500 EUR.');
             const home=await read('getHomeData',{user_id:'U_JEROME'});
             if(home.success===false || home.error) throw new Error('getHomeData en échec après publication.');
             console.log('getHomeData reste opérationnel en lecture seule.');
