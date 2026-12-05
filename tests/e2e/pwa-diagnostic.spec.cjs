@@ -157,8 +157,14 @@ test('la récupération vendeur fonctionne hors ligne sans exposer les outils de
   await expect(page.locator('#salesCacheDiagnostic')).toBeHidden();
   await page.getByRole('button', { name: 'Libérer de l’espace' }).click();
   await expect(page.locator('#storageRecoveryStatus')).toContainText('réserve critique disponible');
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('lugdurum_mouvements_stock') || '[]').map(row => row.mouvement_stock_id)))
-    .toContain('MV_PENDING');
+  const recovered = await page.evaluate(() => ({
+    movements: JSON.parse(localStorage.getItem('lugdurum_mouvements_stock') || '[]').map(row => row.mouvement_stock_id),
+    queuedMovements: JSON.parse(localStorage.getItem('lugdurum_pending_writes') || '[]')
+      .map(write => write?.payload?.mouvement?.mouvement_stock_id || write?.payload?.mouvement_stock?.mouvement_stock_id)
+      .filter(Boolean)
+  }));
+  expect(recovered.movements).not.toContain('MV_OLD');
+  expect(recovered.queuedMovements).toContain('MV_PENDING');
   await expect.poll(() => page.evaluate(() => localStorage.getItem('lugdurum_critical_storage_reserve')?.length || 0))
     .toBeGreaterThanOrEqual(16 * 1024);
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('lugdurum_pending_writes') || '[]').length))
