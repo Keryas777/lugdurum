@@ -1101,6 +1101,7 @@
     els.carryNextDayBtn.disabled = !actions.canCarry;
     els.closedDayActions.hidden = !actions.closed;
     if (actions.closed) {
+      els.closedDayMessage.classList.toggle("isSuccess", actions.confirmedClosed);
       els.closedDayMessage.textContent = !actions.confirmedClosed
         ? "Journée déjà clôturée ou état partiel. Vérifie la synchronisation avant toute action sur le stock."
         : actions.alreadyReported
