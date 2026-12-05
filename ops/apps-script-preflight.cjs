@@ -11,7 +11,10 @@ const CLASP_CONFIG = '.clasp.json';
 const MANIFEST = 'appsscript.json';
 const SOURCE_EXTENSIONS = new Set(['.gs', '.js', '.html']);
 const EXPECTED_SOURCE_CHANGES = [
-  '01_http_router.js',
+  '00_config.js',
+  '03_get_data.js',
+  '06_write_bundles_vente.js',
+  '08_normalizers.js',
   '11_collective_goals.js'
 ];
 
