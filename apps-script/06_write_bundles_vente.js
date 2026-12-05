@@ -417,6 +417,30 @@ function saveClotureJournee(payload) {
    Transaction + lignes
    ========================================================== */
 
+function writeVenteAssertMixedPaymentReady_(transaction) {
+  if (String(transaction?.mode_paiement || "").trim().toUpperCase() !== "MIXTE") return;
+  if (String(transaction?.paiement_statut || "").trim().toUpperCase() !== "PAYE") {
+    throw new Error("Paiement mixte incomplet : aucune écriture de vente n'est autorisée.");
+  }
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("transactions");
+  if (!sheet) throw new Error("Onglet transactions absent : paiement mixte refusé.");
+  var headers = getSheetHeaders_(sheet);
+  var required = ["montant_esp", "montant_cb", "montant_chq"];
+  var missing = required.filter(function (name) { return headers.indexOf(name) < 0; });
+  if (missing.length) throw new Error("Schéma paiement mixte incomplet : " + missing.join(", "));
+  var cents = required.map(function (name) {
+    var value = Number(transaction[name]);
+    if (!Number.isFinite(value) || value < 0) throw new Error("Ventilation mixte invalide : " + name);
+    return Math.round(value * 100);
+  });
+  var total = Number(transaction.total_encaisse_ttc);
+  if (!Number.isFinite(total) || total < 0 ||
+      cents.reduce(function (sum, value) { return sum + value; }, 0) !== Math.round(total * 100) ||
+      cents.filter(function (value) { return value > 0; }).length < 2) {
+    throw new Error("Ventilation mixte invalide : montants encaissés incohérents.");
+  }
+}
+
 function writeVenteSaveTransaction_(transaction, options) {
   options = options || {};
 
@@ -424,6 +448,7 @@ function writeVenteSaveTransaction_(transaction, options) {
     throw new Error("Transaction invalide.");
   }
 
+  writeVenteAssertMixedPaymentReady_(transaction);
   var prepared = writeVentePrepareTransaction_(transaction);
   var transactionRow = prepared.transactionRow;
   var lignes = prepared.lignes;
@@ -728,6 +753,7 @@ function writeVenteShouldCreateStockMovementsForTransaction_(transactionRow) {
     [
       "paiement_en_attente",
       "sumup_lance",
+      "partiellement_paye",
       "en_attente",
       "attente"
     ].indexOf(statut) >= 0
@@ -739,6 +765,7 @@ function writeVenteShouldCreateStockMovementsForTransaction_(transactionRow) {
     [
       "paiement_en_attente",
       "sumup_lance",
+      "partiellement_paye",
       "en_attente",
       "attente"
     ].indexOf(paiementStatut) >= 0

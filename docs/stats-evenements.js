@@ -325,7 +325,8 @@
 
   const isValidStatus = (item) => {
     const status = normalizeStatus(item?.statut ?? item?.paiement_statut ?? "validee");
-    return !INVALID_STATUSES.includes(status);
+    return !INVALID_STATUSES.includes(status) &&
+      !(String(item?.mode_paiement || "").toUpperCase() === "MIXTE" && window.LugdurumPayment?.isPartial(item));
   };
 
   const getEventMissionId = (item) =>

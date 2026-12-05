@@ -115,6 +115,23 @@ const oldDate = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toIS
   }
 
   {
+    const partial = { transaction: { transaction_id: "TX_PARTIAL", mode_paiement: "MIXTE", journee_id: "J1", montant_esp: 20, montant_cb: 0 } };
+    const cancellations = [{ transaction_id: "TX_CANCEL", remboursement_effectue: true, rapprochement_statut: "A_RAPPROCHER" }];
+    const h = makeHarness({
+      transactions: [{ transaction_id: "TX_PARTIAL", date_vente: oldDate(90), stock_mission_id: "M_CLOSED" }],
+      missions: [{ mission_id: "M_CLOSED", statut: "cloture", closed_at: oldDate(20) }]
+    });
+    setJson(h.storage, txKey, [{ transaction_id: "TX_PARTIAL", date_vente: oldDate(90), stock_mission_id: "M_CLOSED" }]);
+    setJson(h.storage, "lugdurum_mixed_payment_partial", partial);
+    setJson(h.storage, "lugdurum_mixed_payment_cancellations", cancellations);
+    const result = await h.cleanup.run();
+    assert.equal(result.result, "refreshed");
+    assert.deepEqual(getJson(h.storage, "lugdurum_mixed_payment_partial"), partial, "le dossier d'encaissement partiel reste inchangé");
+    assert.deepEqual(getJson(h.storage, "lugdurum_mixed_payment_cancellations"), cancellations, "le journal de rapprochement reste inchangé");
+    assert.deepEqual(getJson(h.storage, txKey).map(row => row.transaction_id), ["TX_PARTIAL"], "le ticket métier associé reste protégé du nettoyage des caches");
+  }
+
+  {
     const transactions = Array.from({ length: 5000 }, (_, i) => ({
       transaction_id: `D${i}`, date_vente: oldDate(1), stock_mission_id: `DM${i}`,
       total_encaisse_ttc: 42.5, mode_paiement: "CB"

@@ -267,7 +267,8 @@
       item?.paiement_statut ??
       "validee";
 
-    return !isInvalidStatus(status);
+    return !isInvalidStatus(status) &&
+      !(String(item?.mode_paiement || "").toUpperCase() === "MIXTE" && window.LugdurumPayment?.isPartial(item));
   };
 
   const getTransactionId = (transaction) =>

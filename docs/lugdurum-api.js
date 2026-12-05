@@ -1060,9 +1060,9 @@
     const transactionId = getTransactionId(transaction);
     const foreignId = String(transaction.sumup_foreign_tx_id || "").trim();
 
-    if (!transactionId || transactionId !== foreignId ||
+    if (!transactionId || (transaction.mode_paiement !== "MIXTE" && transactionId !== foreignId) || !foreignId ||
         transaction.paiement_provider !== "SUMUP" ||
-        transaction.mode_paiement !== "CB" ||
+        !["CB", "MIXTE"].includes(transaction.mode_paiement) ||
         transaction.statut !== "validee" ||
         transaction.paiement_statut !== "PAYE") {
       throw new Error("Ticket SumUp invalide : sauvegarde locale refusée.");
@@ -1327,6 +1327,23 @@
         if (batch.length === 0) break;
 
         try {
+          const containsMixedBundle = batch.some((item) =>
+            item.action === "saveVenteRapideBundle" &&
+            String(item.payload?.transaction?.mode_paiement || "").toUpperCase() === "MIXTE"
+          );
+          if (containsMixedBundle) {
+            const capability = await requestGet("ping", {}, {
+              flushBeforeRead: false,
+              schedulePendingFlush: false,
+              maintenance: true
+            });
+            if (capability?.version !== "V18_MIXED_PAYMENT_CAPABILITY") {
+              try { localStorage.removeItem("lugdurum_mixed_backend_capability_v1"); } catch {}
+              const error = new Error("Écriture mixte conservée en attente : le backend ne confirme plus la capacité Mixte.");
+              error.queueable = false;
+              throw error;
+            }
+          }
           const batchPayload = {
             actions: batch.map((item) => ({
               queue_id: item.id,
@@ -2438,6 +2455,7 @@
         single_action: true
       };
     } catch (error) {
+      if (String(payload?.transaction?.mode_paiement || "").toUpperCase() === "MIXTE") throw error;
       if (isUnknownPostActionError(error, "saveVenteRapideBundle")) {
         console.warn(
           "saveVenteRapideBundle indisponible côté Apps Script, fallback détaillé utilisé.",

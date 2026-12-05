@@ -151,6 +151,7 @@
     carryNextDayBtn: document.getElementById("carryNextDayBtn"),
     closeNoteInput: document.getElementById("closeNoteInput"),
     closeStatus: document.getElementById("closeStatus"),
+    mixedPartialClosureAlert: document.getElementById("mixedPartialClosureAlert"),
     closeDataFreshness: document.getElementById("closeDataFreshness"),
     legacyRecoveryPanel: document.getElementById("legacyRecoveryPanel")
   };
@@ -295,10 +296,12 @@
       status.includes("refuse") ||
       status.includes("rembourse") ||
       status.includes("attente") ||
+      status.includes("partiellement_paye") ||
       paymentStatus.includes("annule") ||
       paymentStatus.includes("refuse") ||
       paymentStatus.includes("rembourse") ||
       paymentStatus.includes("attente") ||
+      paymentStatus.includes("partiellement_paye") ||
       paymentStatus.includes("lance")
     );
   };
@@ -488,6 +491,17 @@
 
   const getPaymentSummary = () => {
     return state.transactions.reduce((map, transaction) => {
+      if (String(transaction.mode_paiement || "").toUpperCase() === "MIXTE" && window.LugdurumPayment) {
+        const breakdown = window.LugdurumPayment.getBreakdown(transaction);
+        [["ESP", breakdown.ESP], ["CB", breakdown.CB], ["CHQ", breakdown.CHQ]].forEach(([key, cents]) => {
+          if (cents <= 0) return;
+          const current = map.get(key) || { key, label: PAYMENT_LABELS[key] || key, total: 0, count: 0 };
+          current.total += cents / 100;
+          current.count += 1;
+          map.set(key, current);
+        });
+        return map;
+      }
       const key = getPaymentKey(transaction);
       const current = map.get(key) || {
         key,
@@ -1025,6 +1039,38 @@
     els.closeStockGap.textContent = "—";
   };
 
+  const getMixedPartialForDay = (journeeId) => {
+    try {
+      const raw = localStorage.getItem("lugdurum_mixed_payment_partial");
+      if (raw === null) return null;
+      const record = JSON.parse(raw);
+      const transaction = record?.transaction;
+      if (!transaction?.transaction_id || transaction.mode_paiement !== "MIXTE" || !transaction.journee_id) {
+        return { invalid: true };
+      }
+      return String(transaction.journee_id) === String(journeeId || "")
+        ? { record, transaction } : null;
+    } catch (error) {
+      return { invalid: true, error };
+    }
+  };
+
+  const renderMixedPartialWarning = () => {
+    const partial = getMixedPartialForDay(state.journee?.journee_id);
+    const alert = els.mixedPartialClosureAlert;
+    if (!alert) return Boolean(partial);
+    alert.hidden = !partial;
+    if (partial?.invalid) {
+      alert.textContent = "Le dossier local de paiement mixte est illisible. Par sécurité, aucune clôture définitive n’est autorisée tant que son état n’a pas été vérifié dans Diagnostic synchro.";
+    } else if (partial) {
+      const received = toNumber(partial.transaction.montant_esp, 0) + toNumber(partial.transaction.montant_chq, 0);
+      alert.textContent = `Clôture bloquée : un paiement mixte non résolu (transaction ${partial.transaction.transaction_id}) a déjà reçu ${formatCurrency(received)}. Reprends le règlement ou rends effectivement les sommes avant de clôturer cette journée.`;
+    }
+    if (els.closeDayBtn) els.closeDayBtn.disabled = state.isSaving || Boolean(partial);
+    if (els.carryNextDayBtn) els.carryNextDayBtn.disabled = state.isSaving || Boolean(partial);
+    return Boolean(partial);
+  };
+
   const renderHero = () => {
     if (!state.mission || !state.journee) {
       renderNoContext();
@@ -1204,6 +1250,7 @@
 
   const renderAll = () => {
     renderNoContext();
+    renderMixedPartialWarning();
 
     if (!state.mission || !state.journee) return;
 
@@ -1655,6 +1702,10 @@
     }
 
     if (status === "cloturee") {
+      if (renderMixedPartialWarning()) {
+        setStatus("Clôture finale bloquée : un paiement mixte partiel de cette journée reste à résoudre.", "isError");
+        return null;
+      }
       hideLegacyRecovery();
       if (!state.dataLoaded) {
         setStatus("Clôture finale impossible : lecture Google Sheets non confirmée. Réessaie avec une connexion active.", "isError");
