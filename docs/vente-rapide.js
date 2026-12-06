@@ -227,6 +227,8 @@
     mixedCashInput: document.getElementById("mixedCashInput"),
     mixedChequeInput: document.getElementById("mixedChequeInput"),
     mixedCardAmount: document.getElementById("mixedCardAmount"),
+    mixedCardOverrideInput: document.getElementById("mixedCardOverrideInput"),
+    mixedDiscountRecap: document.getElementById("mixedDiscountRecap"),
     mixedPaymentRemaining: document.getElementById("mixedPaymentRemaining"),
     mixedExternalCb: document.getElementById("mixedExternalCb"),
     mixedPaymentConfirmBtn: document.getElementById("mixedPaymentConfirmBtn"),
@@ -1830,25 +1832,36 @@
   };
 
   const updateMixedPaymentPreview = () => {
-    const totalCents = moneyToCents(formatAmountInput(getTicketTotal()));
+    const catalogueCents = moneyToCents(formatAmountInput(getTicketTotal()));
     const cashCents = moneyToCents(els.mixedCashInput?.value);
     const chequeCents = moneyToCents(els.mixedChequeInput?.value);
-    const validInputs = cashCents !== null && chequeCents !== null && cashCents >= 0 && chequeCents >= 0;
+    const override = els.mixedCardOverrideInput;
+    const manualCard = Boolean(override?.value.trim());
+    const enteredCardCents = manualCard ? moneyToCents(override.value) : null;
+    const validInputs = [catalogueCents, cashCents, chequeCents].every(Number.isSafeInteger) &&
+      cashCents >= 0 && chequeCents >= 0 && !override?.validity.badInput &&
+      (!manualCard || (Number.isSafeInteger(enteredCardCents) && enteredCardCents >= 0));
+    const totalCents = validInputs && manualCard ? cashCents + chequeCents + enteredCardCents : catalogueCents;
     const split = validInputs && window.LugdurumPayment
       ? window.LugdurumPayment.validateSplit(totalCents, cashCents, chequeCents)
-      : { cbCents: validInputs ? totalCents - cashCents - chequeCents : -1, valid: false, methods: 0 };
+      : { cbCents: -1, valid: false, methods: 0 };
     const cbCents = split.cbCents;
-    if (els.mixedPaymentTotal) els.mixedPaymentTotal.textContent = formatCurrency(centsToAmount(totalCents));
+    const withinCatalogue = Number.isSafeInteger(totalCents) && totalCents <= catalogueCents;
+    if (els.mixedPaymentTotal) els.mixedPaymentTotal.textContent = formatCurrency(centsToAmount(catalogueCents));
     if (els.mixedCardAmount) els.mixedCardAmount.textContent = cbCents >= 0 ? formatCurrency(centsToAmount(cbCents)) : "—";
-    const complete = validInputs && cbCents >= 0 && cashCents + chequeCents + cbCents === totalCents;
+    if (els.mixedDiscountRecap) {
+      els.mixedDiscountRecap.hidden = !validInputs || !withinCatalogue || !manualCard;
+      els.mixedDiscountRecap.textContent = `Total à encaisser : ${formatCurrency(centsToAmount(totalCents))} · Remise : ${formatCurrency(centsToAmount(catalogueCents - totalCents))}`;
+    }
+    const complete = validInputs && withinCatalogue && cbCents >= 0 && cashCents + chequeCents + cbCents === totalCents;
     const methods = split.methods;
     if (els.mixedPaymentRemaining) {
       els.mixedPaymentRemaining.textContent = !validInputs ? "Saisis des montants valides (maximum 2 décimales)."
-        : cbCents < 0 ? "Espèces et chèques dépassent le total du panier."
+        : !withinCatalogue || cbCents < 0 ? "Les montants dépassent le total du panier."
           : methods < 2 ? "Sélectionne au moins deux moyens de paiement."
             : `Reste à répartir : ${formatCurrency(centsToAmount(totalCents - cashCents - chequeCents - cbCents))}`;
     }
-    if (els.mixedPaymentConfirmBtn) els.mixedPaymentConfirmBtn.disabled = !complete || !split.valid || state.saveInProgress;
+    if (els.mixedPaymentConfirmBtn) els.mixedPaymentConfirmBtn.disabled = !complete || !split.valid || state.saveInProgress || Boolean(getPendingSumup());
     return { totalCents, cashCents, chequeCents, cbCents, valid: complete && split.valid };
   };
 
@@ -1877,6 +1890,7 @@
     els.mixedPaymentTotal.textContent = formatCurrency(getTicketTotal());
     els.mixedCashInput.value = previous ? formatAmountInput(centsToAmount(previous.cashCents)) : "";
     els.mixedChequeInput.value = previous ? formatAmountInput(centsToAmount(previous.chequeCents)) : "";
+    if (els.mixedCardOverrideInput) els.mixedCardOverrideInput.value = previous ? formatAmountInput(centsToAmount(previous.cbCents)) : "";
     els.mixedCashInput.readOnly = Boolean(previous?.transactionId);
     els.mixedChequeInput.readOnly = Boolean(previous?.transactionId);
     els.mixedExternalCb.checked = Boolean(previous?.externalCb);
@@ -4260,6 +4274,7 @@
     });
     input?.addEventListener("input", updateMixedPaymentPreview);
   });
+  els.mixedCardOverrideInput?.addEventListener("input", updateMixedPaymentPreview);
   els.mixedPaymentCancelBtn?.addEventListener("click", () => {
     if (hasReceivedMixedTender()) {
       els.mixedPaymentOverlay.hidden = true;
@@ -4281,14 +4296,49 @@
     }
     try { await ensureMixedBackendCapability(); }
     catch (error) { setStatus(error.message, "isError"); return; }
+    if (state.saveInProgress || getPendingSumup() || mixedHasUncertainSale()) {
+      setStatus("Un encaissement reste à confirmer. Vérifie son résultat avant de modifier la répartition.", "isError");
+      return;
+    }
     const split = updateMixedPaymentPreview();
     if (!split.valid) return;
+    const previous = state.mixedPayment;
+    const partialRecord = readJson(STORAGE_KEYS.mixedPaymentPartial, null);
+    let originalTransaction = previous?.originalTransaction;
+    if (partialRecord?.transaction) {
+      const partial = partialRecord.transaction;
+      const terminalStatuses = ["FAILED", "CANCELLED", "REFUNDED", "CHARGEBACK", "MANUELLEMENT_VERIFIE_REFUSE_OU_ANNULE"];
+      if (!previous?.transactionId || previous.transactionId !== partial.transaction_id ||
+          !terminalStatuses.includes(String(partialRecord.sumup_resolution_status || "").toUpperCase()) ||
+          moneyToCents(partial.montant_esp || 0) !== split.cashCents ||
+          moneyToCents(partial.montant_chq || 0) !== split.chequeCents) {
+        setStatus("Paiement partiel non résolu ou sommes déjà reçues incohérentes : aucune modification autorisée.", "isError");
+        return;
+      }
+      const updated = {
+        ...partial,
+        paiement_repartition_prevue_json: JSON.stringify({
+          especes: centsToAmount(split.cashCents),
+          cheque: centsToAmount(split.chequeCents),
+          cb: centsToAmount(split.cbCents)
+        }),
+        updated_at: new Date().toISOString()
+      };
+      try {
+        writeCriticalJson(STORAGE_KEYS.mixedPaymentPartial, { ...partialRecord, transaction: updated });
+      } catch (error) {
+        setStatus("Impossible de conserver la nouvelle répartition : " + error.message, "isError");
+        return;
+      }
+      originalTransaction = updated;
+    }
     state.mixedPayment = {
       cashCents: split.cashCents,
       chequeCents: split.chequeCents,
       cbCents: split.cbCents,
       externalCb: Boolean(els.mixedExternalCb?.checked),
-      transactionId: state.mixedPayment?.transactionId || createLocalTransactionId()
+      transactionId: previous?.transactionId || createLocalTransactionId(),
+      originalTransaction
     };
     els.mixedPaymentOverlay.hidden = true;
     renderPayment();
