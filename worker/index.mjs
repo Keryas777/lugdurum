@@ -1,6 +1,7 @@
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
+import { buildHomeDataResponse_ } from "./home-data.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.10";
+const API_VERSION = "lugdurum-api-v3-dev.11";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -689,6 +690,164 @@ async function readQuickSaleData(url, env, authUser) {
     });
   } catch {
     return json({ ok: false, error: "quick_sale_data_unavailable" }, 503);
+  }
+}
+
+async function readHomeRows(env, tableName, whereSql = "", bindings = [], maxRows = 500) {
+  const rows = await readEntityRows(env, tableName, whereSql, bindings, maxRows + 1);
+  if (rows.length > maxRows) throw new RangeError("home_data_too_large");
+  return rows;
+}
+
+function homeOpenStatusSql(alias = "") {
+  const col = (name) => alias ? `${alias}."${name}"` : `"${name}"`;
+  return `lower(trim(coalesce(${col("statut")}, ''))) NOT IN ('annule','annulee','annulé','annulée','refuse','refusee','refusé','refusée')`;
+}
+
+async function readHomeData(url, env, authUser) {
+  if (!env.DB) return json({ ok: false, error: "d1_binding_missing" }, 503);
+  const startedAt = Date.now();
+  const today = currentParisDate();
+  const requestedDayId = String(url.searchParams.get("selected_day_id") || url.searchParams.get("journee_id") || "").trim();
+  const selectedType = String(url.searchParams.get("selected_type") || "").trim();
+  const selectedId = String(url.searchParams.get("selected_id") || "").trim();
+  const selectedStockId = String(url.searchParams.get("stock_mission_id") || "").trim();
+  const workContext = ["1", "true", "oui"].includes(String(url.searchParams.get("work_context") || "").trim().toLowerCase()) ||
+    ["1", "true", "oui"].includes(String(url.searchParams.get("ignore_legacy_context") || "").trim().toLowerCase());
+  const manualDay = ["1", "true", "oui"].includes(String(url.searchParams.get("manual_day_selection") || "").trim().toLowerCase());
+  const preferredDay = ["1", "true", "oui"].includes(String(url.searchParams.get("preferred_day_selection") || "").trim().toLowerCase());
+  if ([requestedDayId, selectedType, selectedId, selectedStockId].some((value) => value.length > 128)) {
+    return json({ ok: false, error: "invalid_context" }, 400);
+  }
+
+  const tables = { inscriptions: [], events: [], stockMissions: [], journees: [], transactions: [], mouvementsStock: [] };
+  const dayWhere = [`(substr(coalesce(date, ''), 1, 10) >= ?${requestedDayId ? ' OR journee_id = ?' : ''})`];
+  const dayBindings = [today];
+  if (requestedDayId) dayBindings.push(requestedDayId);
+  if (authUser.role === "vendeur") {
+    dayWhere.push(sellerScopeSql("journees_vente", authUser.user_id));
+    dayBindings.push(authUser.user_id);
+  }
+  try {
+    tables.journees = await readHomeRows(env, "journees_vente", dayWhere.join(" AND "), dayBindings, 500);
+    const eventIds = [...new Set(tables.journees.map((row) => String(row.mission_id || "").trim()).filter(Boolean))];
+    const eventWhere = ["(coalesce(nullif(date_fin, ''), nullif(date_debut, ''), '') >= ?)", homeOpenStatusSql()];
+    const eventBindings = [today];
+    const eventSelectorIds = [...new Set([...eventIds, ...(selectedId && /mission|event|evenement/i.test(selectedType) ? [selectedId] : [])])];
+    if (eventSelectorIds.length > 400) throw new RangeError("home_data_too_large");
+    if (eventSelectorIds.length) {
+      eventWhere[0] = `(${eventWhere[0]} OR mission_id IN (${eventSelectorIds.map(() => "?").join(", ")}))`;
+      eventBindings.push(...eventSelectorIds);
+    }
+    tables.events = await readHomeRows(env, "missions_vente", eventWhere.join(" AND "), eventBindings, 500);
+
+    const inscriptionWhere = ["(coalesce(nullif(date_fin, ''), nullif(date_debut, ''), '') >= ?)", homeOpenStatusSql()];
+    const inscriptionBindings = [today];
+    if (selectedId && /inscription/i.test(selectedType)) {
+      inscriptionWhere[0] = `(${inscriptionWhere[0]} OR inscription_id = ?)`;
+      inscriptionBindings.push(selectedId);
+    }
+    if (authUser.role === "vendeur") {
+      inscriptionWhere.push("(responsable_user_id = ? OR instr(coalesce(vendeurs_prevus, ''), ?) > 0)");
+      inscriptionBindings.push(authUser.user_id, authUser.user_id);
+    }
+    tables.inscriptions = await readHomeRows(env, "inscriptions_evenements", inscriptionWhere.join(" AND "), inscriptionBindings, 500);
+
+    const stockIds = [...new Set(tables.journees.map((row) => String(row.stock_mission_id || "").trim()).filter(Boolean))];
+    if (selectedStockId) stockIds.push(selectedStockId);
+    const eventIdsForStock = [...new Set(tables.events.map((row) => String(row.mission_id || "").trim()).filter(Boolean))];
+    if (stockIds.length > 400 || eventIdsForStock.length > 400) throw new RangeError("home_data_too_large");
+    const stockPredicates = ["(coalesce(nullif(date_fin, ''), nullif(date_debut, ''), '') >= ?)"];
+    const stockBindings = [today];
+    const stockLinks = [];
+    if (stockIds.length) { stockLinks.push(`mission_id IN (${stockIds.map(() => "?").join(",")})`); stockBindings.push(...stockIds); }
+    if (eventIdsForStock.length) { stockLinks.push(`evenement_id IN (${eventIdsForStock.map(() => "?").join(",")})`); stockBindings.push(...eventIdsForStock); }
+    if (stockLinks.length) stockPredicates[0] = `(${stockPredicates[0]} OR ${stockLinks.join(" OR ")})`;
+    stockPredicates.push(homeOpenStatusSql());
+    if (authUser.role === "vendeur") {
+      stockPredicates.push(sellerScopeSql("missions_stock", authUser.user_id));
+      stockBindings.push(authUser.user_id);
+    }
+    tables.stockMissions = await readHomeRows(env, "missions_stock", stockPredicates.join(" AND "), stockBindings, 500);
+
+    const stockMissionIds = [...new Set(tables.stockMissions.map((row) => String(row.mission_id || "").trim()).filter(Boolean))];
+    const relevantEventIds = [...new Set([...eventIdsForStock, ...tables.stockMissions.map((row) => String(row.evenement_id || "").trim()).filter(Boolean)])];
+    if (stockMissionIds.length > 400 || relevantEventIds.length > 400) throw new RangeError("home_data_too_large");
+    const relatedParts = [];
+    const relatedBindings = [];
+    if (stockMissionIds.length) { relatedParts.push(`stock_mission_id IN (${stockMissionIds.map(() => "?").join(",")})`); relatedBindings.push(...stockMissionIds); }
+    if (relevantEventIds.length) { relatedParts.push(`mission_id IN (${relevantEventIds.map(() => "?").join(",")})`); relatedBindings.push(...relevantEventIds); }
+    if (relatedParts.length) {
+      const linkedDayWhere = [`(${relatedParts.join(" OR ")})`];
+      const linkedDayBindings = [...relatedBindings];
+      if (authUser.role === "vendeur") {
+        linkedDayWhere.push(sellerScopeSql("journees_vente", authUser.user_id));
+        linkedDayBindings.push(authUser.user_id);
+      }
+      const linkedDays = await readHomeRows(env, "journees_vente", linkedDayWhere.join(" AND "), linkedDayBindings, 500);
+      const byId = new Map(tables.journees.map((row) => [String(row.journee_id || ""), row]));
+      for (const row of linkedDays) byId.set(String(row.journee_id || ""), row);
+      tables.journees = [...byId.values()];
+    }
+
+    const params = {
+      user_id: authUser.user_id,
+      today,
+      selected_type: selectedType,
+      selected_id: selectedId,
+      selected_day_id: requestedDayId,
+      journee_id: requestedDayId,
+      work_context: workContext,
+      ignore_legacy_context: workContext,
+      manual_day_selection: manualDay,
+      preferred_day_selection: preferredDay
+    };
+    const preliminary = buildHomeDataResponse_(params, tables);
+    const active = preliminary.active || {};
+    const activeDayId = String(active.journee?.journee_id || "").trim();
+    const activeEventId = String(active.journee?.mission_id || active.event?.mission_id || "").trim();
+    const activeStockId = String(active.stockMission?.mission_id || active.stockMission?.stock_mission_id || "").trim();
+
+    if (activeStockId) {
+      const movementWhere = [`(stock_mission_id = ? OR (coalesce(stock_mission_id, '') = '' AND mission_id = ?)${activeDayId ? ' OR journee_id = ?' : ''})`];
+      const movementBindings = [activeStockId, activeStockId];
+      if (activeDayId) movementBindings.push(activeDayId);
+      if (authUser.role === "vendeur") {
+        movementWhere.push(sellerScopeSql("mouvements_stock", authUser.user_id));
+        movementBindings.push(authUser.user_id);
+      }
+      tables.mouvementsStock = await readHomeRows(env, "mouvements_stock", movementWhere.join(" AND "), movementBindings, 2000);
+    }
+    if (activeDayId) {
+      const txWhere = ['"journee_id" = ?'];
+      const txBindings = [activeDayId];
+      if (authUser.role === "vendeur") {
+        txWhere.push(sellerScopeSql("transactions", authUser.user_id));
+        txBindings.push(authUser.user_id);
+      }
+      tables.transactions = await readHomeRows(env, "transactions", txWhere.join(" AND "), txBindings, 2000);
+    }
+
+    const result = buildHomeDataResponse_(params, tables);
+    if (activeEventId) {
+      const eventScope = authUser.role === "vendeur" ? sellerScopeSql("transactions", authUser.user_id) : "1 = 1";
+      const eventBindings = authUser.role === "vendeur" ? [activeEventId, authUser.user_id] : [activeEventId];
+      const eventAggregate = await env.DB.prepare(`SELECT COUNT(*) AS transaction_count,
+        COALESCE(SUM(${centsSql("COALESCE(NULLIF(total_encaisse_ttc, ''), NULLIF(total_catalogue_ttc, ''), '0')")}), 0) AS amount_cents
+        FROM transactions WHERE journee_id IN
+        (SELECT d.journee_id FROM journees_vente AS d WHERE d.mission_id = ?)
+        AND lower(trim(coalesce(nullif(statut, ''), nullif(paiement_statut, ''), ''))) NOT IN
+        ('annule','annulee','annulé','annulée','refuse','refusee','refusé','refusée')
+        AND (${eventScope})`).bind(...eventBindings).first();
+      result.resume.ca_evenement_ttc = (Number(eventAggregate?.amount_cents) || 0) / 100;
+      result.resume.nb_transactions_evenement = Number(eventAggregate?.transaction_count) || 0;
+    }
+    result.duration_ms = Date.now() - startedAt;
+    return json({ ok: true, ...result });
+  } catch (error) {
+    const code = error instanceof RangeError && error.message === "home_data_too_large"
+      ? "home_data_too_large" : "home_data_unavailable";
+    return json({ ok: false, error: code }, code === "home_data_too_large" ? 413 : 503);
   }
 }
 
@@ -1524,6 +1683,8 @@ export async function handleRequest(request, env = {}) {
     response = await readCoreData(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/vente-rapide-data") {
     response = await readQuickSaleData(url, env, databaseUser.user);
+  } else if (request.method === "GET" && url.pathname === "/api/v3/home-data") {
+    response = await readHomeData(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/cloture-data") {
     response = await readClosureData(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/frais-data") {
