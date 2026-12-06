@@ -973,8 +973,7 @@
    Garder les champs dans une modale défilable pour pouvoir saisir le chèque. */
 @media (max-width: 640px) {
   #mixedPaymentOverlay {
-    overflow-y: auto;
-    overscroll-behavior: contain;
+    overflow: hidden;
   }
 
   #mixedPaymentOverlay .mixedPaymentDialog {
