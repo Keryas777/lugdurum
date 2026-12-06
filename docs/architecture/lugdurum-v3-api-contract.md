@@ -1,0 +1,403 @@
+# Lugdurum V3 — contrat API en cours
+
+Ce document décrit les contrats HTTP progressivement implémentés dans `worker/index.mjs`.
+Il est versionné avec le Worker. Les actions V2 qui ne sont pas listées ici ne
+sont pas encore transposées.
+
+## Authentification et contrôle d'accès
+
+Toutes les routes métier demandent `Authorization: Bearer <JWT>`. Le Worker
+vérifie la signature HMAC-SHA-256, l'audience `lugdurum-v3`, l'expiration, le
+profil (`admin` ou `vendeur`) et retrouve cet utilisateur dans
+`utilisateurs`. Le compte doit être actif et son rôle D1 doit correspondre au
+rôle signé.
+
+Le choix de profil conservé dans localStorage n'est jamais une preuve d'identité.
+`POST /api/v3/auth/login` échange un identifiant vendeur et une clé d'accès
+aléatoire de 256 bits contre un JWT d'une heure. Seul le condensat SHA-256 de
+la clé d'accès est stocké dans `auth_credentials`; chaque clé peut être
+révoquée ou expirer indépendamment. Il n'existe ni inscription publique ni
+émission de clé depuis le frontend. La clé doit être distribuée hors bande et
+ne doit jamais être enregistrée dans le dépôt. Le jeton de session est fourni
+à l'application en mémoire après connexion; aucun jeton préconfiguré ni secret
+de signature ne fait partie des fichiers frontend. Sans `AUTH_SECRET` ou
+sans clé active, l'accès métier reste fermé.
+
+La génération d'une clé reste opérateur uniquement via
+`ops/create-v3-credential.cjs`. La commande affiche une seule fois la clé brute
+et une instruction SQL ne contenant que son condensat; la sortie ne doit pas
+être conservée dans Git ni dans un artefact partagé.
+
+`POST /api/v3/auth/login` reçoit les champs `user_id` et `access_key`.
+La clé doit être la valeur base64url de 32 octets aléatoires (43 caractères);
+le corps est plafonné à 1 Kio. Le Worker retrouve le hash dans
+`auth_credentials`, vérifie l'expiration/révocation de la clé ainsi que le
+statut et le rôle de l'utilisateur D1. Toutes les clés ou identifiants invalides
+ont une réponse `401 invalid_credentials`; sans D1 ou `AUTH_SECRET`, le login
+renvoie `503 auth_not_configured`. Le succès renvoie un bearer JWT HS256 et
+`expires_at`, avec `Cache-Control: no-store`. La révocation empêche les
+connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expiration
+(une heure) ou à la rotation de `AUTH_SECRET`.
+
+## Routes
+
+| Méthode et route | Accès | Comportement |
+|---|---|---|
+| `GET /api/v3/health` | Public, sans contenu métier | Version Worker, environnement et état du schéma D1. |
+| `POST /api/v3/auth/login` | Public, identifiant + clé d'accès de 256 bits | Vérifie une clé non révoquée d'un utilisateur actif et émet un JWT HS256 d'une heure. Réponse `no-store`; erreurs d'identifiant ou de clé non différenciées. |
+| `GET /api/v3/bootstrap` | Utilisateur authentifié et actif | Identité vérifiée par D1 et noms des entités connues. |
+| `GET /api/v3/core-data?tables=catalogue,offresVente` | Utilisateur authentifié et actif | Lecture paginée de tables autorisées, sous forme de tableaux indexés par les clés V2 demandées ; `include_revisions=1` ajoute les révisions D1 uniquement pour les administrateurs. |
+| `GET /api/v3/home-data` | Utilisateur authentifié et actif | Projection d'accueil V2 calculée depuis les évènements à venir et le contexte de journées autorisé ; données bornées, sans index complet des transactions. |
+| `GET /api/v3/vente-rapide-data` | Utilisateur authentifié et actif | Catalogue, offres, contexte de stock/journée autorisé et résumé des ventes payées de la journée ; aucune lecture des mouvements historiques. |
+| `GET /api/v3/cloture-data?journee_id=…&stock_mission_id=…` | Utilisateur authentifié ; journée explicitement affectée au vendeur | Données bornées à la mission de stock et à la journée : évènements liés, journées, tickets, lignes manquantes dans les détails de ticket, frais, mouvements et clôtures. |
+| `GET /api/v3/frais-data?stock_mission_id=…` | Utilisateur authentifié ; vendeur affecté à une journée de la mission | Mission de stock, journées associées et frais de cette mission, avec compatibilité ciblée des anciens frais. |
+| `GET /api/v3/collective-goal?goal_id=noel-2026` | Utilisateur authentifié et actif | Agrégats de chiffre d'affaires et contributions calculés sur les journées définies dans D1. |
+| `GET /api/v3/collective-goal/seller-details?goal_id=noel-2026&seller_id=U_JEROME` | Utilisateur authentifié et actif | Agrégats du vendeur, ventilation des paiements et quantités par produit, sans renvoyer les tickets individuels. |
+| `GET /api/v3/changes?cursor=0&limit=100` | Utilisateur authentifié et actif | Flux borné du journal de changements. L'administrateur voit tous les changements ; le vendeur ne reçoit que les lignes encore présentes et visibles dans son périmètre. |
+| `POST /api/v3/sync/sales` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Accepte `operation_id`, `transaction` et `lines`. Le Worker écrit transaction, lignes, mouvements dérivés et curseur de changement dans un batch atomique. SumUp non vérifié est refusé. |
+| `POST /api/v3/sync/fees` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Upsert idempotent d'un frais attribué à l'utilisateur authentifié, avec `expected_revision`, contrôle du contexte évènement/journée/stock et journal de changement atomique. Accepte l'alias V2 `montant` ou le champ canonique `montant_ttc`, en rejetant deux montants contradictoires. |
+| `POST /api/v3/sync/closures` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit le snapshot de clôture, les mouvements de comptage, la journée et la mission de stock dans un batch D1 idempotent et protégé par révisions. |
+| `POST /api/v3/sync/stock-preparation` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit les mouvements `PREPARATION`, la mission de stock et les journées liées dans un batch D1 idempotent ; vérifie les révisions, la mission active et l'affectation vendeur à chaque journée. |
+| `POST /api/v3/sync/event-plans` | Administrateur authentifié ; écriture aussi verrouillée par environnement | Écrit une inscription, son évènement confirmé éventuel et les journées prévues/annulées dans un batch D1 idempotent, avec révisions explicites. Une création d'évènement requiert une inscription acceptée ; une journée déjà affectée au stock, commencée ou clôturée ne peut pas être écrasée. |
+
+### Lecture `core-data`
+
+- `tables` est obligatoire, accepte jusqu'à 20 clés ou alias V2. Les tables
+  physiques présentes dans le schéma peuvent être demandées par un
+  administrateur.
+- `limit` vaut par défaut 500 et est plafonné à 500 par table.
+- `cursor` est un objet JSON encodé dans l'URL, indexé par nom demandé, par
+  exemple `{"catalogue":"SKU_50"}`. Pour une seule table, une valeur simple
+  est également acceptée. La pagination utilise la clé métier; les onglets sans
+  clé métier utilisent `_source_row_number`.
+- La réponse garde les propriétés V2 de premier niveau :
+  `catalogue: [...]`, `offresVente: [...]`. `pagination` donne `has_more` et le
+  `next_cursor` propre à chaque table.
+- Les valeurs numériques et booléennes dont les colonnes sont connues sont
+  reconverties depuis leur stockage source texte. Les colonnes techniques
+  `_source_*` et `_revision` ne sont pas renvoyées. Si un administrateur fournit
+  `include_revisions=1` (ou `true`), les lignes exposent `_server_revision` pour
+  les écritures V3 protégées par révision. Un vendeur reçoit `revisions_admin_only`
+  s'il demande cette option.
+- Un vendeur peut lire le catalogue, les offres, les listes de référence, les
+  profils actifs sans adresse courriel, ainsi que les données métier associées
+  aux journées où son `user_id` figure dans `vendeurs_autorises`. Cette portée
+  est calculée côté Worker; le filtre du navigateur n'est pas accepté comme
+  preuve.
+- Les tables clients, commandes, documents, recettes, matières, inscriptions
+  et référentiels larges sont réservées à l'administrateur à ce stade.
+- Les erreurs utilisent un objet sans contenu sensible : `invalid_tables`,
+  `invalid_limit`, `invalid_cursor`, `table_not_authorized` ou
+  `core_data_unavailable`.
+
+### Plans d'évènements et page Inscriptions
+
+- `LugdurumAPI.getEventPlanDataV3()` lit les tables `inscriptions`, `missions`
+  et `journees` en pages keyset de 500 lignes au maximum, en demandant les
+  révisions administrateur. Elle ne renvoie pas une première page comme si la
+  collection était complète.
+- Après réception complète des trois collections, leur cache est écrit dans une
+  seule transaction IndexedDB. Les lignes ayant une opération locale en attente
+  sont conservées à la place de l'ancienne version serveur. Une erreur de lecture
+  ne remplace aucun cache.
+- La page `inscriptions-evenements.html` offre le mode `backend=v3` uniquement
+  depuis `localhost` ou `127.0.0.1`. En mode V3, elle affiche d'abord IndexedDB,
+  peut recopier les anciens tableaux localStorage vers IndexedDB en les marquant
+  `legacy`, puis tente une lecture Worker. Les entrées historiques sans révision
+  ne sont pas considérées comme modifiables côté serveur.
+- Les nouvelles inscriptions et les plans acceptés sont enregistrés ensemble
+  dans IndexedDB et dans une seule opération `event-plan.save`. L'échec ou
+  l'absence du synchroniseur ne provoque aucun retour vers Apps Script. Le mode
+  V3 reste opt-in et la page revient au parcours V2 par défaut.
+- Le formulaire d'aperçu charge le client `LugdurumV3Auth` uniquement dans ce
+  mode local. La clé sert à ouvrir une session, puis le champ est vidé; le JWT
+  est conservé dans la fermeture JavaScript, avec expiration automatique, et
+  n'est pas écrit en stockage navigateur. Aucune clé de préproduction n'est
+  incluse dans le dépôt.
+- Le Worker `.16` permet à l'administrateur de récupérer `_server_revision` via
+  `core-data`. La route d'écriture `.15` reste verrouillée sans `AUTH_SECRET` et
+  `BUSINESS_WRITE_ENABLED`; les opérations de prévisualisation restent donc en
+  attente locale tant qu'aucune authentification n'est configurée.
+
+### Lecture `vente-rapide-data`
+
+- Accepte les identifiants de contexte `stock_mission_id` et `journee_id` ; les
+  alias historiques de mission et journée sont aussi acceptés. Le `user_id` du
+  navigateur n'est jamais utilisé : l'identité provient du jeton et les
+  vendeurs ne voient que les journées où ils sont affectés.
+- Si le contexte n'est pas fourni, le Worker ne sélectionne une journée du jour
+  (date métier Europe/Paris) que lorsqu'il n'y a qu'un seul choix actif non
+  historique. Une ambiguïté laisse le contexte vide au lieu de choisir une
+  mission au hasard.
+- Le payload reprend les clés de compatibilité de `getVenteRapideData`, y
+  compris `catalogue`, `offresVente`, `stockMission`, `journee`, `linkedDays`,
+  `transactions`, `resume` et `tables`. Les mouvements restent vides, comme en
+  V2 à l'ouverture de la caisse.
+- Le résumé ne compte que les ventes validées et payées, exclut les paiements
+  en attente et ventile les paiements mixtes avec les montants encaissés. Les
+  sommes sont agrégées en centimes entiers. Le Worker ne renvoie que les
+  transactions de la journée sélectionnée, pas l'historique complet. Les
+  tickets sont paginés par `transaction_id` (500 par page) ; le résumé SQL
+  couvre la journée complète même lorsque la liste dépasse cette limite.
+  `transactions_count`, `transactions_truncated` et
+  `transactions_pagination` indiquent explicitement cette limite.
+- La façade expose cette lecture avec
+  `LugdurumAPI.getVenteRapideData(params, { backend: "v3" })`. Elle utilise le
+  Worker de test, omet les cookies, ne transmet pas le `user_id` fourni par le
+  client et ne revient pas vers Apps Script en cas d'erreur. Les pages ne sont
+  pas encore basculées vers cette méthode.
+
+### Accueil
+
+- `GET /api/v3/home-data` reprend la projection métier de `04_home_data.js` :
+  évènements à venir (avec priorité aux éléments reliés au vendeur), inscriptions,
+  sélection courante, progression, action suivante, contexte de journée, résumé
+  et éléments de diagnostic. Le calcul de la date du jour reste côté Worker en
+  `Europe/Paris` ; `user_id` vient du jeton et n'est jamais accepté en paramètre.
+- Les requêtes D1 ne récupèrent pas l'historique complet des ventes : journées
+  futures/assignées et journées liées au contexte sont bornées, transactions et
+  mouvements ne sont chargés que pour le contexte actif, et le cumul d'un
+  évènement est calculé en SQL. Un résultat dépassant les limites explicites
+  renvoie `home_data_too_large` au lieu d'être tronqué.
+- La compatibilité conserve les clés de projection V2 et les marqueurs de
+  source ; `transaction_ids_complete` et `remote_transaction_index_complete`
+  restent `false`. En V3, l'IndexedDB et les identifiants idempotents remplacent
+  le téléchargement de tous les identifiants historiques. La façade
+  `LugdurumAPI.getHomeData(params, { backend: "v3" })` transmet seulement les
+  indices de sélection et n'utilise jamais Apps Script en repli. L'accueil
+  n'est pas encore basculé.
+
+### Objectifs collectifs
+
+- La migration `0002_collective_goals.sql` ajoute `objectifs_collectifs`, une
+  table de configuration V3 ; les objectifs ne sont pas codés dans le Worker.
+  La ligne `noel-2026` reproduit les seuils, les 21 journées et les trois
+  vendeurs de la configuration Apps Script actuelle. Les prochains objectifs
+  pourront utiliser d'autres journées, dates, seuils et vendeurs.
+- `GET /api/v3/collective-goal` renvoie les champs de compatibilité
+  `available`, `goal_id`, `targets`, `target_index`, `target`, `amount`,
+  `contributions`, `daily_contributions`, `daily_date`, `percent`, `remaining`,
+  `eligible_day_count` et `transaction_count`. Le jour courant est calculé en
+  Europe/Paris. Ventes annulées, refusées, remboursées et paiements en attente
+  sont exclus. Les totaux monétaires sont agrégés en centimes.
+- `GET /api/v3/collective-goal/seller-details` n'accepte qu'un vendeur référencé
+  par la configuration de l'objectif. Il reprend `periods.total` et
+  `periods.daily`, les totaux par moyen de paiement et les bouteilles 20/50 cL ;
+  les coffrets sont décomposés à partir de `detail_ticket` comme en V2.
+- La façade `LugdurumAPI.getCollectiveGoal(params, { backend: "v3" })` et
+  `getCollectiveGoalSellerDetails` utilisent uniquement le Worker de
+  développement, omettent les cookies et n'envoient pas de `user_id` client.
+  Le dashboard n'est pas encore basculé.
+
+### Clôture
+
+- `GET /api/v3/cloture-data` exige `journee_id` et `stock_mission_id`. Le lien
+  explicite `journees_vente.stock_mission_id` est requis ; le Worker ne déduit
+  pas une mission de stock depuis `mission_id`, qui désigne l'évènement.
+- Le contrôle vendeur est appliqué à la journée avant toute lecture. Les
+  requêtes suivantes sont indexées et limitées à cette journée ou à cette
+  mission de stock ; le Worker ne parcourt pas les ventes globales.
+- Les mouvements historiques dont `stock_mission_id` est vide gardent la
+  compatibilité V2 uniquement si leur ancienne colonne `mission_id` correspond
+  à la mission de stock demandée. Les tickets sont renvoyés pour la journée,
+  et les lignes ne sont lues que si un ticket éligible n'a pas de détail
+  produit complet. Une ligne manquante renvoie `closure_sale_detail_missing`.
+- Chaque collection est bornée à 2 000 lignes. Une lecture trop volumineuse
+  renvoie `closure_data_too_large` au lieu de tronquer silencieusement le stock
+  ou l'historique de la journée. La façade
+  `LugdurumAPI.getClotureData(context, { backend: "v3" })` utilise le Worker
+  de développement sans cookie ni repli vers Apps Script. Les snapshots de
+  clôture, journées, missions de stock et mouvements incluent leur
+  `_server_revision` pour les futurs upserts concurrents. La page clôture
+  n'est pas encore basculée.
+
+### Synchronisation d'une clôture
+
+- `LugdurumAPI.saveCloture(bundle, { backend: "v3" })` ou
+  `saveClotureBundleV3` copie dans une transaction IndexedDB le snapshot, les
+  mouvements de comptage, les états révisés de journée et de mission de stock,
+  ainsi que l'opération `closure.save`. L'absence de jeton conserve le lot
+  local pour une reprise ultérieure.
+- Le Worker exige les liens explicites `salon_id = journee_id`,
+  `journee_id -> stock_mission_id` et `journee_id -> mission_id`; le vendeur
+  doit être affecté à cette journée. Les montants comptés, encaissés et l'écart
+  sont validés au centime. Un paiement invalide, un contexte non autorisé ou une
+  révision obsolète ne crée aucune partie du lot.
+- Une clôture définitive comprend obligatoirement les patches de journée et de
+  mission de stock. Les mouvements doivent être de type `CLOTURE_COMPTE` et
+  pointer vers cette clôture, cette journée et cette mission. Un brouillon ne
+  peut pas modifier le stock ni clôturer la journée.
+- Le batch D1 met à jour le snapshot, les mouvements, les statuts, le journal
+  différentiel et le résultat d'idempotence dans la même transaction. Une
+  erreur d'écriture du journal annule toutes les mutations. Les conflits
+  `closure_revision_conflict` restent dans la file et ne sont pas rejoués
+  automatiquement.
+- À réception d'un accusé confirmé, IndexedDB marque ensemble le snapshot,
+  chaque mouvement, la journée, la mission de stock et l'opération de queue.
+  La route reste verrouillée par `BUSINESS_WRITE_ENABLED` et n'est pas utilisée
+  par la page V2.
+
+### Synchronisation d'une préparation de stock
+
+- `LugdurumAPI.saveStockPreparationBundleV3(bundle)` persiste en une seule
+  transaction IndexedDB la mission de stock, les journées éventuellement
+  passées à « prêt », les mouvements de préparation et l'opération
+  `stock-preparation.save`. Sans jeton disponible, le lot reste durablement en
+  attente locale.
+- Le Worker n'écrit que dans `missions_stock`, `journees_vente` et
+  `mouvements_stock`. Il exige une mission de stock ouverte, des identifiants
+  stables, des quantités entières non négatives, le type `PREPARATION` et le
+  sens `ENTREE`; un mouvement annulé doit porter une quantité nulle. Chaque
+  journée et chaque mouvement doivent être rattachés à la mission de stock.
+- Le contexte serveur vérifie que le vendeur est autorisé sur chaque journée
+  modifiée. Les révisions de mission, journée et mouvement empêchent une
+  préparation ancienne d'écraser les changements reçus entre-temps. Les
+  enregistrements et le journal différentiel sont écrits dans un unique batch
+  D1; un échec du journal annule le lot entier.
+- Le Worker renvoie les révisions attribuées; IndexedDB confirme ensemble les
+  lignes et la file. Un rejeu du même `operation_id` et du même contenu retourne
+  la confirmation existante. La route reste sous `BUSINESS_WRITE_ENABLED` et
+  la page de préparation n'est pas encore basculée.
+
+### Synchronisation inscription, évènement et journées
+
+- `LugdurumAPI.saveInscriptionEventBundle(bundle, { backend: "v3" })` persiste
+  l'inscription, l'évènement lié éventuel, ses journées et une seule opération
+  `event-plan.save` dans une transaction IndexedDB. La façade n'appelle pas la
+  V2 en repli; si l'authentification n'est pas disponible, le bundle reste dans
+  la file locale pour reprise.
+- Le Worker réserve cette écriture aux administrateurs et exige le lien
+  `inscriptions_evenements.evenement_id = missions_vente.mission_id`, ainsi que
+  `missions_vente.inscription_id = inscriptions_evenements.inscription_id`.
+  Une nouvelle mission requiert `statut = ACCEPTE` ou un indicateur
+  `acceptation` vrai. Chaque journée conserve `mission_id` et
+  `evenement_id` vers l'évènement; elle ne reçoit pas de mission de stock dans
+  cette étape. Les dates doivent être des jours calendaires ISO valides; les
+  journées prévues doivent rester dans la plage de l'évènement et ne pas se
+  dupliquer.
+- L'upsert complet des enregistrements et les entrées `change_log` sont
+  atomiques. Les révisions empêchent les écrasements concurrents. Le Worker
+  refuse une modification de dates qui rendrait incohérente une journée déjà
+  utilisée et refuse l'écrasement d'une journée dont le stock est affecté, qui
+  a commencé ou qui est clôturée. Les conflits restent dans la file et ne sont
+  pas rejoués automatiquement.
+- `BUSINESS_WRITE_ENABLED` demeure absent sur le Worker; cette route est
+  testée localement et reste inutilisable en écriture en préproduction tant
+  que le verrou de développement n'est pas explicitement activé. La page
+  `inscriptions-evenements` reste sur V2.
+
+### Frais
+
+- `GET /api/v3/frais-data` exige l'identifiant explicite de la mission de
+  stock. Un vendeur ne peut lire que si une journée de cette mission lui est
+  affectée ; la mission est vérifiée avant de lire les jours ou les frais.
+- Le Worker renvoie la mission, ses journées liées et les frais dont
+  `stock_mission_id` correspond exactement. Pour la compatibilité historique,
+  il inclut aussi les lignes sans `stock_mission_id` dont `mission_id` désigne
+  cette mission de stock. Les lignes d'un autre stock ou d'un évènement sans
+  lien de stock ne sont pas incluses. Chaque frais expose `_server_revision`
+  (version D1) pour protéger les modifications concurrentes.
+- Les collections sont limitées à 2 000 lignes et provoquent
+  `expense_data_too_large` au dépassement. La façade
+  `LugdurumAPI.getFraisData(context, { backend: "v3" })` transmet uniquement
+  l'identifiant de mission au Worker et n'utilise pas Apps Script en cas
+  d'erreur. La page des frais reste sur V2.
+
+### Synchronisation d'un frais
+
+- La façade opt-in `LugdurumAPI.saveFrais(frais, { backend: "v3" })` crée un
+  identifiant stable si nécessaire, puis écrit le frais et l'opération
+  `fee.upsert` dans une transaction IndexedDB. Elle peut ensuite démarrer le
+  synchroniseur V3 ; l'absence de jeton laisse l'opération durable en attente.
+- Le payload comprend `operation_id`, `frais` et `expected_revision`. La
+  révision attendue vaut `0` pour une création et la dernière révision serveur
+  connue pour une modification. Une révision obsolète produit
+  `fee_revision_conflict`, conservée en conflit sans écrasement silencieux.
+- Le Worker valide les colonnes et les montants au centime, remplace `user_id`
+  par l'identité vérifiée, vérifie l'affectation vendeur au contexte et écrit
+  le frais, `sync_operations` et `change_log` dans le même batch D1. Une erreur
+  dans le journal annule également la ligne. Le rejeu du même `operation_id`
+  et payload ne modifie ni la révision ni le journal.
+- Pour conserver le contrat des pages V2, `montant` est retourné comme alias
+  numérique de `montant_ttc` dans les lectures Worker. L'accusé d'écriture
+  retourne aussi les horodatages serveur, recopiés dans IndexedDB à la
+  confirmation atomique.
+- L'accusé confirme le frais et retire l'opération de la file dans une
+  transaction IndexedDB. Une réponse perdue peut être rejouée sans dupliquer
+  l'écriture. Les modifications restent réservées au propriétaire du frais ou
+  à l'administrateur.
+- La route reste fermée tant que `BUSINESS_WRITE_ENABLED` n'est pas explicitement
+  activé dans un environnement de développement. Elle n'est pas utilisée par la
+  page V2 et n'active aucune écriture Apps Script.
+
+### Flux différentiel `changes`
+
+- `cursor` est un curseur D1 monotone et `limit` est borné à 500 entrées
+  examinées. `scanned_count` donne le nombre d'entrées parcourues, y compris
+  celles masquées au vendeur.
+- Le vendeur ne reçoit que les changements de tables autorisées et dont la
+  ligne courante passe le même contrôle de journée que `core-data`. Les
+  identifiants clients, commandes, documents, inscriptions, recettes et matières
+  ne sont jamais renvoyés aux vendeurs.
+- `next_cursor` avance jusqu'à la dernière entrée examinée, même si elle est
+  masquée, et `has_more` permet de poursuivre la page suivante sans boucle.
+- Les suppressions physiques et tombstones ne sont pas encore exposés ; aucune
+  route V3 ne supprime actuellement une ligne métier. Les futurs bundles de
+  suppression devront définir une portée de tombstone avant d'utiliser ce flux.
+
+### Synchronisation d'une vente
+
+- La file locale IndexedDB conserve l'opération et ses données métier jusqu'à
+  l'accusé du Worker. Une absence de jeton bloque l'envoi sans modifier la file.
+- Le client envoie l'identifiant stable de l'opération, la transaction et ses
+  lignes. Le Worker recrée les mouvements de vente selon les identifiants
+  historiques `MVT_<ligne_id>_VENTE`; un rejeu identique est idempotent.
+- Le premier insert du batch D1 vérifie la journée, l'affectation du vendeur,
+  l'évènement, la mission de stock et le stock restant par SKU. Il applique les
+  mêmes règles d'ouverture que le calcul actuel du stock (préparation de la
+  première journée ou report de clôture), puis les ventes, réapprovisionnements,
+  pertes et casses de la journée. La vérification et la réservation de
+  l'opération sont dans la même transaction D1 : deux vendeurs ne peuvent pas
+  consommer simultanément la dernière bouteille. `stock_conflict` n'écrit aucun
+  morceau du bundle et laisse la vente locale à réconcilier.
+- Chaque onglet réserve l'opération par une transition IndexedDB atomique et un
+  bail court. Les autres onglets laissent la requête active tranquille; un bail
+  expiré après fermeture ou interruption permet à la prochaine ouverture de
+  reprendre l'envoi.
+- Après une réponse serveur confirmée, la file et le statut `sync_status` de la
+  transaction sont mis à jour dans une transaction IndexedDB locale. Si cet
+  accusé local échoue, l'opération reste rejouable : l'idempotence serveur
+  permet de récupérer le même résultat.
+- Les erreurs réseau et serveur temporaires utilisent un délai progressif. Les
+  conflits et erreurs d'identité sont conservés pour intervention; ils ne sont
+  pas rejoués agressivement. Cette file ne confirme jamais un paiement SumUp.
+- Le point d'accès est déployé uniquement dans le Worker de développement et
+  reste fermé tant que l'authentification n'est pas configurée et que
+  `SALES_WRITE_ENABLED` n'est pas explicitement activé dans cet environnement.
+  Les routes frais, clôture et préparation du stock utilisent le verrou
+  `BUSINESS_WRITE_ENABLED`, également absent de la configuration Cloudflare.
+
+## Limites présentes
+
+Ces routes sont des lectures initiales ciblées, pas encore l'implémentation
+complète de `getHomeData`, de toutes les lectures de vente, des statistiques ou
+des lectures de facturation/production. La façade `LugdurumAPI` exige un
+environnement de développement, l'origine exacte du Worker Lugdurum et
+`window.LugdurumV3Auth.getAccessToken`. Elle n'envoie pas les cookies et ne
+revient pas à Apps Script en cas d'erreur.
+
+La page Inscriptions possède un mode V3 local opt-in, limité à `localhost` ou
+`127.0.0.1` avec `?backend=v3`. Son client de session transmet la clé opérateur
+uniquement à `POST /api/v3/auth/login`, l'efface du champ après chaque essai,
+conserve le jeton et l'expiration en mémoire, et n'écrit ni clé ni jeton dans
+localStorage/sessionStorage. Les requêtes métier utilisent `Authorization`
+Bearer, `credentials: omit` et `cache: no-store`; la session s'efface à
+l'expiration ou à la déconnexion. Tant que l'origine n'est pas autorisée par
+`CORS_ORIGINS`, que `AUTH_SECRET` est absent ou qu'aucun credential actif
+n'existe, aucune lecture distante n'est possible : la page reste sur son cache
+IndexedDB et les écritures restent en file locale, sans fallback Apps Script.
+Les autres pages restent sur V2. La pagination des plans est consommée dans
+son intégralité et la borne de cache IndexedDB est de 5 000 lignes par
+collection. Le journal couvre les ventes, frais, clôtures et préparations de
+stock écrits par le Worker ; il ne contient pas encore les imports ni toutes
+les autres mutations métier.

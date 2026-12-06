@@ -1,0 +1,1416 @@
+(() => {
+  "use strict";
+
+  const DEFAULT_DATABASE_NAME = "lugdurum-v3";
+  const DATABASE_VERSION = 1;
+
+  const ENTITY_STORES = Object.freeze({
+    utilisateurs: { keyPath: "user_id", indexes: [] },
+    catalogue: { keyPath: "sku_id", indexes: ["parfum_code"] },
+    offres_vente: { keyPath: "offre_id", indexes: ["type_offre"] },
+    inscriptions_evenements: { keyPath: "inscription_id", indexes: ["evenement_id", "statut"] },
+    missions_vente: { keyPath: "mission_id", indexes: ["inscription_id", "statut"] },
+    missions_stock: { keyPath: "mission_id", indexes: ["statut"] },
+    journees_vente: { keyPath: "journee_id", indexes: ["mission_id", "stock_mission_id", "date", "statut"] },
+    mouvements_stock: { keyPath: "mouvement_stock_id", indexes: ["stock_mission_id", "journee_id", "transaction_id", "ligne_id", "sku_id", "date_heure"] },
+    transactions: { keyPath: "transaction_id", indexes: ["mission_id", "stock_mission_id", "journee_id", "user_id", "date_heure", "sumup_foreign_tx_id", "paiement_statut"] },
+    ventes_lignes: { keyPath: "ligne_id", indexes: ["transaction_id", "mission_id", "stock_mission_id", "journee_id", "sku_id", "offre_id"] },
+    frais: { keyPath: "frais_id", indexes: ["mission_id", "stock_mission_id", "journee_id", "date", "user_id"] },
+    clotures_journees: { keyPath: "salon_id", indexes: ["cloture_id", "mission_id", "stock_mission_id", "journee_id", "date"] },
+    clients: { keyPath: "client_id", indexes: ["type_client", "statut"] },
+    commandes_pro: { keyPath: "commande_id", indexes: ["client_id", "statut", "date_commande"] },
+    commandes_pro_lignes: { keyPath: "commande_ligne_id", indexes: ["commande_id", "sku_id"] },
+    documents: { keyPath: "document_id", indexes: ["client_id", "commande_id", "statut", "date_document"] },
+    listes: { keyPath: "_local_id", indexes: ["liste_type", "code"] },
+    referentiel: { keyPath: "key", indexes: [] },
+    recettes: { keyPath: "recette_id", indexes: ["parfum_code", "statut"] },
+    recettes_ingredients: { keyPath: "recette_ingredient_id", indexes: ["recette_id", "ingredient_id"] },
+    ingredients: { keyPath: "ingredient_id", indexes: ["categorie", "actif"] },
+    cuvees: { keyPath: "cuvee_id", indexes: ["recette_id", "statut", "date_lancement"] },
+    cuvees_ingredients_reels: { keyPath: "cuvee_ingredient_id", indexes: ["cuvee_id", "ingredient_id"] },
+    matieres_premieres: { keyPath: "matiere_id", indexes: ["categorie", "actif"] },
+    matieres_lots: { keyPath: "lot_id", indexes: ["matiere_id", "statut", "date_achat"] },
+    cuvees_matieres_consommees: { keyPath: "conso_id", indexes: ["cuvee_id", "lot_id", "matiere_id"] },
+    mouvements_matieres: { keyPath: "mouvement_matiere_id", indexes: ["lot_id", "matiere_id", "source_id", "created_at"] }
+  });
+
+  const TECHNICAL_STORES = Object.freeze({
+    pending_operations: { keyPath: "operation_id", indexes: ["state", "created_at", "next_attempt_at", "type"] },
+    payment_attempts: { keyPath: "attempt_id", indexes: ["transaction_id", "state", "created_at"] },
+    legacy_imports: { keyPath: "storage_key", indexes: ["state", "imported_at"] },
+    migration_state: { keyPath: "key", indexes: ["state"] },
+    sync_meta: { keyPath: "key", indexes: [] }
+  });
+
+  const INDEXES = Object.freeze({ ...ENTITY_STORES, ...TECHNICAL_STORES });
+  const nowIso = () => new Date().toISOString();
+
+  function makeError(name, message) {
+    if (typeof DOMException === "function") return new DOMException(message, name);
+    const error = new Error(message);
+    error.name = name;
+    return error;
+  }
+
+  function requestResult(request) {
+    return new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error("Échec d'une requête IndexedDB."));
+    });
+  }
+
+  function canonicalize(value) {
+    if (Array.isArray(value)) return value.map(canonicalize);
+    if (!value || typeof value !== "object") return value;
+    return Object.keys(value).sort().reduce((result, key) => {
+      result[key] = canonicalize(value[key]);
+      return result;
+    }, {});
+  }
+
+  function stableJson(value) {
+    return JSON.stringify(canonicalize(value));
+  }
+
+  function isIsoCalendarDate(value) {
+    const date = String(value || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+    const parsed = new Date(`${date}T00:00:00.000Z`);
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+  }
+
+  function normalizedEntity(storeName, value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new TypeError(`Un enregistrement ${storeName} doit être un objet.`);
+    }
+    if (storeName === "listes") {
+      const composite = [value.liste_type, value.valeur, value.code]
+        .map((part) => String(part ?? "").trim())
+        .join("\u001f");
+      if (composite === "\u001f\u001f") throw new TypeError("Une ligne listes doit avoir une valeur de référence.");
+      return { ...value, _local_id: composite };
+    }
+    if (storeName === "referentiel") {
+      const key = String(value.key || "").trim();
+      if (!key || !Array.isArray(value.values)) {
+        throw new TypeError("referentiel doit être stocké sous la forme { key, values }.");
+      }
+      return { ...value, key };
+    }
+    return value;
+  }
+
+  function createStorage(options = {}) {
+    const databaseName = String(options.name || DEFAULT_DATABASE_NAME);
+    const indexedDBImpl = options.indexedDB || globalThis.indexedDB;
+    const localStorageImpl = options.localStorage || globalThis.localStorage;
+    if (!indexedDBImpl || typeof indexedDBImpl.open !== "function") {
+      throw new Error("IndexedDB est indisponible dans ce navigateur.");
+    }
+
+    let databasePromise;
+    let database;
+
+    function open() {
+      if (databasePromise) return databasePromise;
+      databasePromise = new Promise((resolve, reject) => {
+        let request;
+        try {
+          request = indexedDBImpl.open(databaseName, DATABASE_VERSION);
+        } catch (error) {
+          reject(error);
+          return;
+        }
+
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          for (const [storeName, definition] of Object.entries(INDEXES)) {
+            const store = db.objectStoreNames.contains(storeName)
+              ? request.transaction.objectStore(storeName)
+              : db.createObjectStore(storeName, { keyPath: definition.keyPath });
+            for (const indexName of definition.indexes) {
+              if (!store.indexNames.contains(indexName)) store.createIndex(indexName, indexName, { unique: false });
+            }
+          }
+        };
+        request.onblocked = () => reject(new Error("Mise à jour IndexedDB bloquée par un autre onglet Lugdurum."));
+        request.onerror = () => reject(request.error || new Error("Impossible d'ouvrir IndexedDB."));
+        request.onsuccess = () => {
+          database = request.result;
+          database.onversionchange = () => database.close();
+          resolve(database);
+        };
+      });
+      return databasePromise;
+    }
+
+    function get(storeName, key) {
+      if (!INDEXES[storeName]) return Promise.reject(new Error(`Object store inconnu : ${storeName}`));
+      return open().then((db) => requestResult(db.transaction(storeName, "readonly").objectStore(storeName).get(key)));
+    }
+
+    function getAll(storeName, options = {}) {
+      if (!INDEXES[storeName]) return Promise.reject(new Error(`Object store inconnu : ${storeName}`));
+      const limit = Math.max(0, Math.min(5000, Number(options.limit) || 1000));
+      return open().then((db) => {
+        const transaction = db.transaction(storeName, "readonly");
+        const store = options.index
+          ? transaction.objectStore(storeName).index(options.index)
+          : transaction.objectStore(storeName);
+        return requestResult(store.getAll(options.query, limit));
+      });
+    }
+
+    async function putEntities(recordsByStore, options = {}) {
+      const entries = [];
+      for (const [storeName, rows] of Object.entries(recordsByStore || {})) {
+        if (!ENTITY_STORES[storeName]) throw new Error(`Object store métier inconnu : ${storeName}`);
+        if (!Array.isArray(rows)) throw new TypeError(`Les lignes ${storeName} doivent être un tableau.`);
+        const keyPath = ENTITY_STORES[storeName].keyPath;
+        for (const value of rows) {
+          const record = normalizedEntity(storeName, value);
+          const key = String(record[keyPath] || "").trim();
+          if (!key) throw new TypeError(`Identifiant ${keyPath} manquant pour ${storeName}.`);
+          entries.push({ storeName, key, record });
+        }
+      }
+      if (!entries.length) return { written: 0, skipped: 0 };
+
+      const storeNames = [...new Set(entries.map((entry) => entry.storeName))];
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeNames, "readwrite");
+        let written = 0;
+        let skipped = 0;
+        let failure;
+        const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
+
+        for (const entry of entries) {
+          const store = transaction.objectStore(entry.storeName);
+          const request = store.get(entry.key);
+          request.onsuccess = () => {
+            const previous = request.result;
+            if ((options.preserveExisting && previous) ||
+                (options.preservePending && previous?._v3_sync_state === "pending")) {
+              skipped += 1;
+              return;
+            }
+            const record = { ...entry.record };
+            if (options.syncState) record._v3_sync_state = String(options.syncState);
+            else if (!record._v3_sync_state) record._v3_sync_state = "synced";
+            if (options.syncState === "legacy") delete record._server_revision;
+            try {
+              store.put(record);
+              written += 1;
+            } catch (error) { abort(error); }
+          };
+          request.onerror = () => abort(request.error || new Error(`Lecture locale impossible pour ${entry.storeName}:${entry.key}.`));
+        }
+
+        transaction.oncomplete = () => resolve({ written, skipped });
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Écriture groupée IndexedDB annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    async function putEntity(storeName, value) {
+      if (!ENTITY_STORES[storeName]) throw new Error(`Object store métier inconnu : ${storeName}`);
+      const record = normalizedEntity(storeName, value);
+      const keyPath = ENTITY_STORES[storeName].keyPath;
+      if (storeName !== "referentiel" && !String(record[keyPath] || "").trim()) {
+        throw new TypeError(`Identifiant ${keyPath} manquant pour ${storeName}.`);
+      }
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeName, "readwrite");
+        transaction.objectStore(storeName).put(record);
+        transaction.oncomplete = () => resolve(record);
+        transaction.onabort = () => reject(transaction.error || new Error(`Écriture ${storeName} annulée.`));
+        transaction.onerror = () => {};
+      });
+    }
+
+    async function deleteEntity(storeName, key) {
+      if (!ENTITY_STORES[storeName]) throw new Error(`Object store métier inconnu : ${storeName}`);
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeName, "readwrite");
+        transaction.objectStore(storeName).delete(key);
+        transaction.oncomplete = () => resolve(true);
+        transaction.onabort = () => reject(transaction.error || new Error(`Suppression ${storeName} annulée.`));
+        transaction.onerror = () => {};
+      });
+    }
+
+    function validateSaleBundle(bundle) {
+      const transaction = bundle?.transaction;
+      const lines = bundle?.lines;
+      const movements = bundle?.movements;
+      const operation = bundle?.operation;
+      if (!transaction || !String(transaction.transaction_id || "").trim()) {
+        throw new TypeError("La vente doit posséder un transaction_id stable.");
+      }
+      if (!Array.isArray(lines) || !Array.isArray(movements) || !operation || !String(operation.operation_id || "").trim()) {
+        throw new TypeError("La vente doit contenir ses lignes, mouvements et opération de synchronisation.");
+      }
+      if (lines.some((line) => !line?.ligne_id || line.transaction_id !== transaction.transaction_id)) {
+        throw new TypeError("Chaque ligne doit avoir un ligne_id stable et référencer la transaction.");
+      }
+      if (movements.some((movement) => !movement?.mouvement_stock_id ||
+        (movement.transaction_id && movement.transaction_id !== transaction.transaction_id))) {
+        throw new TypeError("Chaque mouvement doit avoir un mouvement_stock_id stable et référencer la vente.");
+      }
+      const lineIds = lines.map((line) => String(line.ligne_id));
+      const movementIds = movements.map((movement) => String(movement.mouvement_stock_id));
+      if (new Set(lineIds).size !== lineIds.length || new Set(movementIds).size !== movementIds.length) {
+        throw new TypeError("Les identifiants de lignes et de mouvements doivent être uniques dans la vente.");
+      }
+      return { transaction, lines, movements, operation };
+    }
+
+    async function persistSaleBundle(bundle) {
+      const { transaction: sale, lines, movements, operation } = validateSaleBundle(bundle);
+      const fingerprint = stableJson({ transaction: sale, lines, movements });
+      const operationRecord = {
+        operation_id: String(operation.operation_id),
+        type: String(operation.type || "sale.create"),
+        payload: { transaction: sale, lines, movements },
+        payload_fingerprint: fingerprint,
+        user_id: String(operation.user_id || sale.user_id || ""),
+        created_at: String(operation.created_at || nowIso()),
+        next_attempt_at: String(operation.next_attempt_at || nowIso()),
+        state: "pending",
+        attempts: 0,
+        last_error: ""
+      };
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const storeNames = ["transactions", "ventes_lignes", "mouvements_stock", "pending_operations"];
+        const idbTransaction = db.transaction(storeNames, "readwrite");
+        const salesStore = idbTransaction.objectStore("transactions");
+        const operationsStore = idbTransaction.objectStore("pending_operations");
+        const saleRequest = salesStore.get(sale.transaction_id);
+        const operationRequest = operationsStore.get(operationRecord.operation_id);
+        let ready = 0;
+        let priorSale;
+        let priorOperation;
+        let answer = { saved: true, local: true, operation_id: operationRecord.operation_id };
+        let failure;
+
+        const decide = () => {
+          ready += 1;
+          if (ready !== 2) return;
+          if (priorOperation || priorSale) {
+            if (priorOperation?.payload_fingerprint === fingerprint && priorSale) {
+              answer = { saved: false, idempotent: true, local: true, operation_id: operationRecord.operation_id };
+              return;
+            }
+            failure = makeError("ConflictError", "Une vente ou opération avec cet identifiant existe déjà avec un contenu différent.");
+            try { idbTransaction.abort(); } catch {}
+            return;
+          }
+
+          try {
+            salesStore.add(sale);
+            const linesStore = idbTransaction.objectStore("ventes_lignes");
+            const movementsStore = idbTransaction.objectStore("mouvements_stock");
+            for (const line of lines) linesStore.add(line);
+            for (const movement of movements) movementsStore.add(movement);
+            operationsStore.add(operationRecord);
+          } catch (error) {
+            failure = error;
+            try { idbTransaction.abort(); } catch {}
+          }
+        };
+        saleRequest.onsuccess = () => { priorSale = saleRequest.result; decide(); };
+        operationRequest.onsuccess = () => { priorOperation = operationRequest.result; decide(); };
+        saleRequest.onerror = () => { failure = saleRequest.error; };
+        operationRequest.onerror = () => { failure = operationRequest.error; };
+        idbTransaction.oncomplete = () => resolve(answer);
+        idbTransaction.onabort = () => reject(failure || idbTransaction.error || new Error("La sauvegarde locale de la vente a échoué."));
+        idbTransaction.onerror = () => { failure = failure || idbTransaction.error; };
+      });
+    }
+
+    async function persistEntityOperation(storeName, value, operation) {
+      if (!ENTITY_STORES[storeName]) throw new Error(`Object store métier inconnu : ${storeName}`);
+      if (!operation || !String(operation.operation_id || "").trim() || !String(operation.type || "").trim()) {
+        throw new TypeError("Une opération métier doit avoir un operation_id et un type stables.");
+      }
+      const definition = ENTITY_STORES[storeName];
+      const entity = normalizedEntity(storeName, value);
+      const entityId = String(entity[definition.keyPath] || "").trim();
+      if (!entityId) throw new TypeError(`Identifiant ${definition.keyPath} manquant pour ${storeName}.`);
+      const expectedRevision = Number(operation.payload?.expected_revision ?? 0);
+      if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+        throw new TypeError("expected_revision doit être un entier positif ou nul.");
+      }
+      const payload = operation.payload ?? { [storeName]: entity, expected_revision: expectedRevision };
+      const fingerprint = String(operation.payload_fingerprint || stableJson(payload));
+      const operationRecord = {
+        ...operation,
+        operation_id: String(operation.operation_id),
+        type: String(operation.type),
+        payload,
+        payload_fingerprint: fingerprint,
+        user_id: String(operation.user_id || entity.user_id || ""),
+        state: operation.state || "pending",
+        attempts: Number(operation.attempts) || 0,
+        created_at: String(operation.created_at || nowIso()),
+        next_attempt_at: String(operation.next_attempt_at || nowIso())
+      };
+      const localEntity = { ...entity, _server_revision: expectedRevision, _v3_sync_state: "pending" };
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction([storeName, "pending_operations"], "readwrite");
+        const entityStore = transaction.objectStore(storeName);
+        const operationsStore = transaction.objectStore("pending_operations");
+        const entityRequest = entityStore.get(entityId);
+        const operationRequest = operationsStore.get(operationRecord.operation_id);
+        let ready = 0;
+        let priorEntity;
+        let priorOperation;
+        let answer;
+        let failure;
+
+        const decide = () => {
+          ready += 1;
+          if (ready !== 2) return;
+          if (priorOperation) {
+            if (priorOperation.payload_fingerprint === fingerprint && priorOperation.type === operationRecord.type) {
+              answer = { saved: false, idempotent: true, local: true, operation_id: operationRecord.operation_id };
+              return;
+            }
+            failure = makeError("ConflictError", "operation_id réutilisé avec un payload différent.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          if ((expectedRevision === 0 && priorEntity) ||
+              (expectedRevision > 0 && (!priorEntity || Number(priorEntity._server_revision) !== expectedRevision))) {
+            failure = makeError("ConflictError", "La version locale de l'enregistrement ne correspond pas à expected_revision.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          try {
+            entityStore.put(localEntity);
+            operationsStore.add(operationRecord);
+            answer = { saved: true, local: true, operation_id: operationRecord.operation_id };
+          } catch (error) {
+            failure = error;
+            try { transaction.abort(); } catch {}
+          }
+        };
+        entityRequest.onsuccess = () => { priorEntity = entityRequest.result; decide(); };
+        operationRequest.onsuccess = () => { priorOperation = operationRequest.result; decide(); };
+        entityRequest.onerror = () => { failure = entityRequest.error; try { transaction.abort(); } catch {} };
+        operationRequest.onerror = () => { failure = operationRequest.error; try { transaction.abort(); } catch {} };
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Écriture métier locale annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    async function persistClosureBundle(bundle, operation) {
+      const closure = normalizedEntity("clotures_journees", bundle?.cloture);
+      const closureId = String(closure.cloture_id || "").trim();
+      const dayId = String(closure.journee_id || "").trim();
+      const stockId = String(closure.stock_mission_id || "").trim();
+      if (!closureId || !dayId || !stockId || String(closure.salon_id || "") !== dayId) {
+        throw new TypeError("La clôture locale doit avoir des identifiants journée, stock et clé salon cohérents.");
+      }
+      if (!operation || String(operation.type || "") !== "closure.save" || !String(operation.operation_id || "").trim()) {
+        throw new TypeError("Une opération de clôture stable est requise.");
+      }
+      const movements = (Array.isArray(bundle.movements) ? bundle.movements : []).map((movement) => normalizedEntity("mouvements_stock", movement));
+      const movementIds = movements.map((movement) => String(movement.mouvement_stock_id || "").trim());
+      if (movementIds.some((id) => !id) || new Set(movementIds).size !== movementIds.length) {
+        throw new TypeError("Les mouvements de clôture doivent avoir des identifiants stables et uniques.");
+      }
+      const journee = bundle.journee ? normalizedEntity("journees_vente", bundle.journee) : null;
+      const missionStock = bundle.mission_stock ? normalizedEntity("missions_stock", bundle.mission_stock) : null;
+      if (Boolean(journee) !== Boolean(missionStock) ||
+          (journee && (String(journee.journee_id) !== dayId || String(journee.stock_mission_id) !== stockId)) ||
+          (missionStock && String(missionStock.mission_id) !== stockId)) {
+        throw new TypeError("Le patch local de clôture ne correspond pas à sa journée et sa mission de stock.");
+      }
+      const expectedRevisions = operation.payload?.expected_revisions || {};
+      const closureRevision = Number(expectedRevisions.closure ?? closure._server_revision ?? 0);
+      const dayRevision = journee ? Number(expectedRevisions.journee ?? journee._server_revision ?? 0) : null;
+      const stockRevision = missionStock ? Number(expectedRevisions.mission_stock ?? missionStock._server_revision ?? 0) : null;
+      if ([closureRevision, ...(journee ? [dayRevision, stockRevision] : [])].some((value) => !Number.isSafeInteger(value) || value < 0)) {
+        throw new TypeError("Les révisions locales de la clôture sont invalides.");
+      }
+      const now = nowIso();
+      const payload = operation.payload || {
+        cloture: closure, movements, journee, mission_stock: missionStock, expected_revisions: expectedRevisions
+      };
+      const fingerprint = String(operation.payload_fingerprint || stableJson(payload));
+      const operationRecord = {
+        ...operation,
+        operation_id: String(operation.operation_id),
+        type: "closure.save",
+        payload,
+        payload_fingerprint: fingerprint,
+        user_id: String(operation.user_id || ""),
+        state: operation.state || "pending",
+        attempts: Number(operation.attempts) || 0,
+        created_at: String(operation.created_at || now),
+        next_attempt_at: String(operation.next_attempt_at || now)
+      };
+      const localClosure = { ...closure, _server_revision: closureRevision, _v3_sync_state: "pending" };
+      const localMovements = movements.map((movement) => {
+        const revision = Number(expectedRevisions.movements?.[movement.mouvement_stock_id] ?? movement._server_revision ?? 0);
+        if (!Number.isSafeInteger(revision) || revision < 0) throw new TypeError("Révision de mouvement de clôture invalide.");
+        return { ...movement, _server_revision: revision, _v3_sync_state: "pending" };
+      });
+      const localJournee = journee && { ...journee, _server_revision: dayRevision, _v3_sync_state: "pending" };
+      const localMissionStock = missionStock && { ...missionStock, _server_revision: stockRevision, _v3_sync_state: "pending" };
+      const db = await open();
+      const storeNames = ["clotures_journees", "mouvements_stock", "pending_operations"];
+      if (journee) storeNames.push("journees_vente", "missions_stock");
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeNames, "readwrite");
+        const closureStore = transaction.objectStore("clotures_journees");
+        const movementStore = transaction.objectStore("mouvements_stock");
+        const operationStore = transaction.objectStore("pending_operations");
+        const requests = [
+          closureStore.get(localClosure.salon_id),
+          operationStore.get(operationRecord.operation_id),
+          ...localMovements.map((movement) => movementStore.get(movement.mouvement_stock_id))
+        ];
+        if (journee) {
+          requests.push(transaction.objectStore("journees_vente").get(localJournee.journee_id));
+          requests.push(transaction.objectStore("missions_stock").get(localMissionStock.mission_id));
+        }
+        const results = new Array(requests.length);
+        let remaining = requests.length;
+        let answer;
+        let failure;
+        const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
+        const decide = () => {
+          if (--remaining > 0) return;
+          const [priorClosure, priorOperation, ...rest] = results;
+          if (priorOperation) {
+            if (priorOperation.payload_fingerprint === fingerprint && priorOperation.type === "closure.save") {
+              answer = { saved: false, idempotent: true, local: true, operation_id: operationRecord.operation_id };
+              return;
+            }
+            abort(makeError("ConflictError", "operation_id réutilisé avec un payload différent."));
+            return;
+          }
+          const currentClosureRevision = Number(priorClosure?._server_revision ?? 0);
+          if (priorClosure && (priorClosure._v3_sync_state === "pending" || currentClosureRevision !== closureRevision)) {
+            abort(makeError("ConflictError", "La clôture locale a changé depuis sa lecture serveur."));
+            return;
+          }
+          let cursor = 0;
+          const priorMovements = rest.slice(cursor, cursor + localMovements.length); cursor += localMovements.length;
+          for (let index = 0; index < localMovements.length; index += 1) {
+            const prior = priorMovements[index];
+            const movement = localMovements[index];
+            const expected = movement._server_revision;
+            if (prior && (prior._v3_sync_state === "pending" || Number(prior._server_revision ?? 0) !== expected)) {
+              abort(makeError("ConflictError", "Un mouvement de stock a changé depuis sa lecture serveur."));
+              return;
+            }
+          }
+          let priorDay;
+          let priorMission;
+          if (journee) {
+            priorDay = rest[cursor];
+            priorMission = rest[cursor + 1];
+            if ((priorDay && (priorDay._v3_sync_state === "pending" || Number(priorDay._server_revision ?? 0) !== dayRevision)) ||
+                (priorMission && (priorMission._v3_sync_state === "pending" || Number(priorMission._server_revision ?? 0) !== stockRevision))) {
+              abort(makeError("ConflictError", "La journée ou la mission de stock a changé depuis sa lecture serveur."));
+              return;
+            }
+          }
+          try {
+            closureStore.put(localClosure);
+            for (const movement of localMovements) movementStore.put(movement);
+            if (journee) {
+              transaction.objectStore("journees_vente").put(localJournee);
+              transaction.objectStore("missions_stock").put(localMissionStock);
+            }
+            operationStore.add(operationRecord);
+            answer = { saved: true, local: true, operation_id: operationRecord.operation_id };
+          } catch (error) { abort(error); }
+        };
+        requests.forEach((request, index) => {
+          request.onsuccess = () => { results[index] = request.result; decide(); };
+          request.onerror = () => abort(request.error || new Error("Lecture locale de clôture impossible."));
+        });
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Écriture locale de clôture annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    async function confirmClosureOperation(operationId, serverReceipt = {}) {
+      const safeOperationId = String(operationId || "").trim();
+      if (!safeOperationId) throw new TypeError("operation_id manquant pour confirmer la clôture.");
+      const queued = await get("pending_operations", safeOperationId);
+      if (!queued || queued.type !== "closure.save") throw new Error("Opération locale de clôture inconnue.");
+      const payload = queued.payload || {};
+      const closure = payload.cloture;
+      if (!closure?.salon_id || !closure?.cloture_id) throw new Error("Payload de clôture absent de l'opération locale.");
+      const movementRows = Array.isArray(payload.movements) ? payload.movements : [];
+      const revisionMap = serverReceipt.revision || {};
+      const tableStores = ["pending_operations", "clotures_journees", "mouvements_stock"];
+      if (payload.journee) tableStores.push("journees_vente", "missions_stock");
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(tableStores, "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const closureStore = transaction.objectStore("clotures_journees");
+        const movementStore = transaction.objectStore("mouvements_stock");
+        const operationRequest = operationStore.get(safeOperationId);
+        const closureRequest = closureStore.get(closure.salon_id);
+        const movementRequests = movementRows.map((row) => movementStore.get(row.mouvement_stock_id));
+        const dayRequest = payload.journee ? transaction.objectStore("journees_vente").get(payload.journee.journee_id) : null;
+        const stockRequest = payload.mission_stock ? transaction.objectStore("missions_stock").get(payload.mission_stock.mission_id) : null;
+        const requests = [operationRequest, closureRequest, ...movementRequests, ...(dayRequest ? [dayRequest] : []), ...(stockRequest ? [stockRequest] : [])];
+        const results = new Array(requests.length);
+        let remaining = requests.length;
+        let answer;
+        let failure;
+        const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
+        const decide = () => {
+          if (--remaining > 0) return;
+          const [operation, savedClosure, ...rest] = results;
+          if (!operation) { abort(new Error("Opération locale de clôture introuvable.")); return; }
+          if (operation.state === "confirmed") {
+            answer = { confirmed: true, idempotent: true, operation_id: safeOperationId };
+            return;
+          }
+          if (!savedClosure) { abort(new Error("Clôture locale absente au retour serveur.")); return; }
+          const serverCursor = Number(serverReceipt.server_cursor) || 0;
+          const updatedAt = String(serverReceipt.updated_at || savedClosure.updated_at || nowIso());
+          const nextClosure = {
+            ...savedClosure,
+            updated_at: updatedAt,
+            _server_revision: Number(revisionMap[`clotures_journees:${closure.salon_id}`]) ||
+              Number(savedClosure._server_revision) + 1,
+            _v3_sync_state: "synced"
+          };
+          closureStore.put(nextClosure);
+          let offset = 0;
+          for (const movement of movementRows) {
+            const saved = rest[offset++];
+            if (!saved) { abort(new Error("Mouvement de clôture absent au retour serveur.")); return; }
+            movementStore.put({
+              ...saved,
+              updated_at: updatedAt,
+              _server_revision: Number(revisionMap[`mouvements_stock:${movement.mouvement_stock_id}`]) ||
+                Number(saved._server_revision) + 1,
+              _v3_sync_state: "synced"
+            });
+          }
+          let nextDay;
+          let nextStock;
+          if (payload.journee) {
+            nextDay = rest[offset++];
+            nextStock = rest[offset++];
+            if (!nextDay || !nextStock) { abort(new Error("Patch de journée ou mission absent au retour serveur.")); return; }
+            transaction.objectStore("journees_vente").put({ ...nextDay, updated_at: updatedAt,
+              _server_revision: Number(revisionMap[`journees_vente:${nextDay.journee_id}`]) || Number(nextDay._server_revision) + 1,
+              _v3_sync_state: "synced" });
+            transaction.objectStore("missions_stock").put({ ...nextStock, updated_at: updatedAt,
+              _server_revision: Number(revisionMap[`missions_stock:${nextStock.mission_id}`]) || Number(nextStock._server_revision) + 1,
+              _v3_sync_state: "synced" });
+          }
+          operationStore.put({
+            ...operation,
+            state: "confirmed",
+            claimed_by: "",
+            lease_until: "",
+            confirmed_at: nowIso(),
+            server_cursor: serverCursor,
+            server_receipt: { status: "confirmed", idempotent: Boolean(serverReceipt.idempotent),
+              server_cursor: serverCursor, revision: revisionMap },
+            last_error: ""
+          });
+          answer = { confirmed: true, idempotent: false, operation_id: safeOperationId, server_cursor: serverCursor };
+        };
+        requests.forEach((request, index) => {
+          request.onsuccess = () => { results[index] = request.result; decide(); };
+          request.onerror = () => abort(request.error || new Error("Lecture de confirmation de clôture impossible."));
+        });
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Confirmation locale de clôture annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    async function persistStockPreparationBundle(bundle, operation) {
+      const missionStock = normalizedEntity("missions_stock", bundle?.mission_stock || bundle?.missionStock);
+      const stockId = String(missionStock.mission_id || "").trim();
+      if (!stockId) throw new TypeError("Une préparation de stock doit référencer une mission_stock.");
+      if (!operation || String(operation.type || "") !== "stock-preparation.save" || !String(operation.operation_id || "").trim()) {
+        throw new TypeError("Une opération stable de préparation de stock est requise.");
+      }
+      const days = (Array.isArray(bundle.journees) ? bundle.journees : []).map((row) => normalizedEntity("journees_vente", row));
+      const movements = (Array.isArray(bundle.mouvements) ? bundle.mouvements : []).map((row) => normalizedEntity("mouvements_stock", row));
+      const dayIds = days.map((row) => String(row.journee_id || "").trim());
+      const movementIds = movements.map((row) => String(row.mouvement_stock_id || "").trim());
+      if (dayIds.some((id) => !id) || new Set(dayIds).size !== dayIds.length ||
+          days.some((row) => String(row.stock_mission_id || "") !== stockId)) {
+        throw new TypeError("Les journées préparées doivent référencer la mission de stock et avoir des identifiants uniques.");
+      }
+      if (movementIds.some((id) => !id) || new Set(movementIds).size !== movementIds.length ||
+          movements.some((row) => String(row.stock_mission_id || "") !== stockId || !String(row.journee_id || "").trim() ||
+            (dayIds.length && !dayIds.includes(String(row.journee_id))))) {
+        throw new TypeError("Les mouvements préparés doivent référencer la mission de stock et leurs journées.");
+      }
+      const expected = operation.payload?.expected_revisions || bundle.expected_revisions || {};
+      const missionRevision = Number(expected.mission_stock ?? missionStock._server_revision ?? 0);
+      const dayRevisions = Object.fromEntries(days.map((row) => [row.journee_id,
+        Number(expected.days?.[row.journee_id] ?? row._server_revision ?? 0)]));
+      const movementRevisions = Object.fromEntries(movements.map((row) => [row.mouvement_stock_id,
+        Number(expected.movements?.[row.mouvement_stock_id] ?? row._server_revision ?? 0)]));
+      if (![missionRevision, ...Object.values(dayRevisions), ...Object.values(movementRevisions)]
+        .every((revision) => Number.isSafeInteger(revision) && revision >= 0)) {
+        throw new TypeError("Révisions serveur invalides dans la préparation de stock.");
+      }
+      const payload = operation.payload || {
+        mission_stock: missionStock, journees: days, mouvements,
+        expected_revisions: { mission_stock: missionRevision, days: dayRevisions, movements: movementRevisions }
+      };
+      const fingerprint = String(operation.payload_fingerprint || stableJson(payload));
+      const now = nowIso();
+      const operationRecord = {
+        ...operation,
+        operation_id: String(operation.operation_id),
+        type: "stock-preparation.save",
+        payload,
+        payload_fingerprint: fingerprint,
+        user_id: String(operation.user_id || ""),
+        state: operation.state || "pending",
+        attempts: Number(operation.attempts) || 0,
+        created_at: String(operation.created_at || now),
+        next_attempt_at: String(operation.next_attempt_at || now)
+      };
+      const localMission = { ...missionStock, _server_revision: missionRevision, _v3_sync_state: "pending" };
+      const localDays = days.map((row) => ({ ...row, _server_revision: dayRevisions[row.journee_id], _v3_sync_state: "pending" }));
+      const localMovements = movements.map((row) => ({ ...row, _server_revision: movementRevisions[row.mouvement_stock_id], _v3_sync_state: "pending" }));
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["missions_stock", "journees_vente", "mouvements_stock", "pending_operations"], "readwrite");
+        const stockStore = transaction.objectStore("missions_stock");
+        const dayStore = transaction.objectStore("journees_vente");
+        const movementStore = transaction.objectStore("mouvements_stock");
+        const operationStore = transaction.objectStore("pending_operations");
+        const requests = [operationStore.get(operationRecord.operation_id), stockStore.get(stockId),
+          ...localDays.map((row) => dayStore.get(row.journee_id)),
+          ...localMovements.map((row) => movementStore.get(row.mouvement_stock_id))];
+        const results = new Array(requests.length);
+        let remaining = requests.length;
+        let answer;
+        let failure;
+        const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
+        const decide = () => {
+          if (--remaining > 0) return;
+          const [priorOperation, priorMission, ...rest] = results;
+          if (priorOperation) {
+            if (priorOperation.type === operationRecord.type && priorOperation.payload_fingerprint === fingerprint) {
+              answer = { saved: false, idempotent: true, local: true, operation_id: operationRecord.operation_id };
+              return;
+            }
+            abort(makeError("ConflictError", "operation_id réutilisé avec un payload différent."));
+            return;
+          }
+          if (!priorMission || Number(priorMission._server_revision ?? 0) !== missionRevision || priorMission._v3_sync_state === "pending") {
+            abort(makeError("ConflictError", "La mission de stock locale ne correspond pas à la révision serveur lue."));
+            return;
+          }
+          const priorDays = rest.slice(0, localDays.length);
+          for (let index = 0; index < localDays.length; index += 1) {
+            const prior = priorDays[index];
+            if (!prior || Number(prior._server_revision ?? 0) !== dayRevisions[localDays[index].journee_id] || prior._v3_sync_state === "pending") {
+              abort(makeError("ConflictError", "Une journée locale ne correspond pas à sa révision serveur."));
+              return;
+            }
+          }
+          const priorMovements = rest.slice(localDays.length);
+          for (let index = 0; index < localMovements.length; index += 1) {
+            const prior = priorMovements[index];
+            const expectedRevision = movementRevisions[localMovements[index].mouvement_stock_id];
+            if ((expectedRevision === 0 && prior) || (expectedRevision > 0 &&
+                (!prior || Number(prior._server_revision ?? 0) !== expectedRevision || prior._v3_sync_state === "pending"))) {
+              abort(makeError("ConflictError", "Un mouvement local ne correspond pas à sa révision serveur."));
+              return;
+            }
+          }
+          try {
+            stockStore.put(localMission);
+            for (const row of localDays) dayStore.put(row);
+            for (const row of localMovements) movementStore.put(row);
+            operationStore.add(operationRecord);
+            answer = { saved: true, local: true, operation_id: operationRecord.operation_id };
+          } catch (error) { abort(error); }
+        };
+        requests.forEach((request, index) => {
+          request.onsuccess = () => { results[index] = request.result; decide(); };
+          request.onerror = () => abort(request.error || new Error("Lecture locale de préparation de stock impossible."));
+        });
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Écriture locale de préparation de stock annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    async function confirmStockPreparationOperation(operationId, serverReceipt = {}) {
+      const safeOperationId = String(operationId || "").trim();
+      if (!safeOperationId) throw new TypeError("operation_id manquant pour confirmer la préparation.");
+      const queued = await get("pending_operations", safeOperationId);
+      if (!queued || queued.type !== "stock-preparation.save") throw new Error("Opération locale de préparation inconnue.");
+      const payload = queued.payload || {};
+      const mission = payload.mission_stock;
+      const days = Array.isArray(payload.journees) ? payload.journees : [];
+      const movements = Array.isArray(payload.mouvements) ? payload.mouvements : [];
+      if (!mission?.mission_id) throw new Error("Mission de stock absente du payload de préparation.");
+      const revisionMap = serverReceipt.revision || {};
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["pending_operations", "missions_stock", "journees_vente", "mouvements_stock"], "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const stockStore = transaction.objectStore("missions_stock");
+        const dayStore = transaction.objectStore("journees_vente");
+        const movementStore = transaction.objectStore("mouvements_stock");
+        const requests = [operationStore.get(safeOperationId), stockStore.get(mission.mission_id),
+          ...days.map((row) => dayStore.get(row.journee_id)),
+          ...movements.map((row) => movementStore.get(row.mouvement_stock_id))];
+        const results = new Array(requests.length);
+        let remaining = requests.length;
+        let answer;
+        let failure;
+        const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
+        const decide = () => {
+          if (--remaining > 0) return;
+          const [operation, savedMission, ...rest] = results;
+          if (!operation) { abort(new Error("Opération locale de préparation introuvable.")); return; }
+          if (operation.state === "confirmed") { answer = { confirmed: true, idempotent: true, operation_id: safeOperationId }; return; }
+          if (!savedMission) { abort(new Error("Mission de stock locale absente au retour serveur.")); return; }
+          const updatedAt = String(serverReceipt.updated_at || savedMission.updated_at || nowIso());
+          const cursor = Number(serverReceipt.server_cursor) || 0;
+          const revisionFor = (table, key, saved) => Number(revisionMap[`${table}:${key}`]) || Number(saved._server_revision || 0) + 1;
+          stockStore.put({ ...savedMission, updated_at: updatedAt,
+            _server_revision: revisionFor("missions_stock", mission.mission_id, savedMission), _v3_sync_state: "synced" });
+          let offset = 0;
+          for (const row of days) {
+            const saved = rest[offset++];
+            if (!saved) { abort(new Error("Journée locale absente au retour serveur.")); return; }
+            dayStore.put({ ...saved, updated_at: updatedAt,
+              _server_revision: revisionFor("journees_vente", row.journee_id, saved), _v3_sync_state: "synced" });
+          }
+          for (const row of movements) {
+            const saved = rest[offset++];
+            if (!saved) { abort(new Error("Mouvement local absent au retour serveur.")); return; }
+            movementStore.put({ ...saved, updated_at: updatedAt,
+              _server_revision: revisionFor("mouvements_stock", row.mouvement_stock_id, saved), _v3_sync_state: "synced" });
+          }
+          operationStore.put({ ...operation, state: "confirmed", claimed_by: "", lease_until: "",
+            confirmed_at: nowIso(), server_cursor: cursor,
+            server_receipt: { status: "confirmed", idempotent: Boolean(serverReceipt.idempotent),
+              server_cursor: cursor, revision: revisionMap }, last_error: "" });
+          answer = { confirmed: true, idempotent: false, operation_id: safeOperationId, server_cursor: cursor };
+        };
+        requests.forEach((request, index) => {
+          request.onsuccess = () => { results[index] = request.result; decide(); };
+          request.onerror = () => abort(request.error || new Error("Lecture locale de confirmation de préparation impossible."));
+        });
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Confirmation locale de préparation annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    function validateEventPlanBundle(bundle, operation) {
+      const inscription = normalizedEntity("inscriptions_evenements", bundle?.inscription);
+      const mission = bundle?.event || bundle?.mission
+        ? normalizedEntity("missions_vente", bundle.event || bundle.mission) : null;
+      const days = Array.isArray(bundle?.journees) ? bundle.journees.map((row) => normalizedEntity("journees_vente", row)) : [];
+      const operationId = String(operation?.operation_id || "").trim();
+      if (!/^[A-Za-z0-9._:-]{8,128}$/.test(operationId) || String(operation?.type || "") !== "event-plan.save") {
+        throw new TypeError("Identifiant et type d'opération de plan évènement invalides.");
+      }
+      const inscriptionId = String(inscription.inscription_id || "").trim();
+      if (!inscriptionId) throw new TypeError("L'inscription doit posséder un inscription_id stable.");
+      const missionId = String(mission?.mission_id || "").trim();
+      if (mission && (!missionId || String(mission.inscription_id || "") !== inscriptionId ||
+          String(inscription.evenement_id || inscription.mission_id || "") !== missionId)) {
+        throw new TypeError("L'évènement doit être lié à la même inscription.");
+      }
+      if (mission && (!isIsoCalendarDate(mission.date_debut) || !isIsoCalendarDate(mission.date_fin) ||
+          String(mission.date_fin) < String(mission.date_debut))) {
+        throw new TypeError("Les dates ISO de l'évènement sont invalides.");
+      }
+      if (days.length > 100 || (days.length && !mission)) throw new TypeError("Lot de journées invalide ou sans évènement.");
+      const expected = bundle.expected_revisions || {};
+      const rows = [{ store: "inscriptions_evenements", table: "inscriptions_evenements", key: inscriptionId,
+        record: inscription, revision: Number(expected.inscription ?? inscription._server_revision ?? 0) }];
+      if (mission) rows.push({ store: "missions_vente", table: "missions_vente", key: missionId,
+        record: mission, revision: Number(expected.mission ?? mission._server_revision ?? 0) });
+      const dayIds = new Set();
+      const activeDates = new Set();
+      for (const day of days) {
+        const dayId = String(day.journee_id || "").trim();
+        const status = String(day.statut || "prevu").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+        if (!dayId || dayIds.has(dayId) || String(day.mission_id || "") !== missionId ||
+            String(day.evenement_id || missionId) !== missionId || String(day.stock_mission_id || "").trim() ||
+            !["prevu", "annule"].includes(status) || day.started_at || day.closed_at || !isIsoCalendarDate(day.date) ||
+            (status === "prevu" && (String(day.date) < String(mission.date_debut) || String(day.date) > String(mission.date_fin) || activeDates.has(String(day.date))))) {
+          throw new TypeError("Journée invalide ou déjà utilisée pour modifier un plan évènement.");
+        }
+        dayIds.add(dayId);
+        if (status === "prevu") activeDates.add(String(day.date));
+        rows.push({ store: "journees_vente", table: "journees_vente", key: dayId, record: day,
+          revision: Number(expected.days?.[dayId] ?? day._server_revision ?? 0) });
+      }
+      if (rows.some((row) => !Number.isSafeInteger(row.revision) || row.revision < 0)) {
+        throw new TypeError("Révisions serveur invalides pour le plan évènement.");
+      }
+      const payload = { inscription, event: mission, journees: days,
+        expected_revisions: { inscription: rows[0].revision, mission: mission ? rows.find((row) => row.table === "missions_vente").revision : null,
+          days: Object.fromEntries(rows.filter((row) => row.table === "journees_vente").map((row) => [row.key, row.revision])) } };
+      return { operationId, rows, payload };
+    }
+
+    async function persistEventPlanBundle(bundle, operation) {
+      const validated = validateEventPlanBundle(bundle, operation);
+      const fingerprint = stableJson(validated.payload);
+      const operationRecord = {
+        ...operation,
+        operation_id: validated.operationId,
+        type: "event-plan.save",
+        payload: validated.payload,
+        payload_fingerprint: fingerprint,
+        state: operation.state || "pending",
+        attempts: Number(operation.attempts) || 0,
+        created_at: String(operation.created_at || nowIso()),
+        next_attempt_at: String(operation.next_attempt_at || nowIso())
+      };
+      const storeNames = [...new Set([...validated.rows.map((row) => row.store), "pending_operations"])];
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeNames, "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const operationRequest = operationStore.get(operationRecord.operation_id);
+        const requests = validated.rows.map((row) => transaction.objectStore(row.store).get(row.key));
+        const results = new Array(requests.length);
+        let remaining = requests.length + 1;
+        let answer;
+        let failure;
+        const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
+        const decide = () => {
+          if (--remaining > 0) return;
+          const priorOperation = results[0];
+          const priorRows = results.slice(1);
+          if (priorOperation) {
+            if (priorOperation.type === operationRecord.type && priorOperation.payload_fingerprint === fingerprint) {
+              answer = { saved: false, idempotent: true, local: true, operation_id: operationRecord.operation_id };
+              return;
+            }
+            abort(makeError("ConflictError", "operation_id réutilisé avec un contenu différent."));
+            return;
+          }
+          for (let index = 0; index < validated.rows.length; index += 1) {
+            const row = validated.rows[index], prior = priorRows[index];
+            if ((row.revision === 0 && prior) || (row.revision > 0 && (!prior ||
+                Number(prior._server_revision || 0) !== row.revision || prior._v3_sync_state === "pending"))) {
+              abort(makeError("ConflictError", `La révision locale de ${row.store}:${row.key} est obsolète.`));
+              return;
+            }
+          }
+          try {
+            validated.rows.forEach((row) => transaction.objectStore(row.store).put({
+              ...row.record, _server_revision: row.revision, _v3_sync_state: "pending"
+            }));
+            operationStore.add(operationRecord);
+            answer = { saved: true, local: true, operation_id: operationRecord.operation_id };
+          } catch (error) { abort(error); }
+        };
+        operationRequest.onsuccess = () => { results[0] = operationRequest.result; decide(); };
+        operationRequest.onerror = () => abort(operationRequest.error || new Error("Lecture de l'opération évènement impossible."));
+        requests.forEach((request, index) => {
+          request.onsuccess = () => { results[index + 1] = request.result; decide(); };
+          request.onerror = () => abort(request.error || new Error("Lecture du plan évènement impossible."));
+        });
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Écriture locale du plan évènement annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    async function confirmEventPlanOperation(operationId, serverReceipt = {}) {
+      const safeOperationId = String(operationId || "").trim();
+      const queued = await get("pending_operations", safeOperationId);
+      if (!queued || queued.type !== "event-plan.save") throw new Error("Opération locale de plan évènement inconnue.");
+      const payload = queued.payload || {};
+      const rows = [
+        ...(payload.inscription ? [{ store: "inscriptions_evenements", table: "inscriptions_evenements", row: payload.inscription }] : []),
+        ...(payload.event ? [{ store: "missions_vente", table: "missions_vente", row: payload.event }] : []),
+        ...(Array.isArray(payload.journees) ? payload.journees.map((row) => ({ store: "journees_vente", table: "journees_vente", row })) : [])
+      ];
+      if (!rows.length) throw new Error("Le plan évènement local ne contient aucune ligne.");
+      const revisionMap = serverReceipt.revision || {};
+      const storeNames = [...new Set(["pending_operations", ...rows.map((row) => row.store)])];
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeNames, "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const operationRequest = operationStore.get(safeOperationId);
+        const requests = rows.map((item) => transaction.objectStore(item.store).get(item.row[item.store === "inscriptions_evenements" ? "inscription_id" : item.store === "missions_vente" ? "mission_id" : "journee_id"]));
+        const results = new Array(requests.length);
+        let remaining = requests.length + 1;
+        let operation;
+        let answer;
+        let failure;
+        const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
+        const decide = () => {
+          if (--remaining > 0) return;
+          if (!operation || operation.type !== "event-plan.save") { abort(new Error("Opération de plan évènement absente.")); return; }
+          if (operation.state === "confirmed") { answer = { confirmed: true, idempotent: true, operation_id: safeOperationId }; return; }
+          const updatedAt = String(serverReceipt.updated_at || nowIso());
+          for (let index = 0; index < rows.length; index += 1) {
+            const item = rows[index], saved = results[index];
+            const key = item.row[item.store === "inscriptions_evenements" ? "inscription_id" : item.store === "missions_vente" ? "mission_id" : "journee_id"];
+            const revision = Number(revisionMap[`${item.table}:${key}`]);
+            if (!saved || !Number.isSafeInteger(revision) || revision < 1) { abort(new Error(`Accusé serveur incomplet pour ${item.table}:${key}.`)); return; }
+            transaction.objectStore(item.store).put({ ...saved, updated_at: updatedAt, _server_revision: revision, _v3_sync_state: "synced" });
+          }
+          const cursor = Number(serverReceipt.server_cursor) || 0;
+          operationStore.put({ ...operation, state: "confirmed", claimed_by: "", lease_until: "",
+            confirmed_at: nowIso(), server_cursor: cursor,
+            server_receipt: { status: "confirmed", idempotent: Boolean(serverReceipt.idempotent), revision: revisionMap, server_cursor: cursor }, last_error: "" });
+          answer = { confirmed: true, idempotent: false, operation_id: safeOperationId, server_cursor: cursor };
+        };
+        operationRequest.onsuccess = () => { operation = operationRequest.result; decide(); };
+        operationRequest.onerror = () => abort(operationRequest.error || new Error("Lecture de l'opération évènement impossible."));
+        requests.forEach((request, index) => {
+          request.onsuccess = () => { results[index] = request.result; decide(); };
+          request.onerror = () => abort(request.error || new Error("Lecture de confirmation évènement impossible."));
+        });
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Confirmation locale du plan évènement annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    async function enqueueOperation(operation) {
+      if (!operation || !String(operation.operation_id || "").trim() || !String(operation.type || "").trim()) {
+        throw new TypeError("Une opération à synchroniser doit avoir un operation_id et un type stables.");
+      }
+      const record = {
+        ...operation,
+        operation_id: String(operation.operation_id),
+        type: String(operation.type),
+        payload_fingerprint: String(operation.payload_fingerprint || stableJson(operation.payload ?? operation)),
+        state: operation.state || "pending",
+        attempts: Number(operation.attempts) || 0,
+        created_at: String(operation.created_at || nowIso()),
+        next_attempt_at: String(operation.next_attempt_at || nowIso())
+      };
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction("pending_operations", "readwrite");
+        const store = transaction.objectStore("pending_operations");
+        let answer;
+        let failure;
+        const existingRequest = store.get(record.operation_id);
+        existingRequest.onsuccess = () => {
+          const existing = existingRequest.result;
+          if (existing) {
+            if (record.payload_fingerprint && record.payload_fingerprint !== existing.payload_fingerprint) {
+              failure = makeError("ConflictError", "operation_id réutilisé avec un payload différent.");
+              try { transaction.abort(); } catch {}
+              return;
+            }
+            answer = { inserted: false, operation: existing };
+            return;
+          }
+          try {
+            store.add(record);
+            answer = { inserted: true, operation: record };
+          } catch (error) {
+            failure = error;
+            try { transaction.abort(); } catch {}
+          }
+        };
+        existingRequest.onerror = () => {
+          failure = existingRequest.error;
+          try { transaction.abort(); } catch {}
+        };
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Ajout à la file de synchronisation annulé."));
+        transaction.onerror = () => {};
+      });
+    }
+
+    async function updateOperation(operationId, changes) {
+      const current = await get("pending_operations", operationId);
+      if (!current) throw new Error(`Opération locale inconnue : ${operationId}`);
+      const updated = { ...current, ...changes, operation_id: current.operation_id };
+      const db = await open();
+      await new Promise((resolve, reject) => {
+        const transaction = db.transaction("pending_operations", "readwrite");
+        transaction.objectStore("pending_operations").put(updated);
+        transaction.oncomplete = resolve;
+        transaction.onabort = () => reject(transaction.error || new Error("Mise à jour de la file annulée."));
+        transaction.onerror = () => {};
+      });
+      return updated;
+    }
+
+    async function claimOperation(operationId, ownerId, options = {}) {
+      const safeOperationId = String(operationId || "").trim();
+      const safeOwnerId = String(ownerId || "").trim();
+      const now = new Date(options.now || nowIso());
+      const leaseMs = Math.max(1000, Math.min(5 * 60 * 1000, Number(options.leaseMs) || 60 * 1000));
+      if (!safeOperationId || !safeOwnerId || !Number.isFinite(now.getTime())) {
+        throw new TypeError("Identifiant d'opération, propriétaire et date valides requis pour le bail.");
+      }
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction("pending_operations", "readwrite");
+        const store = transaction.objectStore("pending_operations");
+        const request = store.get(safeOperationId);
+        let answer = { claimed: false, reason: "operation_unavailable", operation_id: safeOperationId };
+        let failure;
+        request.onsuccess = () => {
+          const current = request.result;
+          if (!current) return;
+          const state = String(current.state || "");
+          const nextAttempt = Date.parse(current.next_attempt_at || "");
+          const leaseUntil = Date.parse(current.lease_until || "");
+          if (!["pending", "retry", "syncing"].includes(state)) {
+            answer = { claimed: false, reason: "operation_not_pending", operation_id: safeOperationId };
+            return;
+          }
+          if (["pending", "retry"].includes(state) && Number.isFinite(nextAttempt) && nextAttempt > now.getTime()) {
+            answer = { claimed: false, reason: "retry_not_due", operation_id: safeOperationId };
+            return;
+          }
+          if (state === "syncing" && Number.isFinite(leaseUntil) && leaseUntil > now.getTime()) {
+            answer = { claimed: false, reason: "lease_active", operation_id: safeOperationId };
+            return;
+          }
+          const updated = {
+            ...current,
+            state: "syncing",
+            claimed_by: safeOwnerId,
+            claimed_at: now.toISOString(),
+            lease_until: new Date(now.getTime() + leaseMs).toISOString()
+          };
+          try {
+            store.put(updated);
+            answer = { claimed: true, operation: updated };
+          } catch (error) {
+            failure = error;
+            try { transaction.abort(); } catch {}
+          }
+        };
+        request.onerror = () => {
+          failure = request.error;
+          try { transaction.abort(); } catch {}
+        };
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Réservation de synchronisation annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    async function confirmOperation(operationId, serverReceipt = {}) {
+      const safeOperationId = String(operationId || "").trim();
+      if (!safeOperationId) throw new TypeError("operation_id manquant pour confirmer la synchronisation.");
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["pending_operations", "transactions"], "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const salesStore = transaction.objectStore("transactions");
+        const operationRequest = operationStore.get(safeOperationId);
+        let operation;
+        let sale;
+        let answer;
+        let failure;
+
+        const decide = () => {
+          if (!operation) {
+            failure = new Error(`Opération locale inconnue : ${safeOperationId}`);
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          if (String(operation.state) === "confirmed") {
+            answer = { confirmed: true, idempotent: true, operation_id: safeOperationId };
+            return;
+          }
+          const transactionId = String(operation.payload?.transaction?.transaction_id || "").trim();
+          if (operation.type !== "sale.create" || !transactionId || !sale) {
+            failure = new Error("L'accusé local doit retrouver la vente complète liée à l'opération.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+
+          const serverCursor = Number(serverReceipt.server_cursor) || 0;
+          const confirmedAt = nowIso();
+          const updatedOperation = {
+            ...operation,
+            state: "confirmed",
+            claimed_by: "",
+            lease_until: "",
+            confirmed_at: confirmedAt,
+            server_cursor: serverCursor,
+            server_receipt: {
+              status: String(serverReceipt.status || "confirmed"),
+              idempotent: Boolean(serverReceipt.idempotent),
+              server_cursor: serverCursor
+            },
+            last_error: ""
+          };
+          const updatedSale = {
+            ...sale,
+            sync_status: "confirmed",
+            synced_at: confirmedAt,
+            server_cursor: serverCursor
+          };
+          operationStore.put(updatedOperation);
+          salesStore.put(updatedSale);
+          answer = { confirmed: true, idempotent: false, operation_id: safeOperationId, server_cursor: serverCursor };
+        };
+
+        operationRequest.onsuccess = () => {
+          operation = operationRequest.result;
+          if (String(operation?.state) === "confirmed") {
+            answer = { confirmed: true, idempotent: true, operation_id: safeOperationId };
+            return;
+          }
+          const transactionId = String(operation?.payload?.transaction?.transaction_id || "").trim();
+          if (!transactionId) {
+            failure = new Error("Payload de vente absent de l'opération locale.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          const saleRequest = salesStore.get(transactionId);
+          saleRequest.onsuccess = () => { sale = saleRequest.result; decide(); };
+          saleRequest.onerror = () => { failure = saleRequest.error; try { transaction.abort(); } catch {} };
+        };
+        operationRequest.onerror = () => { failure = operationRequest.error; try { transaction.abort(); } catch {} };
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Confirmation locale de synchronisation annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    async function confirmFeeOperation(operationId, serverReceipt = {}) {
+      const safeOperationId = String(operationId || "").trim();
+      if (!safeOperationId) throw new TypeError("operation_id manquant pour confirmer la synchronisation.");
+      const queued = await get("pending_operations", safeOperationId);
+      if (!queued || queued.type !== "fee.upsert") throw new Error("Opération frais locale inconnue.");
+      const feeId = String(queued.payload?.frais?.frais_id || "").trim();
+      const serverRevision = Number(serverReceipt.revision);
+      if (!feeId || !Number.isSafeInteger(serverRevision) || serverRevision < 1) {
+        throw new TypeError("L'accusé serveur des frais doit contenir frais_id et revision.");
+      }
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["pending_operations", "frais"], "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const feeStore = transaction.objectStore("frais");
+        const operationRequest = operationStore.get(safeOperationId);
+        const feeRequest = feeStore.get(feeId);
+        let operation;
+        let fee;
+        let ready = 0;
+        let answer;
+        let failure;
+        const decide = () => {
+          ready += 1;
+          if (ready !== 2) return;
+          if (!operation || operation.type !== "fee.upsert" || !fee) {
+            failure = new Error("L'accusé local doit retrouver l'opération et le frais complet.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          if (String(operation.state) === "confirmed") {
+            answer = { confirmed: true, idempotent: true, operation_id: safeOperationId };
+            return;
+          }
+          const confirmedAt = nowIso();
+          const serverCursor = Number(serverReceipt.server_cursor) || 0;
+          operationStore.put({
+            ...operation,
+            state: "confirmed",
+            claimed_by: "",
+            lease_until: "",
+            confirmed_at: confirmedAt,
+            server_cursor: serverCursor,
+            server_receipt: {
+              status: String(serverReceipt.status || "confirmed"),
+              idempotent: Boolean(serverReceipt.idempotent),
+              revision: serverRevision,
+              server_cursor: serverCursor
+            },
+            last_error: ""
+          });
+          feeStore.put({
+            ...fee,
+            created_at: String(serverReceipt.created_at || fee.created_at || ""),
+            updated_at: String(serverReceipt.updated_at || fee.updated_at || ""),
+            _server_revision: serverRevision,
+            _v3_sync_state: "synced"
+          });
+          answer = { confirmed: true, idempotent: false, operation_id: safeOperationId,
+            server_cursor: serverCursor, revision: serverRevision };
+        };
+        operationRequest.onsuccess = () => { operation = operationRequest.result; decide(); };
+        feeRequest.onsuccess = () => { fee = feeRequest.result; decide(); };
+        operationRequest.onerror = () => { failure = operationRequest.error; try { transaction.abort(); } catch {} };
+        feeRequest.onerror = () => { failure = feeRequest.error; try { transaction.abort(); } catch {} };
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Confirmation locale des frais annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    async function listPendingOperations(limit = 100, asOf = nowIso()) {
+      const rows = await getAll("pending_operations", { limit: 5000 });
+      const nowMs = Date.parse(asOf);
+      const maxRows = Math.max(0, Math.min(500, Number(limit) || 100));
+      return rows
+        .filter((row) => {
+          const state = String(row.state);
+          const nextAttempt = Date.parse(row.next_attempt_at || "");
+          if (["pending", "retry"].includes(state)) {
+            return !Number.isFinite(nextAttempt) || !Number.isFinite(nowMs) || nextAttempt <= nowMs;
+          }
+          const leaseUntil = Date.parse(row.lease_until || "");
+          return state === "syncing" && (!Number.isFinite(leaseUntil) || !Number.isFinite(nowMs) || leaseUntil <= nowMs);
+        })
+        .sort((left, right) => String(left.created_at).localeCompare(String(right.created_at)))
+        .slice(0, maxRows);
+    }
+
+    async function migrateLegacyStorage(keys, options = {}) {
+      if (!localStorageImpl || typeof localStorageImpl.getItem !== "function") {
+        throw new Error("localStorage n'est pas accessible pour la migration historique.");
+      }
+      const results = [];
+      const list = [...new Set((Array.isArray(keys) ? keys : []).map((key) => String(key || "").trim()).filter(Boolean))];
+      for (const storageKey of list) {
+        let rawValue;
+        try { rawValue = localStorageImpl.getItem(storageKey); }
+        catch (error) {
+          results.push({ key: storageKey, state: "read_error", error: String(error?.message || error) });
+          continue;
+        }
+        if (rawValue === null) {
+          results.push({ key: storageKey, state: "missing" });
+          continue;
+        }
+        const importedAt = nowIso();
+        const imported = {
+          storage_key: storageKey,
+          raw_value: String(rawValue),
+          state: "copied",
+          imported_at: importedAt,
+          source: String(options.source || "localStorage")
+        };
+        const db = await open();
+        await new Promise((resolve, reject) => {
+          const transaction = db.transaction(["legacy_imports", "migration_state"], "readwrite");
+          transaction.objectStore("legacy_imports").put(imported);
+          transaction.objectStore("migration_state").put({
+            key: `localStorage:${storageKey}`,
+            state: "copied",
+            imported_at: importedAt
+          });
+          transaction.oncomplete = resolve;
+          transaction.onabort = () => reject(transaction.error || new Error(`Copie de ${storageKey} annulée.`));
+          transaction.onerror = () => {};
+        });
+        const verified = await get("legacy_imports", storageKey);
+        if (verified?.raw_value !== String(rawValue)) {
+          throw new Error(`La vérification de transfert a échoué pour ${storageKey}.`);
+        }
+        await new Promise((resolve, reject) => {
+          const transaction = db.transaction("migration_state", "readwrite");
+          transaction.objectStore("migration_state").put({
+            key: `localStorage:${storageKey}`,
+            state: "verified",
+            imported_at: importedAt,
+            verified_at: nowIso()
+          });
+          transaction.oncomplete = resolve;
+          transaction.onabort = () => reject(transaction.error || new Error(`Validation de ${storageKey} annulée.`));
+          transaction.onerror = () => {};
+        });
+        results.push({ key: storageKey, state: "verified", bytes: String(rawValue).length });
+      }
+      return results;
+    }
+
+    async function diagnostics() {
+      const db = await open();
+      const counts = {};
+      const names = Array.from(db.objectStoreNames);
+      for (const name of names) {
+        counts[name] = await open().then((current) => requestResult(current.transaction(name, "readonly").objectStore(name).count()));
+      }
+      let estimate = null;
+      try {
+        if (globalThis.navigator?.storage?.estimate) estimate = await globalThis.navigator.storage.estimate();
+      } catch {}
+      return {
+        database_name: databaseName,
+        database_version: db.version,
+        object_stores: counts,
+        storage_estimate: estimate ? { usage: estimate.usage ?? null, quota: estimate.quota ?? null } : null
+      };
+    }
+
+    function close() {
+      if (database) database.close();
+      database = null;
+      databasePromise = null;
+    }
+
+    return Object.freeze({
+      name: databaseName,
+      version: DATABASE_VERSION,
+      stores: Object.freeze(Object.keys(INDEXES)),
+      open,
+      close,
+      get,
+      getAll,
+      putEntities,
+      putEntity,
+      deleteEntity,
+      persistSaleBundle,
+      persistEntityOperation,
+      persistClosureBundle,
+      persistStockPreparationBundle,
+      persistEventPlanBundle,
+      enqueueOperation,
+      updateOperation,
+      claimOperation,
+      confirmOperation,
+      confirmFeeOperation,
+      confirmClosureOperation,
+      confirmStockPreparationOperation,
+      confirmEventPlanOperation,
+      listPendingOperations,
+      migrateLegacyStorage,
+      diagnostics
+    });
+  }
+
+  const api = Object.freeze({
+    create: createStorage,
+    databaseName: DEFAULT_DATABASE_NAME,
+    databaseVersion: DATABASE_VERSION,
+    entityStores: Object.freeze(Object.keys(ENTITY_STORES)),
+    technicalStores: Object.freeze(Object.keys(TECHNICAL_STORES))
+  });
+  globalThis.LugdurumStorageV3 = api;
+  if (typeof module === "object" && module.exports) module.exports = api;
+})();

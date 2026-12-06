@@ -2,10 +2,17 @@
   "name": "lugdurum-webapp",
   "private": true,
   "scripts": {
-    "test:e2e:home": "playwright test tests/e2e"
+    "test:e2e:home": "playwright test tests/e2e",
+    "test:v3:idb": "node --test tests/v3-storage.test.cjs",
+    "test:v3:sync": "node --test tests/v3-sync.test.cjs",
+    "test:v3:worker": "node --test tests/v3-worker.test.cjs",
+    "test:v3:import": "node --test tests/v3-import.test.cjs",
+    "prepare:v3:import": "node ops/prepare-v3-import.cjs",
+    "generate:v3:schema": "node ops/generate-v3-schema.cjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.56.1",
+    "fake-indexeddb": "^6.2.9",
     "http-server": "^14.1.1"
   }
 }
