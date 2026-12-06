@@ -181,7 +181,7 @@
     const root = qs("#v3ProductGrid");
     if (!root) return;
     const products = state.catalogue.filter((item) => Number(item.format_cl) === state.formatCl &&
-      (isTrue(item.vendable_seul, false) || isTrue(item.composable_coffret, false)))
+      isTrue(item.vendable_seul, false))
       .sort((a, b) => toNumber(a.ordre_affichage, 9999) - toNumber(b.ordre_affichage, 9999));
     if (!products.length) {
       root.innerHTML = '<p class="v3SaleMuted">Aucun produit actif pour ce format.</p>';

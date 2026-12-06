@@ -84,6 +84,10 @@ test('vente rapide V3 lit le Worker puis conserve une simulation isolée sans cr
             sku_id: 'TEST_VT_50', parfum_code: 'VT', parfum_nom: 'Vanille Tonka',
             format_cl: 50, gamme_tarif: 'CLASSIQUE', vendable_seul: true,
             composable_coffret: false, actif: true, visible_webapp: true, ordre_affichage: 1
+          }, {
+            sku_id: 'TEST_CF_50', parfum_code: 'CF', parfum_nom: 'Coffret uniquement',
+            format_cl: 50, gamme_tarif: 'CLASSIQUE', vendable_seul: false,
+            composable_coffret: true, actif: true, visible_webapp: true, ordre_affichage: 2
           }],
           offresVente: [{
             offre_id: 'TEST_BTL_50', libelle: 'Bouteille 50 cL', type_offre: 'bouteille',
@@ -111,6 +115,7 @@ test('vente rapide V3 lit le Worker puis conserve une simulation isolée sans cr
   await expect(page.locator('#v3QuickSaleApp')).toBeVisible();
   await expect(page.locator('#v3SaleContextMeta')).toContainText('Worker en ligne');
   await expect(page.locator('[data-add-sku="TEST_VT_50"]')).toBeVisible();
+  await expect(page.locator('[data-add-sku="TEST_CF_50"]')).toHaveCount(0);
   await expect(page.locator('#v3CartTotal')).toContainText('0,00');
 
   await page.locator('[data-add-sku="TEST_VT_50"]').click();
