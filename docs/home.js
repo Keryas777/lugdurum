@@ -2341,8 +2341,10 @@
     }
     state.manualSelectionThisSession = true;
     state.forceSelectedDay = true;
+    // The V3 preview keeps the chosen day in memory for the Worker request;
+    // saveSelectedDayId deliberately skips localStorage in that mode.
+    saveSelectedDayId(selectedId);
     if (!V3_HOME_PREVIEW) {
-      saveSelectedDayId(selectedId);
       saveExplicitDaySelection(true);
     }
     state.homeRequestId += 1;
