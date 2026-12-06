@@ -177,7 +177,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.23');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.24');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 1);
 });
