@@ -7,6 +7,9 @@
     try { return Number(api()?.getPendingWritesCount?.()) || 0; }
     catch { return 0; }
   };
+  let pendingWritesCountFromSyncEvent = null;
+  const getCurrentPendingWritesCount = () =>
+    pendingWritesCountFromSyncEvent ?? getPendingWritesCount();
 
   const COLLECTIVE_GOAL = {
     id: "noel-2026",
@@ -175,7 +178,7 @@
     remainingNode.textContent = complete
       ? "Félicitations ! Le dernier objectif est atteint 🎉"
       : `${collectiveGoalProgressFormat.format(activeTarget - safeAmount)} restants`;
-    syncNode.textContent = getPendingWritesCount() > 0
+    syncNode.textContent = getCurrentPendingWritesCount() > 0
       ? cached ? "Total précédent · ventes à synchroniser" : "Ventes en attente de synchronisation"
       : cached ? "Dernier total connu" : "";
 
@@ -401,6 +404,17 @@
     if (typeof guard === "function") canRefresh = guard;
     window.addEventListener("offline", () => {
       if (lastPayload) renderCollectiveGoal(lastPayload, { cached: true });
+    });
+    window.addEventListener("lugdurum:sync-status", event => {
+      const detail = event.detail || {};
+      const pendingCount = detail.pending_count == null ? NaN : Number(detail.pending_count);
+      pendingWritesCountFromSyncEvent = Number.isFinite(pendingCount)
+        ? Math.max(0, Math.trunc(pendingCount))
+        : null;
+      if (lastPayload) renderCollectiveGoal(lastPayload, { cached: !navigator.onLine });
+      if (detail.status === "synced" && (detail.synced_count > 0 || detail.last_synced_action)) {
+        refreshCollectiveGoal({ force: true });
+      }
     });
     const toggle = qs("#collectiveGoalToggle");
     const details = qs("#collectiveGoalDetails");
