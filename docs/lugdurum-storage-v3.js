@@ -274,6 +274,7 @@
       const lines = bundle?.lines;
       const movements = bundle?.movements;
       const operation = bundle?.operation;
+      const paymentAttemptId = String(bundle?.payment_attempt_id || operation?.payload?.payment_attempt_id || "").trim();
       if (!transaction || !String(transaction.transaction_id || "").trim()) {
         throw new TypeError("La vente doit posséder un transaction_id stable.");
       }
@@ -292,16 +293,24 @@
       if (new Set(lineIds).size !== lineIds.length || new Set(movementIds).size !== movementIds.length) {
         throw new TypeError("Les identifiants de lignes et de mouvements doivent être uniques dans la vente.");
       }
-      return { transaction, lines, movements, operation };
+      const provider = String(transaction.paiement_provider || "").trim().toUpperCase();
+      const foreignTxId = String(transaction.sumup_foreign_tx_id || "").trim();
+      const usesSumup = provider === "SUMUP" || Boolean(foreignTxId);
+      if (usesSumup && (!paymentAttemptId || provider !== "SUMUP" || !foreignTxId ||
+          !["CB", "MIXTE"].includes(String(transaction.mode_paiement || "").trim().toUpperCase()))) {
+        throw new TypeError("Une vente SumUp requiert sa tentative vérifiée.");
+      }
+      if (!usesSumup && paymentAttemptId) throw new TypeError("Tentative SumUp sans paiement correspondant.");
+      return { transaction, lines, movements, operation, paymentAttemptId, foreignTxId };
     }
 
     async function persistSaleBundle(bundle) {
-      const { transaction: sale, lines, movements, operation } = validateSaleBundle(bundle);
-      const fingerprint = stableJson({ transaction: sale, lines, movements });
+      const { transaction: sale, lines, movements, operation, paymentAttemptId, foreignTxId } = validateSaleBundle(bundle);
+      const fingerprint = stableJson({ transaction: sale, lines, movements, ...(paymentAttemptId ? { payment_attempt_id: paymentAttemptId } : {}) });
       const operationRecord = {
         operation_id: String(operation.operation_id),
         type: String(operation.type || "sale.create"),
-        payload: { transaction: sale, lines, movements },
+        payload: { transaction: sale, lines, movements, ...(paymentAttemptId ? { payment_attempt_id: paymentAttemptId } : {}) },
         payload_fingerprint: fingerprint,
         user_id: String(operation.user_id || sale.user_id || ""),
         created_at: String(operation.created_at || nowIso()),
@@ -312,29 +321,61 @@
       };
       const db = await open();
       return new Promise((resolve, reject) => {
-        const storeNames = ["transactions", "ventes_lignes", "mouvements_stock", "pending_operations"];
+        const storeNames = ["transactions", "ventes_lignes", "mouvements_stock", "pending_operations",
+          ...(paymentAttemptId ? ["payment_attempts"] : [])];
         const idbTransaction = db.transaction(storeNames, "readwrite");
         const salesStore = idbTransaction.objectStore("transactions");
         const operationsStore = idbTransaction.objectStore("pending_operations");
         const saleRequest = salesStore.get(sale.transaction_id);
         const operationRequest = operationsStore.get(operationRecord.operation_id);
+        const attemptRequest = paymentAttemptId
+          ? idbTransaction.objectStore("payment_attempts").get(paymentAttemptId) : null;
+        const requestCount = paymentAttemptId ? 3 : 2;
         let ready = 0;
         let priorSale;
         let priorOperation;
+        let priorAttempt;
         let answer = { saved: true, local: true, operation_id: operationRecord.operation_id };
         let failure;
 
         const decide = () => {
           ready += 1;
-          if (ready !== 2) return;
+          if (ready !== requestCount) return;
           if (priorOperation || priorSale) {
-            if (priorOperation?.payload_fingerprint === fingerprint && priorSale) {
+            if (priorOperation?.payload_fingerprint === fingerprint && priorSale &&
+                (!paymentAttemptId || priorAttempt?.state === "consumed")) {
               answer = { saved: false, idempotent: true, local: true, operation_id: operationRecord.operation_id };
               return;
             }
             failure = makeError("ConflictError", "Une vente ou opération avec cet identifiant existe déjà avec un contenu différent.");
             try { idbTransaction.abort(); } catch {}
             return;
+          }
+
+          if (paymentAttemptId) {
+            const saleCents = (value) => {
+              const amount = Number(String(value ?? "").trim().replace(",", "."));
+              if (!Number.isFinite(amount)) return null;
+              const cents = Math.round(amount * 100);
+              return Math.abs(amount * 100 - cents) < 0.00001 ? cents : null;
+            };
+            const mode = String(sale.mode_paiement || "").trim().toUpperCase();
+            const expectedCents = mode === "CB" ? saleCents(sale.total_encaisse_ttc)
+              : mode === "MIXTE" ? saleCents(sale.montant_cb) : null;
+            const matchingAttempt = priorAttempt && priorAttempt.state === "verified" &&
+              priorAttempt.transaction_id === sale.transaction_id && priorAttempt.foreign_tx_id === foreignTxId &&
+              priorAttempt.user_id === String(sale.user_id || "") && priorAttempt.mission_id === String(sale.mission_id || "") &&
+              priorAttempt.journee_id === String(sale.journee_id || "") &&
+              priorAttempt.stock_mission_id === String(sale.stock_mission_id || "") &&
+              Number(priorAttempt.amount_cents) === expectedCents && priorAttempt.currency === "EUR";
+            if (!matchingAttempt) {
+              failure = makeError("InvalidStateError", "La tentative vérifiée ne correspond pas au montant ou au contexte de la vente.");
+              try { idbTransaction.abort(); } catch {}
+              return;
+            }
+            idbTransaction.objectStore("payment_attempts").put({
+              ...priorAttempt, state: "consumed", consumed_operation_id: operationRecord.operation_id, updated_at: nowIso()
+            });
           }
 
           try {
@@ -351,8 +392,10 @@
         };
         saleRequest.onsuccess = () => { priorSale = saleRequest.result; decide(); };
         operationRequest.onsuccess = () => { priorOperation = operationRequest.result; decide(); };
+        if (attemptRequest) attemptRequest.onsuccess = () => { priorAttempt = attemptRequest.result; decide(); };
         saleRequest.onerror = () => { failure = saleRequest.error; };
         operationRequest.onerror = () => { failure = operationRequest.error; };
+        if (attemptRequest) attemptRequest.onerror = () => { failure = attemptRequest.error; try { idbTransaction.abort(); } catch {} };
         idbTransaction.oncomplete = () => resolve(answer);
         idbTransaction.onabort = () => reject(failure || idbTransaction.error || new Error("La sauvegarde locale de la vente a échoué."));
         idbTransaction.onerror = () => { failure = failure || idbTransaction.error; };

@@ -97,6 +97,42 @@ test('sync posts one sale, then atomically marks its local record confirmed', as
   assert.equal(transaction.server_cursor, 64);
 });
 
+test('sync carries the verified SumUp attempt ID with the sale bundle', async () => {
+  const storage = makeStorage();
+  const bundle = saleBundle('SUMUP');
+  const attemptId = 'TEST_SYNC_SUMUP_ATTEMPT_001';
+  const eventId = 'TEST_SYNC_EVENT_SUMUP';
+  const foreignTxId = 'LUG_1764928800000_123E4567-E89B-12D3-A456-426614174000';
+  Object.assign(bundle.transaction, {
+    mission_id: eventId,
+    mode_paiement: 'CB', paiement_provider: 'SUMUP', paiement_statut: 'PAYE',
+    source: 'SUMUP', sumup_foreign_tx_id: foreignTxId
+  });
+  const attempt = {
+    attempt_id: attemptId, transaction_id: bundle.transaction.transaction_id, foreign_tx_id: foreignTxId,
+    user_id: bundle.transaction.user_id, mission_id: eventId,
+    journee_id: bundle.transaction.journee_id, stock_mission_id: bundle.transaction.stock_mission_id,
+    amount_cents: 1800, currency: 'EUR', state: 'verified', created_at: FIXED_NOW.toISOString()
+  };
+  await storage.persistPaymentAttempt(attempt);
+  await storage.persistSaleBundle({ ...bundle, payment_attempt_id: attemptId });
+  let request;
+  const sync = createSync(storage, async (url, options) => {
+    request = { url, options };
+    return new Response(JSON.stringify({ ok: true, status: 'confirmed', idempotent: false, server_cursor: 65 }), {
+      status: 201, headers: { 'content-type': 'application/json' }
+    });
+  });
+
+  const result = await sync.syncOnce();
+  const payload = JSON.parse(request.options.body);
+  assert.equal(result.processed, 1);
+  assert.equal(payload.payment_attempt_id, attemptId);
+  assert.equal(payload.transaction.sumup_foreign_tx_id, foreignTxId);
+  assert.equal((await storage.get('payment_attempts', attemptId)).state, 'consumed');
+  assert.equal((await storage.get('pending_operations', bundle.operation.operation_id)).state, 'confirmed');
+});
+
 test('sync posts a fee upsert and confirms its server revision locally', async () => {
   const storage = makeStorage();
   const fee = {

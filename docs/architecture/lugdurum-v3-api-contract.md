@@ -56,7 +56,7 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 | `GET /api/v3/changes?cursor=0&limit=100` | Utilisateur authentifié et actif | Flux borné du journal de changements. L'administrateur voit tous les changements ; le vendeur ne reçoit que les lignes encore présentes et visibles dans son périmètre. |
 | `POST /api/v3/payments/attempts` | Utilisateur authentifié ; préproduction seulement avec `PAYMENT_ATTEMPTS_WRITE_ENABLED=true` | Crée une tentative SumUp durable et à usage vendeur, liée à une journée, son évènement d'origine et sa mission de stock. La devise est EUR, le montant est en centimes et la référence externe doit être une UUID aléatoire longue. Expiration après 30 minutes. |
 | `POST /api/v3/payments/verify` | Utilisateur authentifié ; préproduction seulement avec `SUMUP_VERIFICATION_ENABLED=true` et les secrets SumUp configurés dans le Worker | Vérifie la tentative enregistrée auprès de l'API SumUp côté serveur, compare référence, marchand, montant et devise, refuse échec/remboursement/chargeback, limite les vérifications, et ne conserve que l'état minimal. Le jeton et la réponse brute SumUp ne sont jamais renvoyés ni enregistrés. |
-| `POST /api/v3/sync/sales` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Accepte `operation_id`, `transaction` et `lines`. Le Worker écrit transaction, lignes, mouvements dérivés et curseur de changement dans un batch atomique. SumUp non vérifié est refusé. Le branchement de l'accusé de tentative au lot de vente reste à terminer avant activation. |
+| `POST /api/v3/sync/sales` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Accepte `operation_id`, `transaction`, `lines` et, pour SumUp, `payment_attempt_id`. Le Worker écrit transaction, lignes, mouvements dérivés, consommation de preuve vérifiée et curseur de changement dans un batch atomique. Une tentative non vérifiée, déjà consommée ou discordante est refusée. |
 | `POST /api/v3/sync/fees` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Upsert idempotent d'un frais attribué à l'utilisateur authentifié, avec `expected_revision`, contrôle du contexte évènement/journée/stock et journal de changement atomique. Accepte l'alias V2 `montant` ou le champ canonique `montant_ttc`, en rejetant deux montants contradictoires. |
 | `POST /api/v3/sync/closures` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit le snapshot de clôture, les mouvements de comptage, la journée et la mission de stock dans un batch D1 idempotent et protégé par révisions. |
 | `POST /api/v3/sync/stock-preparation` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit les mouvements `PREPARATION`, la mission de stock et les journées liées dans un batch D1 idempotent ; vérifie les révisions, la mission active et l'affectation vendeur à chaque journée. |
@@ -201,10 +201,38 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
   lus uniquement côté Worker; aucune clé SumUp n'est présente dans Git ou le
   frontend. Aucun paiement ne peut être initié par ces routes.
 - Limite de ce lot : la page `.21` n'enregistre pas encore les tentatives et
-  n'appelle pas les routes `.22`; le Worker vente refuse toujours les tickets
-  SumUp au stade de la synchronisation. Les ventes SumUp restent donc
-  désactivées jusqu'au raccordement atomique d'une tentative vérifiée au bundle
-  IndexedDB → Worker/D1 et aux tests de stock/idempotence associés.
+  n'appelle pas les routes `.22`; le lot `.23` raccorde maintenant l'API de
+  vente et la file IndexedDB, sans encore changer le parcours de la page. Aucun
+  paiement réel, lancement SumUp ou vente V3 depuis l'interface n'est activé.
+
+### Consommation atomique de la preuve SumUp (`.23`)
+
+- Une vente indique `paiement_provider: "SUMUP"`, la référence externe et
+  `payment_attempt_id`. Pour un paiement CB intégral, le montant de la preuve
+  doit égaler `total_encaisse_ttc`; pour `MIXTE`, il doit égaler exactement la
+  part `montant_cb`. Les espèces et chèques restent ventilés dans la
+  transaction. La source conserve `SUMUP` pour une CB seule et
+  `WEBAPP_MIXTE` pour un paiement partagé.
+- Le stockage IndexedDB n'enregistre le ticket et l'opération `sale.create`
+  que si la tentative locale vérifiée correspond à l'identité, au contexte
+  vendeur/journée/évènement/stock, à la référence et au montant. La même
+  transaction IndexedDB marque la tentative `consumed`, les lignes de vente,
+  les mouvements et la file. Un échec annule toutes ces écritures.
+- Le synchroniseur transmet le `payment_attempt_id`. Le Worker relit la
+  tentative D1, puis consomme une seule fois son identifiant d'opération et
+  écrit le ticket, ses lignes, les mouvements, le stock et `change_log` dans
+  le même batch D1. La preuve peut être synchronisée après la fenêtre de
+  vérification initiale si elle a déjà été marquée `verified`; les opérations
+  locales restent ainsi rejouables hors ligne. Un montant, vendeur, jour,
+  évènement, stock ou référence différent ne consomme pas la preuve.
+- Le rejeu du même `operation_id` et du même contenu retourne l'accusé existant.
+  Une autre opération ne peut réutiliser une tentative consommée. Les tests
+  couvrent CB intégral, portion CB de `MIXTE`, mismatch, rejeu, réutilisation
+  et rollback complet si le batch D1 échoue.
+- L'interface `.21` reste un aperçu de simulation locale et n'appelle pas ces
+  routes. `SALES_WRITE_ENABLED`, `PAYMENT_ATTEMPTS_WRITE_ENABLED` et
+  `SUMUP_VERIFICATION_ENABLED` restent fermés par défaut; les secrets SumUp
+  restent absents de la préproduction. Aucun paiement réel n'est lancé.
 
 ### Accueil
 

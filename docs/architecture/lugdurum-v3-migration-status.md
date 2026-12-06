@@ -1,6 +1,6 @@
 # Lugdurum V3 — suivi de migration
 
-Dernière mise à jour : 6 décembre 2026, reprise `.22` après premier contrôle CI. Le commit `414ff30de19e56bd8f31e4ed6eee9f9f3079dc8c` sauvegarde la migration D1 `0004`, la persistance locale des tentatives SumUp et les routes Worker de développement. Les workflows V3, vente rapide et simulation Apps Script réussissent (`47689266689`, `47689266979`, `47689266997`); le navigateur échoue à 199/204 (`47689266654`) : trois assertions attendent encore le schéma IDB v1, le scénario paiement mixte dépasse 30 s sous WebKit et un rendu asynchrone efface le message de journée étrangère refusée. Correctifs locaux en attente d'un nouveau checkpoint : assertion IDB v2, délai WebKit porté à 60 s, invalidation de la lecture accueil en vol après refus. La suite Node locale passe 357/357; navigateurs Playwright absents du checkout local, le navigateur n'a donc pas pu être reproduit ici. Aucune migration D1 ni version `.22` n'a été déployée. Lecture Cloudflare fraîche : Worker `lugdurum-api-v3-dev` toujours en développement, D1 `lugdurum-v3-dev` toujours en `0001`–`0003` avec 36 tables applicatives; `BUSINESS_WRITE_ENABLED`, `SALES_WRITE_ENABLED`, les deux nouveaux drapeaux SumUp et les bindings SumUp sont absents. PR #78 reste en brouillon; production inchangée.
+Dernière mise à jour : 6 décembre 2026, reprise `.23`. HEAD distant vérifié : `288517f0f466aa2f53166a1738262e2580cf6cbe` (`.22` avec correction d’état de sélection). La matrice CI de ce commit est verte après relance du seul job navigateur échoué : V3 `47692259747`, vente rapide `47692259712`, simulation Apps Script `47692259835`, navigateur `47692259751`; un premier essai navigateur avait expiré à 203/204 sur WebKit, puis le rerun a réussi. Le lot `.23` raccorde maintenant la preuve SumUp vérifiée à la sauvegarde locale atomique et à `/sync/sales`; changements locaux non encore sauvegardés, contrôles ciblés `93/93` réussis. La suite Node complète est à relancer après mise à jour du journal. Lecture Cloudflare directe antérieure à ce lot : Worker `.17` actif à 100 %, D1 en `0001`–`0003` avec 36 tables applicatives; tous les drapeaux métier/SumUp et credentials SumUp sont absents. Aucun changement de préproduction lors de cette reprise. PR #78 reste ouverte et en brouillon; production inchangée.
 
 ## Instructions permanentes de mission
 
@@ -17,7 +17,7 @@ Dernière mise à jour : 6 décembre 2026, reprise `.22` après premier contrôl
 - Base actuelle de la PR : `9a006f95ea1820f4b5811ae0e97d9d7e349d4d3e` (PR #85, total quotidien de l'objectif Noël, après #84).
 - Branche de travail : `work/lugdurum-v3-indexeddb-d1`.
 - PR principale : [#78 — brouillon](https://github.com/Keryas777/lugdurum/pull/78).
-- Dernier HEAD distant vérifié : `b54163ca9a08ffbd7ed523a84635d8a6dd40322b`; il contient les lots `.19` Frais, `.20` accueil/objectif, `.21` aperçu de vente rapide, `.22` socle SumUp et les premiers correctifs de CI. Le correctif du message de journée refusée est prêt à être poussé avec ce journal. PR #78 reste ouverte, non fusionnée et en brouillon.
+- Dernier HEAD distant vérifié : `288517f0f466aa2f53166a1738262e2580cf6cbe`; il contient les lots `.19` à `.22` ainsi que le correctif du message de journée refusée. Le lot `.23` est en cours localement avant checkpoint non-force. PR #78 reste ouverte, non fusionnée et en brouillon.
 - Jalons précédents conservés : préparation du stock `.14` (`254c582…`) et synchronisation atomique du plan d'évènement `.15` (`f416b8d…`).
 - Production : aucune modification des pages, Apps Script, Google Sheets, SumUp ou PWA par ce chantier.
 - Workflows examinés : les workflows PR sont des validations ; les deux workflows Apps Script de déploiement sont déclenchés manuellement (`workflow_dispatch`). La branche V3 ne déclenche pas ces déploiements.
@@ -65,7 +65,7 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 | Évènements et journées | `missions.*`, `saisie-ancienne-journee.*`, `journees-cloturees.*`, `saveJournee` | reprises d'historiques, statuts et contexte journée | mêmes transitions et liens mission/journée | Création d'un plan lié `.15/.16`; édition générale, saisie historique, clôture/réouverture et pages associées restent à migrer |
 | Missions et préparation stock | `missions.*`, `preparation-stock.*`, `saveMissionStockBundle`, `saveStockPreparation` | file locale ; stock partagé et reports | `stock-preparation.save` atomique dans IndexedDB et batch D1 avec révisions, affectations et idempotence | Sauvegarde V3 opt-in testée et incluse dans le Worker `.15`; pages V2, création de mission et lecture V3 ciblée restent à migrer |
 | Vente rapide | `vente-rapide.*`, `getVenteRapideData`, `saveVenteRapideBundle`, `saveTransaction` | panier, queue, protections quota et idempotence V2 | IndexedDB pour le cache et le panier ; Worker contrôle les bundles et le stock ; lectures ciblées du catalogue, contexte et CA journée | `.21` aperçu localhost authentifié en lecture Worker, cache IndexedDB lié au vendeur/journée avec rétention de 7 jours, panier et simulations isolées dans `sync_meta`. Aucun ticket métier, mouvement ou envoi Worker n'est créé. Coffrets, remises, cadeaux, validation du stock disponible et synchronisation restent à migrer; aucun basculement par défaut |
-| SumUp et paiements mixtes | `vente-rapide.js`, `lugdurum-payment.js`, `getSumupPaymentStatus`, vérification Apps Script | tentative persistée, retour non autoritaire, reprise et rapprochement | état de paiement séparé de la vente locale et idempotence serveur | `.22` socle Worker/IndexedDB sauvegardé; après CI verte, migration `0004` et Worker seront déployés uniquement en développement avec les flags fermés. Page et file de vente restent à raccorder; aucun vrai paiement ni vente SumUp permis |
+| SumUp et paiements mixtes | `vente-rapide.js`, `lugdurum-payment.js`, `getSumupPaymentStatus`, vérification Apps Script | tentative persistée, retour non autoritaire, reprise et rapprochement | état de paiement séparé de la vente locale et idempotence serveur | `.23` raccorde la tentative vérifiée au bundle IndexedDB et à `/sync/sales`; preuves consommées atomiquement en IDB/D1 et non réutilisables. Code local en attente de checkpoint et CI; migration `0004` et Worker `.23` à déployer uniquement en développement après CI verte, flags fermés. Page `.21` encore en simulation; aucun vrai paiement ou vente V3 d’interface permis |
 | Frais et clôtures | `frais.*`, `cloture.*`, `getClotureData`, `saveFrais`, `saveCloture` | queue, snapshots et rapports de clôture | opérations de frais et clôture idempotentes avec révisions ; lot de clôture comprend mouvements, journée et mission | `.19` branche Frais en aperçu localhost : lecture Worker + cache IDB, opérations locales atomiques et file `fee.upsert`, sans fallback Sheets. Préproduction réelle : lecture 200, création/réexécution idempotente/annulation testées sur un frais synthétique de 0 €; flag métier retiré ensuite. Clôture encore V2 |
 | Objectifs collectifs | `dashboard.*`, `getCollectiveGoal`, `getCollectiveGoalSellerDetails` | caches et filtre d'accès | configuration D1 dynamique, agrégations SQL en centimes et détail vendeur compact | `.20` panneau d'accueil et détail reliés au Worker dans l'aperçu local authentifié; pas de cache V2 lu/écrit en mode aperçu. Autres écrans dashboard et mode hors ligne à migrer |
 | Dashboard, revenus et statistiques | `dashboard.*`, `revenus.*`, `stats-annee.*`, `stats-evenements.*`, `stats-produits.*` | caches reconstructibles | agrégations SQL et pagination historique | À migrer |
@@ -145,8 +145,52 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 - Après corrections sauvegardées dans `b54163c`, la deuxième matrice passe à `203/204` (`47690946896`) : seuls les re-rendus WebKit rétablissent le libellé normal après un refus. Les workflows V3, vente rapide et Apps Script restent verts. Correctif local actuel : le refus est conservé dans l'état d'affichage jusqu'à une sélection valide ou un changement de session.
 - Vérifications locales après correctif : `node --test tests/*.test.cjs` passe `357/357`, `node --check docs/home.js` et `git diff --check` réussissent. Chromium/WebKit ne sont pas installés dans le checkout.
 - Préproduction relue le 6 décembre : Worker `.17` à 100 % (`88abb1f3-3334-4a5e-828f-d68dd24d4a78`, déploiement `04d5b1a2-52c6-42b1-9f19-37cec43d6728`); D1 `0001`–`0003`, 36 tables; bindings `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT` présents et inchangés. Tous les drapeaux écriture/SumUp et credentials SumUp sont absents. Aucun appel réel à SumUp ni changement production.
-- Prochaines actions : checkpoint non-force de ce correctif et du journal; relancer les workflows CI. S'ils sont tous verts, appliquer `0004` uniquement à `lugdurum-v3-dev`, déployer le Worker `.22` en développement avec les drapeaux fermés et sans secrets SumUp, puis relire santé, schéma et configuration. Ensuite raccorder la page de vente et la file à la tentative vérifiée et au bundle atomique avant toute activation.
+- Suite au jalon `.22` : les correctifs WebKit/état de journée ont été sauvegardés dans `288517f`; la CI de ce commit est maintenant verte après rerun navigateur. Le raccordement `.23` est décrit ci-dessous; sa migration `0004` n’est pas encore appliquée en préproduction.
 
+## Reprise autonome — lot `.23` consommation atomique SumUp
+
+- État de départ : branche `work/lugdurum-v3-indexeddb-d1`, HEAD distant
+  `288517f0f466aa2f53166a1738262e2580cf6cbe`; PR #78 reste ouverte et en
+  brouillon. Le Worker actif demeure en `.17`, D1 en migration `0003` avec
+  36 tables applicatives. Aucun déploiement ou changement D1 n’a été effectué
+  durant cette reprise.
+- `db/migrations/0004_sumup_payment_attempts.sql` ajoute
+  `consumed_operation_id` unique; le checksum a été ajusté avant application
+  (migration `0004` absente en préproduction à l’état de départ).
+- `/sync/sales` accepte maintenant `payment_attempt_id` pour une preuve déjà
+  vérifiée. Le Worker contrôle l’état, le vendeur, la référence externe,
+  l’évènement, la journée, la mission de stock, EUR et le montant en centimes.
+  Le total CB doit correspondre exactement pour `CB`; pour `MIXTE`, seule la
+  part `montant_cb` est liée à la preuve. Vente, lignes, mouvements, journal,
+  curseur et consommation de preuve sont écrits dans le même batch D1. Le
+  rejeu identique est idempotent et une autre vente ne peut réutiliser la
+  tentative consommée.
+- `persistSaleBundle()` valide la preuve vérifiée dans IndexedDB et écrit le
+  ticket, les lignes, mouvements, opération en file et état `consumed` dans une
+  transaction locale unique. Le synchroniseur propage ensuite
+  `payment_attempt_id`; les tests couvrent succès CB, part CB MIXTE, mismatch,
+  rejeu, réutilisation et rollback local/D1. Une preuve vérifiée peut être
+  synchronisée hors ligne après sa fenêtre initiale de 30 minutes.
+- Changements locaux : migration `0004`, `worker/index.mjs`, façade stockage,
+  synchroniseur, contrat API et tests unitaires/intégration. Contrôles ciblés
+  : `93/93` réussis; vérifications de syntaxe et `git diff --check` réussies.
+  Suite Node complète : `364/364`; contrôles syntaxe et `git diff --check` réussis. Nouvelle CI du checkpoint `.23` reste à effectuer.
+- Limite fonctionnelle : l’aperçu `.21` reste simulé et ne crée aucune vente
+  métier; la page ne crée ni ne vérifie de tentative et n’appelle pas SumUp.
+  Aucun vrai paiement n’est lancé. Les drapeaux `SALES_WRITE_ENABLED`,
+  `PAYMENT_ATTEMPTS_WRITE_ENABLED` et `SUMUP_VERIFICATION_ENABLED` restent
+  absents/fermés; aucun secret SumUp n’est configuré.
+- Reprise précise : lancer la suite Node complète et contrôles syntaxe; mettre
+  à jour ce journal et le corps de PR; sauvegarder le lot sur la même branche
+  avec une mise à jour non-force basée sur `288517f`; attendre les quatre
+  workflows CI. Si tous réussissent, relire la connexion Cloudflare
+  « Lugdurum », appliquer uniquement la migration `0004` à `lugdurum-v3-dev`,
+  déployer le Worker `.23` sur `lugdurum-api-v3-dev` avec les drapeaux fermés,
+  puis vérifier santé, schéma, bindings et absence des secrets. Ne jamais
+  toucher à `main`, la PWA de production, Apps Script, Google Sheets, les
+  paiements réels ou le compte Cloudflare MSF. Le jalon suivant est le
+  raccordement progressif de l’interface et de la file de vente, qui reste
+  derrière les verrous jusqu’à validation complète.
 ## Reprise autonome — lot `.20`
 
 - PR #78 reste ouverte, non fusionnée et en brouillon. Le correctif de sélection est au commit `8410344861087e6a95c4195fb5ab6ff3b4a97859`; son checkpoint documentaire distant est `d32f4a4c1a4fe3d594301aa3346933cf27ea0b73`. Le Worker n'a pas changé dans le lot `.20`. La production, Google Sheets et Apps Script sont inchangés.

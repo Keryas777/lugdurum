@@ -1398,18 +1398,26 @@ function validateSaleShape(body, authUser) {
   const paymentMode = String(transaction.mode_paiement || "").trim().toUpperCase();
   if (!new Set(["ESP", "ESPECES", "CHQ", "CHEQUE", "CB", "MIXTE"]).has(paymentMode)) throw new TypeError("unsupported_payment_mode");
   const provider = String(transaction.paiement_provider || "").trim().toUpperCase();
-  if (provider === "SUMUP" || String(transaction.sumup_foreign_tx_id || "").trim()) {
+  const foreignTxId = String(transaction.sumup_foreign_tx_id || "").trim();
+  const paymentAttemptId = String(body?.payment_attempt_id || "").trim();
+  const usesSumup = provider === "SUMUP" || Boolean(foreignTxId);
+  if (!new Set(["", "EXTERNE", "SUMUP"]).has(provider)) throw new TypeError("unsupported_payment_provider");
+  if (usesSumup && (provider !== "SUMUP" || !foreignTxId || !paymentAttemptId || !["CB", "MIXTE"].includes(paymentMode))) {
     throw new TypeError("payment_verification_required");
   }
-  if (!new Set(["", "EXTERNE"]).has(provider)) throw new TypeError("unsupported_payment_provider");
-  const expectedSource = paymentMode === "CB" ? "WEBAPP_CB_MANUEL"
+  if (!usesSumup && paymentAttemptId) throw new TypeError("payment_attempt_not_applicable");
+  const expectedSource = usesSumup && paymentMode === "CB" ? "SUMUP"
+    : paymentMode === "CB" ? "WEBAPP_CB_MANUEL"
     : paymentMode === "MIXTE" ? "WEBAPP_MIXTE"
       : ["CHQ", "CHEQUE"].includes(paymentMode) ? "WEBAPP_CHEQUE" : "WEBAPP_ESPECES";
   if (String(transaction.source || "").trim() !== expectedSource) throw new TypeError("payment_source_mismatch");
   const totalCents = moneyToCents(transaction.total_encaisse_ttc, "total_encaisse_ttc");
   if (totalCents <= 0) throw new TypeError("invalid_paid_total");
-  if (paymentMode === "CB" && (provider !== "EXTERNE" || !String(transaction.note || "").trim())) {
+  if (paymentMode === "CB" && provider === "EXTERNE" && !String(transaction.note || "").trim()) {
     throw new TypeError("external_card_confirmation_required");
+  }
+  if (paymentMode === "CB" && !new Set(["EXTERNE", "SUMUP"]).has(provider)) {
+    throw new TypeError("payment_verification_required");
   }
 
   const lines = rawLines.map((input) => {
@@ -1435,9 +1443,9 @@ function validateSaleShape(body, authUser) {
     if (cash < 0 || card < 0 || cheque < 0 || cash + card + cheque !== totalCents || [cash, card, cheque].filter((part) => part > 0).length < 2) {
       throw new TypeError("invalid_mixed_payment");
     }
-    if (card > 0 && provider !== "EXTERNE") throw new TypeError("payment_verification_required");
-    if (card > 0 && !String(transaction.note || "").trim()) throw new TypeError("external_card_confirmation_required");
-    if (card === 0 && provider === "EXTERNE") throw new TypeError("payment_provider_mismatch");
+    if (card > 0 && !new Set(["EXTERNE", "SUMUP"]).has(provider)) throw new TypeError("payment_verification_required");
+    if (card > 0 && provider === "EXTERNE" && !String(transaction.note || "").trim()) throw new TypeError("external_card_confirmation_required");
+    if (card === 0 && new Set(["EXTERNE", "SUMUP"]).has(provider)) throw new TypeError("payment_provider_mismatch");
   }
 
   const lineCatalogCents = lines.reduce((sum, line) => {
@@ -1483,7 +1491,10 @@ function validateSaleShape(body, authUser) {
   if (new Set(movements.map((movement) => movement.mouvement_stock_id)).size !== lines.length || lineIds.length !== lines.length) {
     throw new TypeError("duplicate_movement_id");
   }
-  return { operationId, transaction, lines, movements, eventId, dayId, stockId, transactionId };
+  const sumupAmountCents = paymentMode === "CB" ? totalCents
+    : paymentMode === "MIXTE" ? moneyToCents(transaction.montant_cb ?? 0, "montant_cb") : 0;
+  return { operationId, paymentAttemptId: usesSumup ? paymentAttemptId : "", sumupAmountCents,
+    foreignTxId, transaction, lines, movements, eventId, dayId, stockId, transactionId };
 }
 
 function saleContextGuardSql() {
@@ -2359,20 +2370,85 @@ async function saveSaleBundle(request, env, authUser) {
     return json({ ok: false, error: code.split(":")[0] }, status);
   }
 
-  const payloadJson = JSON.stringify(canonicalize({ transaction: sale.transaction, lines: sale.lines }));
+  const salePayload = { transaction: sale.transaction, lines: sale.lines,
+    ...(sale.paymentAttemptId ? { payment_attempt_id: sale.paymentAttemptId } : {}) };
+  const payloadJson = JSON.stringify(canonicalize(salePayload));
   const fingerprint = await sha256(payloadJson);
   const now = new Date().toISOString();
   const resultJson = JSON.stringify({ transaction_id: sale.transactionId, line_count: sale.lines.length, movement_count: sale.movements.length });
   const guard = saleContextGuardSql();
   const stockGuard = saleStockGuardSql(sale);
   const contextParams = [authUser.user_id, authUser.role, sale.dayId, sale.eventId, sale.stockId, authUser.user_id, sale.stockId];
+
+  const replayIfPresent = async () => {
+    const existing = await env.DB.prepare(`SELECT operation_type, user_id, payload_fingerprint, status, result_json, server_cursor
+      FROM sync_operations WHERE operation_id = ?`).bind(sale.operationId).first();
+    if (!existing) return null;
+    if (existing.operation_type !== "sale.create" || existing.user_id !== authUser.user_id ||
+        existing.payload_fingerprint !== fingerprint || existing.status !== "confirmed") {
+      return json({ ok: false, error: "idempotency_conflict" }, 409);
+    }
+    if (sale.paymentAttemptId) {
+      const consumed = await env.DB.prepare(`SELECT attempt_id FROM sumup_payment_attempts
+        WHERE attempt_id = ? AND transaction_id = ? AND foreign_tx_id = ? AND user_id = ?
+          AND consumed_operation_id = ? AND state = 'consumed'`)
+        .bind(sale.paymentAttemptId, sale.transactionId, sale.foreignTxId, authUser.user_id, sale.operationId).first();
+      if (!consumed) return json({ ok: false, error: "payment_attempt_conflict" }, 409);
+    }
+    const transactionExists = await env.DB.prepare("SELECT transaction_id FROM transactions WHERE transaction_id = ?")
+      .bind(sale.transactionId).first();
+    if (!transactionExists) return json({ ok: false, error: "sale_write_incomplete" }, 503);
+    return json({ ok: true, status: "confirmed", idempotent: true,
+      ...(existing.result_json ? JSON.parse(existing.result_json) : {}), server_cursor: Number(existing.server_cursor || 0) });
+  };
+
+  try {
+    const replay = await replayIfPresent();
+    if (replay) return replay;
+  } catch { return json({ ok: false, error: "sale_idempotency_read_failed" }, 503); }
+
+  if (sale.paymentAttemptId) {
+    let attempt;
+    try {
+      attempt = await env.DB.prepare(`SELECT attempt_id, transaction_id, foreign_tx_id, user_id, mission_id,
+        journee_id, stock_mission_id, amount_cents, currency, state, verified_at
+        FROM sumup_payment_attempts WHERE attempt_id = ? AND user_id = ?`)
+        .bind(sale.paymentAttemptId, authUser.user_id).first();
+    } catch { return json({ ok: false, error: "payment_attempt_read_failed" }, 503); }
+    if (!attempt) return json({ ok: false, error: "payment_attempt_not_found" }, 404);
+    if (attempt.state !== "verified" || !attempt.verified_at) {
+      return json({ ok: false, error: attempt.state === "consumed" ? "payment_attempt_consumed" : "payment_attempt_not_verified" }, 409);
+    }
+    const matches = attempt.transaction_id === sale.transactionId && attempt.foreign_tx_id === sale.foreignTxId &&
+      attempt.user_id === authUser.user_id && attempt.mission_id === sale.eventId && attempt.journee_id === sale.dayId &&
+      attempt.stock_mission_id === sale.stockId && Number(attempt.amount_cents) === sale.sumupAmountCents && attempt.currency === "EUR";
+    if (!matches) return json({ ok: false, error: "payment_attempt_mismatch" }, 409);
+  }
+
   const statements = [];
+  if (sale.paymentAttemptId) {
+    statements.push(env.DB.prepare(`UPDATE sumup_payment_attempts SET state = 'consumed', consumed_operation_id = ?, updated_at = ?
+      WHERE attempt_id = ? AND transaction_id = ? AND foreign_tx_id = ? AND user_id = ? AND mission_id = ?
+        AND journee_id = ? AND stock_mission_id = ? AND amount_cents = ? AND currency = 'EUR'
+        AND state = 'verified' AND verified_at IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM sync_operations WHERE operation_id = ?)
+        AND ${guard} AND ${stockGuard.sql}`)
+      .bind(sale.operationId, now, sale.paymentAttemptId, sale.transactionId, sale.foreignTxId, authUser.user_id,
+        sale.eventId, sale.dayId, sale.stockId, sale.sumupAmountCents, sale.operationId, ...contextParams, ...stockGuard.params));
+  }
+  const consumedAttemptClause = sale.paymentAttemptId ? `AND EXISTS (
+      SELECT 1 FROM sumup_payment_attempts WHERE attempt_id = ? AND transaction_id = ?
+        AND foreign_tx_id = ? AND user_id = ? AND mission_id = ? AND journee_id = ? AND stock_mission_id = ?
+        AND amount_cents = ? AND currency = 'EUR' AND state = 'consumed' AND consumed_operation_id = ?
+    )` : "";
   statements.push(env.DB.prepare(`INSERT OR IGNORE INTO sync_operations
     (operation_id, operation_type, user_id, payload_json, payload_fingerprint, status, result_json, created_at, updated_at, server_cursor)
     SELECT ?, 'sale.create', ?, ?, ?, 'confirmed', ?, ?, ?, NULL
-    WHERE ${guard} AND ${stockGuard.sql}`)
+    WHERE ${guard} AND ${stockGuard.sql} ${consumedAttemptClause}`)
     .bind(sale.operationId, authUser.user_id, payloadJson, fingerprint, resultJson, now, now,
-      ...contextParams, ...stockGuard.params));
+      ...contextParams, ...stockGuard.params,
+      ...(sale.paymentAttemptId ? [sale.paymentAttemptId, sale.transactionId, sale.foreignTxId, authUser.user_id,
+        sale.eventId, sale.dayId, sale.stockId, sale.sumupAmountCents, sale.operationId] : [])));
 
   const tx = makeInsert("transactions", sale.transaction, { operationId: sale.operationId, fingerprint });
   statements.push(env.DB.prepare(tx.sql).bind(...tx.params));
@@ -2401,9 +2477,18 @@ async function saveSaleBundle(request, env, authUser) {
 
   try {
     const result = await env.DB.batch(statements);
-    const changesWritten = Number(result?.[0]?.meta?.changes || 0);
-    const txWritten = Number(result?.[1]?.meta?.changes || 0);
+    const operationIndex = sale.paymentAttemptId ? 1 : 0;
+    const transactionIndex = operationIndex + 1;
+    const changesWritten = Number(result?.[operationIndex]?.meta?.changes || 0);
+    const txWritten = Number(result?.[transactionIndex]?.meta?.changes || 0);
     if (!changesWritten) {
+      const replay = await replayIfPresent();
+      if (replay) return replay;
+      if (sale.paymentAttemptId) {
+        const attempt = await env.DB.prepare("SELECT state FROM sumup_payment_attempts WHERE attempt_id = ? AND user_id = ?")
+          .bind(sale.paymentAttemptId, authUser.user_id).first();
+        if (attempt?.state === "consumed") return json({ ok: false, error: "payment_attempt_consumed" }, 409);
+      }
       const context = await env.DB.prepare(`SELECT CASE WHEN ${guard} THEN 1 ELSE 0 END AS valid`)
         .bind(...contextParams).first();
       return context?.valid
@@ -2416,16 +2501,8 @@ async function saveSaleBundle(request, env, authUser) {
     return json({ ok: true, status: "confirmed", idempotent: false, ...JSON.parse(resultJson), server_cursor: Number(cursor?.cursor || 0) }, 201);
   } catch {
     try {
-      const existing = await env.DB.prepare("SELECT operation_type, user_id, payload_fingerprint, status, result_json, server_cursor FROM sync_operations WHERE operation_id = ?")
-        .bind(sale.operationId).first();
-      if (existing && existing.operation_type === "sale.create" && existing.user_id === authUser.user_id &&
-          existing.payload_fingerprint === fingerprint && existing.status === "confirmed") {
-        const transactionExists = await env.DB.prepare("SELECT transaction_id FROM transactions WHERE transaction_id = ?")
-          .bind(sale.transactionId).first();
-        if (transactionExists) return json({ ok: true, status: "confirmed", idempotent: true,
-          ...(existing.result_json ? JSON.parse(existing.result_json) : {}), server_cursor: Number(existing.server_cursor || 0) });
-      }
-      if (existing) return json({ ok: false, error: "idempotency_conflict" }, 409);
+      const replay = await replayIfPresent();
+      if (replay) return replay;
       const transactionExists = await env.DB.prepare("SELECT transaction_id FROM transactions WHERE transaction_id = ?")
         .bind(sale.transactionId).first();
       if (transactionExists) return json({ ok: false, error: "transaction_id_conflict" }, 409);

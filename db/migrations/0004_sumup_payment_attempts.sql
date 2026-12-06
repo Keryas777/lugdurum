@@ -2,6 +2,7 @@
 CREATE TABLE IF NOT EXISTS sumup_payment_attempts (
   attempt_id TEXT PRIMARY KEY NOT NULL,
   transaction_id TEXT NOT NULL UNIQUE,
+  consumed_operation_id TEXT UNIQUE,
   foreign_tx_id TEXT NOT NULL UNIQUE,
   user_id TEXT NOT NULL,
   mission_id TEXT NOT NULL,
@@ -27,4 +28,4 @@ CREATE INDEX IF NOT EXISTS idx_sumup_attempts_context
   ON sumup_payment_attempts(journee_id, stock_mission_id, mission_id);
 
 INSERT OR IGNORE INTO schema_versions(version, applied_at, checksum)
-VALUES ('0004', strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'v3-schema-0004-sumup-payment-attempts');
+VALUES ('0004', strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'v3-schema-0004-sumup-payment-attempts-consumption-v2');

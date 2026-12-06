@@ -99,7 +99,9 @@
             continue;
           }
           requestPath = "/api/v3/sync/sales";
-          requestBody = { operation_id: operation.operation_id, transaction, lines };
+          requestBody = { operation_id: operation.operation_id, transaction, lines,
+            ...(operation.payload?.payment_attempt_id
+              ? { payment_attempt_id: String(operation.payload.payment_attempt_id) } : {}) };
         } else if (operationType === "fee.upsert") {
           const fee = operation.payload?.frais;
           const expectedRevision = Number(operation.payload?.expected_revision);

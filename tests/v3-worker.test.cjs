@@ -274,6 +274,126 @@ test('missing SumUp credentials are reported without a network call or consuming
   assert.equal(h.database.prepare('SELECT verify_count FROM sumup_payment_attempts WHERE attempt_id=?').get(payload.attempt_id).verify_count, 0);
 });
 
+test('a verified SumUp card attempt is consumed once with the atomic sale bundle', async () => {
+  const foreignTxId = 'LUG_1764928800000_123E4567-E89B-12D3-A456-426614174000';
+  const h = await saleHarness({ paymentAttemptsEnabled: true, sumupVerificationEnabled: true,
+    sumupConfigured: true, sumupFetch: async () => new Response(JSON.stringify({
+      foreign_transaction_id: foreignTxId, merchant_code: 'TESTMERCHANT', amount: 18,
+      currency: 'EUR', status: 'SUCCESSFUL', transaction_code: 'TSTSALE001'
+    }), { status: 200 }) });
+  const attempt = sumupAttemptBody({
+    attempt_id: 'SUMUP_ATTEMPT_SALE_CB_001', transaction_id: 'TEST_TX_V3_SUMUP_CB', amount_cents: 1800
+  });
+  assert.equal((await h.post(attempt, '/api/v3/payments/attempts')).status, 201);
+  assert.equal((await h.post({ attempt_id: attempt.attempt_id }, '/api/v3/payments/verify')).status, 200);
+
+  const sale = h.body('SUMUP_CB');
+  sale.payment_attempt_id = attempt.attempt_id;
+  sale.transaction.mode_paiement = 'CB';
+  sale.transaction.paiement_provider = 'SUMUP';
+  sale.transaction.sumup_foreign_tx_id = foreignTxId;
+  sale.transaction.source = 'SUMUP';
+  const saved = await h.post(sale);
+  assert.equal(saved.status, 201);
+  assert.equal((await saved.json()).status, 'confirmed');
+  const consumed = h.database.prepare(`SELECT state, consumed_operation_id FROM sumup_payment_attempts WHERE attempt_id=?`)
+    .get(attempt.attempt_id);
+  assert.deepEqual({ ...consumed }, { state: 'consumed', consumed_operation_id: sale.operation_id });
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?')
+    .get(sale.transaction.transaction_id).n, 1);
+
+  const replay = await h.post(sale);
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).idempotent, true);
+  const reuse = await h.post({ ...sale, operation_id: 'op:worker-sale-sumup-cb-reuse' });
+  assert.equal(reuse.status, 409);
+  assert.equal((await reuse.json()).error, 'payment_attempt_consumed');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?')
+    .get(sale.transaction.transaction_id).n, 1);
+});
+
+test('verified SumUp mixed payment consumes exactly the CB portion', async () => {
+  const foreignTxId = 'LUG_1764928800000_123E4567-E89B-12D3-A456-426614174000';
+  const h = await saleHarness({ paymentAttemptsEnabled: true, sumupVerificationEnabled: true,
+    sumupConfigured: true, sumupFetch: async () => new Response(JSON.stringify({
+      foreign_transaction_id: foreignTxId, merchant_code: 'TESTMERCHANT', amount: 10,
+      currency: 'EUR', status: 'SUCCESSFUL', transaction_code: 'TSTMIX001'
+    }), { status: 200 }) });
+  const attempt = sumupAttemptBody({
+    attempt_id: 'SUMUP_ATTEMPT_SALE_MIX_001', transaction_id: 'TEST_TX_V3_SUMUP_MIX', amount_cents: 1000
+  });
+  assert.equal((await h.post(attempt, '/api/v3/payments/attempts')).status, 201);
+  assert.equal((await h.post({ attempt_id: attempt.attempt_id }, '/api/v3/payments/verify')).status, 200);
+
+  const sale = h.body('SUMUP_MIX');
+  sale.payment_attempt_id = attempt.attempt_id;
+  sale.transaction.mode_paiement = 'MIXTE';
+  sale.transaction.paiement_provider = 'SUMUP';
+  sale.transaction.sumup_foreign_tx_id = foreignTxId;
+  sale.transaction.source = 'WEBAPP_MIXTE';
+  sale.transaction.montant_esp = 5;
+  sale.transaction.montant_cb = 10;
+  sale.transaction.montant_chq = 3;
+  const saved = await h.post(sale);
+  assert.equal(saved.status, 201);
+  assert.equal(h.database.prepare('SELECT state, amount_cents FROM sumup_payment_attempts WHERE attempt_id=?')
+    .get(attempt.attempt_id).state, 'consumed');
+});
+
+test('a SumUp sale with a different attempt amount writes nothing and leaves proof reusable', async () => {
+  const foreignTxId = 'LUG_1764928800000_123E4567-E89B-12D3-A456-426614174000';
+  const h = await saleHarness({ paymentAttemptsEnabled: true, sumupVerificationEnabled: true,
+    sumupConfigured: true, sumupFetch: async () => new Response(JSON.stringify({
+      foreign_transaction_id: foreignTxId, merchant_code: 'TESTMERCHANT', amount: 19,
+      currency: 'EUR', status: 'SUCCESSFUL'
+    }), { status: 200 }) });
+  const attempt = sumupAttemptBody({
+    attempt_id: 'SUMUP_ATTEMPT_SALE_MISMATCH', transaction_id: 'TEST_TX_V3_SUMUP_MISMATCH', amount_cents: 1900
+  });
+  assert.equal((await h.post(attempt, '/api/v3/payments/attempts')).status, 201);
+  assert.equal((await h.post({ attempt_id: attempt.attempt_id }, '/api/v3/payments/verify')).status, 200);
+  const sale = h.body('SUMUP_MISMATCH');
+  sale.payment_attempt_id = attempt.attempt_id;
+  sale.transaction.mode_paiement = 'CB';
+  sale.transaction.paiement_provider = 'SUMUP';
+  sale.transaction.sumup_foreign_tx_id = foreignTxId;
+  sale.transaction.source = 'SUMUP';
+  const response = await h.post(sale);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, 'payment_attempt_mismatch');
+  assert.equal(h.database.prepare('SELECT state FROM sumup_payment_attempts WHERE attempt_id=?').get(attempt.attempt_id).state, 'verified');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?').get(sale.transaction.transaction_id).n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM sync_operations WHERE operation_id=?').get(sale.operation_id).n, 0);
+});
+
+test('SumUp proof remains verified if the atomic sale batch fails', async () => {
+  const foreignTxId = 'LUG_1764928800000_123E4567-E89B-12D3-A456-426614174000';
+  const h = await saleHarness({ paymentAttemptsEnabled: true, sumupVerificationEnabled: true,
+    sumupConfigured: true, sumupFetch: async () => new Response(JSON.stringify({
+      foreign_transaction_id: foreignTxId, merchant_code: 'TESTMERCHANT', amount: 18,
+      currency: 'EUR', status: 'SUCCESSFUL'
+    }), { status: 200 }) });
+  const attempt = sumupAttemptBody({
+    attempt_id: 'SUMUP_ATTEMPT_SALE_ROLLBACK', transaction_id: 'TEST_TX_V3_SUMUP_ROLLBACK'
+  });
+  assert.equal((await h.post(attempt, '/api/v3/payments/attempts')).status, 201);
+  assert.equal((await h.post({ attempt_id: attempt.attempt_id }, '/api/v3/payments/verify')).status, 200);
+  const sale = h.body('SUMUP_ROLLBACK');
+  sale.payment_attempt_id = attempt.attempt_id;
+  sale.transaction.mode_paiement = 'CB';
+  sale.transaction.paiement_provider = 'SUMUP';
+  sale.transaction.sumup_foreign_tx_id = foreignTxId;
+  sale.transaction.source = 'SUMUP';
+  h.database.exec(`CREATE TRIGGER fail_sumup_sale_change BEFORE INSERT ON change_log
+    WHEN NEW.operation_id='${sale.operation_id}' BEGIN SELECT RAISE(FAIL, 'synthetic change-log failure'); END`);
+
+  const response = await h.post(sale);
+  assert.equal(response.status, 503);
+  assert.equal(h.database.prepare('SELECT state FROM sumup_payment_attempts WHERE attempt_id=?').get(attempt.attempt_id).state, 'verified');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?').get(sale.transaction.transaction_id).n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM sync_operations WHERE operation_id=?').get(sale.operation_id).n, 0);
+});
+
 test('health fails closed when D1 is missing or not migrated', async () => {
   const noBinding = await handleRequest(new Request('https://dev.example/api/v3/health'), {});
   assert.equal(noBinding.status, 503);

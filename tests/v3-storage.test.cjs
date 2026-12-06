@@ -137,6 +137,57 @@ test('persists payment attempts durably, idempotently and with one-way verified 
   await assert.rejects(storage.updatePaymentAttempt(attempt.attempt_id, { state: 'verified' }), /Transition de tentative interdite/);
 });
 
+test('consumes a verified SumUp attempt atomically with the local sale and queue entry', async () => {
+  const storage = makeStorage();
+  const bundle = saleBundle('SUMUP_STORAGE_001');
+  const eventId = 'TEST_EVENT_SUMUP_STORAGE_001';
+  const foreignTxId = 'LUG_1764928800000_123E4567-E89B-12D3-A456-426614174000';
+  Object.assign(bundle.transaction, {
+    mission_id: eventId, mode_paiement: 'CB', paiement_provider: 'SUMUP', paiement_statut: 'PAYE',
+    source: 'SUMUP', sumup_foreign_tx_id: foreignTxId
+  });
+  const attempt = paymentAttempt({
+    transaction_id: bundle.transaction.transaction_id, foreign_tx_id: foreignTxId,
+    user_id: bundle.transaction.user_id, mission_id: eventId,
+    journee_id: bundle.transaction.journee_id, stock_mission_id: bundle.transaction.stock_mission_id,
+    amount_cents: 1800, state: 'verified'
+  });
+  await storage.persistPaymentAttempt(attempt);
+  const queued = await storage.persistSaleBundle({ ...bundle, payment_attempt_id: attempt.attempt_id });
+  const savedAttempt = await storage.get('payment_attempts', attempt.attempt_id);
+  const operation = await storage.get('pending_operations', bundle.operation.operation_id);
+  const replay = await storage.persistSaleBundle({ ...bundle, payment_attempt_id: attempt.attempt_id });
+
+  assert.equal(queued.saved, true);
+  assert.equal(savedAttempt.state, 'consumed');
+  assert.equal(savedAttempt.consumed_operation_id, bundle.operation.operation_id);
+  assert.equal(operation.payload.payment_attempt_id, attempt.attempt_id);
+  assert.equal(replay.idempotent, true);
+  assert.equal((await storage.getAll('transactions')).length, 1);
+});
+
+test('rejects a mismatched verified SumUp attempt without consuming it or writing the sale', async () => {
+  const storage = makeStorage();
+  const bundle = saleBundle('SUMUP_STORAGE_MISMATCH');
+  const eventId = 'TEST_EVENT_SUMUP_STORAGE_MISMATCH';
+  const foreignTxId = 'LUG_1764928800000_123E4567-E89B-12D3-A456-426614174000';
+  Object.assign(bundle.transaction, {
+    mission_id: eventId, mode_paiement: 'CB', paiement_provider: 'SUMUP', paiement_statut: 'PAYE',
+    source: 'SUMUP', sumup_foreign_tx_id: foreignTxId
+  });
+  const attempt = paymentAttempt({
+    transaction_id: bundle.transaction.transaction_id, foreign_tx_id: foreignTxId,
+    user_id: bundle.transaction.user_id, mission_id: eventId,
+    journee_id: bundle.transaction.journee_id, stock_mission_id: bundle.transaction.stock_mission_id,
+    amount_cents: 1801, state: 'verified'
+  });
+  await storage.persistPaymentAttempt(attempt);
+  await assert.rejects(storage.persistSaleBundle({ ...bundle, payment_attempt_id: attempt.attempt_id }), /ne correspond pas/);
+  assert.equal((await storage.get('payment_attempts', attempt.attempt_id)).state, 'verified');
+  assert.equal((await storage.getAll('transactions')).length, 0);
+  assert.equal((await storage.getAll('pending_operations')).length, 0);
+});
+
 test('rejects invalid payment attempt records before writing them', async () => {
   const storage = makeStorage();
   await assert.rejects(storage.persistPaymentAttempt(paymentAttempt({ amount_cents: 0 })), /Montant de tentative invalide/);
