@@ -1,6 +1,6 @@
 # Lugdurum V3 — suivi de migration
 
-Dernière mise à jour : 6 décembre 2026, reprise `.23`. HEAD distant vérifié : `288517f0f466aa2f53166a1738262e2580cf6cbe` (`.22` avec correction d’état de sélection). La matrice CI de ce commit est verte après relance du seul job navigateur échoué : V3 `47692259747`, vente rapide `47692259712`, simulation Apps Script `47692259835`, navigateur `47692259751`; un premier essai navigateur avait expiré à 203/204 sur WebKit, puis le rerun a réussi. Le lot `.23` raccorde maintenant la preuve SumUp vérifiée à la sauvegarde locale atomique et à `/sync/sales`; changements locaux non encore sauvegardés, contrôles ciblés `93/93` réussis. La suite Node complète est à relancer après mise à jour du journal. Lecture Cloudflare directe antérieure à ce lot : Worker `.17` actif à 100 %, D1 en `0001`–`0003` avec 36 tables applicatives; tous les drapeaux métier/SumUp et credentials SumUp sont absents. Aucun changement de préproduction lors de cette reprise. PR #78 reste ouverte et en brouillon; production inchangée.
+Dernière mise à jour : 6 décembre 2026, reprise `.23`. Le checkpoint de code vérifié est `34b7d51607f9d1f81987ec6ede97ccbc3b82ede0`, qui ajoute la consommation atomique de la preuve SumUp en IndexedDB et D1. Suite Node complète `364/364`, tests ciblés `93/93`, syntaxe et `git diff --check` réussis. La CI PR de ce commit a été déclenchée; son état doit être relu avant le déploiement. La dernière lecture directe Cloudflare avant ce lot indiquait Worker `.17` actif et D1 `0001`–`0003` avec 36 tables applicatives; aucun changement de préproduction n’a été effectué pendant cette reprise. Les verrous métier/SumUp et credentials SumUp restent absents. PR #78 reste ouverte et en brouillon; production inchangée.
 
 ## Instructions permanentes de mission
 
@@ -17,7 +17,7 @@ Dernière mise à jour : 6 décembre 2026, reprise `.23`. HEAD distant vérifié
 - Base actuelle de la PR : `9a006f95ea1820f4b5811ae0e97d9d7e349d4d3e` (PR #85, total quotidien de l'objectif Noël, après #84).
 - Branche de travail : `work/lugdurum-v3-indexeddb-d1`.
 - PR principale : [#78 — brouillon](https://github.com/Keryas777/lugdurum/pull/78).
-- Dernier HEAD distant vérifié : `288517f0f466aa2f53166a1738262e2580cf6cbe`; il contient les lots `.19` à `.22` ainsi que le correctif du message de journée refusée. Le lot `.23` est en cours localement avant checkpoint non-force. PR #78 reste ouverte, non fusionnée et en brouillon.
+- Dernier HEAD de code vérifié : `34b7d51607f9d1f81987ec6ede97ccbc3b82ede0`; il contient les lots `.19` à `.23` ainsi que le correctif du message de journée refusée. Le contrôle CI du lot `.23` est en cours. PR #78 reste ouverte, non fusionnée et en brouillon.
 - Jalons précédents conservés : préparation du stock `.14` (`254c582…`) et synchronisation atomique du plan d'évènement `.15` (`f416b8d…`).
 - Production : aucune modification des pages, Apps Script, Google Sheets, SumUp ou PWA par ce chantier.
 - Workflows examinés : les workflows PR sont des validations ; les deux workflows Apps Script de déploiement sont déclenchés manuellement (`workflow_dispatch`). La branche V3 ne déclenche pas ces déploiements.
@@ -65,7 +65,7 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 | Évènements et journées | `missions.*`, `saisie-ancienne-journee.*`, `journees-cloturees.*`, `saveJournee` | reprises d'historiques, statuts et contexte journée | mêmes transitions et liens mission/journée | Création d'un plan lié `.15/.16`; édition générale, saisie historique, clôture/réouverture et pages associées restent à migrer |
 | Missions et préparation stock | `missions.*`, `preparation-stock.*`, `saveMissionStockBundle`, `saveStockPreparation` | file locale ; stock partagé et reports | `stock-preparation.save` atomique dans IndexedDB et batch D1 avec révisions, affectations et idempotence | Sauvegarde V3 opt-in testée et incluse dans le Worker `.15`; pages V2, création de mission et lecture V3 ciblée restent à migrer |
 | Vente rapide | `vente-rapide.*`, `getVenteRapideData`, `saveVenteRapideBundle`, `saveTransaction` | panier, queue, protections quota et idempotence V2 | IndexedDB pour le cache et le panier ; Worker contrôle les bundles et le stock ; lectures ciblées du catalogue, contexte et CA journée | `.21` aperçu localhost authentifié en lecture Worker, cache IndexedDB lié au vendeur/journée avec rétention de 7 jours, panier et simulations isolées dans `sync_meta`. Aucun ticket métier, mouvement ou envoi Worker n'est créé. Coffrets, remises, cadeaux, validation du stock disponible et synchronisation restent à migrer; aucun basculement par défaut |
-| SumUp et paiements mixtes | `vente-rapide.js`, `lugdurum-payment.js`, `getSumupPaymentStatus`, vérification Apps Script | tentative persistée, retour non autoritaire, reprise et rapprochement | état de paiement séparé de la vente locale et idempotence serveur | `.23` raccorde la tentative vérifiée au bundle IndexedDB et à `/sync/sales`; preuves consommées atomiquement en IDB/D1 et non réutilisables. Code local en attente de checkpoint et CI; migration `0004` et Worker `.23` à déployer uniquement en développement après CI verte, flags fermés. Page `.21` encore en simulation; aucun vrai paiement ou vente V3 d’interface permis |
+| SumUp et paiements mixtes | `vente-rapide.js`, `lugdurum-payment.js`, `getSumupPaymentStatus`, vérification Apps Script | tentative persistée, retour non autoritaire, reprise et rapprochement | état de paiement séparé de la vente locale et idempotence serveur | Lot `.23` sauvegardé au commit `34b7d516`; la tentative vérifiée est consommée atomiquement en IDB/D1 et ne peut pas être réutilisée. Suite locale `364/364`, ciblée `93/93`; CI du checkpoint en cours. Migration `0004` et Worker `.23` restent à déployer uniquement en développement après CI verte, verrous fermés. Page `.21` encore en simulation; aucun vrai paiement ni vente V3 depuis l’interface |
 | Frais et clôtures | `frais.*`, `cloture.*`, `getClotureData`, `saveFrais`, `saveCloture` | queue, snapshots et rapports de clôture | opérations de frais et clôture idempotentes avec révisions ; lot de clôture comprend mouvements, journée et mission | `.19` branche Frais en aperçu localhost : lecture Worker + cache IDB, opérations locales atomiques et file `fee.upsert`, sans fallback Sheets. Préproduction réelle : lecture 200, création/réexécution idempotente/annulation testées sur un frais synthétique de 0 €; flag métier retiré ensuite. Clôture encore V2 |
 | Objectifs collectifs | `dashboard.*`, `getCollectiveGoal`, `getCollectiveGoalSellerDetails` | caches et filtre d'accès | configuration D1 dynamique, agrégations SQL en centimes et détail vendeur compact | `.20` panneau d'accueil et détail reliés au Worker dans l'aperçu local authentifié; pas de cache V2 lu/écrit en mode aperçu. Autres écrans dashboard et mode hors ligne à migrer |
 | Dashboard, revenus et statistiques | `dashboard.*`, `revenus.*`, `stats-annee.*`, `stats-evenements.*`, `stats-produits.*` | caches reconstructibles | agrégations SQL et pagination historique | À migrer |
@@ -149,11 +149,7 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 
 ## Reprise autonome — lot `.23` consommation atomique SumUp
 
-- État de départ : branche `work/lugdurum-v3-indexeddb-d1`, HEAD distant
-  `288517f0f466aa2f53166a1738262e2580cf6cbe`; PR #78 reste ouverte et en
-  brouillon. Le Worker actif demeure en `.17`, D1 en migration `0003` avec
-  36 tables applicatives. Aucun déploiement ou changement D1 n’a été effectué
-  durant cette reprise.
+- Checkpoint de code sauvegardé : branche `work/lugdurum-v3-indexeddb-d1`, commit `34b7d51607f9d1f81987ec6ede97ccbc3b82ede0`; PR #78 reste ouverte et en brouillon. Le Worker actif demeure en `.17`, D1 en migration `0003` avec 36 tables applicatives. Aucun déploiement ou changement D1 n’a été effectué durant cette reprise.
 - `db/migrations/0004_sumup_payment_attempts.sql` ajoute
   `consumed_operation_id` unique; le checksum a été ajusté avant application
   (migration `0004` absente en préproduction à l’état de départ).
@@ -173,17 +169,16 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
   synchronisée hors ligne après sa fenêtre initiale de 30 minutes.
 - Changements locaux : migration `0004`, `worker/index.mjs`, façade stockage,
   synchroniseur, contrat API et tests unitaires/intégration. Contrôles ciblés
-  : `93/93` réussis; vérifications de syntaxe et `git diff --check` réussies.
-  Suite Node complète : `364/364`; contrôles syntaxe et `git diff --check` réussis. Nouvelle CI du checkpoint `.23` reste à effectuer.
+  : `93/93` réussis; suite Node complète `364/364`; vérifications de syntaxe
+  et `git diff --check` réussies. La CI PR du checkpoint `34b7d516` est en
+  cours; relire ses quatre workflows avant le déploiement.
 - Limite fonctionnelle : l’aperçu `.21` reste simulé et ne crée aucune vente
   métier; la page ne crée ni ne vérifie de tentative et n’appelle pas SumUp.
   Aucun vrai paiement n’est lancé. Les drapeaux `SALES_WRITE_ENABLED`,
   `PAYMENT_ATTEMPTS_WRITE_ENABLED` et `SUMUP_VERIFICATION_ENABLED` restent
   absents/fermés; aucun secret SumUp n’est configuré.
-- Reprise précise : lancer la suite Node complète et contrôles syntaxe; mettre
-  à jour ce journal et le corps de PR; sauvegarder le lot sur la même branche
-  avec une mise à jour non-force basée sur `288517f`; attendre les quatre
-  workflows CI. Si tous réussissent, relire la connexion Cloudflare
+- Reprise précise : relire l’état CI sur le checkpoint `34b7d516`; le corps de
+  PR est actualisé. Si les quatre workflows réussissent, relire la connexion Cloudflare
   « Lugdurum », appliquer uniquement la migration `0004` à `lugdurum-v3-dev`,
   déployer le Worker `.23` sur `lugdurum-api-v3-dev` avec les drapeaux fermés,
   puis vérifier santé, schéma, bindings et absence des secrets. Ne jamais
