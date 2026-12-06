@@ -4,7 +4,7 @@
   const MAX_RETRY_MS = 5 * 60 * 1000;
   const RETRYABLE_STATUSES = new Set([408, 425, 429]);
   const CONFIGURATION_ERRORS = new Set([
-    "auth_not_configured", "sale_write_disabled", "user_not_authorized",
+    "auth_not_configured", "sale_write_disabled", "business_write_disabled", "user_not_authorized",
     "authentication_required", "invalid_token", "invalid_token_signature"
   ]);
 
@@ -84,31 +84,43 @@
           });
           continue;
         }
-        if (String(operation.type) !== "sale.create") {
+        const operationType = String(operation.type || "");
+        if (!["sale.create", "fee.upsert"].includes(operationType)) {
           results.push(await recordIntervention(operation, "operation_type_not_supported"));
           continue;
         }
-        const transaction = operation.payload?.transaction;
-        const lines = operation.payload?.lines;
-        if (!transaction?.transaction_id || !Array.isArray(lines) || !lines.length) {
-          results.push(await recordIntervention(operation, "sale_payload_incomplete"));
-          continue;
+        let requestPath;
+        let requestBody;
+        if (operationType === "sale.create") {
+          const transaction = operation.payload?.transaction;
+          const lines = operation.payload?.lines;
+          if (!transaction?.transaction_id || !Array.isArray(lines) || !lines.length) {
+            results.push(await recordIntervention(operation, "sale_payload_incomplete"));
+            continue;
+          }
+          requestPath = "/api/v3/sync/sales";
+          requestBody = { operation_id: operation.operation_id, transaction, lines };
+        } else {
+          const fee = operation.payload?.frais;
+          const expectedRevision = Number(operation.payload?.expected_revision);
+          if (!fee?.frais_id || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+            results.push(await recordIntervention(operation, "fee_payload_incomplete"));
+            continue;
+          }
+          requestPath = "/api/v3/sync/fees";
+          requestBody = { operation_id: operation.operation_id, frais: fee, expected_revision: expectedRevision };
         }
 
         let response;
         try {
-          response = await fetchImpl(`${baseUrl}/api/v3/sync/sales`, {
+          response = await fetchImpl(`${baseUrl}${requestPath}`, {
             method: "POST",
             credentials: "omit",
             headers: {
               authorization: `Bearer ${accessToken}`,
               "content-type": "application/json"
             },
-            body: JSON.stringify({
-              operation_id: operation.operation_id,
-              transaction,
-              lines
-            })
+            body: JSON.stringify(requestBody)
           });
         } catch {
           results.push(await recordRetry(operation, "network_unavailable"));
@@ -121,7 +133,11 @@
         const errorCode = String(body?.error || "api_response_invalid");
         if (response.ok && body?.ok === true && body.status === "confirmed") {
           try {
-            await storage.confirmOperation(operation.operation_id, body);
+            if (operationType === "fee.upsert") {
+              await storage.confirmFeeOperation(operation.operation_id, body);
+            } else {
+              await storage.confirmOperation(operation.operation_id, body);
+            }
             results.push({ state: "confirmed", operation_id: operation.operation_id, idempotent: Boolean(body.idempotent) });
           } catch {
             // Keep the queue item retryable. Server idempotence makes a replay safe.

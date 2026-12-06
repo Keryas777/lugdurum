@@ -137,6 +137,57 @@ test('concurrent retries of one queued operation are idempotent and reject a cha
   );
 });
 
+test('persists a fee and its sync operation in one IndexedDB transaction with revision protection', async () => {
+  const storage = makeStorage();
+  const fee = {
+    frais_id: 'TEST_FEE_LOCAL_001', mission_id: 'TEST_EVENT', stock_mission_id: 'TEST_STOCK',
+    journee_id: 'TEST_DAY', montant_ttc: '3.50', _server_revision: 0
+  };
+  const operation = {
+    operation_id: 'TEST_OP_FEE_001', type: 'fee.upsert',
+    payload: { frais: fee, expected_revision: 0 }
+  };
+  const result = await storage.persistEntityOperation('frais', fee, operation);
+  assert.equal(result.saved, true);
+  assert.equal((await storage.get('frais', fee.frais_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.get('pending_operations', operation.operation_id)).payload.frais.frais_id, fee.frais_id);
+
+  const replay = await storage.persistEntityOperation('frais', fee, operation);
+  assert.equal(replay.idempotent, true);
+  await assert.rejects(storage.persistEntityOperation('frais', { ...fee, montant_ttc: '4.50' }, {
+    ...operation, payload: { frais: { ...fee, montant_ttc: '4.50' }, expected_revision: 0 }
+  }), { name: 'ConflictError' });
+  await assert.rejects(storage.persistEntityOperation('frais', { ...fee, montant_ttc: '4.00' }, {
+    operation_id: 'TEST_OP_FEE_STALE', type: 'fee.upsert',
+    payload: { frais: { ...fee, montant_ttc: '4.00' }, expected_revision: 1 }
+  }), { name: 'ConflictError' });
+  assert.equal((await storage.get('pending_operations', operation.operation_id)).state, 'pending');
+});
+
+test('confirms a fee revision and queue state atomically in IndexedDB', async () => {
+  const storage = makeStorage();
+  const fee = { frais_id: 'TEST_FEE_ACK', montant_ttc: '3.50', _server_revision: 0 };
+  await storage.persistEntityOperation('frais', fee, {
+    operation_id: 'TEST_OP_FEE_ACK', type: 'fee.upsert',
+    payload: { frais: fee, expected_revision: 0 }
+  });
+  const confirmation = await storage.confirmFeeOperation('TEST_OP_FEE_ACK', {
+    status: 'confirmed', idempotent: false, revision: 1, server_cursor: 91,
+    created_at: '2026-12-05T10:00:00.000Z', updated_at: '2026-12-05T10:01:00.000Z'
+  });
+  const operation = await storage.get('pending_operations', 'TEST_OP_FEE_ACK');
+  const savedFee = await storage.get('frais', 'TEST_FEE_ACK');
+  const replay = await storage.confirmFeeOperation('TEST_OP_FEE_ACK', { revision: 1, server_cursor: 91 });
+  assert.equal(confirmation.confirmed, true);
+  assert.equal(confirmation.revision, 1);
+  assert.equal(operation.state, 'confirmed');
+  assert.equal(operation.server_cursor, 91);
+  assert.equal(savedFee._server_revision, 1);
+  assert.equal(savedFee._v3_sync_state, 'synced');
+  assert.equal(savedFee.updated_at, '2026-12-05T10:01:00.000Z');
+  assert.equal(replay.idempotent, true);
+});
+
 test('confirms the server receipt and local transaction atomically in IndexedDB', async () => {
   const storage = makeStorage();
   await storage.persistSaleBundle(saleBundle('ACK'));

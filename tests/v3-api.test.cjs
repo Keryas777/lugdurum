@@ -6,7 +6,7 @@ const path = require('node:path');
 
 const apiSource = fs.readFileSync(path.join(__dirname, '../docs/lugdurum-api.js'), 'utf8');
 
-function createApi({ config = {}, token = 'synthetic-access-token', fetchImpl } = {}) {
+function createApi({ config = {}, token = 'synthetic-access-token', fetchImpl, storageApi, syncApi } = {}) {
   const values = new Map();
   let timerId = 0;
   const localStorage = {
@@ -19,6 +19,8 @@ function createApi({ config = {}, token = 'synthetic-access-token', fetchImpl } 
   const window = {
     LugdurumV3Config: config,
     LugdurumV3Auth: { getAccessToken: async () => token },
+    LugdurumStorageV3: storageApi,
+    LugdurumSyncV3: syncApi,
     location: { search: '' },
     addEventListener() {},
     dispatchEvent() {},
@@ -100,6 +102,68 @@ test('V3 home facade sends selection hints but never a client identity', async (
   assert.equal(call.options.credentials, 'omit');
   assert.equal(call.options.cache, 'no-store');
   assert.equal(call.options.headers.Authorization, 'Bearer synthetic-access-token');
+});
+
+test('V3 fee facade persists locally before starting the opt-in Worker sync', async () => {
+  const order = [];
+  let persisted;
+  let syncOptions;
+  const storage = {
+    async persistEntityOperation(storeName, fee, operation) {
+      order.push('persist');
+      persisted = { storeName, fee, operation };
+      return { saved: true, local: true, operation_id: operation.operation_id };
+    }
+  };
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    storageApi: { create: () => storage },
+    syncApi: { create(options) {
+      syncOptions = options;
+      return { async syncOnce(optionsForRun) { order.push('sync'); return { ok: true, processed: 1, ...optionsForRun }; } };
+    } }
+  });
+  const fee = { frais_id: 'TEST_FEE_API_001', montant: '2,75', journee_id: 'DAY-01', _server_revision: 0 };
+  const result = await api.saveFrais(fee, { backend: 'v3', operation_id: 'op:api-fee-0001' });
+  assert.deepEqual(order, ['persist', 'sync']);
+  assert.equal(result.local, true);
+  assert.equal(result.sync.processed, 1);
+  assert.equal(persisted.storeName, 'frais');
+  assert.equal(persisted.operation.type, 'fee.upsert');
+  assert.equal(persisted.operation.payload.expected_revision, 0);
+  assert.equal(persisted.operation.payload.frais.frais_id, fee.frais_id);
+  assert.equal(persisted.operation.payload.frais.montant_ttc, '2,75');
+  assert.equal(persisted.operation.payload.frais.montant, '2,75');
+  assert.ok(persisted.operation.payload.frais.created_at);
+  assert.ok(persisted.operation.payload.frais.updated_at);
+  assert.equal(syncOptions.baseUrl, 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev');
+  assert.equal(typeof syncOptions.getAccessToken, 'function');
+});
+
+test('V3 fee facade rejects a non-development API without calling the V2 backend', async () => {
+  let requests = 0;
+  let storageOpens = 0;
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://production.example' },
+    storageApi: { create() { storageOpens += 1; return {}; } },
+    fetchImpl: async () => { requests += 1; throw new Error('V2 fallback is forbidden'); }
+  });
+  await assert.rejects(api.saveFrais({ frais_id: 'TEST_FEE_BAD', montant_ttc: '1.00' }, { backend: 'v3' }), /origine Workers HTTPS de développement/);
+  assert.equal(requests, 0);
+  assert.equal(storageOpens, 0);
+});
+
+test('V3 fee facade keeps a durable local operation when the token provider is not ready', async () => {
+  let persisted = 0;
+  const storage = { async persistEntityOperation() { persisted += 1; return { saved: true, local: true }; } };
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    storageApi: { create: () => storage }
+  });
+  const result = await api.saveFrais({ frais_id: 'TEST_FEE_NO_AUTH', montant_ttc: '1.00' }, { backend: 'v3' });
+  assert.equal(persisted, 1);
+  assert.equal(result.local, true);
+  assert.equal(result.sync.blocked, 'authentication_required');
 });
 
 test('V3 home facade reports Worker errors without falling back to Apps Script', async () => {

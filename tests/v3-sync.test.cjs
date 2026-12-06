@@ -97,6 +97,61 @@ test('sync posts one sale, then atomically marks its local record confirmed', as
   assert.equal(transaction.server_cursor, 64);
 });
 
+test('sync posts a fee upsert and confirms its server revision locally', async () => {
+  const storage = makeStorage();
+  const fee = {
+    frais_id: 'TEST_SYNC_FEE_001', mission_id: 'TEST_SYNC_EVENT', stock_mission_id: 'TEST_SYNC_STOCK',
+    journee_id: 'TEST_SYNC_DAY', date: '2026-12-05', montant_ttc: '4.25', _server_revision: 0
+  };
+  const operation = {
+    operation_id: 'TEST_SYNC_FEE_OP_001', type: 'fee.upsert',
+    payload: { frais: fee, expected_revision: 0 }, created_at: FIXED_NOW.toISOString(),
+    next_attempt_at: FIXED_NOW.toISOString()
+  };
+  await storage.persistEntityOperation('frais', fee, operation);
+  let request;
+  const sync = createSync(storage, async (url, options) => {
+    request = { url, options };
+    return new Response(JSON.stringify({ ok: true, status: 'confirmed', idempotent: false,
+      frais_id: fee.frais_id, revision: 1, server_cursor: 92,
+      created_at: '2026-12-05T10:00:00.000Z', updated_at: '2026-12-05T10:01:00.000Z' }), {
+      status: 200, headers: { 'content-type': 'application/json' }
+    });
+  });
+  const result = await sync.syncOnce();
+  assert.equal(result.processed, 1);
+  assert.equal(request.url, 'https://v3-dev.example/api/v3/sync/fees');
+  assert.equal(request.options.credentials, 'omit');
+  const payload = JSON.parse(request.options.body);
+  assert.equal(payload.operation_id, operation.operation_id);
+  assert.equal(payload.expected_revision, 0);
+  assert.equal(payload.frais.frais_id, fee.frais_id);
+  const storedOperation = await storage.get('pending_operations', operation.operation_id);
+  const storedFee = await storage.get('frais', fee.frais_id);
+  assert.equal(storedOperation.state, 'confirmed');
+  assert.equal(storedOperation.server_cursor, 92);
+  assert.equal(storedFee._server_revision, 1);
+  assert.equal(storedFee._v3_sync_state, 'synced');
+  assert.equal(storedFee.updated_at, '2026-12-05T10:01:00.000Z');
+});
+
+test('business writes disabled by the Worker are held for intervention without retry loops', async () => {
+  const storage = makeStorage();
+  const fee = { frais_id: 'TEST_SYNC_FEE_DISABLED', montant_ttc: '2.00', _server_revision: 0 };
+  const operation = { operation_id: 'TEST_SYNC_FEE_DISABLED_OP', type: 'fee.upsert',
+    payload: { frais: fee, expected_revision: 0 }, created_at: FIXED_NOW.toISOString(),
+    next_attempt_at: FIXED_NOW.toISOString() };
+  await storage.persistEntityOperation('frais', fee, operation);
+  const sync = createSync(storage, async () => new Response(JSON.stringify({ ok: false,
+    error: 'business_write_disabled' }), { status: 503, headers: { 'content-type': 'application/json' } }));
+  const result = await sync.syncOnce();
+  const queued = await storage.get('pending_operations', operation.operation_id);
+  assert.equal(result.needs_intervention, 1);
+  assert.equal(queued.state, 'needs_intervention');
+  assert.equal(queued.last_error, 'business_write_disabled');
+  assert.equal((await storage.get('frais', fee.frais_id))._v3_sync_state, 'pending');
+});
+
 test('missing authentication leaves the queue untouched and makes no request', async () => {
   const storage = makeStorage();
   const bundle = await queueSale(storage, 'NO_TOKEN');

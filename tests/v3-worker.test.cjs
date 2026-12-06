@@ -53,7 +53,7 @@ async function signedToken(secret, claims) {
   return `${message}.${Buffer.from(signature).toString('base64url')}`;
 }
 
-async function saleHarness({ enabled = true } = {}) {
+async function saleHarness({ enabled = true, businessWritesEnabled = false } = {}) {
   const database = new DatabaseSync(':memory:');
   database.exec(schemaSql);
   database.exec(collectiveGoalsSql);
@@ -67,7 +67,8 @@ async function saleHarness({ enabled = true } = {}) {
     exp: Math.floor(Date.now() / 1000) + 3600
   });
   const DB = d1For(database);
-  const env = { DB, AUTH_SECRET: secret, ENVIRONMENT: 'development', SALES_WRITE_ENABLED: enabled ? 'true' : 'false' };
+  const env = { DB, AUTH_SECRET: secret, ENVIRONMENT: 'development', SALES_WRITE_ENABLED: enabled ? 'true' : 'false',
+    BUSINESS_WRITE_ENABLED: businessWritesEnabled ? 'true' : 'false' };
   const transaction = {
     transaction_id: 'TEST_TX_V3_002', date_heure: '2026-12-05T11:00:00+01:00',
     mission_id: 'TEST_EVENT_20261205', stock_mission_id: 'TEST_STOCK_20261205',
@@ -167,7 +168,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.11');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.12');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 2);
 });
@@ -293,6 +294,8 @@ test('cloture read is scoped to the authorized day and shared stock mission', as
   assert.deepEqual(data.ventesLignes.map((row) => row.transaction_id), ['TEST_TX_20261205_001']);
   assert.ok(data.mouvementsStock.some((row) => row.mouvement_stock_id === 'TEST_LEGACY_STOCK_MOVE'));
   assert.deepEqual(data.frais.map((row) => row.frais_id).sort(), ['TEST_FEE_DAY', 'TEST_FEE_EVENT_LEGACY']);
+  assert.equal(data.frais.find((row) => row.frais_id === 'TEST_FEE_DAY').montant, 3.5);
+  assert.equal(data.frais.find((row) => row.frais_id === 'TEST_FEE_DAY')._server_revision, 1);
   assert.deepEqual(data.clotures.map((row) => row.cloture_id), ['TEST_CLOSURE']);
 
   h.database.prepare(`INSERT INTO utilisateurs
@@ -331,6 +334,8 @@ test('expense read returns only one authorized stock mission and preserves legac
   assert.equal(data.stockMission.mission_id, 'TEST_STOCK_20261205');
   assert.deepEqual(data.journees.map((row) => row.journee_id), ['TEST_DAY_20261205', 'TEST_DAY_20261206']);
   assert.deepEqual(data.frais.map((row) => row.frais_id).sort(), ['TEST_FEE_LEGACY_STOCK', 'TEST_FEE_STOCK']);
+  assert.ok(data.frais.every((row) => row._server_revision === 1));
+  assert.equal(data.frais.find((row) => row.frais_id === 'TEST_FEE_STOCK').montant, 5);
 
   h.database.prepare(`INSERT INTO utilisateurs
     (user_id, role, actif, _source_row_number, _source_values_json, _source_import_id)
@@ -343,6 +348,128 @@ test('expense read returns only one authorized stock mission and preserves legac
   }), h.env);
   assert.equal(forbidden.status, 404);
   assert.equal((await forbidden.json()).error, 'expense_context_not_found');
+});
+
+test('fee writes stay disabled unless the isolated business-write gate is explicitly enabled', async () => {
+  const h = await saleHarness();
+  const response = await handleRequest(h.request({ operation_id: 'op:worker-fee-disabled', frais: {
+    frais_id: 'TEST_FEE_DISABLED', journee_id: 'TEST_DAY_20261205', montant_ttc: '3.50'
+  } }, '/api/v3/sync/fees'), h.env);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'business_write_disabled');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM frais WHERE frais_id=?').get('TEST_FEE_DISABLED').n, 0);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='fee.upsert'").get().n, 0);
+});
+
+test('fee upsert is atomic, revision-checked and idempotent across retries', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  const body = {
+    operation_id: 'op:worker-fee-0001', expected_revision: 0,
+    frais: {
+      frais_id: 'TEST_FEE_V3_001', date: '2026-12-05', mission_id: 'TEST_EVENT_20261205',
+      stock_mission_id: 'TEST_STOCK_20261205', journee_id: 'TEST_DAY_20261205',
+      categorie: 'transport', libelle: 'Parking test', montant: '3,50', mode_paiement: 'CB'
+    }
+  };
+  const post = (payload) => handleRequest(h.request(payload, '/api/v3/sync/fees'), h.env);
+  const created = await post(body);
+  assert.equal(created.status, 200);
+  const first = await created.json();
+  assert.equal(first.ok, true);
+  assert.equal(first.idempotent, false);
+  assert.equal(first.revision, 1);
+  assert.ok(first.created_at);
+  assert.ok(first.updated_at);
+  assert.equal(h.database.prepare('SELECT montant_ttc, user_id, _revision FROM frais WHERE frais_id=?')
+    .get('TEST_FEE_V3_001').montant_ttc, '3.50');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?')
+    .get('op:worker-fee-0001').n, 1);
+
+  const replay = await post(body);
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).idempotent, true);
+  assert.equal(h.database.prepare('SELECT _revision FROM frais WHERE frais_id=?').get('TEST_FEE_V3_001')._revision, 1);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE record_id=?').get('TEST_FEE_V3_001').n, 1);
+
+  const updated = await post({
+    operation_id: 'op:worker-fee-0002', expected_revision: 1,
+    frais: { ...body.frais, montant: '4,50', created_at: h.database.prepare('SELECT created_at FROM frais WHERE frais_id=?')
+      .get('TEST_FEE_V3_001').created_at }
+  });
+  assert.equal(updated.status, 200);
+  assert.equal((await updated.json()).revision, 2);
+  assert.equal(h.database.prepare('SELECT montant_ttc FROM frais WHERE frais_id=?').get('TEST_FEE_V3_001').montant_ttc, '4.50');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE record_id=?').get('TEST_FEE_V3_001').n, 2);
+
+  const legacyStockFee = await post({
+    operation_id: 'op:worker-fee-legacy-stock', expected_revision: 0,
+    frais: { frais_id: 'TEST_FEE_LEGACY_STOCK_WRITE', mission_id: 'TEST_STOCK_20261205',
+      stock_mission_id: 'TEST_STOCK_20261205', montant: '1.25' }
+  });
+  assert.equal(legacyStockFee.status, 200);
+  assert.equal(h.database.prepare('SELECT mission_id, montant_ttc FROM frais WHERE frais_id=?')
+    .get('TEST_FEE_LEGACY_STOCK_WRITE').mission_id, 'TEST_STOCK_20261205');
+  assert.equal(h.database.prepare('SELECT montant_ttc FROM frais WHERE frais_id=?')
+    .get('TEST_FEE_LEGACY_STOCK_WRITE').montant_ttc, '1.25');
+
+  const stale = await post({
+    operation_id: 'op:worker-fee-0003', expected_revision: 1,
+    frais: { ...body.frais, montant: '5.00' }
+  });
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json()).error, 'fee_revision_conflict');
+  assert.equal(h.database.prepare('SELECT montant_ttc, _revision FROM frais WHERE frais_id=?')
+    .get('TEST_FEE_V3_001').montant_ttc, '4.50');
+});
+
+test('fee write refuses another seller day and malformed amounts without creating operations', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  h.database.prepare(`INSERT INTO utilisateurs
+    (user_id, role, actif, _source_row_number, _source_values_json, _source_import_id)
+    VALUES ('TEST_USER_OTHER', 'vendeur', 'true', 0, '{}', 'worker-fee-test')`).run();
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES ('TEST_DAY_OTHER', 'TEST_EVENT_20261205', 'TEST_STOCK_20261205', '2026-12-06', 'EN_COURS', ?, 0, '{}', 'worker-fee-test')`)
+    .run(JSON.stringify([{ user_id: 'TEST_USER_OTHER' }]));
+  const foreignFee = {
+    operation_id: 'op:worker-fee-foreign', expected_revision: 0,
+    frais: { frais_id: 'TEST_FEE_FOREIGN', journee_id: 'TEST_DAY_OTHER', mission_id: 'TEST_EVENT_20261205',
+      stock_mission_id: 'TEST_STOCK_20261205', montant_ttc: '1.00' }
+  };
+  const denied = await handleRequest(h.request(foreignFee, '/api/v3/sync/fees'), h.env);
+  assert.equal(denied.status, 404);
+  assert.equal((await denied.json()).error, 'fee_context_not_found');
+
+  const malformed = await handleRequest(h.request({
+    operation_id: 'op:worker-fee-invalid', expected_revision: 0,
+    frais: { frais_id: 'TEST_FEE_INVALID', journee_id: 'TEST_DAY_20261205', montant: '1.234' }
+  }, '/api/v3/sync/fees'), h.env);
+  assert.equal(malformed.status, 400);
+  assert.equal((await malformed.json()).error, 'invalid_money');
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='fee.upsert'").get().n, 0);
+
+  const inconsistent = await handleRequest(h.request({
+    operation_id: 'op:worker-fee-mismatch', expected_revision: 0,
+    frais: { frais_id: 'TEST_FEE_MISMATCH', journee_id: 'TEST_DAY_20261205', montant: '1.00', montant_ttc: '2.00' }
+  }, '/api/v3/sync/fees'), h.env);
+  assert.equal(inconsistent.status, 400);
+  assert.equal((await inconsistent.json()).error, 'fee_amount_mismatch');
+});
+
+test('fee bundle rolls back the fee and idempotency row when its change log fails', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  h.database.exec(`CREATE TRIGGER fail_fee_change_log BEFORE INSERT ON change_log
+    WHEN NEW.entity_type = 'frais' BEGIN SELECT RAISE(ABORT, 'simulated log failure'); END`);
+  const response = await handleRequest(h.request({
+    operation_id: 'op:worker-fee-atomic', expected_revision: 0,
+    frais: { frais_id: 'TEST_FEE_ATOMIC', journee_id: 'TEST_DAY_20261205',
+      mission_id: 'TEST_EVENT_20261205', stock_mission_id: 'TEST_STOCK_20261205', montant_ttc: '2.00' }
+  }, '/api/v3/sync/fees'), h.env);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'fee_write_failed');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM frais WHERE frais_id=?').get('TEST_FEE_ATOMIC').n, 0);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_id='op:worker-fee-atomic'").get().n, 0);
 });
 
 test('seller change feed returns only visible records and advances over hidden changes', async () => {

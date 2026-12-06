@@ -273,6 +273,84 @@
       });
     }
 
+    async function persistEntityOperation(storeName, value, operation) {
+      if (!ENTITY_STORES[storeName]) throw new Error(`Object store métier inconnu : ${storeName}`);
+      if (!operation || !String(operation.operation_id || "").trim() || !String(operation.type || "").trim()) {
+        throw new TypeError("Une opération métier doit avoir un operation_id et un type stables.");
+      }
+      const definition = ENTITY_STORES[storeName];
+      const entity = normalizedEntity(storeName, value);
+      const entityId = String(entity[definition.keyPath] || "").trim();
+      if (!entityId) throw new TypeError(`Identifiant ${definition.keyPath} manquant pour ${storeName}.`);
+      const expectedRevision = Number(operation.payload?.expected_revision ?? 0);
+      if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+        throw new TypeError("expected_revision doit être un entier positif ou nul.");
+      }
+      const payload = operation.payload ?? { [storeName]: entity, expected_revision: expectedRevision };
+      const fingerprint = String(operation.payload_fingerprint || stableJson(payload));
+      const operationRecord = {
+        ...operation,
+        operation_id: String(operation.operation_id),
+        type: String(operation.type),
+        payload,
+        payload_fingerprint: fingerprint,
+        user_id: String(operation.user_id || entity.user_id || ""),
+        state: operation.state || "pending",
+        attempts: Number(operation.attempts) || 0,
+        created_at: String(operation.created_at || nowIso()),
+        next_attempt_at: String(operation.next_attempt_at || nowIso())
+      };
+      const localEntity = { ...entity, _server_revision: expectedRevision, _v3_sync_state: "pending" };
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction([storeName, "pending_operations"], "readwrite");
+        const entityStore = transaction.objectStore(storeName);
+        const operationsStore = transaction.objectStore("pending_operations");
+        const entityRequest = entityStore.get(entityId);
+        const operationRequest = operationsStore.get(operationRecord.operation_id);
+        let ready = 0;
+        let priorEntity;
+        let priorOperation;
+        let answer;
+        let failure;
+
+        const decide = () => {
+          ready += 1;
+          if (ready !== 2) return;
+          if (priorOperation) {
+            if (priorOperation.payload_fingerprint === fingerprint && priorOperation.type === operationRecord.type) {
+              answer = { saved: false, idempotent: true, local: true, operation_id: operationRecord.operation_id };
+              return;
+            }
+            failure = makeError("ConflictError", "operation_id réutilisé avec un payload différent.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          if ((expectedRevision === 0 && priorEntity) ||
+              (expectedRevision > 0 && (!priorEntity || Number(priorEntity._server_revision) !== expectedRevision))) {
+            failure = makeError("ConflictError", "La version locale de l'enregistrement ne correspond pas à expected_revision.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          try {
+            entityStore.put(localEntity);
+            operationsStore.add(operationRecord);
+            answer = { saved: true, local: true, operation_id: operationRecord.operation_id };
+          } catch (error) {
+            failure = error;
+            try { transaction.abort(); } catch {}
+          }
+        };
+        entityRequest.onsuccess = () => { priorEntity = entityRequest.result; decide(); };
+        operationRequest.onsuccess = () => { priorOperation = operationRequest.result; decide(); };
+        entityRequest.onerror = () => { failure = entityRequest.error; try { transaction.abort(); } catch {} };
+        operationRequest.onerror = () => { failure = operationRequest.error; try { transaction.abort(); } catch {} };
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Écriture métier locale annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
     async function enqueueOperation(operation) {
       if (!operation || !String(operation.operation_id || "").trim() || !String(operation.type || "").trim()) {
         throw new TypeError("Une opération à synchroniser doit avoir un operation_id et un type stables.");
@@ -477,6 +555,77 @@
       });
     }
 
+    async function confirmFeeOperation(operationId, serverReceipt = {}) {
+      const safeOperationId = String(operationId || "").trim();
+      if (!safeOperationId) throw new TypeError("operation_id manquant pour confirmer la synchronisation.");
+      const queued = await get("pending_operations", safeOperationId);
+      if (!queued || queued.type !== "fee.upsert") throw new Error("Opération frais locale inconnue.");
+      const feeId = String(queued.payload?.frais?.frais_id || "").trim();
+      const serverRevision = Number(serverReceipt.revision);
+      if (!feeId || !Number.isSafeInteger(serverRevision) || serverRevision < 1) {
+        throw new TypeError("L'accusé serveur des frais doit contenir frais_id et revision.");
+      }
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["pending_operations", "frais"], "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const feeStore = transaction.objectStore("frais");
+        const operationRequest = operationStore.get(safeOperationId);
+        const feeRequest = feeStore.get(feeId);
+        let operation;
+        let fee;
+        let ready = 0;
+        let answer;
+        let failure;
+        const decide = () => {
+          ready += 1;
+          if (ready !== 2) return;
+          if (!operation || operation.type !== "fee.upsert" || !fee) {
+            failure = new Error("L'accusé local doit retrouver l'opération et le frais complet.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          if (String(operation.state) === "confirmed") {
+            answer = { confirmed: true, idempotent: true, operation_id: safeOperationId };
+            return;
+          }
+          const confirmedAt = nowIso();
+          const serverCursor = Number(serverReceipt.server_cursor) || 0;
+          operationStore.put({
+            ...operation,
+            state: "confirmed",
+            claimed_by: "",
+            lease_until: "",
+            confirmed_at: confirmedAt,
+            server_cursor: serverCursor,
+            server_receipt: {
+              status: String(serverReceipt.status || "confirmed"),
+              idempotent: Boolean(serverReceipt.idempotent),
+              revision: serverRevision,
+              server_cursor: serverCursor
+            },
+            last_error: ""
+          });
+          feeStore.put({
+            ...fee,
+            created_at: String(serverReceipt.created_at || fee.created_at || ""),
+            updated_at: String(serverReceipt.updated_at || fee.updated_at || ""),
+            _server_revision: serverRevision,
+            _v3_sync_state: "synced"
+          });
+          answer = { confirmed: true, idempotent: false, operation_id: safeOperationId,
+            server_cursor: serverCursor, revision: serverRevision };
+        };
+        operationRequest.onsuccess = () => { operation = operationRequest.result; decide(); };
+        feeRequest.onsuccess = () => { fee = feeRequest.result; decide(); };
+        operationRequest.onerror = () => { failure = operationRequest.error; try { transaction.abort(); } catch {} };
+        feeRequest.onerror = () => { failure = feeRequest.error; try { transaction.abort(); } catch {} };
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Confirmation locale des frais annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
     async function listPendingOperations(limit = 100, asOf = nowIso()) {
       const rows = await getAll("pending_operations", { limit: 5000 });
       const nowMs = Date.parse(asOf);
@@ -590,10 +739,12 @@
       putEntity,
       deleteEntity,
       persistSaleBundle,
+      persistEntityOperation,
       enqueueOperation,
       updateOperation,
       claimOperation,
       confirmOperation,
+      confirmFeeOperation,
       listPendingOperations,
       migrateLegacyStorage,
       diagnostics

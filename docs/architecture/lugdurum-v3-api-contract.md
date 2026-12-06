@@ -32,6 +32,7 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 | `GET /api/v3/collective-goal/seller-details?goal_id=noel-2026&seller_id=U_JEROME` | Utilisateur authentifié et actif | Agrégats du vendeur, ventilation des paiements et quantités par produit, sans renvoyer les tickets individuels. |
 | `GET /api/v3/changes?cursor=0&limit=100` | Utilisateur authentifié et actif | Flux borné du journal de changements. L'administrateur voit tous les changements ; le vendeur ne reçoit que les lignes encore présentes et visibles dans son périmètre. |
 | `POST /api/v3/sync/sales` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Accepte `operation_id`, `transaction` et `lines`. Le Worker écrit transaction, lignes, mouvements dérivés et curseur de changement dans un batch atomique. SumUp non vérifié est refusé. |
+| `POST /api/v3/sync/fees` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Upsert idempotent d'un frais attribué à l'utilisateur authentifié, avec `expected_revision`, contrôle du contexte évènement/journée/stock et journal de changement atomique. Accepte l'alias V2 `montant` ou le champ canonique `montant_ttc`, en rejetant deux montants contradictoires. |
 
 ### Lecture `core-data`
 
@@ -159,12 +160,40 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
   `stock_mission_id` correspond exactement. Pour la compatibilité historique,
   il inclut aussi les lignes sans `stock_mission_id` dont `mission_id` désigne
   cette mission de stock. Les lignes d'un autre stock ou d'un évènement sans
-  lien de stock ne sont pas incluses.
+  lien de stock ne sont pas incluses. Chaque frais expose `_server_revision`
+  (version D1) pour protéger les modifications concurrentes.
 - Les collections sont limitées à 2 000 lignes et provoquent
   `expense_data_too_large` au dépassement. La façade
   `LugdurumAPI.getFraisData(context, { backend: "v3" })` transmet uniquement
   l'identifiant de mission au Worker et n'utilise pas Apps Script en cas
-  d'erreur. La page des frais et ses écritures restent sur V2.
+  d'erreur. La page des frais reste sur V2.
+
+### Synchronisation d'un frais
+
+- La façade opt-in `LugdurumAPI.saveFrais(frais, { backend: "v3" })` crée un
+  identifiant stable si nécessaire, puis écrit le frais et l'opération
+  `fee.upsert` dans une transaction IndexedDB. Elle peut ensuite démarrer le
+  synchroniseur V3 ; l'absence de jeton laisse l'opération durable en attente.
+- Le payload comprend `operation_id`, `frais` et `expected_revision`. La
+  révision attendue vaut `0` pour une création et la dernière révision serveur
+  connue pour une modification. Une révision obsolète produit
+  `fee_revision_conflict`, conservée en conflit sans écrasement silencieux.
+- Le Worker valide les colonnes et les montants au centime, remplace `user_id`
+  par l'identité vérifiée, vérifie l'affectation vendeur au contexte et écrit
+  le frais, `sync_operations` et `change_log` dans le même batch D1. Une erreur
+  dans le journal annule également la ligne. Le rejeu du même `operation_id`
+  et payload ne modifie ni la révision ni le journal.
+- Pour conserver le contrat des pages V2, `montant` est retourné comme alias
+  numérique de `montant_ttc` dans les lectures Worker. L'accusé d'écriture
+  retourne aussi les horodatages serveur, recopiés dans IndexedDB à la
+  confirmation atomique.
+- L'accusé confirme le frais et retire l'opération de la file dans une
+  transaction IndexedDB. Une réponse perdue peut être rejouée sans dupliquer
+  l'écriture. Les modifications restent réservées au propriétaire du frais ou
+  à l'administrateur.
+- La route reste fermée tant que `BUSINESS_WRITE_ENABLED` n'est pas explicitement
+  activé dans un environnement de développement. Elle n'est pas utilisée par la
+  page V2 et n'active aucune écriture Apps Script.
 
 ### Flux différentiel `changes`
 
@@ -210,6 +239,8 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 - Le point d'accès est déployé uniquement dans le Worker de développement et
   reste fermé tant que l'authentification n'est pas configurée et que
   `SALES_WRITE_ENABLED` n'est pas explicitement activé dans cet environnement.
+  La nouvelle route frais possède un verrou indépendant
+  `BUSINESS_WRITE_ENABLED`, également absent de la configuration Cloudflare.
 
 ## Limites présentes
 
@@ -219,7 +250,8 @@ des lectures de facturation/production. La façade `LugdurumAPI` exige un
 environnement de développement, l'origine exacte du Worker Lugdurum et
 `window.LugdurumV3Auth.getAccessToken`.
 Elle n'envoie pas les cookies et ne revient pas à Apps Script en cas d'erreur.
-Aucun module métier ni aucune page n'utilise encore ce mode. La pagination doit
+Aucune page métier n'a encore été basculée sur V3. La pagination doit
 être consommée explicitement par la future couche de stockage V3; un premier lot
-seul ne représente pas un historique complet. Le journal ne couvre à ce jour
-que les ventes créées par le Worker.
+seul ne représente pas un historique complet. Le journal couvre les ventes et
+les frais créés par le Worker ; il ne contient pas encore les imports ni toutes
+les autres mutations métier.

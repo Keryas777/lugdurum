@@ -1,10 +1,11 @@
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 import { buildHomeDataResponse_ } from "./home-data.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.11";
+const API_VERSION = "lugdurum-api-v3-dev.12";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
+const MAX_FEE_BYTES = 64 * 1024;
 const MAX_CLOSURE_ROWS = 2000;
 const TABLE_NAMES = Object.freeze([
   "utilisateurs", "catalogue", "offres_vente", "inscriptions_evenements",
@@ -496,16 +497,28 @@ async function readQuickSaleSummary(env, dayId, authUser) {
   };
 }
 
-async function readEntityRows(env, tableName, whereSql = "", bindings = [], limit = 500) {
+async function readEntityRows(env, tableName, whereSql = "", bindings = [], limit = 500, includeRevision = false) {
   const table = SOURCE_TABLES[tableName];
   if (!table) throw new TypeError("table_not_available");
-  const columns = table.columns.map(quoteIdentifier).join(", ");
+  const columns = [
+    ...table.columns.map(quoteIdentifier),
+    ...(includeRevision ? ['"_revision" AS "_server_revision"'] : [])
+  ].join(", ");
   const order = table.keyField ? quoteIdentifier(table.keyField) : '"_source_row_number"';
   const result = await env.DB.prepare(`SELECT ${columns} FROM ${quoteIdentifier(tableName)}${whereSql ? ` WHERE ${whereSql}` : ""} ORDER BY ${order} LIMIT ?`)
     .bind(...bindings, limit).all();
-  return (result.results || []).map((row) => Object.fromEntries(table.columns
-    .filter((column) => row[column] !== undefined)
-    .map((column) => [column, normalizedDatabaseValue(column, row[column])] )));
+  return (result.results || []).map((row) => {
+    const output = Object.fromEntries(table.columns
+      .filter((column) => row[column] !== undefined)
+      .map((column) => [column, normalizedDatabaseValue(column, row[column])]));
+    // V2 exposes both aliases. Keep `montant` for current pages while D1
+    // stores the canonical amount in `montant_ttc`.
+    if (tableName === "frais" && output.montant === undefined) {
+      output.montant = output.montant_ttc ?? null;
+    }
+    if (includeRevision) output._server_revision = Number(row._server_revision) || 0;
+    return output;
+  });
 }
 
 function currentParisDate() {
@@ -876,8 +889,8 @@ function hasCompleteClosureTicketDetail(transaction) {
   });
 }
 
-async function readClosureRows(env, tableName, whereSql, bindings = [], limit = MAX_CLOSURE_ROWS) {
-  const rows = await readEntityRows(env, tableName, whereSql, bindings, limit + 1);
+async function readClosureRows(env, tableName, whereSql, bindings = [], limit = MAX_CLOSURE_ROWS, includeRevision = false) {
+  const rows = await readEntityRows(env, tableName, whereSql, bindings, limit + 1, includeRevision);
   if (rows.length > limit) throw new RangeError("closure_data_too_large");
   return rows;
 }
@@ -949,7 +962,7 @@ async function readClosureData(url, env, authUser) {
     const feeBindings = [dayId, stockId, dayId, stockId, ...activeEventIds, ...activeEventIds];
 
     const [fees, closures] = await Promise.all([
-      readClosureRows(env, "frais", feeWhere, feeBindings),
+      readClosureRows(env, "frais", feeWhere, feeBindings, MAX_CLOSURE_ROWS, true),
       readClosureRows(env, "clotures_journees",
         '(coalesce("salon_id", \'\') = ? OR coalesce("journee_id", \'\') = ?)', [dayId, dayId])
     ]);
@@ -1017,7 +1030,7 @@ async function readExpenseData(url, env, authUser) {
       readClosureRows(env, "journees_vente", '"stock_mission_id" = ?', [stockId]),
       readClosureRows(env, "frais",
         '("stock_mission_id" = ? OR (("stock_mission_id" IS NULL OR trim("stock_mission_id") = \'\') AND "mission_id" = ?))',
-        [stockId, stockId])
+        [stockId, stockId], MAX_CLOSURE_ROWS, true)
     ]);
 
     return json({
@@ -1260,7 +1273,8 @@ function normalizeTextValue(value) {
 
 function moneyToCents(value, field) {
   if (typeof value !== "number" && typeof value !== "string") throw new TypeError(`invalid_money:${field}`);
-  const text = String(value).trim();
+  let text = String(value).trim().replace(/\s/g, "");
+  if (text.includes(",") && !text.includes(".")) text = text.replace(",", ".");
   if (!/^-?(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(text)) throw new TypeError(`invalid_money:${field}`);
   const negative = text.startsWith("-");
   const [whole, fraction = ""] = (negative ? text.slice(1) : text).split(".");
@@ -1554,6 +1568,237 @@ function saleStockGuardSql(sale) {
   return { sql: checks.join(" AND ") || "0 = 1", params: bindings };
 }
 
+function feeContextGuardSql(fee, authUser) {
+  const dayId = String(fee.journee_id || "").trim();
+  const stockId = String(fee.stock_mission_id || "").trim();
+  const feeMissionId = String(fee.mission_id || "").trim();
+  const eventId = String(fee.evenement_id ||
+    (feeMissionId && feeMissionId !== stockId ? feeMissionId : "")).trim();
+  const vendorScope = (alias) => `EXISTS (
+    SELECT 1 FROM json_each(CASE WHEN json_valid(${alias}.vendeurs_autorises)
+      THEN ${alias}.vendeurs_autorises ELSE '[]' END) AS fee_vendor
+    WHERE coalesce(json_extract(fee_vendor.value, '$.user_id'), fee_vendor.value) = ?
+  )`;
+  const authorized = (alias, params) => {
+    if (authUser.role !== "vendeur") return "1 = 1";
+    params.push(authUser.user_id);
+    return vendorScope(alias);
+  };
+
+  const params = [];
+  let contextSql;
+  if (dayId) {
+    const conditions = ['d.journee_id = ?'];
+    params.push(dayId);
+    if (stockId) { conditions.push("d.stock_mission_id = ?"); params.push(stockId); }
+    if (eventId) { conditions.push("d.mission_id = ?"); params.push(eventId); }
+    conditions.push(authorized("d", params));
+    contextSql = `EXISTS (SELECT 1 FROM journees_vente AS d WHERE ${conditions.join(" AND ")})`;
+  } else if (stockId && eventId) {
+    const scope = authorized("d", params);
+    contextSql = `EXISTS (SELECT 1 FROM journees_vente AS d
+      WHERE d.stock_mission_id = ? AND d.mission_id = ? AND ${scope})`;
+    params.unshift(stockId, eventId);
+  } else if (stockId) {
+    const scope = authorized("d", params);
+    contextSql = `EXISTS (SELECT 1 FROM missions_stock AS s
+      WHERE s.mission_id = ? AND (${authUser.role === "vendeur"
+        ? `EXISTS (SELECT 1 FROM journees_vente AS d WHERE d.stock_mission_id = s.mission_id AND ${scope})`
+        : "1 = 1"}))`;
+    params.unshift(stockId);
+  } else if (eventId) {
+    const scope = authorized("d", params);
+    contextSql = `EXISTS (SELECT 1 FROM missions_vente AS e
+      WHERE e.mission_id = ? AND (${authUser.role === "vendeur"
+        ? `EXISTS (SELECT 1 FROM journees_vente AS d WHERE d.mission_id = e.mission_id AND ${scope})`
+        : "1 = 1"}))`;
+    params.unshift(eventId);
+  } else {
+    return { sql: "0 = 1", params: [] };
+  }
+
+  return {
+    sql: `EXISTS (SELECT 1 FROM utilisateurs AS u
+      WHERE u.user_id = ? AND lower(coalesce(u.actif, '')) IN ('true','1','oui','yes')
+        AND CASE lower(trim(coalesce(u.role, '')))
+          WHEN 'administrateur' THEN 'admin' WHEN 'administrator' THEN 'admin'
+          WHEN 'seller' THEN 'vendeur' ELSE lower(trim(coalesce(u.role, ''))) END = ?) AND ${contextSql}`,
+    params: [authUser.user_id, authUser.role, ...params]
+  };
+}
+
+function validateFeeBundle(body, authUser) {
+  const operationId = String(body?.operation_id || "").trim();
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(operationId)) throw new TypeError("invalid_operation_id");
+  const raw = body?.frais || body?.row || body?.data;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("invalid_fee");
+  const rawFee = { ...raw };
+  delete rawFee._server_revision;
+  const expectedRaw = body.expected_revision ?? raw._server_revision ?? 0;
+  const expectedRevision = Number(expectedRaw);
+  if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || expectedRevision > 1000000000) {
+    throw new TypeError("invalid_expected_revision");
+  }
+  const feeId = String(rawFee.frais_id || "").trim();
+  if (!feeId || feeId.length > 128) throw new TypeError("fee_id_required");
+  const suppliedUserId = String(rawFee.user_id || "").trim();
+  if (suppliedUserId && suppliedUserId !== authUser.user_id) throw new TypeError("user_mismatch");
+  const amountInput = rawFee.montant_ttc ?? rawFee.montant;
+  if (amountInput === undefined || amountInput === null || String(amountInput).trim() === "") {
+    throw new TypeError("fee_amount_required");
+  }
+  const amountCents = moneyToCents(amountInput, "montant_ttc");
+  if (amountCents < 0) throw new TypeError("invalid_fee_amount");
+  if (rawFee.montant_ttc !== undefined && rawFee.montant !== undefined &&
+      moneyToCents(rawFee.montant, "montant") !== moneyToCents(rawFee.montant_ttc, "montant_ttc")) {
+    throw new TypeError("fee_amount_mismatch");
+  }
+  for (const field of ["montant_ht", "montant_tva"]) {
+    if (rawFee[field] !== undefined && rawFee[field] !== null && String(rawFee[field]).trim() !== "") {
+      moneyToCents(rawFee[field], field);
+    }
+  }
+  if (rawFee.date && !Number.isFinite(Date.parse(String(rawFee.date)))) throw new TypeError("invalid_fee_date");
+
+  const feeContext = {
+    mission_id: String(rawFee.mission_id || rawFee.evenement_id || "").trim(),
+    evenement_id: String(rawFee.evenement_id || "").trim(),
+    stock_mission_id: String(rawFee.stock_mission_id || "").trim(),
+    journee_id: String(rawFee.journee_id || "").trim()
+  };
+  if (![feeContext.mission_id, feeContext.stock_mission_id, feeContext.journee_id].some(Boolean)) {
+    throw new TypeError("fee_context_required");
+  }
+  if (Object.values(feeContext).some((value) => value.length > 128)) throw new TypeError("invalid_fee_context");
+
+  const now = new Date().toISOString();
+  const canonicalInput = { ...rawFee, user_id: authUser.user_id };
+  canonicalInput.montant_ttc = (amountCents / 100).toFixed(2);
+  delete canonicalInput.montant;
+  if (!String(canonicalInput.source || "").trim()) canonicalInput.source = "WEBAPP_V3";
+  delete canonicalInput.updated_at;
+  const fingerprintPayload = canonicalize({ frais: canonicalInput, expected_revision: expectedRevision });
+  const fee = prepareSourceRow("frais", {
+    ...canonicalInput,
+    mission_id: feeContext.mission_id || rawFee.mission_id || "",
+    created_at: String(rawFee.created_at || now),
+    updated_at: now
+  });
+  return {
+    operationId, fee, feeId, expectedRevision,
+    fingerprintPayload, feeContext
+  };
+}
+
+function makeFeeUpsert(fee, operationId, fingerprint, expectedRevision) {
+  const fields = Object.keys(fee);
+  const insertFields = [...fields, "_source_row_number", "_source_values_json", "_source_import_id", "_revision"];
+  const values = [...fields.map(() => "?"), "0", "?", "'api-v3'", "1"];
+  const updates = fields.filter((field) => field !== "created_at")
+    .map((field) => `${quoteIdentifier(field)} = excluded.${quoteIdentifier(field)}`);
+  updates.push('"_source_values_json" = excluded."_source_values_json"');
+  updates.push('"_source_import_id" = \'api-v3\'');
+  updates.push('"_revision" = "frais"."_revision" + 1');
+  return {
+    sql: `INSERT INTO "frais" (${insertFields.map(quoteIdentifier).join(", ")})
+      SELECT ${values.join(", ")}
+      WHERE EXISTS (SELECT 1 FROM sync_operations WHERE operation_id = ?
+        AND payload_fingerprint = ? AND status = 'pending')
+      ON CONFLICT("frais_id") DO UPDATE SET ${updates.join(", ")}
+      WHERE "frais"."_revision" = ?`,
+    params: [...Object.values(fee), JSON.stringify(fee), operationId, fingerprint, expectedRevision]
+  };
+}
+
+async function saveFeeBundle(request, env, authUser) {
+  if (env.ENVIRONMENT !== "development" || env.BUSINESS_WRITE_ENABLED !== "true") {
+    return json({ ok: false, error: "business_write_disabled" }, 503);
+  }
+  if (!env.DB || typeof env.DB.batch !== "function") return json({ ok: false, error: "d1_batch_unavailable" }, 503);
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_FEE_BYTES) return json({ ok: false, error: "payload_too_large" }, 413);
+  let body;
+  try { body = JSON.parse(rawBody); }
+  catch { return json({ ok: false, error: "invalid_json" }, 400); }
+
+  let fee;
+  try { fee = validateFeeBundle(body, authUser); }
+  catch (error) {
+    const code = String(error?.message || "invalid_fee").split(":")[0];
+    return json({ ok: false, error: code }, 400);
+  }
+
+  const payloadJson = JSON.stringify(canonicalize({ frais: fee.fee, expected_revision: fee.expectedRevision }));
+  const fingerprint = await sha256(JSON.stringify(fee.fingerprintPayload));
+  const now = new Date().toISOString();
+  const resultJson = JSON.stringify({ frais_id: fee.feeId, revision: fee.expectedRevision + 1,
+    created_at: fee.fee.created_at, updated_at: fee.fee.updated_at });
+  const contextGuard = feeContextGuardSql(fee.feeContext, authUser);
+  const revisionGuard = fee.expectedRevision === 0
+    ? { sql: "NOT EXISTS (SELECT 1 FROM frais WHERE frais_id = ?)", params: [fee.feeId] }
+    : { sql: `EXISTS (SELECT 1 FROM frais WHERE frais_id = ? AND _revision = ?
+        AND (? = 'admin' OR coalesce(user_id, '') = ?))`,
+      params: [fee.feeId, fee.expectedRevision, authUser.role, authUser.user_id] };
+  const upsert = makeFeeUpsert(fee.fee, fee.operationId, fingerprint, fee.expectedRevision);
+  const statements = [
+    env.DB.prepare(`INSERT OR IGNORE INTO sync_operations
+      (operation_id, operation_type, user_id, payload_json, payload_fingerprint, status, result_json, created_at, updated_at, server_cursor)
+      SELECT ?, 'fee.upsert', ?, ?, ?, 'pending', ?, ?, ?, NULL
+      WHERE ${contextGuard.sql} AND ${revisionGuard.sql}`)
+      .bind(fee.operationId, authUser.user_id, payloadJson, fingerprint, resultJson, now, now,
+        ...contextGuard.params, ...revisionGuard.params),
+    env.DB.prepare(upsert.sql).bind(...upsert.params),
+    env.DB.prepare(`INSERT INTO change_log
+      (entity_type, record_id, change_type, revision, changed_at, operation_id)
+      SELECT 'frais', f.frais_id, ?, f._revision, ?, ? FROM frais AS f
+      WHERE f.frais_id = ? AND f.updated_at = ?
+        AND EXISTS (SELECT 1 FROM sync_operations WHERE operation_id = ?
+          AND payload_fingerprint = ? AND status = 'pending')`)
+      .bind(fee.expectedRevision === 0 ? "create" : "upsert", now, fee.operationId,
+        fee.feeId, fee.fee.updated_at, fee.operationId, fingerprint),
+    env.DB.prepare(`UPDATE sync_operations SET status = 'confirmed', result_json = ?,
+      server_cursor = (SELECT max(cursor) FROM change_log WHERE operation_id = ?), updated_at = ?
+      WHERE operation_id = ? AND payload_fingerprint = ? AND status = 'pending'
+        AND EXISTS (SELECT 1 FROM change_log WHERE operation_id = ?)`)
+      .bind(resultJson, fee.operationId, now, fee.operationId, fingerprint, fee.operationId),
+    env.DB.prepare(`DELETE FROM sync_operations WHERE operation_id = ? AND status = 'pending'
+      AND NOT EXISTS (SELECT 1 FROM change_log WHERE operation_id = ?)`)
+      .bind(fee.operationId, fee.operationId)
+  ];
+
+  let batchResults;
+  try { batchResults = await env.DB.batch(statements); }
+  catch { return json({ ok: false, error: "fee_write_failed" }, 503); }
+
+  try {
+    const existingOperation = await env.DB.prepare(`SELECT operation_type, user_id, payload_fingerprint,
+      status, result_json, server_cursor FROM sync_operations WHERE operation_id = ?`)
+      .bind(fee.operationId).first();
+    if (existingOperation) {
+      if (existingOperation.operation_type !== "fee.upsert" || existingOperation.user_id !== authUser.user_id ||
+          existingOperation.payload_fingerprint !== fingerprint || existingOperation.status !== "confirmed") {
+        return json({ ok: false, error: "idempotency_conflict" }, 409);
+      }
+      const idempotent = Number(batchResults?.[0]?.meta?.changes || 0) === 0;
+      return json({ ok: true, status: "confirmed", idempotent,
+        ...(existingOperation.result_json ? JSON.parse(existingOperation.result_json) : {}),
+        server_cursor: Number(existingOperation.server_cursor || 0) });
+    }
+
+    const context = await env.DB.prepare(`SELECT CASE WHEN ${contextGuard.sql} THEN 1 ELSE 0 END AS valid`)
+      .bind(...contextGuard.params).first();
+    if (!context?.valid) return json({ ok: false, error: "fee_context_not_found" }, 404);
+    const existingFee = await env.DB.prepare("SELECT user_id FROM frais WHERE frais_id = ? LIMIT 1")
+      .bind(fee.feeId).first();
+    if (existingFee && authUser.role === "vendeur" && String(existingFee.user_id || "") !== authUser.user_id) {
+      return json({ ok: false, error: "fee_not_authorized" }, 403);
+    }
+    return json({ ok: false, error: existingFee ? "fee_revision_conflict" : "fee_write_conflict" }, 409);
+  } catch {
+    return json({ ok: false, error: "fee_write_unavailable" }, 503);
+  }
+}
+
 async function saveSaleBundle(request, env, authUser) {
   if (env.ENVIRONMENT !== "development" || env.SALES_WRITE_ENABLED !== "true") {
     return json({ ok: false, error: "sale_write_disabled" }, 503);
@@ -1696,6 +1941,8 @@ export async function handleRequest(request, env = {}) {
   } else if (request.method === "GET" && url.pathname === "/api/v3/changes") {
     try { response = await getChanges(url, env, databaseUser.user); }
     catch { response = json({ ok: false, error: "change_feed_unavailable" }, 503); }
+  } else if (request.method === "POST" && url.pathname === "/api/v3/sync/fees") {
+    response = await saveFeeBundle(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/sales") {
     response = await saveSaleBundle(request, env, databaseUser.user);
   } else {

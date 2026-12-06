@@ -2753,10 +2753,74 @@
   const saveVentesLignes = (lines = []) =>
     ensureVentesLignes(lines);
 
-  const saveFrais = (frais) =>
-    requestQueuedPost("upsertFrais", {
-      frais
+  const saveFraisV3 = async (frais, options = {}) => {
+    const config = window.LugdurumV3Config || {};
+    if (config.environment !== "development") {
+      throw new Error("La configuration API V3 de développement est absente ou invalide.");
+    }
+    let endpoint;
+    try { endpoint = new URL(String(config.apiBaseUrl || "")); }
+    catch { throw new Error("URL de l'API V3 de développement invalide."); }
+    if (endpoint.protocol !== "https:" ||
+        endpoint.hostname !== "lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev" ||
+        !["", "/"].includes(endpoint.pathname) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+      throw new Error("L'API V3 doit utiliser une origine Workers HTTPS de développement.");
+    }
+    if (!frais || typeof frais !== "object" || Array.isArray(frais)) {
+      throw new TypeError("Un frais doit être un objet.");
+    }
+    const storageApi = window.LugdurumStorageV3;
+    if (!storageApi || typeof storageApi.create !== "function") {
+      throw new Error("IndexedDB V3 indisponible : LugdurumStorageV3 doit être chargé.");
+    }
+    const storage = options.storage || storageApi.create(options.storageOptions || {});
+    if (typeof storage.persistEntityOperation !== "function") {
+      throw new Error("Le stockage V3 ne sait pas enregistrer les opérations métier atomiquement.");
+    }
+    const uuid = window.crypto?.randomUUID?.() || `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const fee = { ...frais };
+    if (!String(fee.frais_id || "").trim()) fee.frais_id = `FR_${uuid}`;
+    const amount = fee.montant_ttc ?? fee.montant;
+    if (amount !== undefined && amount !== null) {
+      fee.montant_ttc = amount;
+      if (fee.montant === undefined || fee.montant === null) fee.montant = amount;
+    }
+    const now = new Date().toISOString();
+    fee.created_at = fee.created_at || now;
+    fee.updated_at = now;
+    const expectedRevision = Number(options.expected_revision ?? fee._server_revision ?? 0);
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+      throw new TypeError("Révision serveur du frais invalide.");
+    }
+    const payload = { frais: fee, expected_revision: expectedRevision };
+    const operation = {
+      operation_id: String(options.operation_id || `fee:${uuid}`),
+      type: "fee.upsert",
+      payload,
+      user_id: "",
+      created_at: new Date().toISOString(),
+      next_attempt_at: new Date().toISOString()
+    };
+    const local = await storage.persistEntityOperation("frais", fee, operation);
+    if (!local.saved) return { ...local, frais: fee, sync: null };
+
+    const auth = window.LugdurumV3Auth;
+    const syncApi = window.LugdurumSyncV3;
+    if (!auth || typeof auth.getAccessToken !== "function" || !syncApi || typeof syncApi.create !== "function") {
+      return { ...local, frais: fee, sync: { ok: false, blocked: "authentication_required" } };
+    }
+    const sync = syncApi.create({
+      baseUrl: endpoint.origin,
+      storage,
+      getAccessToken: () => auth.getAccessToken()
     });
+    const syncResult = await sync.syncOnce({ limit: 1 });
+    return { ...local, frais: fee, sync: syncResult };
+  };
+
+  const saveFrais = (frais, options = {}) => options.backend === "v3"
+    ? saveFraisV3(frais, options)
+    : requestQueuedPost("upsertFrais", { frais });
 
   const saveCloture = (cloture) =>
     requestQueuedPost("saveCloture", {
@@ -3430,6 +3494,7 @@
     },
 
     saveFrais,
+    saveFraisV3,
 
     getClotures() {
       return requestGet("getClotures");
