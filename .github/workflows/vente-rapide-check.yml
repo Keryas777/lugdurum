@@ -5,6 +5,8 @@ on:
     paths:
       - "docs/vente-rapide.js"
       - "docs/vente-rapide.html"
+      - "docs/collective-goal.js"
+      - "tests/collective-goal.test.cjs"
       - "docs/lugdurum-api.js"
       - "docs/journees-cloturees.js"
       - "docs/diagnostic-sync.js"
@@ -23,6 +25,8 @@ on:
     paths:
       - "docs/vente-rapide.js"
       - "docs/vente-rapide.html"
+      - "docs/collective-goal.js"
+      - "tests/collective-goal.test.cjs"
       - "docs/lugdurum-api.js"
       - "docs/journees-cloturees.js"
       - "docs/diagnostic-sync.js"
@@ -49,11 +53,12 @@ jobs:
       - name: Verifier la syntaxe
         run: |
           node --check docs/vente-rapide.js
+          node --check docs/collective-goal.js
           node --check docs/lugdurum-api.js
           node --check docs/journees-cloturees.js
           node --check docs/diagnostic-sync.js
       - name: Tester la vente rapide en simulation
-        run: node --test tests/vente-rapide.test.cjs
+        run: node --test tests/vente-rapide.test.cjs tests/collective-goal.test.cjs
       - name: Tester les répartitions de paiement mixte
         run: node --test tests/mixed-payment.test.cjs
       - name: Tester le report de stock Gerzat J2

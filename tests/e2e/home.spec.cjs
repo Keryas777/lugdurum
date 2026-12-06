@@ -970,3 +970,45 @@ test('signale une donnée indisponible quand aucun total connu ne peut être con
   await expect(page.locator('#collectiveGoalRemaining')).toHaveText('Total indisponible');
   await expect(page.locator('#collectiveGoalSyncState')).toHaveText('Serveur indisponible');
 });
+
+test('vente : header compact, objectif partagé, actualisation et détail vendeur', async ({ page }) => {
+  await page.goto('vente-rapide.html');
+  await expect(page.locator('.saleTopbar h1')).toHaveText('Vente');
+  await expect(page.locator('.saleTopbar #saleSellerBtn')).toBeVisible();
+  await expect(page.locator('#saleSellerName')).toHaveText('Jérôme');
+  await expect(page.locator('#collectiveGoalAmount')).toContainText('0');
+  await expect(page.locator('#collectiveGoalProgress .collectiveGoalMarker')).toHaveCount(2);
+  const layout = await page.evaluate(() => {
+    const header = document.querySelector('.saleTopbar').getBoundingClientRect();
+    const back = document.querySelector('.saleTopbar .backBtn').getBoundingClientRect();
+    const brand = document.querySelector('.saleTopbar .brandBlock').getBoundingClientRect();
+    const chip = document.querySelector('#saleSellerBtn').getBoundingClientRect();
+    const goal = document.querySelector('#collectiveGoal').getBoundingClientRect();
+    const summary = document.querySelector('.saleSummary').getBoundingClientRect();
+    return { sameRow: chip.top >= header.top && chip.bottom <= header.bottom,
+      fits: back.right <= brand.left && brand.right <= chip.left && chip.right <= header.right,
+      touch: back.width >= 44 && back.height >= 44 && chip.height >= 44,
+      order: goal.top >= header.bottom && goal.bottom <= summary.top };
+  });
+  expect(layout).toEqual({ sameRow:true, fits:true, touch:true, order:true });
+  await page.evaluate(() => {
+    window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalAmount = 8970.77;
+    window.dispatchEvent(new CustomEvent('lugdurum:sync-status', {detail:{status:'synced',pending_count:0,synced_count:1}}));
+  });
+  await expect(page.locator('#collectiveGoalPercent')).toHaveText('59 %');
+  await expect(page.locator('#collectiveGoalAmount')).toContainText('8 970,77');
+  await page.locator('#collectiveGoalToggle').click();
+  await expect(page.locator('#collectiveGoalDetails')).toBeVisible();
+  await page.locator('[data-seller-id="U_ANTHONY"]').click();
+  await expect(page.locator('#sellerGoalOverlay')).toBeVisible();
+  await expect(page.locator('#sellerGoalName')).toHaveText('Anthony');
+  await expect(page.locator('#sellerGoalContent')).toContainText('Vanille Bleue');
+  await page.locator('#sellerGoalClose').click();
+  await expect(page.locator('#sellerGoalOverlay')).toBeHidden();
+  await page.evaluate(() => {
+    window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalUnavailable = true;
+    window.dispatchEvent(new CustomEvent('lugdurum:sync-status', {detail:{status:'synced',pending_count:0,synced_count:1}}));
+  });
+  await expect(page.locator('#collectiveGoalSyncState')).toHaveText('Dernier total connu');
+  await expect(page.locator('#collectiveGoalPercent')).toHaveText('59 %');
+});

@@ -895,8 +895,19 @@
   };
 
   // La lecture complète des statistiques ne doit jamais bloquer le ticket suivant.
+  // L'objectif est consultatif : jamais attendu par un encaissement.
+  const canRefreshSaleGoal = () => !state.saveInProgress && !getPendingSumup() && !state.deferredLoadForSumup;
+  let saleGoalTimer = null;
+  const scheduleSaleGoalRefresh = () => {
+    if (saleGoalTimer) window.clearTimeout(saleGoalTimer);
+    saleGoalTimer = window.setTimeout(() => {
+      saleGoalTimer = null;
+      if (canRefreshSaleGoal()) window.LugdurumCollectiveGoal?.refresh({ force: true });
+    }, 700);
+  };
   let summaryRefreshTimer = null;
   const refreshDaySummaryAfterSale = () => {
+    scheduleSaleGoalRefresh();
     if (summaryRefreshTimer) window.clearTimeout(summaryRefreshTimer);
     summaryRefreshTimer = window.setTimeout(() => {
       summaryRefreshTimer = null;
@@ -4283,6 +4294,7 @@
   els.refreshDaySummaryBtn?.addEventListener("click", () => {
     if (state.saveInProgress || getPendingSumup()) return;
     loadContext().catch(console.warn);
+    scheduleSaleGoalRefresh();
   });
   els.externalCbBtn?.addEventListener("click", showExternalCbConfirm);
   els.externalCbConfirmBtn?.addEventListener("click", confirmExternalCbSale);
@@ -4340,6 +4352,7 @@
     if (document.visibilityState !== "visible") return;
     checkPendingSumup();
     refreshSummaryOnResume();
+    scheduleSaleGoalRefresh();
   });
 
   window.addEventListener("focus", () => {
@@ -4350,6 +4363,7 @@
   // Au retour du réseau, revérifier la journée seulement si aucun panier,
   // paiement SumUp ou enregistrement n'est en cours.
   window.addEventListener("online", () => {
+    scheduleSaleGoalRefresh();
     if (state.ticketItems.length || state.draftPack.length ||
         state.saveInProgress || getPendingSumup()) return;
     loadContext();
@@ -4395,6 +4409,7 @@
   window.addEventListener("lugdurum:sync-status", (event) => {
     const detail = event.detail || {};
     const pendingCount = Number(detail.pending_count || 0);
+    if (detail.status === "synced" && (detail.synced_count > 0 || detail.last_synced_action)) scheduleSaleGoalRefresh();
 
     if (state.lastQueuedSumupId) {
       if (pendingCount === 0 && ["synced", "idle"].includes(detail.status)) {
@@ -4425,6 +4440,7 @@
       postSumupLoadTimer = null;
       loadContext();
       loadData();
+      scheduleSaleGoalRefresh();
     }, 2500);
   };
 
@@ -4465,4 +4481,5 @@
     loadData();
     checkPendingSumup();
   }
+  window.LugdurumCollectiveGoal?.init({ canRefresh: canRefreshSaleGoal });
 })();
