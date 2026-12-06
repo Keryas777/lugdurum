@@ -64,7 +64,7 @@ test('prévisualisation V3 ouvre une session sans persister la clé ni le jeton'
   await page.locator('#v3AuthUserId').fill('TEST_SELLER_01');
   await page.locator('#v3AuthAccessKey').fill(accessKey);
   await page.locator('#v3AuthSubmit').click();
-  await expect(page.locator('#v3AuthSession')).toContainText('TEST_SELLER_01');
+  await expect(page.locator('#v3AuthSession')).toContainText('Préproduction (vendeur)');
   await expect(page.locator('#v3AuthAccessKey')).toHaveValue('');
   await expect.poll(() => calls.filter((call) => call.pathname === '/api/v3/core-data').length).toBe(3);
 
