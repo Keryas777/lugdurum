@@ -647,14 +647,18 @@ test('les trois paliers Noël restent compacts, proportionnels et recalculés au
   await expect(page.locator('#collectiveGoalProgress .collectiveGoalMarker')).toHaveCount(2);
   await expect(page.locator('#collectiveGoal')).toHaveCount(1);
   await expect(page.locator('#collectiveGoalToggle')).toBeVisible();
+  await expect(page.locator('#collectiveGoalDailyTotal')).toBeHidden();
   await page.locator('#collectiveGoalToggle').click();
   await expect(page.locator('#collectiveGoalToggle')).toHaveAttribute('aria-expanded', 'true');
   await expect(page.locator('#collectiveGoalDetails')).toBeVisible();
   await expect(page.locator('#collectiveGoalDaily_U_ANTHONY')).toContainText('46,12');
   await expect(page.locator('#collectiveGoalDaily_U_JEROME')).toContainText('0,00');
+  await expect(page.locator('#collectiveGoalDailyTotal')).toBeVisible();
+  await expect(page.locator('#collectiveGoalDailyTotal')).toContainText('137,62');
   await page.locator('#collectiveGoalToggle').click();
   await expect(page.locator('#collectiveGoalToggle')).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('#collectiveGoalDetails')).toBeHidden();
+  await expect(page.locator('#collectiveGoalDailyTotal')).toBeHidden();
 
   const milestones = [
     { amount: 14999.99, percent: '99 %', index: 'Objectif 1/3', target: '15 000', remaining: '0,01', previous: [], screenshot: 'objectif-noel-1-sur-3-iphone.png' },
@@ -775,6 +779,8 @@ test('le classement vendeur se réordonne à chaque actualisation et garde un or
   });
   await page.waitForFunction(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalRequestsInFlight === 0);
   await expect.poll(sellerOrder).toEqual(['U_JEROME', 'U_ANTHONY', 'U_WILL']);
+  await expect(page.locator('#collectiveGoalDailyTotal')).toContainText('18 000,00');
+  await expect(page.locator('#collectiveGoalDetails > :first-child')).toHaveClass('collectiveGoalDailyTotal');
   await expect(page.locator('#collectiveGoalDetails img')).toHaveCount(3);
   await page.locator('[data-seller-id="U_JEROME"]').click();
   await expect(page.locator('#sellerGoalOverlay')).toBeVisible();
@@ -799,6 +805,29 @@ test('le nouveau frontend garde les trois paliers avec la réponse legacy de pro
   await expect(page.locator('#collectiveGoalTarget')).toContainText('16 000');
   await expect(page.locator('#collectiveGoalMilestones')).toContainText('15 000');
   await expect(page.locator('#collectiveGoalMilestones')).not.toContainText('17 500');
+});
+
+test('total du jour : zéro valide, données incomplètes et cache de la veille', async ({ page }) => {
+  await page.goto('./index.html');
+  await page.locator('#collectiveGoalToggle').click();
+  const total = page.locator('#collectiveGoalDailyTotal');
+  await expect(total).toContainText('137,62');
+  const update = async (daily) => page.evaluate(value => {
+    window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalDailyContributions = value;
+    window.dispatchEvent(new CustomEvent('lugdurum:sync-status', { detail: { status: 'synced', synced_count: 1, pending_count: 0 } }));
+  }, daily);
+  await update({ U_ANTHONY: 0, U_JEROME: 0, U_WILL: 0 });
+  await expect(total).toContainText('0,00');
+  await update({ U_ANTHONY: 12, U_JEROME: 0 });
+  await expect(total).toHaveText('—');
+  await update({ U_ANTHONY: 0.1, U_JEROME: 0.2, U_WILL: 0 });
+  await expect(total).toContainText('0,30');
+  await page.evaluate(() => {
+    window.__LUGDURUM_FIXTURE_CONTROL__.setToday('2026-12-07');
+    window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalUnavailable = true;
+    window.dispatchEvent(new CustomEvent('lugdurum:sync-status', { detail: { status: 'synced', synced_count: 1, pending_count: 0 } }));
+  });
+  await expect(total).toHaveText('—');
 });
 
 test('un ancien cache de progression reste cohérent hors ligne sans nouvelle requête API', async ({ page }) => {
@@ -976,6 +1005,7 @@ test('vente : header compact, objectif partagé, actualisation et détail vendeu
   await expect(page.locator('.saleTopbar h1')).toHaveText('Vente');
   await expect(page.locator('.saleTopbar #saleSellerBtn')).toBeVisible();
   await expect(page.locator('#saleSellerName')).toHaveText('Jérôme');
+  await expect(page.locator('#collectiveGoalDailyTotal')).toBeHidden();
   await expect(page.locator('#collectiveGoalAmount')).toContainText('0');
   await expect(page.locator('#collectiveGoalProgress .collectiveGoalMarker')).toHaveCount(2);
   const layout = await page.evaluate(() => {
@@ -999,6 +1029,8 @@ test('vente : header compact, objectif partagé, actualisation et détail vendeu
   await expect(page.locator('#collectiveGoalAmount')).toContainText('8 970,77');
   await page.locator('#collectiveGoalToggle').click();
   await expect(page.locator('#collectiveGoalDetails')).toBeVisible();
+  await expect(page.locator('#collectiveGoalDailyTotal')).toBeVisible();
+  await expect(page.locator('#collectiveGoalDailyTotal')).toContainText('137,62');
   await page.locator('[data-seller-id="U_ANTHONY"]').click();
   await expect(page.locator('#sellerGoalOverlay')).toBeVisible();
   await expect(page.locator('#sellerGoalName')).toHaveText('Anthony');
