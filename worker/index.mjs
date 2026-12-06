@@ -1,6 +1,6 @@
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.9";
+const API_VERSION = "lugdurum-api-v3-dev.10";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -836,6 +836,49 @@ async function readClosureData(url, env, authUser) {
   }
 }
 
+async function readExpenseData(url, env, authUser) {
+  if (!env.DB) return json({ ok: false, error: "d1_binding_missing" }, 503);
+  const startedAt = Date.now();
+  const stockId = String(url.searchParams.get("stock_mission_id") || url.searchParams.get("stockMissionId") || "").trim();
+  if (!stockId || stockId.length > 128) return json({ ok: false, error: "invalid_expense_context" }, 400);
+
+  const stockWhere = ['"mission_id" = ?'];
+  const stockBindings = [stockId];
+  if (authUser.role === "vendeur") {
+    stockWhere.push(sellerScopeSql("missions_stock", authUser.user_id));
+    stockBindings.push(authUser.user_id);
+  }
+
+  try {
+    const stockMissions = await readEntityRows(env, "missions_stock", stockWhere.join(" AND "), stockBindings, 2);
+    const stockMission = stockMissions.find((row) => String(row.mission_id || "").trim() === stockId);
+    if (!stockMission) return json({ ok: false, error: "expense_context_not_found" }, 404);
+
+    const [linkedDays, frais] = await Promise.all([
+      readClosureRows(env, "journees_vente", '"stock_mission_id" = ?', [stockId]),
+      readClosureRows(env, "frais",
+        '("stock_mission_id" = ? OR (("stock_mission_id" IS NULL OR trim("stock_mission_id") = \'\') AND "mission_id" = ?))',
+        [stockId, stockId])
+    ]);
+
+    return json({
+      ok: true,
+      api_mode: "getFraisData",
+      generated_at: new Date().toISOString(),
+      duration_ms: Date.now() - startedAt,
+      stock_mission_id: stockId,
+      stockMission,
+      journees: linkedDays,
+      frais,
+      tables: { missionsStock: [stockMission], journees: linkedDays, frais }
+    });
+  } catch (error) {
+    const code = String(error?.message || "");
+    if (code === "closure_data_too_large") return json({ ok: false, error: "expense_data_too_large" }, 413);
+    return json({ ok: false, error: "expense_data_unavailable" }, 503);
+  }
+}
+
 function parseGoalJsonArray(value, limit, maxLength = 128) {
   let parsed;
   try { parsed = JSON.parse(String(value || "[]")); } catch { return null; }
@@ -1483,6 +1526,8 @@ export async function handleRequest(request, env = {}) {
     response = await readQuickSaleData(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/cloture-data") {
     response = await readClosureData(url, env, databaseUser.user);
+  } else if (request.method === "GET" && url.pathname === "/api/v3/frais-data") {
+    response = await readExpenseData(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/collective-goal") {
     response = await readCollectiveGoal(url, env);
   } else if (request.method === "GET" && url.pathname === "/api/v3/collective-goal/seller-details") {
