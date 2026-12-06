@@ -1,9 +1,10 @@
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.8";
+const API_VERSION = "lugdurum-api-v3-dev.9";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
+const MAX_CLOSURE_ROWS = 2000;
 const TABLE_NAMES = Object.freeze([
   "utilisateurs", "catalogue", "offres_vente", "inscriptions_evenements",
   "missions_vente", "missions_stock", "journees_vente", "mouvements_stock",
@@ -691,6 +692,150 @@ async function readQuickSaleData(url, env, authUser) {
   }
 }
 
+function isValidClosureTransaction(transaction) {
+  const status = normalizedStatus(transaction?.statut);
+  const paymentStatus = normalizedStatus(transaction?.paiement_statut);
+  const rejected = ["annule", "refuse", "rembourse", "attente"];
+  return !rejected.some((value) => status.includes(value)) &&
+    ![...rejected, "lance"].some((value) => paymentStatus.includes(value));
+}
+
+function hasCompleteClosureTicketDetail(transaction) {
+  if (Array.isArray(transaction?.lignes) && transaction.lignes.length) {
+    return transaction.lignes.every((line) => Boolean(line && line.sku_id));
+  }
+  let detail = transaction?.detail_ticket;
+  if (typeof detail === "string") {
+    try { detail = JSON.parse(detail || "[]"); } catch { return false; }
+  }
+  if (!Array.isArray(detail) || !detail.length) return false;
+  return detail.every((item) => {
+    if (!item || typeof item !== "object") return false;
+    if (item.type === "box") return Array.isArray(item.composition) && item.composition.length > 0 &&
+      item.composition.every((part) => Boolean(part && part.sku_id));
+    return Boolean(item.sku_id);
+  });
+}
+
+async function readClosureRows(env, tableName, whereSql, bindings = [], limit = MAX_CLOSURE_ROWS) {
+  const rows = await readEntityRows(env, tableName, whereSql, bindings, limit + 1);
+  if (rows.length > limit) throw new RangeError("closure_data_too_large");
+  return rows;
+}
+
+async function readClosureData(url, env, authUser) {
+  if (!env.DB) return json({ ok: false, error: "d1_binding_missing" }, 503);
+  const startedAt = Date.now();
+  const dayId = String(url.searchParams.get("journee_id") || url.searchParams.get("journeeId") || "").trim();
+  const stockId = String(url.searchParams.get("stock_mission_id") || url.searchParams.get("stockMissionId") || "").trim();
+  if (!dayId || !stockId || dayId.length > 128 || stockId.length > 128) {
+    return json({ ok: false, error: "invalid_closure_context" }, 400);
+  }
+
+  const dayWhere = ['"journee_id" = ?', '"stock_mission_id" = ?'];
+  const dayBindings = [dayId, stockId];
+  if (authUser.role === "vendeur") {
+    dayWhere.push(sellerScopeSql("journees_vente", authUser.user_id));
+    dayBindings.push(authUser.user_id);
+  }
+
+  try {
+    const [activeDays, stockMissions] = await Promise.all([
+      readEntityRows(env, "journees_vente", dayWhere.join(" AND "), dayBindings, 2),
+      readEntityRows(env, "missions_stock", '"mission_id" = ?', [stockId], 2)
+    ]);
+    const activeDay = activeDays.find((row) => String(row.journee_id || "") === dayId &&
+      String(row.stock_mission_id || row.mission_stock_id || "") === stockId);
+    const stockMission = stockMissions.find((row) => String(row.mission_id || "") === stockId);
+    if (!activeDay || !stockMission) return json({ ok: false, error: "closure_context_not_found" }, 404);
+
+    const [linkedDays, transactions, movements] = await Promise.all([
+      readClosureRows(env, "journees_vente", '"stock_mission_id" = ?', [stockId]),
+      readClosureRows(env, "transactions", '"journee_id" = ?', [dayId]),
+      readClosureRows(env, "mouvements_stock",
+        '("stock_mission_id" = ? OR (("stock_mission_id" IS NULL OR trim("stock_mission_id") = \'\') AND "mission_id" = ?))',
+        [stockId, stockId])
+    ]);
+
+    const eventIds = [...new Set(linkedDays.map((day) => String(
+      day.evenement_id || day.mission_vente_id || day.mission_id || ""
+    ).trim()).filter(Boolean))];
+    const missionRows = [];
+    for (let index = 0; index < eventIds.length; index += MAX_PAGE_SIZE) {
+      const ids = eventIds.slice(index, index + MAX_PAGE_SIZE);
+      const placeholders = ids.map(() => "?").join(", ");
+      const rows = await readClosureRows(env, "missions_vente", `"mission_id" IN (${placeholders})`, ids);
+      missionRows.push(...rows);
+      if (missionRows.length > MAX_CLOSURE_ROWS) throw new RangeError("closure_data_too_large");
+    }
+    const seenMissionIds = new Set();
+    const missions = missionRows.filter((row) => {
+      const id = String(row.mission_id || "").trim();
+      if (!id || seenMissionIds.has(id)) return false;
+      seenMissionIds.add(id);
+      return true;
+    });
+
+    const activeEventIds = [...new Set([
+      activeDay.mission_id, activeDay.evenement_id, activeDay.mission_vente_id
+    ].map((value) => String(value || "").trim()).filter(Boolean))];
+    const eventPlaceholders = activeEventIds.length ? activeEventIds.map(() => "?").join(", ") : "''";
+    const feeWhere = [
+      '(trim(coalesce("journee_id", \'\')) = \'\' OR trim("journee_id") = ?)',
+      '(trim(coalesce("stock_mission_id", \'\')) = \'\' OR trim("stock_mission_id") = ?)',
+      '(trim(coalesce("journee_id", \'\')) = ? OR trim(coalesce("stock_mission_id", \'\')) = ? OR '
+        + `(trim(coalesce("journee_id", \'\')) = \'\' AND trim(coalesce("stock_mission_id", \'\')) = \'\' AND `
+        + `(trim(coalesce("mission_id", \'\')) IN (${eventPlaceholders}) OR trim(coalesce("evenement_id", \'\')) IN (${eventPlaceholders}))))`
+    ].join(" AND ");
+    const feeBindings = [dayId, stockId, dayId, stockId, ...activeEventIds, ...activeEventIds];
+
+    const [fees, closures] = await Promise.all([
+      readClosureRows(env, "frais", feeWhere, feeBindings),
+      readClosureRows(env, "clotures_journees",
+        '(coalesce("salon_id", \'\') = ? OR coalesce("journee_id", \'\') = ?)', [dayId, dayId])
+    ]);
+
+    const detailMissing = transactions.filter((transaction) => isValidClosureTransaction(transaction) &&
+      !hasCompleteClosureTicketDetail(transaction));
+    const transactionIds = detailMissing.map((transaction) => String(transaction.transaction_id || "").trim());
+    if (transactionIds.some((id) => !id)) return json({ ok: false, error: "closure_sale_detail_missing" }, 409);
+    const salesLines = [];
+    for (let index = 0; index < transactionIds.length; index += MAX_PAGE_SIZE) {
+      const ids = transactionIds.slice(index, index + MAX_PAGE_SIZE);
+      const placeholders = ids.map(() => "?").join(", ");
+      const rows = await readClosureRows(env, "ventes_lignes", `"transaction_id" IN (${placeholders})`, ids);
+      salesLines.push(...rows);
+      if (salesLines.length > MAX_CLOSURE_ROWS) throw new RangeError("closure_data_too_large");
+    }
+    const lineTransactionIds = new Set(salesLines.map((line) => String(line.transaction_id || "").trim()));
+    if (transactionIds.some((id) => !lineTransactionIds.has(id))) {
+      return json({ ok: false, error: "closure_sale_detail_missing" }, 409);
+    }
+
+    return json({
+      ok: true,
+      api_mode: "getClotureData",
+      generated_at: new Date().toISOString(),
+      duration_ms: Date.now() - startedAt,
+      journee_id: dayId,
+      stock_mission_id: stockId,
+      missions,
+      missionsStock: [stockMission],
+      journees: linkedDays,
+      transactions,
+      ventesLignes: salesLines,
+      frais: fees,
+      mouvementsStock: movements,
+      clotures: closures
+    });
+  } catch (error) {
+    const code = String(error?.message || "");
+    if (code === "closure_data_too_large") return json({ ok: false, error: code }, 413);
+    if (code === "closure_sale_detail_missing") return json({ ok: false, error: code }, 409);
+    return json({ ok: false, error: "closure_data_unavailable" }, 503);
+  }
+}
+
 function parseGoalJsonArray(value, limit, maxLength = 128) {
   let parsed;
   try { parsed = JSON.parse(String(value || "[]")); } catch { return null; }
@@ -1336,6 +1481,8 @@ export async function handleRequest(request, env = {}) {
     response = await readCoreData(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/vente-rapide-data") {
     response = await readQuickSaleData(url, env, databaseUser.user);
+  } else if (request.method === "GET" && url.pathname === "/api/v3/cloture-data") {
+    response = await readClosureData(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/collective-goal") {
     response = await readCollectiveGoal(url, env);
   } else if (request.method === "GET" && url.pathname === "/api/v3/collective-goal/seller-details") {
