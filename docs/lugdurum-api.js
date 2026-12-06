@@ -1888,7 +1888,9 @@
     const url = new URL(path, endpoint.origin);
     const queryKeys = path === "/api/v3/cloture-data"
       ? ["journee_id", "stock_mission_id"]
-      : ["goal_id", "seller_id"];
+      : path === "/api/v3/frais-data"
+        ? ["stock_mission_id"]
+        : ["goal_id", "seller_id"];
     for (const key of queryKeys) {
       const value = String(params[key] || "").trim();
       if (value) url.searchParams.set(key, value);
@@ -3278,6 +3280,26 @@
         { journee_id, stock_mission_id },
         { flushBeforeRead: false, timeoutMs: 45000, ...options }
       );
+    },
+
+    getFraisData(context = {}, options = {}) {
+      const stock_mission_id = context.stock_mission_id || context.stockMissionId || context.mission_id || "";
+      if (options.backend === "v3" || context.backend === "v3") {
+        return requestV3ReadData("/api/v3/frais-data", "getFraisData", {
+          stock_mission_id
+        }, options);
+      }
+      return Promise.all([this.getMissionsStock(), this.getJournees(), this.getFrais()]).then(([
+        missionsStock, journees, frais
+      ]) => ({
+        ok: true,
+        api_mode: "getFraisData",
+        stock_mission_id,
+        tables: { missionsStock, journees, frais },
+        stockMission: missionsStock.find((row) => String(row.mission_id || "") === String(stock_mission_id)) || null,
+        journees,
+        frais
+      }));
     },
 
     getCoreTable,
