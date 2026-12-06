@@ -1,6 +1,6 @@
 # Lugdurum V3 — suivi de migration
 
-Dernière mise à jour : 6 décembre 2026, lot `.25` en cours de validation. Le code rend maintenant possible l'enregistrement local atomique d'une vente via IndexedDB (transaction, lignes, mouvements et file `sale.create`); le contrat précise que la disponibilité du stock n'est pas encore vérifiée par le Worker pour ce parcours. Les ventes restent `pending` localement, sans appel `/api/v3/sync/sales`, écriture D1 ou appel SumUp. CI `.25` : V3 `47703093749`, vente rapide `47703093764` et simulation Apps Script `47703093919` ont réussi; le navigateur `47703093789` a échoué après 200 réussites avec 4 tests en échec. La cause du test V3 est corrigée; un test d'accueil WebKit a aussi expiré à 15 s et sera revalidé. L'état de préproduction vérifié au lot `.24` demeure le suivant : Worker `lugdurum-api-v3-dev` à 100 % sur la version `1eda4fa0-4b9e-40b9-9520-05a0bd3e9c1d`, déploiement `3a2ac67d-2a6a-4c5b-b5b3-c09584add2a9`; D1 de développement en `0004`, 37 tables applicatives; bindings existants `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT=development`; aucun flag métier ou secret SumUp ajouté. La latence de santé `.24` n'a pas encore été mesurée; aucun gain de performance n'est revendiqué. Production inchangée; PR #78 reste en brouillon.
+Dernière mise à jour : 6 décembre 2026, lot `.25` validé par CI sur `e0e4bfa314b5f5b03b7499cdb6db1676230abf55`. Le parcours local de vente enregistre transaction, lignes, mouvements et file `sale.create` atomiquement dans IndexedDB; la vente reste `pending`, sans appel à `/api/v3/sync/sales`, écriture D1 ou SumUp. La disponibilité du stock n'est pas validée dans ce parcours local; le Worker existant applique son contrôle stock dans le batch de vente lorsque la synchronisation sera raccordée. CI : V3 `47704076587`, vente rapide `47704076567`, simulation Apps Script `47704076566` réussis; navigateur `47704076569` : 204/204 sur WebKit iPhone, Chromium Android et desktop. Le premier run à 200/204 avait relevé une assertion de test après reload et un timeout WebKit isolé; l'assertion a été replacée et le rerun est vert. Aucun test local n'a été exécuté, l'exécuteur étant hors ligne. Préproduction vérifiée au lot `.24` : Worker `lugdurum-api-v3-dev` à 100 % sur la version `1eda4fa0-4b9e-40b9-9520-05a0bd3e9c1d`, D1 `0004`, 37 tables, bindings de développement existants; aucun flag d'écriture ou secret SumUp. Latence de santé `.24` non re-mesurée; aucun gain de performance revendiqué. Production inchangée; PR #78 reste en brouillon.
 ## Instructions permanentes de mission
 
 - Terminer la migration complète V2 → V3 vers IndexedDB, Worker et D1, sans perte fonctionnelle, avec un coût mensuel de 0 €.
@@ -64,7 +64,7 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 | Évènements et journées | `missions.*`, `saisie-ancienne-journee.*`, `journees-cloturees.*`, `saveJournee` | reprises d'historiques, statuts et contexte journée | mêmes transitions et liens mission/journée | Création d'un plan lié `.15/.16`; édition générale, saisie historique, clôture/réouverture et pages associées restent à migrer |
 | Missions et préparation stock | `missions.*`, `preparation-stock.*`, `saveMissionStockBundle`, `saveStockPreparation` | file locale ; stock partagé et reports | `stock-preparation.save` atomique dans IndexedDB et batch D1 avec révisions, affectations et idempotence | Sauvegarde V3 opt-in testée et incluse dans le Worker `.15`; pages V2, création de mission et lecture V3 ciblée restent à migrer |
 | Vente rapide | `vente-rapide.*`, `getVenteRapideData`, `saveVenteRapideBundle`, `saveTransaction` | panier, queue, protections quota et idempotence V2 | IndexedDB pour lecture/cache et file durable; Worker contrôle les bundles et le stock; lectures ciblées du catalogue, contexte et CA journée | `.25` aperçu localhost authentifié; transaction, lignes, mouvements et `sale.create` enregistrés atomiquement dans IndexedDB avec état `pending`. Aucun appel `/sync/sales`, écriture D1, paiement SumUp ou reprise dans V2. Stock disponible non encore validé par le Worker; coffrets, remises, cadeaux, annulation, CB/mixte et synchronisation restent à migrer; V2 reste le défaut |
-| SumUp et paiements mixtes | `vente-rapide.js`, `lugdurum-payment.js`, `getSumupPaymentStatus`, vérification Apps Script | tentative persistée, retour non autoritaire, reprise et rapprochement | état de paiement séparé de la vente locale et idempotence serveur | Lot `.23` : consommation atomique de la preuve validée; lot `.24` : santé Worker réduite à une seule lecture D1 et déployée en dev après CI verte. D1 `0004`, 37 tables. La latence `.23` n'est pas encore re-mesurée sous `.24`; benchmark requis. La page `.21` reste simulée; aucun paiement réel ni vente V3 d'interface |
+| SumUp et paiements mixtes | `vente-rapide.js`, `lugdurum-payment.js`, `getSumupPaymentStatus`, vérification Apps Script | tentative persistée, retour non autoritaire, reprise et rapprochement | état de paiement séparé de la vente locale et idempotence serveur | Lot `.23` : consommation atomique de la preuve validée; `.25` : ventes locales ESP/CHQ durablement en IndexedDB, en attente de synchronisation. La page n'appelle pas SumUp; CB/MIXTE et synchronisation restent désactivés. Latence santé `.24` non re-mesurée; benchmark requis; aucun paiement réel |
 | Frais et clôtures | `frais.*`, `cloture.*`, `getClotureData`, `saveFrais`, `saveCloture` | queue, snapshots et rapports de clôture | opérations de frais et clôture idempotentes avec révisions ; lot de clôture comprend mouvements, journée et mission | `.19` branche Frais en aperçu localhost : lecture Worker + cache IDB, opérations locales atomiques et file `fee.upsert`, sans fallback Sheets. Préproduction réelle : lecture 200, création/réexécution idempotente/annulation testées sur un frais synthétique de 0 €; flag métier retiré ensuite. Clôture encore V2 |
 | Objectifs collectifs | `dashboard.*`, `getCollectiveGoal`, `getCollectiveGoalSellerDetails` | caches et filtre d'accès | configuration D1 dynamique, agrégations SQL en centimes et détail vendeur compact | `.20` panneau d'accueil et détail reliés au Worker dans l'aperçu local authentifié; pas de cache V2 lu/écrit en mode aperçu. Autres écrans dashboard et mode hors ligne à migrer |
 | Dashboard, revenus et statistiques | `dashboard.*`, `revenus.*`, `stats-annee.*`, `stats-evenements.*`, `stats-produits.*` | caches reconstructibles | agrégations SQL et pagination historique | À migrer |
@@ -160,35 +160,37 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 
 ## Reprise autonome — lot `.25` vente locale durable
 
-- Sur la base du code `.24`, la page `vente-rapide-v3.html` reste opt-in sur
-  localhost avec `?backend=v3`; l'accueil et le parcours V2 sont inchangés.
-- La page enregistre maintenant transaction, lignes de ticket, mouvements de
-  sortie et opération `sale.create` via `persistSaleBundle()` dans une seule
-  transaction IndexedDB. La file est utilisateur-scopée; la vente demeure
-  marquée en attente de synchronisation. Les données ne sont pas écrites dans
-  `sync_meta` comme simulation et ne sont pas récupérées par le parcours V2.
-- La page ne charge pas le synchroniseur, n'appelle pas `/api/v3/sync/sales`,
-  ne modifie pas D1 et n'appelle pas SumUp. Le choix reste limité aux espèces
-  et chèques. Il n'y a pas de validation de stock disponible dans ce parcours
-  local; le contrôle serveur et la confirmation distante restent à faire avant
-  une synchronisation métier. Coffrets, remises, cadeaux, annulation, CB/mixte
-  et paiements SumUp restent incomplets.
-- Test navigateur mis à jour pour vérifier l'enregistrement des quatre
-  catégories de données, l'état local `pending`, l'absence de requête de
-  synchronisation/paiement, et l'absence d'effet sur le localStorage V2.
-  CI du premier checkpoint : V3 `47703093749`, vente rapide `47703093764`
-  et Apps Script `47703093919` réussis. Le navigateur `47703093789` a fini
-  avec 200 tests réussis et 4 échecs : le test vente rapide sur trois projets
-  cliquait encore sur la déconnexion après le rechargement; le test de modale
-  vendeur WebKit a également expiré au timeout de 15 s. Le test vente rapide
-  est corrigé en déplaçant la vérification de déconnexion avant le rechargement;
-  relancer le navigateur et vérifier si l'échec WebKit isolé se reproduit.
-  Aucune validation locale n'est revendiquée, l'exécuteur étant hors ligne.
-- Ne pas déployer le Worker pour ce changement frontend, ne pas activer les
-  routes d'écriture. Après les checks CI, actualiser ce journal et la
-  description de la PR avec les résultats réels, puis poursuivre le contrôle
-  de disponibilité du stock et les autres éléments de la matrice.
-
+- PR #78 reste ouverte, mergeable et en brouillon; branche
+  `work/lugdurum-v3-indexeddb-d1`, code au commit
+  `e0e4bfa314b5f5b03b7499cdb6db1676230abf55`. Le lot ne touche pas au Worker,
+  D1, Apps Script, Google Sheets ni à la production.
+- La page `vente-rapide-v3.html` reste opt-in sur localhost avec
+  `?backend=v3`; l'accueil et le parcours V2 restent inchangés. La page écrit
+  transaction, lignes, mouvements de sortie et opération `sale.create` dans
+  une seule transaction IndexedDB via `persistSaleBundle()`. La transaction
+  locale et l'opération restent en attente; le test vérifie les quatre stores
+  et leur présence après rechargement. Les nouvelles ventes ne sont plus de
+  simples simulations `sync_meta`.
+- Modes limités aux espèces et chèques. Le parcours ne charge pas le
+  synchroniseur, n'appelle pas `/api/v3/sync/sales`, n'écrit pas dans D1 et ne
+  lance pas SumUp. La disponibilité du stock n'est pas validée au moment de
+  cette sauvegarde locale. Le Worker possède déjà un contrôle atomique du stock
+  et des écritures de vente; il doit être raccordé au parcours UI avant que
+  la confirmation serveur soit présentée. Coffrets, offres complètes, remises,
+  cadeaux, prix manuel 20 cL, annulation, CB, MIXTE, SumUp et synchronisation
+  restent à migrer.
+- CI finale sur `e0e4bfa` : contrôles V3 `47704076587`, vente rapide
+  `47704076567`, simulation Apps Script sans écriture Sheets `47704076566`,
+  navigateur `47704076569` — tous réussis; navigateur 204/204 WebKit iPhone,
+  Chromium Android et desktop. Le premier run `47703093789` avait 200/204
+  succès; la vérification logout après reload a été replacée avant reload et le
+  timeout WebKit du test modale vendeur n'a pas réapparu au rerun. Aucun test
+  local revendiqué car l'exécuteur était hors ligne.
+- Prochain lot : connecter la file au synchroniseur avec filtrage strict
+  `sale.create`, retour d'état clair et reprise idempotente. Garder les gates
+  Worker/D1 verrouillées par défaut; valider d'abord le parcours par tests
+  simulés et les contrôles de stock existants, puis un cas synthétique isolé
+  en D1 de développement si nécessaire.
 ## Reprise autonome — lot `.24` santé du Worker
 
 - Code `8b8f99c58a3905e8930fe0c712a2d699306221fd` : la route publique `GET /api/v3/health` utilise maintenant la lecture de `schema_versions` comme contrôle de disponibilité D1, au lieu de deux lectures séquentielles. La réponse conserve le numéro de schéma et l'état `ready`; le test unitaire exige une seule requête.
