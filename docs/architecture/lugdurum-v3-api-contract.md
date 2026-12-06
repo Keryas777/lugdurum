@@ -33,6 +33,7 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 | `GET /api/v3/changes?cursor=0&limit=100` | Utilisateur authentifié et actif | Flux borné du journal de changements. L'administrateur voit tous les changements ; le vendeur ne reçoit que les lignes encore présentes et visibles dans son périmètre. |
 | `POST /api/v3/sync/sales` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Accepte `operation_id`, `transaction` et `lines`. Le Worker écrit transaction, lignes, mouvements dérivés et curseur de changement dans un batch atomique. SumUp non vérifié est refusé. |
 | `POST /api/v3/sync/fees` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Upsert idempotent d'un frais attribué à l'utilisateur authentifié, avec `expected_revision`, contrôle du contexte évènement/journée/stock et journal de changement atomique. Accepte l'alias V2 `montant` ou le champ canonique `montant_ttc`, en rejetant deux montants contradictoires. |
+| `POST /api/v3/sync/closures` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit le snapshot de clôture, les mouvements de comptage, la journée et la mission de stock dans un batch D1 idempotent et protégé par révisions. |
 
 ### Lecture `core-data`
 
@@ -148,8 +149,36 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
   renvoie `closure_data_too_large` au lieu de tronquer silencieusement le stock
   ou l'historique de la journée. La façade
   `LugdurumAPI.getClotureData(context, { backend: "v3" })` utilise le Worker
-  de développement sans cookie ni repli vers Apps Script. La page clôture
+  de développement sans cookie ni repli vers Apps Script. Les snapshots de
+  clôture, journées, missions de stock et mouvements incluent leur
+  `_server_revision` pour les futurs upserts concurrents. La page clôture
   n'est pas encore basculée.
+
+### Synchronisation d'une clôture
+
+- `LugdurumAPI.saveCloture(bundle, { backend: "v3" })` ou
+  `saveClotureBundleV3` copie dans une transaction IndexedDB le snapshot, les
+  mouvements de comptage, les états révisés de journée et de mission de stock,
+  ainsi que l'opération `closure.save`. L'absence de jeton conserve le lot
+  local pour une reprise ultérieure.
+- Le Worker exige les liens explicites `salon_id = journee_id`,
+  `journee_id -> stock_mission_id` et `journee_id -> mission_id`; le vendeur
+  doit être affecté à cette journée. Les montants comptés, encaissés et l'écart
+  sont validés au centime. Un paiement invalide, un contexte non autorisé ou une
+  révision obsolète ne crée aucune partie du lot.
+- Une clôture définitive comprend obligatoirement les patches de journée et de
+  mission de stock. Les mouvements doivent être de type `CLOTURE_COMPTE` et
+  pointer vers cette clôture, cette journée et cette mission. Un brouillon ne
+  peut pas modifier le stock ni clôturer la journée.
+- Le batch D1 met à jour le snapshot, les mouvements, les statuts, le journal
+  différentiel et le résultat d'idempotence dans la même transaction. Une
+  erreur d'écriture du journal annule toutes les mutations. Les conflits
+  `closure_revision_conflict` restent dans la file et ne sont pas rejoués
+  automatiquement.
+- À réception d'un accusé confirmé, IndexedDB marque ensemble le snapshot,
+  chaque mouvement, la journée, la mission de stock et l'opération de queue.
+  La route reste verrouillée par `BUSINESS_WRITE_ENABLED` et n'est pas utilisée
+  par la page V2.
 
 ### Frais
 
@@ -239,7 +268,7 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 - Le point d'accès est déployé uniquement dans le Worker de développement et
   reste fermé tant que l'authentification n'est pas configurée et que
   `SALES_WRITE_ENABLED` n'est pas explicitement activé dans cet environnement.
-  La nouvelle route frais possède un verrou indépendant
+  Les routes frais et clôture utilisent le verrou
   `BUSINESS_WRITE_ENABLED`, également absent de la configuration Cloudflare.
 
 ## Limites présentes
@@ -252,6 +281,6 @@ environnement de développement, l'origine exacte du Worker Lugdurum et
 Elle n'envoie pas les cookies et ne revient pas à Apps Script en cas d'erreur.
 Aucune page métier n'a encore été basculée sur V3. La pagination doit
 être consommée explicitement par la future couche de stockage V3; un premier lot
-seul ne représente pas un historique complet. Le journal couvre les ventes et
-les frais créés par le Worker ; il ne contient pas encore les imports ni toutes
-les autres mutations métier.
+seul ne représente pas un historique complet. Le journal couvre les ventes,
+frais et clôtures écrits par le Worker ; il ne contient pas encore les imports
+ni toutes les autres mutations métier.

@@ -135,6 +135,54 @@ test('sync posts a fee upsert and confirms its server revision locally', async (
   assert.equal(storedFee.updated_at, '2026-12-05T10:01:00.000Z');
 });
 
+test('sync posts one closure bundle and confirms all local revisions atomically', async () => {
+  const storage = makeStorage();
+  const bundle = {
+    cloture: { salon_id: 'TEST_SYNC_DAY_CLOSURE', cloture_id: 'TEST_SYNC_CLOSURE',
+      journee_id: 'TEST_SYNC_DAY_CLOSURE', stock_mission_id: 'TEST_SYNC_STOCK',
+      mission_id: 'TEST_SYNC_EVENT', statut: 'cloturee', _server_revision: 0 },
+    movements: [{ mouvement_stock_id: 'TEST_SYNC_CLOSURE_MOVE', type_mouvement: 'CLOTURE_COMPTE',
+      source_type: 'CLOTURE', source_id: 'TEST_SYNC_CLOSURE', journee_id: 'TEST_SYNC_DAY_CLOSURE',
+      stock_mission_id: 'TEST_SYNC_STOCK', mission_id: 'TEST_SYNC_EVENT', quantite: 1, _server_revision: 0 }],
+    journee: { journee_id: 'TEST_SYNC_DAY_CLOSURE', mission_id: 'TEST_SYNC_EVENT', stock_mission_id: 'TEST_SYNC_STOCK',
+      statut: 'cloture', cloture_id: 'TEST_SYNC_CLOSURE', _server_revision: 1 },
+    mission_stock: { mission_id: 'TEST_SYNC_STOCK', statut: 'cloture', _server_revision: 1 },
+    expected_revisions: { closure: 0, journee: 1, mission_stock: 1,
+      movements: { TEST_SYNC_CLOSURE_MOVE: 0 } }
+  };
+  const operation = { operation_id: 'TEST_SYNC_CLOSURE_OP_001', type: 'closure.save', payload: bundle,
+    created_at: FIXED_NOW.toISOString(), next_attempt_at: FIXED_NOW.toISOString() };
+  await storage.persistClosureBundle(bundle, operation);
+  let request;
+  const sync = createSync(storage, async (url, options) => {
+    request = { url, options };
+    return new Response(JSON.stringify({ ok: true, status: 'confirmed', idempotent: false,
+      server_cursor: 104, updated_at: '2026-12-05T22:00:00.000Z',
+      revision: {
+        'clotures_journees:TEST_SYNC_DAY_CLOSURE': 1,
+        'mouvements_stock:TEST_SYNC_CLOSURE_MOVE': 1,
+        'journees_vente:TEST_SYNC_DAY_CLOSURE': 2,
+        'missions_stock:TEST_SYNC_STOCK': 2
+      } }), { status: 200, headers: { 'content-type': 'application/json' } });
+  });
+  const result = await sync.syncOnce();
+  assert.equal(result.processed, 1);
+  assert.equal(request.url, 'https://v3-dev.example/api/v3/sync/closures');
+  assert.equal(request.options.credentials, 'omit');
+  const sent = JSON.parse(request.options.body);
+  assert.equal(sent.operation_id, operation.operation_id);
+  assert.equal(sent.cloture.cloture_id, 'TEST_SYNC_CLOSURE');
+  assert.equal(sent.movements.length, 1);
+  assert.equal(sent.journee.journee_id, 'TEST_SYNC_DAY_CLOSURE');
+  assert.equal(sent.mission_stock.mission_id, 'TEST_SYNC_STOCK');
+  assert.equal(sent.expected_revisions.journee, 1);
+  assert.equal((await storage.get('pending_operations', operation.operation_id)).state, 'confirmed');
+  assert.equal((await storage.get('clotures_journees', 'TEST_SYNC_DAY_CLOSURE'))._server_revision, 1);
+  assert.equal((await storage.get('mouvements_stock', 'TEST_SYNC_CLOSURE_MOVE'))._server_revision, 1);
+  assert.equal((await storage.get('journees_vente', 'TEST_SYNC_DAY_CLOSURE'))._server_revision, 2);
+  assert.equal((await storage.get('missions_stock', 'TEST_SYNC_STOCK'))._v3_sync_state, 'synced');
+});
+
 test('business writes disabled by the Worker are held for intervention without retry loops', async () => {
   const storage = makeStorage();
   const fee = { frais_id: 'TEST_SYNC_FEE_DISABLED', montant_ttc: '2.00', _server_revision: 0 };

@@ -85,7 +85,7 @@
           continue;
         }
         const operationType = String(operation.type || "");
-        if (!["sale.create", "fee.upsert"].includes(operationType)) {
+        if (!["sale.create", "fee.upsert", "closure.save"].includes(operationType)) {
           results.push(await recordIntervention(operation, "operation_type_not_supported"));
           continue;
         }
@@ -100,7 +100,7 @@
           }
           requestPath = "/api/v3/sync/sales";
           requestBody = { operation_id: operation.operation_id, transaction, lines };
-        } else {
+        } else if (operationType === "fee.upsert") {
           const fee = operation.payload?.frais;
           const expectedRevision = Number(operation.payload?.expected_revision);
           if (!fee?.frais_id || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
@@ -109,6 +109,22 @@
           }
           requestPath = "/api/v3/sync/fees";
           requestBody = { operation_id: operation.operation_id, frais: fee, expected_revision: expectedRevision };
+        } else {
+          const closure = operation.payload?.cloture;
+          const movements = operation.payload?.movements;
+          if (!closure?.cloture_id || !closure?.salon_id || !Array.isArray(movements)) {
+            results.push(await recordIntervention(operation, "closure_payload_incomplete"));
+            continue;
+          }
+          requestPath = "/api/v3/sync/closures";
+          requestBody = {
+            operation_id: operation.operation_id,
+            cloture: closure,
+            movements,
+            journee: operation.payload?.journee || null,
+            mission_stock: operation.payload?.mission_stock || null,
+            expected_revisions: operation.payload?.expected_revisions || {}
+          };
         }
 
         let response;
@@ -135,6 +151,8 @@
           try {
             if (operationType === "fee.upsert") {
               await storage.confirmFeeOperation(operation.operation_id, body);
+            } else if (operationType === "closure.save") {
+              await storage.confirmClosureOperation(operation.operation_id, body);
             } else {
               await storage.confirmOperation(operation.operation_id, body);
             }

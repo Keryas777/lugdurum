@@ -168,7 +168,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.12');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.13');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 2);
 });
@@ -373,7 +373,7 @@ test('fee upsert is atomic, revision-checked and idempotent across retries', asy
   };
   const post = (payload) => handleRequest(h.request(payload, '/api/v3/sync/fees'), h.env);
   const created = await post(body);
-  assert.equal(created.status, 200);
+  assert.equal(created.status, 200, await created.clone().text());
   const first = await created.json();
   assert.equal(first.ok, true);
   assert.equal(first.idempotent, false);
@@ -470,6 +470,139 @@ test('fee bundle rolls back the fee and idempotency row when its change log fail
   assert.equal((await response.json()).error, 'fee_write_failed');
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM frais WHERE frais_id=?').get('TEST_FEE_ATOMIC').n, 0);
   assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_id='op:worker-fee-atomic'").get().n, 0);
+});
+
+function closureBundle(h, operationId = 'op:worker-closure-0001') {
+  return {
+    operation_id: operationId,
+    expected_revisions: { closure: 0, journee: 1, mission_stock: 1,
+      movements: { TEST_CLOSURE_MOVE_001: 0 } },
+    cloture: {
+      salon_id: 'TEST_DAY_20261205', cloture_id: 'TEST_CLOSURE_20261205',
+      journee_id: 'TEST_DAY_20261205', mission_id: 'TEST_EVENT_20261205',
+      stock_mission_id: 'TEST_STOCK_20261205', date: '2026-12-05',
+      date_cloture: '2026-12-05T20:00:00.000Z', statut: 'cloturee',
+      especes_comptees: '18.00', cb_sumup: '0.00', autre_paiement: '0.00',
+      total_reel: '18.00', total_tickets_calcule: '18.00', ecart: '0.00',
+      ca_total_ttc: '18.00', total_frais_ttc: '0.00', note: 'Clôture synthétique',
+      created_at: '2026-12-05T20:00:00.000Z'
+    },
+    movements: [{
+      mouvement_stock_id: 'TEST_CLOSURE_MOVE_001', type_mouvement: 'CLOTURE_COMPTE',
+      mission_id: 'TEST_EVENT_20261205', stock_mission_id: 'TEST_STOCK_20261205',
+      journee_id: 'TEST_DAY_20261205', source_id: 'TEST_CLOSURE_20261205', source_type: 'CLOTURE',
+      sku_id: 'TEST_SKU_OC_50', parfum_code: 'TEST_OC', format_cl: 50,
+      quantite: 19, quantite_theorique: 19, ecart: 0, statut: 'valide',
+      created_at: '2026-12-05T20:00:00.000Z'
+    }],
+    journee: {
+      journee_id: 'TEST_DAY_20261205', mission_id: 'TEST_EVENT_20261205',
+      stock_mission_id: 'TEST_STOCK_20261205', date: '2026-12-05', statut: 'cloture',
+      cloture_id: 'TEST_CLOSURE_20261205', closed_at: '2026-12-05T20:00:00.000Z',
+      vendeurs_autorises: JSON.stringify([{ user_id: 'TEST_USER_JEROME' }])
+    },
+    mission_stock: {
+      mission_id: 'TEST_STOCK_20261205', statut: 'cloture', stock_prepare: true,
+      ca_total_ttc: '18.00', total_frais_ttc: '0.00', closed_at: '2026-12-05T20:00:00.000Z'
+    }
+  };
+}
+
+test('closure bundle stays disabled until the isolated business-write gate is explicitly enabled', async () => {
+  const h = await saleHarness();
+  const response = await handleRequest(h.request(closureBundle(h), '/api/v3/sync/closures'), h.env);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'business_write_disabled');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM clotures_journees WHERE cloture_id=?')
+    .get('TEST_CLOSURE_20261205').n, 0);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='closure.save'").get().n, 0);
+});
+
+test('closure bundle atomically writes snapshot, stock counts, day and mission with idempotent revisions', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  const payload = closureBundle(h);
+  const post = (body) => handleRequest(h.request(body, '/api/v3/sync/closures'), h.env);
+  const created = await post(payload);
+  assert.equal(created.status, 200, await created.clone().text());
+  const first = await created.json();
+  assert.equal(first.status, 'confirmed');
+  assert.equal(first.idempotent, false);
+  assert.equal(first.cloture_id, 'TEST_CLOSURE_20261205');
+  assert.equal(first.movement_count, 1);
+  assert.deepEqual(first.revision, {
+    'clotures_journees:TEST_DAY_20261205': 1,
+    'mouvements_stock:TEST_CLOSURE_MOVE_001': 1,
+    'journees_vente:TEST_DAY_20261205': 2,
+    'missions_stock:TEST_STOCK_20261205': 2
+  });
+  assert.equal(h.database.prepare('SELECT statut, total_reel, _revision FROM clotures_journees WHERE salon_id=?')
+    .get('TEST_DAY_20261205').total_reel, '18.00');
+  assert.equal(h.database.prepare('SELECT statut, cloture_id, _revision FROM journees_vente WHERE journee_id=?')
+    .get('TEST_DAY_20261205').statut, 'cloture');
+  assert.equal(h.database.prepare('SELECT type_mouvement, quantite, _revision FROM mouvements_stock WHERE mouvement_stock_id=?')
+    .get('TEST_CLOSURE_MOVE_001').quantite, '19');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?')
+    .get(payload.operation_id).n, 4);
+
+  const replay = await post(payload);
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).idempotent, true);
+  assert.equal(h.database.prepare('SELECT _revision FROM clotures_journees WHERE salon_id=?')
+    .get('TEST_DAY_20261205')._revision, 1);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?')
+    .get(payload.operation_id).n, 4);
+
+  const secondOperation = structuredClone(payload);
+  secondOperation.operation_id = 'op:worker-closure-after-close';
+  secondOperation.expected_revisions = { closure: 1, journee: 2, mission_stock: 2,
+    movements: { TEST_CLOSURE_MOVE_001: 1 } };
+  const blocked = await post(secondOperation);
+  assert.equal(blocked.status, 404);
+  assert.equal((await blocked.json()).error, 'closure_context_not_found');
+  assert.equal(h.database.prepare('SELECT _revision FROM clotures_journees WHERE salon_id=?')
+    .get('TEST_DAY_20261205')._revision, 1);
+});
+
+test('closure bundle rejects unauthorized context, stale day revision and inconsistent cash totals', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  const valid = closureBundle(h);
+  const invalidAmounts = structuredClone(valid);
+  invalidAmounts.operation_id = 'op:worker-closure-money';
+  invalidAmounts.cloture.total_reel = '17.99';
+  const amountResponse = await handleRequest(h.request(invalidAmounts, '/api/v3/sync/closures'), h.env);
+  assert.equal(amountResponse.status, 400);
+  assert.equal((await amountResponse.json()).error, 'closure_amount_mismatch');
+
+  const stale = structuredClone(valid);
+  stale.operation_id = 'op:worker-closure-stale';
+  stale.expected_revisions.journee = 99;
+  const staleResponse = await handleRequest(h.request(stale, '/api/v3/sync/closures'), h.env);
+  assert.equal(staleResponse.status, 409);
+  assert.equal((await staleResponse.json()).error, 'closure_revision_conflict');
+
+  h.database.prepare(`INSERT INTO utilisateurs
+    (user_id, role, actif, _source_row_number, _source_values_json, _source_import_id)
+    VALUES ('TEST_USER_OTHER', 'vendeur', 'true', 0, '{}', 'worker-closure-test')`).run();
+  h.database.prepare(`UPDATE journees_vente SET vendeurs_autorises='[]' WHERE journee_id='TEST_DAY_20261205'`).run();
+  const denied = await handleRequest(h.request({ ...valid, operation_id: 'op:worker-closure-denied' }, '/api/v3/sync/closures'), h.env);
+  assert.equal(denied.status, 404);
+  assert.equal((await denied.json()).error, 'closure_context_not_found');
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='closure.save'").get().n, 0);
+});
+
+test('closure batch rolls back every record if any change-log write fails', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  h.database.exec(`CREATE TRIGGER fail_closure_change_log BEFORE INSERT ON change_log
+    WHEN NEW.entity_type = 'clotures_journees' BEGIN SELECT RAISE(ABORT, 'simulated closure log failure'); END`);
+  const payload = closureBundle(h);
+  const response = await handleRequest(h.request(payload, '/api/v3/sync/closures'), h.env);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'closure_write_failed');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM clotures_journees WHERE salon_id=?')
+    .get('TEST_DAY_20261205').n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM mouvements_stock WHERE mouvement_stock_id=?')
+    .get('TEST_CLOSURE_MOVE_001').n, 0);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='closure.save'").get().n, 0);
 });
 
 test('seller change feed returns only visible records and advances over hidden changes', async () => {

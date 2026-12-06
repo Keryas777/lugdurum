@@ -166,6 +166,64 @@ test('V3 fee facade keeps a durable local operation when the token provider is n
   assert.equal(result.sync.blocked, 'authentication_required');
 });
 
+test('V3 closure facade durably stores the whole closure bundle before synchronizing it', async () => {
+  const order = [];
+  let persisted;
+  let syncOptions;
+  const storage = {
+    async persistClosureBundle(bundle, operation) {
+      order.push('persist');
+      persisted = { bundle, operation };
+      return { saved: true, local: true, operation_id: operation.operation_id };
+    }
+  };
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    storageApi: { create: () => storage },
+    syncApi: { create(options) {
+      syncOptions = options;
+      return { async syncOnce(optionsForRun) { order.push('sync'); return { ok: true, processed: 1, ...optionsForRun }; } };
+    } }
+  });
+  const bundle = {
+    closure: { salon_id: 'DAY-01', cloture_id: 'CLOT-01', journee_id: 'DAY-01',
+      stock_mission_id: 'STOCK-01', _server_revision: 0 },
+    movements: [{ mouvement_stock_id: 'MOVE-01', _server_revision: 0 }],
+    patch: {
+      updatedJournee: { journee_id: 'DAY-01', _server_revision: 2 },
+      updatedMission: { mission_id: 'STOCK-01', _server_revision: 3 }
+    }
+  };
+  const result = await api.saveCloture(bundle, { backend: 'v3', operation_id: 'op:api-close-001' });
+  assert.deepEqual(order, ['persist', 'sync']);
+  assert.equal(result.local, true);
+  assert.equal(result.sync.processed, 1);
+  assert.equal(persisted.operation.type, 'closure.save');
+  assert.equal(persisted.operation.payload.cloture.cloture_id, 'CLOT-01');
+  assert.equal(persisted.operation.payload.mission_stock.mission_id, 'STOCK-01');
+  assert.equal(persisted.operation.payload.expected_revisions.closure, 0);
+  assert.equal(persisted.operation.payload.expected_revisions.journee, 2);
+  assert.equal(persisted.operation.payload.expected_revisions.mission_stock, 3);
+  assert.equal(persisted.operation.payload.expected_revisions.movements['MOVE-01'], 0);
+  assert.equal(syncOptions.baseUrl, 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev');
+});
+
+test('V3 closure facade rejects a production origin before writing IndexedDB or calling the legacy API', async () => {
+  let requests = 0;
+  let storageOpens = 0;
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://production.example' },
+    storageApi: { create() { storageOpens += 1; return {}; } },
+    fetchImpl: async () => { requests += 1; throw new Error('V2 fallback is forbidden'); }
+  });
+  await assert.rejects(api.saveClotureBundleV3({
+    closure: { salon_id: 'DAY-01', cloture_id: 'CLOT-01', journee_id: 'DAY-01', stock_mission_id: 'STOCK-01' },
+    movements: []
+  }), /origine Workers HTTPS de développement/);
+  assert.equal(requests, 0);
+  assert.equal(storageOpens, 0);
+});
+
 test('V3 home facade reports Worker errors without falling back to Apps Script', async () => {
   let requests = 0;
   const api = createApi({

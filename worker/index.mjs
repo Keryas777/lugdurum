@@ -1,11 +1,13 @@
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 import { buildHomeDataResponse_ } from "./home-data.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.12";
+const API_VERSION = "lugdurum-api-v3-dev.13";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
 const MAX_FEE_BYTES = 64 * 1024;
+const MAX_CLOSURE_WRITE_BYTES = 256 * 1024;
+const MAX_CLOSURE_MOVEMENTS = 300;
 const MAX_CLOSURE_ROWS = 2000;
 const TABLE_NAMES = Object.freeze([
   "utilisateurs", "catalogue", "offres_vente", "inscriptions_evenements",
@@ -913,8 +915,8 @@ async function readClosureData(url, env, authUser) {
 
   try {
     const [activeDays, stockMissions] = await Promise.all([
-      readEntityRows(env, "journees_vente", dayWhere.join(" AND "), dayBindings, 2),
-      readEntityRows(env, "missions_stock", '"mission_id" = ?', [stockId], 2)
+      readEntityRows(env, "journees_vente", dayWhere.join(" AND "), dayBindings, 2, true),
+      readEntityRows(env, "missions_stock", '"mission_id" = ?', [stockId], 2, true)
     ]);
     const activeDay = activeDays.find((row) => String(row.journee_id || "") === dayId &&
       String(row.stock_mission_id || row.mission_stock_id || "") === stockId);
@@ -922,11 +924,11 @@ async function readClosureData(url, env, authUser) {
     if (!activeDay || !stockMission) return json({ ok: false, error: "closure_context_not_found" }, 404);
 
     const [linkedDays, transactions, movements] = await Promise.all([
-      readClosureRows(env, "journees_vente", '"stock_mission_id" = ?', [stockId]),
+      readClosureRows(env, "journees_vente", '"stock_mission_id" = ?', [stockId], MAX_CLOSURE_ROWS, true),
       readClosureRows(env, "transactions", '"journee_id" = ?', [dayId]),
       readClosureRows(env, "mouvements_stock",
         '("stock_mission_id" = ? OR (("stock_mission_id" IS NULL OR trim("stock_mission_id") = \'\') AND "mission_id" = ?))',
-        [stockId, stockId])
+        [stockId, stockId], MAX_CLOSURE_ROWS, true)
     ]);
 
     const eventIds = [...new Set(linkedDays.map((day) => String(
@@ -964,7 +966,7 @@ async function readClosureData(url, env, authUser) {
     const [fees, closures] = await Promise.all([
       readClosureRows(env, "frais", feeWhere, feeBindings, MAX_CLOSURE_ROWS, true),
       readClosureRows(env, "clotures_journees",
-        '(coalesce("salon_id", \'\') = ? OR coalesce("journee_id", \'\') = ?)', [dayId, dayId])
+        '(coalesce("salon_id", \'\') = ? OR coalesce("journee_id", \'\') = ?)', [dayId, dayId], MAX_CLOSURE_ROWS, true)
     ]);
 
     const detailMissing = transactions.filter((transaction) => isValidClosureTransaction(transaction) &&
@@ -1799,6 +1801,297 @@ async function saveFeeBundle(request, env, authUser) {
   }
 }
 
+const CLOSURE_TRANSIENT_FIELDS = new Set([
+  "_server_revision", "user_id", "user_nom", "evenement_id", "nb_transactions", "paiements",
+  "stock_initial_total", "stock_vendu_total", "stock_theorique_total", "stock_compte_total",
+  "stock_ecart_total", "stock_lignes"
+]);
+
+function closureSourceRow(tableName, input, extras = []) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("invalid_closure_row");
+  const table = SOURCE_TABLES[tableName];
+  if (!table) throw new TypeError("invalid_closure_table");
+  const allowed = new Set([...table.columns, ...CLOSURE_TRANSIENT_FIELDS, ...extras]);
+  for (const key of Object.keys(input)) if (!allowed.has(key)) throw new TypeError(`unknown_column:${tableName}`);
+  const projected = Object.fromEntries(table.columns.filter((key) => input[key] !== undefined).map((key) => [key, input[key]]));
+  return prepareSourceRow(tableName, projected);
+}
+
+function closureRevision(value, field) {
+  const revision = Number(value ?? 0);
+  if (!Number.isSafeInteger(revision) || revision < 0 || revision > 1000000000) {
+    throw new TypeError(`invalid_${field}_revision`);
+  }
+  return revision;
+}
+
+function closureContextGuardSql(closure, authUser) {
+  const assignment = authUser.role === "vendeur"
+    ? `EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(d.vendeurs_autorises)
+        THEN d.vendeurs_autorises ELSE '[]' END) AS v
+        WHERE coalesce(json_extract(v.value, '$.user_id'), v.value) = ?)`
+    : "1 = 1";
+  return {
+    sql: `EXISTS (SELECT 1 FROM utilisateurs AS u
+      JOIN journees_vente AS d ON d.journee_id = ?
+      JOIN missions_stock AS s ON s.mission_id = d.stock_mission_id
+      WHERE u.user_id = ? AND lower(coalesce(u.actif,'')) IN ('true','1','oui','yes')
+        AND lower(trim(coalesce(u.role,''))) = ?
+        AND d.stock_mission_id = ? AND d.mission_id = ?
+        AND lower(trim(coalesce(d.statut,''))) NOT IN ('cloture','cloturee','annule','annulee')
+        AND coalesce(d.closed_at,'') = ''
+        AND NOT EXISTS (SELECT 1 FROM clotures_journees AS c
+          WHERE (c.salon_id = d.journee_id OR c.journee_id = d.journee_id)
+            AND lower(trim(coalesce(c.statut,''))) IN ('cloture','cloturee'))
+        AND ${assignment})`,
+    params: [closure.dayId, authUser.user_id, authUser.role, closure.stockId, closure.eventId,
+      ...(authUser.role === "vendeur" ? [authUser.user_id] : [])]
+  };
+}
+
+function closureRevisionGuard(tableName, keyField, keyValue, revision) {
+  if (revision === 0) return { sql: `NOT EXISTS (SELECT 1 FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(keyField)} = ?)`, params: [keyValue] };
+  return { sql: `EXISTS (SELECT 1 FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(keyField)} = ? AND "_revision" = ?)`, params: [keyValue, revision] };
+}
+
+function makeClosureUpsert(tableName, row, operationId, fingerprint, expectedRevision) {
+  const table = SOURCE_TABLES[tableName];
+  const keyField = table.keyField;
+  const fields = Object.keys(row);
+  const insertFields = [...fields, "_source_row_number", "_source_values_json", "_source_import_id", "_revision"];
+  const values = [...fields.map(() => "?"), "0", "?", "'api-v3'", "1"];
+  const updates = fields.filter((field) => field !== "created_at")
+    .map((field) => `${quoteIdentifier(field)} = excluded.${quoteIdentifier(field)}`);
+  updates.push('"_source_values_json" = excluded."_source_values_json"');
+  updates.push('"_source_import_id" = \'api-v3\'');
+  updates.push(`${quoteIdentifier("_revision")} = ${quoteIdentifier(tableName)}.${quoteIdentifier("_revision")} + 1`);
+  return {
+    sql: `INSERT INTO ${quoteIdentifier(tableName)} (${insertFields.map(quoteIdentifier).join(", ")})
+      SELECT ${values.join(", ")} WHERE EXISTS (SELECT 1 FROM sync_operations
+        WHERE operation_id = ? AND payload_fingerprint = ? AND status = 'pending')
+      ON CONFLICT(${quoteIdentifier(keyField)}) DO UPDATE SET ${updates.join(", ")}
+      WHERE ${quoteIdentifier(tableName)}.${quoteIdentifier("_revision")} = ?`,
+    params: [...Object.values(row), JSON.stringify(row), operationId, fingerprint, expectedRevision]
+  };
+}
+
+function validateClosureBundle(body, authUser) {
+  const operationId = String(body?.operation_id || "").trim();
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(operationId)) throw new TypeError("invalid_operation_id");
+  const rawClosure = body?.cloture || body?.closure || body?.row;
+  if (!rawClosure || typeof rawClosure !== "object" || Array.isArray(rawClosure)) throw new TypeError("invalid_closure");
+  const dayId = String(rawClosure.journee_id || "").trim();
+  const stockId = String(rawClosure.stock_mission_id || "").trim();
+  const eventId = String(rawClosure.mission_id || "").trim();
+  const salonId = String(rawClosure.salon_id || "").trim();
+  const closureId = String(rawClosure.cloture_id || "").trim();
+  if (!dayId || !stockId || !eventId || salonId !== dayId || !closureId ||
+      [dayId, stockId, eventId, salonId, closureId].some((value) => value.length > 128)) {
+    throw new TypeError("invalid_closure_context");
+  }
+  const suppliedUserId = String(rawClosure.user_id || "").trim();
+  if (suppliedUserId && suppliedUserId !== authUser.user_id) throw new TypeError("user_mismatch");
+  const normalizedClosureStatus = String(rawClosure.statut || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const isFinal = ["cloturee", "cloture"].includes(normalizedClosureStatus);
+  if (!isFinal && normalizedClosureStatus !== "brouillon") throw new TypeError("invalid_closure_status");
+  if (rawClosure.date && !/^\d{4}-\d{2}-\d{2}$/.test(String(rawClosure.date))) throw new TypeError("invalid_closure_date");
+  if (rawClosure.date_cloture && !Number.isFinite(Date.parse(String(rawClosure.date_cloture)))) throw new TypeError("invalid_closure_date");
+
+  const requiredMoney = ["especes_comptees", "cb_sumup", "autre_paiement", "total_reel", "total_tickets_calcule", "ecart", "ca_total_ttc", "total_frais_ttc"];
+  const cents = {};
+  for (const field of requiredMoney) {
+    if (rawClosure[field] === undefined || rawClosure[field] === null || String(rawClosure[field]).trim() === "") {
+      throw new TypeError(`closure_${field}_required`);
+    }
+    cents[field] = moneyToCents(rawClosure[field], field);
+  }
+  if (["especes_comptees", "cb_sumup", "autre_paiement", "total_reel", "total_tickets_calcule", "ca_total_ttc", "total_frais_ttc"]
+      .some((field) => cents[field] < 0)) throw new TypeError("invalid_closure_amount");
+  if (cents.especes_comptees + cents.cb_sumup + cents.autre_paiement !== cents.total_reel ||
+      cents.total_reel - cents.total_tickets_calcule !== cents.ecart ||
+      cents.ca_total_ttc !== cents.total_tickets_calcule) throw new TypeError("closure_amount_mismatch");
+
+  const now = new Date().toISOString();
+  const closureInput = { ...rawClosure, updated_at: now,
+    created_at: String(rawClosure.created_at || now) };
+  const closure = closureSourceRow("clotures_journees", closureInput);
+  const expected = body.expected_revisions && typeof body.expected_revisions === "object" ? body.expected_revisions : {};
+  const closureRevisionValue = closureRevision(expected.closure ?? rawClosure._server_revision, "closure");
+  const rawMovements = body.mouvements || body.movements || [];
+  if (!Array.isArray(rawMovements) || rawMovements.length > MAX_CLOSURE_MOVEMENTS) throw new TypeError("invalid_closure_movements");
+  const movementIds = new Set();
+  const movements = rawMovements.map((raw) => {
+    const movement = { ...raw };
+    const movementId = String(movement.mouvement_stock_id || "").trim();
+    if (!movementId || movementId.length > 128 || movementIds.has(movementId)) throw new TypeError("invalid_closure_movement_id");
+    movementIds.add(movementId);
+    if (String(movement.source_type || "").toUpperCase() !== "CLOTURE" ||
+        String(movement.source_id || "") !== closureId ||
+        String(movement.type_mouvement || "").toUpperCase() !== "CLOTURE_COMPTE" ||
+        String(movement.journee_id || "") !== dayId || String(movement.stock_mission_id || "") !== stockId ||
+        String(movement.mission_id || "") !== eventId) throw new TypeError("closure_movement_context_mismatch");
+    const quantity = Number(String(movement.quantite ?? "").replace(/\s/g, "").replace(",", "."));
+    if (!Number.isSafeInteger(quantity) || quantity < 0) throw new TypeError("invalid_closure_count");
+    movement.updated_at = now;
+    movement.created_at = String(movement.created_at || now);
+    return {
+      id: movementId,
+      row: closureSourceRow("mouvements_stock", movement),
+      expectedRevision: closureRevision(expected.movements?.[movementId] ?? raw?._server_revision, "movement")
+    };
+  });
+
+  const rawJournee = body.journee || null;
+  const rawMission = body.mission_stock || body.missionStock || null;
+  if (isFinal && (!rawJournee || !rawMission)) throw new TypeError("closure_state_patch_required");
+  if (!isFinal && (rawJournee || rawMission || movements.length)) throw new TypeError("draft_closure_cannot_change_stock");
+  if (Boolean(rawJournee) !== Boolean(rawMission)) throw new TypeError("invalid_closure_state_patch");
+  let journee = null;
+  let missionStock = null;
+  let dayRevision = null;
+  let stockRevision = null;
+  if (rawJournee && rawMission) {
+    if (String(rawJournee.journee_id || "") !== dayId || String(rawJournee.mission_id || "") !== eventId ||
+        String(rawJournee.stock_mission_id || "") !== stockId || String(rawJournee.cloture_id || "") !== closureId ||
+        !String(rawJournee.closed_at || "").trim() ||
+        String(rawMission.mission_id || "") !== stockId) throw new TypeError("closure_state_patch_context_mismatch");
+    const dayStatus = String(rawJournee.statut || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const stockStatus = String(rawMission.statut || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    if (!isFinal || dayStatus !== "cloture" || !["en_cours", "cloture", "cloturee"].includes(stockStatus)) {
+      throw new TypeError("invalid_closure_state_transition");
+    }
+    journee = closureSourceRow("journees_vente", { ...rawJournee, updated_at: now });
+    missionStock = closureSourceRow("missions_stock", { ...rawMission, updated_at: now });
+    dayRevision = closureRevision(expected.journee ?? rawJournee._server_revision, "day");
+    stockRevision = closureRevision(expected.mission_stock ?? rawMission._server_revision, "stock");
+  }
+
+  const fingerprintPayload = canonicalize({
+    cloture: { ...closure, updated_at: undefined }, movements: movements.map(({ id, row, expectedRevision }) => ({ id, row: { ...row, updated_at: undefined }, expected_revision: expectedRevision })),
+    journee: journee ? { ...journee, updated_at: undefined } : null,
+    mission_stock: missionStock ? { ...missionStock, updated_at: undefined } : null,
+    expected_revisions: { closure: closureRevisionValue, journee: dayRevision, mission_stock: stockRevision }
+  });
+  return {
+    operationId, closure, closureId, dayId, stockId, eventId, isFinal, movements,
+    journee, missionStock, closureRevision: closureRevisionValue, dayRevision, stockRevision,
+    fingerprintPayload
+  };
+}
+
+async function saveClosureBundle(request, env, authUser) {
+  if (env.ENVIRONMENT !== "development" || env.BUSINESS_WRITE_ENABLED !== "true") {
+    return json({ ok: false, error: "business_write_disabled" }, 503);
+  }
+  if (!env.DB || typeof env.DB.batch !== "function") return json({ ok: false, error: "d1_batch_unavailable" }, 503);
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_CLOSURE_WRITE_BYTES) return json({ ok: false, error: "payload_too_large" }, 413);
+  let body;
+  try { body = JSON.parse(rawBody); }
+  catch { return json({ ok: false, error: "invalid_json" }, 400); }
+
+  let closure;
+  try { closure = validateClosureBundle(body, authUser); }
+  catch (error) {
+    const code = String(error?.message || "invalid_closure").split(":")[0];
+    return json({ ok: false, error: code }, 400);
+  }
+
+  const payload = {
+    cloture: closure.closure,
+    movements: closure.movements.map((item) => item.row),
+    journee: closure.journee,
+    mission_stock: closure.missionStock,
+    expected_revisions: { closure: closure.closureRevision, journee: closure.dayRevision,
+      mission_stock: closure.stockRevision,
+      movements: Object.fromEntries(closure.movements.map((item) => [item.id, item.expectedRevision])) }
+  };
+  const payloadJson = JSON.stringify(canonicalize(payload));
+  const fingerprint = await sha256(JSON.stringify(closure.fingerprintPayload));
+  const now = new Date().toISOString();
+  const rowUpdatedAt = String(closure.closure.updated_at || now);
+  const changes = [
+    { table: "clotures_journees", id: closure.closure.salon_id, revision: closure.closureRevision },
+    ...closure.movements.map((item) => ({ table: "mouvements_stock", id: item.row.mouvement_stock_id, revision: item.expectedRevision })),
+    ...(closure.journee ? [{ table: "journees_vente", id: closure.journee.journee_id, revision: closure.dayRevision }] : []),
+    ...(closure.missionStock ? [{ table: "missions_stock", id: closure.missionStock.mission_id, revision: closure.stockRevision }] : [])
+  ];
+  const context = closureContextGuardSql(closure, authUser);
+  const revisionGuards = [
+    closureRevisionGuard("clotures_journees", "salon_id", closure.closure.salon_id, closure.closureRevision),
+    ...closure.movements.map((item) => closureRevisionGuard("mouvements_stock", "mouvement_stock_id", item.id, item.expectedRevision)),
+    ...(closure.journee ? [closureRevisionGuard("journees_vente", "journee_id", closure.journee.journee_id, closure.dayRevision)] : []),
+    ...(closure.missionStock ? [closureRevisionGuard("missions_stock", "mission_id", closure.missionStock.mission_id, closure.stockRevision)] : [])
+  ];
+  const guardsSql = [context.sql, ...revisionGuards.map((guard) => guard.sql)].join(" AND ");
+  const guardsParams = [...context.params, ...revisionGuards.flatMap((guard) => guard.params)];
+  const resultPayload = {
+    cloture_id: closure.closureId,
+      updated_at: rowUpdatedAt,
+    revision: Object.fromEntries(changes.map((change) => [
+      `${change.table}:${change.id}`, change.revision + 1
+    ])),
+    movement_count: closure.movements.length,
+    closure_status: closure.isFinal ? "cloturee" : "brouillon"
+  };
+  const statements = [env.DB.prepare(`INSERT OR IGNORE INTO sync_operations
+      (operation_id, operation_type, user_id, payload_json, payload_fingerprint, status, result_json, created_at, updated_at, server_cursor)
+      SELECT ?, 'closure.save', ?, ?, ?, 'pending', ?, ?, ?, NULL WHERE ${guardsSql}`)
+    .bind(closure.operationId, authUser.user_id, payloadJson, fingerprint, JSON.stringify(resultPayload), now, now, ...guardsParams)];
+
+  const rows = [
+    { table: "clotures_journees", row: closure.closure, revision: closure.closureRevision },
+    ...closure.movements.map((item) => ({ table: "mouvements_stock", row: item.row, revision: item.expectedRevision })),
+    ...(closure.journee ? [{ table: "journees_vente", row: closure.journee, revision: closure.dayRevision }] : []),
+    ...(closure.missionStock ? [{ table: "missions_stock", row: closure.missionStock, revision: closure.stockRevision }] : [])
+  ];
+  for (const item of rows) {
+    const upsert = makeClosureUpsert(item.table, item.row, closure.operationId, fingerprint, item.revision);
+    statements.push(env.DB.prepare(upsert.sql).bind(...upsert.params));
+  }
+  for (const change of changes) {
+    const table = SOURCE_TABLES[change.table];
+    statements.push(env.DB.prepare(`INSERT INTO change_log
+      (entity_type, record_id, change_type, revision, changed_at, operation_id)
+      SELECT ?, ?, ?, e."_revision", ?, ? FROM ${quoteIdentifier(change.table)} AS e
+      WHERE e.${quoteIdentifier(table.keyField)} = ? AND e."updated_at" = ? AND EXISTS (
+        SELECT 1 FROM sync_operations WHERE operation_id = ? AND payload_fingerprint = ? AND status = 'pending')`)
+      .bind(change.table, change.id, change.revision === 0 ? "create" : "upsert", now, closure.operationId,
+        change.id, rowUpdatedAt, closure.operationId, fingerprint));
+  }
+  statements.push(env.DB.prepare(`UPDATE sync_operations SET status = 'confirmed', result_json = ?,
+      server_cursor = (SELECT max(cursor) FROM change_log WHERE operation_id = ?), updated_at = ?
+      WHERE operation_id = ? AND payload_fingerprint = ? AND status = 'pending'
+        AND (SELECT count(*) FROM change_log WHERE operation_id = ?) = ?`)
+    .bind(JSON.stringify(resultPayload), closure.operationId, now, closure.operationId, fingerprint,
+      closure.operationId, changes.length));
+  statements.push(env.DB.prepare(`DELETE FROM sync_operations WHERE operation_id = ? AND status = 'pending'
+      AND NOT EXISTS (SELECT 1 FROM change_log WHERE operation_id = ?)`)
+    .bind(closure.operationId, closure.operationId));
+
+  let batchResults;
+  try { batchResults = await env.DB.batch(statements); }
+  catch { return json({ ok: false, error: "closure_write_failed" }, 503); }
+  try {
+    const existing = await env.DB.prepare(`SELECT operation_type, user_id, payload_fingerprint, status, result_json, server_cursor
+      FROM sync_operations WHERE operation_id = ?`).bind(closure.operationId).first();
+    if (existing) {
+      if (existing.operation_type !== "closure.save" || existing.user_id !== authUser.user_id ||
+          existing.payload_fingerprint !== fingerprint || existing.status !== "confirmed") {
+        return json({ ok: false, error: "idempotency_conflict" }, 409);
+      }
+      const idempotent = Number(batchResults?.[0]?.meta?.changes || 0) === 0;
+      return json({ ok: true, status: "confirmed", idempotent,
+        ...(existing.result_json ? JSON.parse(existing.result_json) : {}),
+        server_cursor: Number(existing.server_cursor || 0) });
+    }
+    const validContext = await env.DB.prepare(`SELECT CASE WHEN ${context.sql} THEN 1 ELSE 0 END AS valid`)
+      .bind(...context.params).first();
+    if (!validContext?.valid) return json({ ok: false, error: "closure_context_not_found" }, 404);
+    return json({ ok: false, error: "closure_revision_conflict" }, 409);
+  } catch { return json({ ok: false, error: "closure_write_unavailable" }, 503); }
+}
+
 async function saveSaleBundle(request, env, authUser) {
   if (env.ENVIRONMENT !== "development" || env.SALES_WRITE_ENABLED !== "true") {
     return json({ ok: false, error: "sale_write_disabled" }, 503);
@@ -1943,6 +2236,8 @@ export async function handleRequest(request, env = {}) {
     catch { response = json({ ok: false, error: "change_feed_unavailable" }, 503); }
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/fees") {
     response = await saveFeeBundle(request, env, databaseUser.user);
+  } else if (request.method === "POST" && url.pathname === "/api/v3/sync/closures") {
+    response = await saveClosureBundle(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/sales") {
     response = await saveSaleBundle(request, env, databaseUser.user);
   } else {

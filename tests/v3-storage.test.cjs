@@ -188,6 +188,72 @@ test('confirms a fee revision and queue state atomically in IndexedDB', async ()
   assert.equal(replay.idempotent, true);
 });
 
+function closureBundle(suffix = '001') {
+  const dayId = `TEST_DAY_CLOSURE_${suffix}`;
+  const stockId = `TEST_STOCK_CLOSURE_${suffix}`;
+  const closureId = `TEST_CLOSURE_${suffix}`;
+  const movementId = `TEST_CLOSURE_MOVE_${suffix}`;
+  return {
+    cloture: { salon_id: dayId, cloture_id: closureId, journee_id: dayId,
+      mission_id: `TEST_EVENT_${suffix}`, stock_mission_id: stockId, statut: 'cloturee',
+      total_reel: '18.00', _server_revision: 0 },
+    movements: [{ mouvement_stock_id: movementId, type_mouvement: 'CLOTURE_COMPTE',
+      mission_id: `TEST_EVENT_${suffix}`, stock_mission_id: stockId, journee_id: dayId,
+      source_type: 'CLOTURE', source_id: closureId, quantite: 1, _server_revision: 0 }],
+    journee: { journee_id: dayId, mission_id: `TEST_EVENT_${suffix}`, stock_mission_id: stockId,
+      statut: 'cloture', cloture_id: closureId, closed_at: '2026-12-05T20:00:00.000Z', _server_revision: 1 },
+    mission_stock: { mission_id: stockId, statut: 'cloture', _server_revision: 1 },
+    expected_revisions: { closure: 0, journee: 1, mission_stock: 1,
+      movements: { [movementId]: 0 } }
+  };
+}
+
+test('persists closure snapshot, stock counts, day, mission and queue atomically in IndexedDB', async () => {
+  const storage = makeStorage();
+  const bundle = closureBundle();
+  const operation = { operation_id: 'TEST_OP_CLOSURE_001', type: 'closure.save', payload: bundle };
+  const first = await storage.persistClosureBundle(bundle, operation);
+  const replay = await storage.persistClosureBundle(bundle, operation);
+  assert.equal(first.saved, true);
+  assert.equal(replay.idempotent, true);
+  assert.equal((await storage.get('clotures_journees', bundle.cloture.salon_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.get('mouvements_stock', bundle.movements[0].mouvement_stock_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.get('journees_vente', bundle.journee.journee_id)).statut, 'cloture');
+  assert.equal((await storage.get('missions_stock', bundle.mission_stock.mission_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.getAll('pending_operations')).length, 1);
+
+  await assert.rejects(storage.persistClosureBundle(bundle, {
+    operation_id: 'TEST_OP_CLOSURE_STALE', type: 'closure.save', payload: bundle
+  }), { name: 'ConflictError' });
+  assert.equal((await storage.getAll('pending_operations')).length, 1);
+});
+
+test('confirms all parts of a closure and its durable queue in one IndexedDB transaction', async () => {
+  const storage = makeStorage();
+  const bundle = closureBundle('ACK');
+  const operationId = 'TEST_OP_CLOSURE_ACK';
+  await storage.persistClosureBundle(bundle, { operation_id: operationId, type: 'closure.save', payload: bundle });
+  const receipt = {
+    status: 'confirmed', idempotent: false, server_cursor: 143, updated_at: '2026-12-06T10:00:00.000Z',
+    revision: {
+      [`clotures_journees:${bundle.cloture.salon_id}`]: 1,
+      [`mouvements_stock:${bundle.movements[0].mouvement_stock_id}`]: 1,
+      [`journees_vente:${bundle.journee.journee_id}`]: 2,
+      [`missions_stock:${bundle.mission_stock.mission_id}`]: 2
+    }
+  };
+  const confirmation = await storage.confirmClosureOperation(operationId, receipt);
+  const replay = await storage.confirmClosureOperation(operationId, receipt);
+  assert.equal(confirmation.confirmed, true);
+  assert.equal(confirmation.server_cursor, 143);
+  assert.equal(replay.idempotent, true);
+  assert.equal((await storage.get('pending_operations', operationId)).state, 'confirmed');
+  assert.equal((await storage.get('clotures_journees', bundle.cloture.salon_id))._server_revision, 1);
+  assert.equal((await storage.get('mouvements_stock', bundle.movements[0].mouvement_stock_id))._server_revision, 1);
+  assert.equal((await storage.get('journees_vente', bundle.journee.journee_id))._server_revision, 2);
+  assert.equal((await storage.get('missions_stock', bundle.mission_stock.mission_id))._v3_sync_state, 'synced');
+});
+
 test('confirms the server receipt and local transaction atomically in IndexedDB', async () => {
   const storage = makeStorage();
   await storage.persistSaleBundle(saleBundle('ACK'));
