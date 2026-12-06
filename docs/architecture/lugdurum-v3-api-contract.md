@@ -165,8 +165,23 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
   restent `false`. En V3, l'IndexedDB et les identifiants idempotents remplacent
   le téléchargement de tous les identifiants historiques. La façade
   `LugdurumAPI.getHomeData(params, { backend: "v3" })` transmet seulement les
-  indices de sélection et n'utilise jamais Apps Script en repli. L'accueil
-  n'est pas encore basculé.
+  indices de sélection et n'utilise jamais Apps Script en repli.
+- `index.html?backend=v3` active l'aperçu uniquement sur `localhost` ou
+  `127.0.0.1`, avec une configuration locale de développement. Après login,
+  l'accueil récupère cette projection et l'objectif collectif par le Worker,
+  et transmet la sélection d'une journée au Worker. Le détail de l'objectif
+  utilise aussi les routes de détail du vendeur. La session vient de
+  `LugdurumV3Auth`; aucun choix de vendeur local n'est pris comme identité.
+- L'aperçu de l'accueil est en lecture seule : les liens d'actions V2 sont
+  neutralisés, sauf le lien Frais qui ouvre son aperçu V3 local. L'accueil ne
+  lit ni n'écrit de cache localStorage/IndexedDB en mode V3 et ne permet pas
+  l'accès hors ligne; les données affichées restent en mémoire et disparaissent
+  à la déconnexion ou à la fermeture de la page. Le parcours V2 reste le défaut.
+- La façade API reconnaît explicitement ce mode local `?backend=v3` et bloque
+  la lecture, la reprise, la planification et l'écriture de la file V2 ainsi que
+  les appels V2 par défaut. Les états de synchronisation V2 ne sont ni lus ni
+  écrits. Une opération métier V3 doit être appelée explicitement et ne retombe
+  pas sur Apps Script.
 
 ### Objectifs collectifs
 
@@ -403,14 +418,16 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 
 ## Limites présentes
 
-Ces routes sont des lectures initiales ciblées, pas encore l'implémentation
-complète de `getHomeData`, de toutes les lectures de vente, des statistiques ou
-des lectures de facturation/production. La façade `LugdurumAPI` exige un
+`GET /api/v3/home-data` porte la projection V2 utilisée par l'aperçu local
+authentifié; la migration de la page d'accueil reste partielle, car ses actions
+métier et son fonctionnement hors ligne ne sont pas encore raccordés. Les
+lectures de vente, statistiques, facturation et production ne sont pas encore
+complètes. La façade `LugdurumAPI` exige un
 environnement de développement, l'origine exacte du Worker Lugdurum et
 `window.LugdurumV3Auth.getAccessToken`. Elle n'envoie pas les cookies et ne
 revient pas à Apps Script en cas d'erreur.
 
-Les pages Inscriptions et Frais possèdent un mode V3 local opt-in, limité à
+Les pages Accueil, Inscriptions et Frais possèdent un mode V3 local opt-in, limité à
 `localhost` ou `127.0.0.1` avec `?backend=v3`. Leur client de session transmet la clé opérateur
 uniquement à `POST /api/v3/auth/login`, l'efface du champ après chaque essai,
 conserve le jeton et l'expiration en mémoire, et n'écrit ni clé ni jeton dans
@@ -419,9 +436,10 @@ Bearer, `credentials: omit` et `cache: no-store`; la session s'efface à
 l'expiration ou à la déconnexion. Tant que l'origine n'est pas autorisée par
 `CORS_ORIGINS`, que `AUTH_SECRET` est absent ou qu'aucun credential actif
 n'existe, aucune lecture distante n'est possible : la page reste sur son cache
-IndexedDB et les écritures restent en file locale, sans fallback Apps Script.
-La lecture Frais est liée à une mission de stock explicite. Les autres pages
-restent sur V2. La pagination des plans est consommée dans
+IndexedDB lorsqu'il existe un cache pour cette page, et les écritures restent en
+file locale, sans fallback Apps Script. L'aperçu Accueil ne lit aucun cache et
+reste indisponible hors ligne. La lecture Frais est liée à une mission de stock
+explicite. Les autres pages restent sur V2. La pagination des plans est consommée dans
 son intégralité et la borne de cache IndexedDB est de 5 000 lignes par
 collection. Le journal couvre les ventes, frais, clôtures et préparations de
 stock écrits par le Worker ; il ne contient pas encore les imports ni toutes

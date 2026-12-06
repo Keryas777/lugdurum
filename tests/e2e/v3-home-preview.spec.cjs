@@ -158,7 +158,7 @@ test('aperçu local accueil V3 authentifié lit Worker et objectif sans toucher 
   await expect(page.locator('#v3AuthAccessKey')).toHaveValue('');
   await expect(page.locator('.mainContent')).toBeVisible();
   await expect(page.locator('#missionTitle')).toContainText('Marché V3 de test');
-  await expect(page.locator('#todayRevenue')).toContainText('125');
+  await expect(page.locator('#todayRevenue')).toContainText(/126\s*€/);
   await expect(page.locator('#collectiveGoalAmount')).toContainText('1\u202f589,54');
   await expect(page.locator('#v3PreviewNotice')).toContainText('lecture seule');
   await expect.poll(() => calls.filter(call => call.pathname === '/api/v3/home-data').length).toBe(1);
