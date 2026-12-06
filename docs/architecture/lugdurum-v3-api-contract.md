@@ -13,15 +13,27 @@ profil (`admin` ou `vendeur`) et retrouve cet utilisateur dans
 rôle signé.
 
 Le choix de profil conservé dans localStorage n'est jamais une preuve d'identité.
-Le Worker de développement n'a pas encore de mécanisme configuré pour émettre
-des jetons : sans `AUTH_SECRET`, toute route métier renvoie
-`auth_not_configured`. Aucun jeton ni secret n'est livré au frontend.
+`POST /api/v3/auth/login` échange un identifiant vendeur et une clé d'accès
+aléatoire de 256 bits contre un JWT d'une heure. Seul le condensat SHA-256 de
+la clé d'accès est stocké dans `auth_credentials`; chaque clé peut être
+révoquée ou expirer indépendamment. Il n'existe ni inscription publique ni
+émission de clé depuis le frontend. La clé doit être distribuée hors bande et
+ne doit jamais être enregistrée dans le dépôt. Le jeton de session est fourni
+à l'application en mémoire après connexion; aucun jeton préconfiguré ni secret
+de signature ne fait partie des fichiers frontend. Sans `AUTH_SECRET` ou
+sans clé active, l'accès métier reste fermé.
+
+La génération d'une clé reste opérateur uniquement via
+`ops/create-v3-credential.cjs`. La commande affiche une seule fois la clé brute
+et une instruction SQL ne contenant que son condensat; la sortie ne doit pas
+être conservée dans Git ni dans un artefact partagé.
 
 ## Routes
 
 | Méthode et route | Accès | Comportement |
 |---|---|---|
 | `GET /api/v3/health` | Public, sans contenu métier | Version Worker, environnement et état du schéma D1. |
+| `POST /api/v3/auth/login` | Public, identifiant + clé d'accès de 256 bits | Vérifie une clé non révoquée d'un utilisateur actif et émet un JWT HS256 d'une heure. Réponse `no-store`; erreurs d'identifiant ou de clé non différenciées. |
 | `GET /api/v3/bootstrap` | Utilisateur authentifié et actif | Identité vérifiée par D1 et noms des entités connues. |
 | `GET /api/v3/core-data?tables=catalogue,offresVente` | Utilisateur authentifié et actif | Lecture paginée de tables autorisées, sous forme de tableaux indexés par les clés V2 demandées ; `include_revisions=1` ajoute les révisions D1 uniquement pour les administrateurs. |
 | `GET /api/v3/home-data` | Utilisateur authentifié et actif | Projection d'accueil V2 calculée depuis les évènements à venir et le contexte de journées autorisé ; données bornées, sans index complet des transactions. |

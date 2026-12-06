@@ -1,7 +1,8 @@
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 import { buildHomeDataResponse_ } from "./home-data.mjs";
+import { loginWithAccessKey } from "./auth.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.16";
+const API_VERSION = "lugdurum-api-v3-dev.17";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -2632,6 +2633,9 @@ export async function handleRequest(request, env = {}) {
   }
   if (request.method === "GET" && url.pathname === "/api/v3/health") {
     return withCors(request, env, await health(env));
+  }
+  if (request.method === "POST" && url.pathname === "/api/v3/auth/login") {
+    return withCors(request, env, await loginWithAccessKey(request, env));
   }
   if (!url.pathname.startsWith("/api/v3/")) {
     return withCors(request, env, json({ ok: false, error: "not_found" }, 404));

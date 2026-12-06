@@ -9,6 +9,7 @@ const { handleRequest } = require('../worker/index.mjs');
 const root = path.resolve(__dirname, '..');
 const schemaSql = fs.readFileSync(path.join(root, 'db/migrations/0001_v3_schema.sql'), 'utf8');
 const collectiveGoalsSql = fs.readFileSync(path.join(root, 'db/migrations/0002_collective_goals.sql'), 'utf8');
+const authCredentialsSql = fs.readFileSync(path.join(root, 'db/migrations/0003_auth_credentials.sql'), 'utf8');
 
 function d1For(database) {
   const prepared = (sql, args = []) => ({
@@ -168,7 +169,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.16');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.17');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 2);
 });
@@ -197,6 +198,53 @@ test('business endpoints fail closed until server authentication is configured',
   const response = await handleRequest(new Request('https://dev.example/api/v3/bootstrap'), {
     ENVIRONMENT: 'development'
   });
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'auth_not_configured');
+});
+
+test('login exchanges a high-entropy user credential for a short-lived server-signed session', async () => {
+  const h = await saleHarness();
+  h.database.exec(authCredentialsSql);
+  const accessKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(accessKey)));
+  const secretHash = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+  h.database.prepare(`INSERT INTO auth_credentials
+    (credential_id, user_id, secret_hash, label, created_at)
+    VALUES (?, ?, ?, ?, ?)`)
+    .run('TEST_CREDENTIAL_001', 'TEST_USER_JEROME', secretHash, 'synthetic worker test', new Date().toISOString());
+
+  const login = await handleRequest(new Request('https://dev.example/api/v3/auth/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ user_id: 'TEST_USER_JEROME', access_key: accessKey })
+  }), h.env);
+  assert.equal(login.status, 200);
+  const session = await login.json();
+  assert.equal(session.ok, true);
+  assert.equal(session.token_type, 'Bearer');
+  assert.equal(session.authenticated_user.user_id, 'TEST_USER_JEROME');
+  assert.ok(Date.parse(session.expires_at) > Date.now());
+  assert.equal(h.database.prepare('SELECT last_used_at FROM auth_credentials WHERE credential_id=?')
+    .get('TEST_CREDENTIAL_001').last_used_at !== null, true);
+
+  const bootstrap = await handleRequest(new Request('https://dev.example/api/v3/bootstrap', {
+    headers: { authorization: `Bearer ${session.access_token}` }
+  }), h.env);
+  assert.equal(bootstrap.status, 200);
+  assert.equal((await bootstrap.json()).authenticated_user.user_id, 'TEST_USER_JEROME');
+
+  const invalid = await handleRequest(new Request('https://dev.example/api/v3/auth/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ user_id: 'TEST_USER_JEROME', access_key: 'A'.repeat(43) })
+  }), h.env);
+  assert.equal(invalid.status, 401);
+  assert.equal((await invalid.json()).error, 'invalid_credentials');
+});
+
+test('login fails closed when token signing is not configured', async () => {
+  const response = await handleRequest(new Request('https://dev.example/api/v3/auth/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ user_id: 'TEST_USER_JEROME', access_key: 'A'.repeat(43) })
+  }), { DB: {}, ENVIRONMENT: 'development' });
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error, 'auth_not_configured');
 });
