@@ -1864,7 +1864,7 @@
     }
   };
 
-  const requestCollectiveGoalDataV3 = async (path, action, params = {}, options = {}) => {
+  const requestV3ReadData = async (path, action, params = {}, options = {}) => {
     const config = window.LugdurumV3Config || {};
     if (config.environment !== "development") {
       throw new Error("La configuration API V3 de développement est absente ou invalide.");
@@ -1886,7 +1886,10 @@
     if (!accessToken) throw new Error("Authentification V3 requise.");
 
     const url = new URL(path, endpoint.origin);
-    for (const key of ["goal_id", "seller_id"]) {
+    const queryKeys = path === "/api/v3/cloture-data"
+      ? ["journee_id", "stock_mission_id"]
+      : ["goal_id", "seller_id"];
+    for (const key of queryKeys) {
       const value = String(params[key] || "").trim();
       if (value) url.searchParams.set(key, value);
     }
@@ -3211,7 +3214,7 @@
     getHomeData,
     getCollectiveGoal(params = {}, options = {}) {
       if (options.backend === "v3" || params.backend === "v3") {
-        return requestCollectiveGoalDataV3("/api/v3/collective-goal", "getCollectiveGoal", {
+        return requestV3ReadData("/api/v3/collective-goal", "getCollectiveGoal", {
           goal_id: params.goal_id || params.goalId || ""
         }, options);
       }
@@ -3223,7 +3226,7 @@
     },
     getCollectiveGoalSellerDetails(params = {}, options = {}) {
       if (options.backend === "v3" || params.backend === "v3") {
-        return requestCollectiveGoalDataV3("/api/v3/collective-goal/seller-details", "getCollectiveGoalSellerDetails", {
+        return requestV3ReadData("/api/v3/collective-goal/seller-details", "getCollectiveGoalSellerDetails", {
           goal_id: params.goal_id || params.goalId || "",
           seller_id: params.seller_id || params.sellerId || ""
         }, options);
@@ -3262,7 +3265,14 @@
 
     // Lecture ciblée de la clôture, à utiliser en priorité après déploiement
     // de la version Apps Script correspondant à cette webapp.
-    getClotureData({ journee_id, stock_mission_id }, options = {}) {
+    getClotureData(context = {}, options = {}) {
+      const journee_id = context.journee_id || context.journeeId || "";
+      const stock_mission_id = context.stock_mission_id || context.stockMissionId || "";
+      if (options.backend === "v3" || context.backend === "v3") {
+        return requestV3ReadData("/api/v3/cloture-data", "getClotureData", {
+          journee_id, stock_mission_id
+        }, { ...options, timeoutMs: options.timeoutMs || 45000 });
+      }
       return requestGet(
         "getClotureData",
         { journee_id, stock_mission_id },
