@@ -1886,7 +1886,9 @@
     if (!accessToken) throw new Error("Authentification V3 requise.");
 
     const url = new URL(path, endpoint.origin);
-    const queryKeys = path === "/api/v3/cloture-data"
+    const queryKeys = path === "/api/v3/home-data"
+      ? ["selected_type", "selected_id", "selected_day_id", "stock_mission_id", "work_context", "manual_day_selection", "preferred_day_selection"]
+      : path === "/api/v3/cloture-data"
       ? ["journee_id", "stock_mission_id"]
       : path === "/api/v3/frais-data"
         ? ["stock_mission_id"]
@@ -2452,10 +2454,23 @@
     };
   };
 
-  const getHomeData = (params = {}) =>
-    requestGet("getHomeData", buildHomeDataParams(params), {
+  const getHomeData = (params = {}, options = {}) => {
+    if (options.backend === "v3" || params.backend === "v3") {
+      const context = buildHomeDataParams(params);
+      return requestV3ReadData("/api/v3/home-data", "getHomeData", {
+        selected_type: context.selected_type,
+        selected_id: context.selected_id,
+        selected_day_id: context.selected_day_id,
+        stock_mission_id: context.stock_mission_id,
+        work_context: context.work_context,
+        manual_day_selection: context.manual_day_selection,
+        preferred_day_selection: context.preferred_day_selection
+      }, options);
+    }
+    return requestGet("getHomeData", buildHomeDataParams(params), {
       flushBeforeRead: false
     });
+  };
 
   const getVenteRapideData = async (params = {}, options = {}) => {
     if (options.backend === "v3" || params.backend === "v3") {
