@@ -20,6 +20,7 @@
 .v3SaleButton:disabled { opacity: .48; cursor: not-allowed; }
 .v3SaleButton.primary { background: var(--rum); color: #fffaf1; }
 .v3SaleButton.ghost { border-color: var(--border); background: #fffaf1; color: var(--text); }
+.v3SaleLogout { width: 100%; margin: 0 0 14px; }
 .v3SaleNotice { margin: 0 0 14px; padding: 13px 15px; border: 1px solid rgba(179,92,58,.28); border-radius: 16px; background: #fff5ec; color: #684128; line-height: 1.45; }
 .v3SaleContext { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .v3SaleContextMeta, .v3SaleMuted { margin: 7px 0 0; color: var(--muted); font-size: .9rem; line-height: 1.45; }

@@ -171,7 +171,7 @@ test('vente rapide V3 lit le Worker puis conserve une simulation isolée sans cr
   expect(storedState.values.join('\n')).not.toContain(accessKey);
   expect(storedState.values.join('\n')).not.toContain(accessToken);
 
-  await page.locator('#v3AuthLogout').click();
+  await page.locator('#v3SaleLogout').click();
   await expect(page.locator('#v3AuthForm')).toBeVisible();
   await expect(page.locator('#v3QuickSaleApp')).toBeHidden();
 });

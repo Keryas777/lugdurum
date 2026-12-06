@@ -498,6 +498,7 @@
   } else {
     window.addEventListener("lugdurum-v3-auth-change", (event) => { void handleAuthChange(event.detail || {}); });
     qs("#v3SaleRefresh")?.addEventListener("click", () => { void loadAndRender(); });
+    qs("#v3SaleLogout")?.addEventListener("click", () => window.LugdurumV3Auth?.logout?.());
     qs("#v3SaveSale")?.addEventListener("click", () => { void saveSaleLocally(); });
     qs("#v3ProductGrid")?.addEventListener("click", (event) => {
       const button = event.target?.closest?.("[data-add-sku]");
