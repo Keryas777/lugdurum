@@ -24,7 +24,7 @@ const code = source.replace(
     "confirmSumupFailure, reopenSumup, launchSumupPayment, buildTransaction, " +
     "showExternalCbConfirm, closeExternalCbConfirm, confirmExternalCbSale, " +
     "cancelMixedPartialAfterRefund, " +
-    "selectSharedSalesContext, compactSaleContextBundle, restoreTodayContextFromCache, loadContext, computeEventSummaryFromTransactions, " +
+    "selectSharedSalesContext, compactSaleContextBundle, restoreTodayContextFromCache, loadContext, computeEventSummaryFromTransactions, renderDaySummary, " +
     "addBottle, offerOneBottle, removeTicketItem, clearTicket, undoLast, renderProducts, buildSumupUrl };\n})();"
 );
 
@@ -39,7 +39,6 @@ function element() {
 }
 
 let nextDevice = 0;
-const todayIsoParis = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
 
 function setup(saveBundle, pendingCount = () => 0, options = {}) {
   const id = ++nextDevice;
@@ -75,7 +74,7 @@ function setup(saveBundle, pendingCount = () => 0, options = {}) {
     history: { replaceState() {} },
     crypto: { randomUUID: () => "device-" + id + "-uuid-" + ++seq },
     LugdurumDayContext: {
-      parisDateIso: () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date()),
+      parisDateIso: () => new Date().toISOString().slice(0, 10),
       isOpen: () => true,
       isAuthorized: () => true,
       canSell: (day, userId, stock) => ({ allowed: Boolean(day && stock), reason: "" })
@@ -125,7 +124,7 @@ function setup(saveBundle, pendingCount = () => 0, options = {}) {
   }, { filename: "vente-rapide.js" });
 
   const api = window.__test;
-  const testDate = todayIsoParis();
+  const testDate = new Date().toISOString().slice(0, 10);
   api.state.journeeActive = {
     mission_id: "MS_TEST", stock_mission_id: "MS_TEST",
     event_id: "EV_TEST", journee_id: "JV_TEST",
@@ -570,8 +569,13 @@ test("CB externe après refus de SumUp : panier restauré et pas de paiement lan
   assert.equal(app.calls[0].transaction.sumup_foreign_tx_id, "");
 });
 
+const todayIsoLocal = () => {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+};
+
 const gerzatSharedFixture = () => {
-  const date = todayIsoParis();
+  const date = todayIsoLocal();
   const missionsStock = [
     { mission_id: "MST_OLD", nom: "Gerzat (doublon)", statut: "annule",
       total_bouteilles_preparees: 0 },
@@ -698,7 +702,7 @@ test("URL de l’accueil vers une journée sans stock ne bascule pas vers une au
   const fixture = gerzatSharedFixture();
   fixture.journees.push({
     journee_id: "J_NO_STOCK", mission_id: "EV_NO_STOCK",
-    date: todayIsoParis(), statut: "prevu"
+    date: todayIsoLocal(), statut: "prevu"
   });
   const result = phone.api.selectSharedSalesContext(
     fixture.missionsStock, fixture.journees,
@@ -712,7 +716,7 @@ test("le cache hors ligne ne remplace pas une journée explicite par celle du jo
   const fixture = gerzatSharedFixture();
   fixture.journees.push({
     journee_id: "J_NO_STOCK", mission_id: "EV_NO_STOCK",
-    date: todayIsoParis(), statut: "prevu"
+    date: todayIsoLocal(), statut: "prevu"
   });
   phone.api.state.journeeActive.user_id = "U_JEROME";
   phone.store.set("lugdurum_missions_stock", JSON.stringify(fixture.missionsStock));
@@ -730,7 +734,7 @@ test("Plusieurs journées aujourd'hui : aucune mission sélectionnée au hasard"
   fixture.missionsStock.push({ mission_id: "MST_OTHER", statut: "pret" });
   fixture.journees.push({
     journee_id: "J_OTHER", stock_mission_id: "MST_OTHER",
-    date: todayIsoParis(), statut: "pret"
+    date: todayIsoLocal(), statut: "pret"
   });
   const result = phone.api.selectSharedSalesContext(
     fixture.missionsStock, fixture.journees, {}
@@ -900,4 +904,21 @@ test("Catalogue de vente rapide : toujours deux colonnes de parfums", () => {
   assert.equal(rules.length, 1, "Aucune media query ne doit modifier la grille des parfums");
   assert.match(rules[0][1], /grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(css, /\.productBtn\s*\{[^}]*min-width:\s*0;/);
+});
+
+test("récap vente compact : libellés courts, cumul et alertes conservés", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "docs", "vente-rapide.html"), "utf8");
+  assert.match(html, /class="daySalesHint">Détail<\/small>/);
+  assert.match(html, /class="eventRevenueLabel">CA événement<\/span>/);
+  const app = setup(async () => ({ ok: true }));
+  Object.assign(app.api.state.daySummary, {
+    isLoaded: true, isLoading: false, lastError: "", eventRevenue: 830.79, eventTickets: 23
+  });
+  app.api.renderDaySummary();
+  assert.equal(app.api.els.eventRevenueStatus.textContent, "23 tickets · Détail");
+  assert.match(app.api.els.eventRevenueTotal.textContent, /830,79/);
+  app.api.state.daySummary.lastError = "network";
+  app.api.renderDaySummary();
+  assert.equal(app.api.els.eventRevenueStatus.textContent, "Réseau indisponible · total non actualisé");
+  assert.match(app.api.els.eventRevenueTotal.textContent, /830,79/);
 });

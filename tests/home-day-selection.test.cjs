@@ -100,8 +100,13 @@ test("l’accueil dérive tous ses blocs du contexte journée et transmet les qu
   const users = read("docs/lugdurum-users.js");
   assert.match(home, /hasCapability\("manage_inscriptions"\)/);
   assert.match(home, /hasCapability\("prepare_stock"\)/);
-  assert.match(home, /U_WILL: \{ name:"William", avatar:"\.\/assets\/avatars\/william\.webp" \}/);
-  const sellerModal = home.slice(home.indexOf("  const initCollectiveGoalSellerModal ="), home.indexOf("  const initCollectiveGoal ="));
+  const goal = read("docs/collective-goal.js");
+  assert.match(goal, /U_WILL: \{ name:"William", avatar:"\.\/assets\/avatars\/william\.webp" \}/);
+  const sellerModal = goal.slice(goal.indexOf("  const initCollectiveGoalSellerModal ="), goal.indexOf("  const initCollectiveGoal ="));
+  assert.ok(sellerModal.length > 0);
+  for (const page of ["docs/index.html", "docs/vente-rapide.html"]) {
+    assert.match(read(page), /collective-goal\.js\?v=\d+/);
+  }
   assert.doesNotMatch(sellerModal, /setCurrentUserId|setCurrent\(|applySelectedHomeDay|activeJourneeId|activeMissionId/);
   assert.match(users, /capabilities: \["sell", "manage_expenses", "close_day"\]/);
   assert.match(home, /const context = homeState\?\.workContext/);
@@ -132,4 +137,11 @@ test("l’accueil essaie le réseau avant d’utiliser le cache hors ligne", () 
   assert.doesNotMatch(read("docs/index.html"), /selectHomeDay/);
   assert.match(home, /window\.addEventListener\("offline"[\s\S]*?"Mode hors ligne"/);
   assert.match(home, /window\.addEventListener\("online"[\s\S]*?state\.dataSource === "local" \|\| state\.dataSource === "cache"[\s\S]*?refreshHomeFromRemote\(\)/);
+});
+
+test("l'accueil ne rappelle pas les fonctions privées déplacées dans le module objectif collectif", () => {
+  const home = read("docs/home.js");
+  assert.doesNotMatch(home, /\b(?:readCollectiveGoalCache|renderCollectiveGoal)\s*\(/);
+  assert.match(home, /const renderHome = \(\) => \{[\s\S]*?const homeState = buildHomeState\(\)/);
+  assert.match(read("docs/index.html"), /collective-goal\.js\?v=\d+[\s\S]*?home\.js\?v=\d+/);
 });
