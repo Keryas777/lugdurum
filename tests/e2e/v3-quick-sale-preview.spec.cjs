@@ -145,6 +145,10 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
   expect(persisted.operations[0]).toMatchObject({ type: 'sale.create', state: 'pending', user_id: userId });
   expect(persisted.operations[0].payload.transaction).toMatchObject({ transaction_id: sale.transaction_id, paiement_statut: 'PAYE', statut: 'valide' });
 
+  await page.locator('#v3SaleLogout').click();
+  await expect(page.locator('#v3AuthForm')).toBeVisible();
+  await expect(page.locator('#v3QuickSaleApp')).toBeHidden();
+
   await page.reload();
   await expect(page.locator('#v3AuthPanel')).toBeVisible();
   const recovered = await page.evaluate(async () => {
@@ -181,7 +185,4 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
   expect(storedState.values.join('\n')).not.toContain(accessKey);
   expect(storedState.values.join('\n')).not.toContain(accessToken);
 
-  await page.locator('#v3SaleLogout').click();
-  await expect(page.locator('#v3AuthForm')).toBeVisible();
-  await expect(page.locator('#v3QuickSaleApp')).toBeHidden();
 });

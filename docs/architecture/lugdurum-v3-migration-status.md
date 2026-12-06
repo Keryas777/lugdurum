@@ -1,6 +1,6 @@
 # Lugdurum V3 — suivi de migration
 
-Dernière mise à jour : 6 décembre 2026, lot `.25` en cours de validation. Le code rend maintenant possible l'enregistrement local atomique d'une vente via IndexedDB (transaction, lignes, mouvements et file `sale.create`); le contrat précise que la disponibilité du stock n'est pas encore vérifiée par le Worker pour ce parcours. Les ventes restent `pending` localement, sans appel `/api/v3/sync/sales`, écriture D1 ou appel SumUp. Les tests CI de ce jalon sont en attente. L'état de préproduction vérifié au lot `.24` demeure le suivant : Worker `lugdurum-api-v3-dev` à 100 % sur la version `1eda4fa0-4b9e-40b9-9520-05a0bd3e9c1d`, déploiement `3a2ac67d-2a6a-4c5b-b5b3-c09584add2a9`; D1 de développement en `0004`, 37 tables applicatives; bindings existants `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT=development`; aucun flag métier ou secret SumUp ajouté. La latence de santé `.24` n'a pas encore été mesurée; aucun gain de performance n'est revendiqué. Production inchangée; PR #78 reste en brouillon.
+Dernière mise à jour : 6 décembre 2026, lot `.25` en cours de validation. Le code rend maintenant possible l'enregistrement local atomique d'une vente via IndexedDB (transaction, lignes, mouvements et file `sale.create`); le contrat précise que la disponibilité du stock n'est pas encore vérifiée par le Worker pour ce parcours. Les ventes restent `pending` localement, sans appel `/api/v3/sync/sales`, écriture D1 ou appel SumUp. CI `.25` : V3 `47703093749`, vente rapide `47703093764` et simulation Apps Script `47703093919` ont réussi; le navigateur `47703093789` a échoué après 200 réussites avec 4 tests en échec. La cause du test V3 est corrigée; un test d'accueil WebKit a aussi expiré à 15 s et sera revalidé. L'état de préproduction vérifié au lot `.24` demeure le suivant : Worker `lugdurum-api-v3-dev` à 100 % sur la version `1eda4fa0-4b9e-40b9-9520-05a0bd3e9c1d`, déploiement `3a2ac67d-2a6a-4c5b-b5b3-c09584add2a9`; D1 de développement en `0004`, 37 tables applicatives; bindings existants `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT=development`; aucun flag métier ou secret SumUp ajouté. La latence de santé `.24` n'a pas encore été mesurée; aucun gain de performance n'est revendiqué. Production inchangée; PR #78 reste en brouillon.
 ## Instructions permanentes de mission
 
 - Terminer la migration complète V2 → V3 vers IndexedDB, Worker et D1, sans perte fonctionnelle, avec un coût mensuel de 0 €.
@@ -176,8 +176,14 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 - Test navigateur mis à jour pour vérifier l'enregistrement des quatre
   catégories de données, l'état local `pending`, l'absence de requête de
   synchronisation/paiement, et l'absence d'effet sur le localStorage V2.
-  Résultats CI en attente sur ce checkpoint; aucune validation locale
-  supplémentaire n'est revendiquée.
+  CI du premier checkpoint : V3 `47703093749`, vente rapide `47703093764`
+  et Apps Script `47703093919` réussis. Le navigateur `47703093789` a fini
+  avec 200 tests réussis et 4 échecs : le test vente rapide sur trois projets
+  cliquait encore sur la déconnexion après le rechargement; le test de modale
+  vendeur WebKit a également expiré au timeout de 15 s. Le test vente rapide
+  est corrigé en déplaçant la vérification de déconnexion avant le rechargement;
+  relancer le navigateur et vérifier si l'échec WebKit isolé se reproduit.
+  Aucune validation locale n'est revendiquée, l'exécuteur étant hors ligne.
 - Ne pas déployer le Worker pour ce changement frontend, ne pas activer les
   routes d'écriture. Après les checks CI, actualiser ce journal et la
   description de la PR avec les résultats réels, puis poursuivre le contrôle
