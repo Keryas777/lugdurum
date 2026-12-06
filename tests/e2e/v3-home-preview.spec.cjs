@@ -187,10 +187,10 @@ test('aperçu local accueil V3 authentifié lit Worker et objectif sans toucher 
   expect(storedState.values.join('\n')).not.toContain(accessToken);
 
   await page.locator('#homeDaySelect').selectOption('TEST_DAY_PREPROD_20261207_01');
-  await expect(page.locator('#homeDayDate')).toContainText('J2');
   await expect.poll(() => calls.filter(call => call.pathname === '/api/v3/home-data').length).toBe(2);
   expect(calls.filter(call => call.pathname === '/api/v3/home-data')[1].url.searchParams.get('selected_day_id'))
     .toBe('TEST_DAY_PREPROD_20261207_01');
+  await expect(page.locator('#homeDayDate')).toContainText('J2');
   await expect(page.locator('#primaryAction')).toHaveAttribute('href', /preparation-stock\.html/);
   await page.locator('#primaryAction').click();
   await expect(page).toHaveURL(/index\.html\?backend=v3/);
