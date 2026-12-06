@@ -17,7 +17,7 @@ Dernière mise à jour : 6 décembre 2026, reprise autonome et correction des te
 - Base actuelle de la PR : `2b0011f43b38b04489da842683a31f4d64e84d0d` (fusion de la PR #83, correctif paiement mixte).
 - Branche de travail : `work/lugdurum-v3-indexeddb-d1`.
 - PR principale : [#78 — brouillon](https://github.com/Keryas777/lugdurum/pull/78).
-- HEAD vérifié : `d091c879b0b76333ebab7d5502cda4993cd0380a` (fusion de `main` après la PR #83 et correction de la configuration de validation navigateur). La PR est ouverte, non fusionnée et en brouillon.
+- Dernier code applicatif vérifié : `d091c879b0b76333ebab7d5502cda4993cd0380a` (fusion de `main` après la PR #83 et correction de la configuration navigateur). Le correctif de fixture et le journal ont ensuite été réenregistrés sur la branche; la PR #78 reste ouverte, non fusionnée et en brouillon.
 - Lot `.14` de préparation du stock : commit `254c5828785edc8f46b71a18957558ef648f469d`, intégré à HEAD. Le Worker `.14` est déployé en développement.
 - Production : aucune modification des pages, Apps Script, Google Sheets, SumUp ou PWA par ce chantier.
 - Workflows examinés : les workflows PR sont des validations ; les deux workflows Apps Script de déploiement sont déclenchés manuellement (`workflow_dispatch`). La branche V3 ne déclenche pas ces déploiements.
