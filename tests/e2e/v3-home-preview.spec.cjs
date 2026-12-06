@@ -200,4 +200,3 @@ test('aperçu local accueil V3 authentifié lit Worker et objectif sans toucher 
   await expect(page.locator('#v3AuthForm')).toBeVisible();
   await expect(page.locator('.mainContent')).toBeHidden();
 });
-
