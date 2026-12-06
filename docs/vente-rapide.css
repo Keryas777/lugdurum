@@ -56,7 +56,7 @@
    Garder de l'espace pour la zone de sécurité iOS, déjà gérée par .appShell. */
 @media (max-width: 640px) {
   .page-sale .appShell > .saleLayout {
-    padding-top: 64px;
+    padding-top: 62px;
   }
 }
 
@@ -80,17 +80,36 @@
   }
 }
 
-.saleSellerBar {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 8px;
+.page-sale .appShell > .saleTopbar:has(.backBtn) {
+  align-items: center;
+  gap: 7px;
+  left: max(var(--shell-inline), calc((100vw - 780px) / 2 + var(--shell-inline)));
+  right: max(var(--shell-inline), calc((100vw - 780px) / 2 + var(--shell-inline)));
 }
-
-.saleSellerPill {
-  min-height: 44px;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.page-sale .saleTopbar .backBtn {
+  width:44px; height:44px; min-width:44px; flex:0 0 44px;
+  font-size:1.45rem;
+}
+.page-sale .saleTopbar .brandHeader { gap:7px; }
+.page-sale .saleTopbar .brandLogo { width:44px; height:44px; border-radius:12px; }
+.page-sale .saleTopbar .brandName { font-size:clamp(.65rem,2.4vw,.9rem); letter-spacing:.075em; margin-bottom:3px; }
+.page-sale .appShell > .saleTopbar:has(.backBtn) .brandBlock h1 { font-size:clamp(1.2rem,5vw,1.8rem); }
+.page-sale .saleSellerPill {
+  min-height:44px; min-width:0; max-width:46%;
+  padding:0 8px; gap:5px; margin-left:auto; font-size:.88rem;
+}
+.page-sale #saleSellerName { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.page-sale .saleSellerPill [data-user-avatar] { flex:0 0 auto; }
+.page-sale .saleSellerPill [data-user-avatar] img { width:30px; height:30px; }
+@media (min-width:641px) {
+  .page-sale .appShell > .saleLayout { padding-top:72px; }
+}
+@media (max-width:350px) {
+  .page-sale .appShell > .saleTopbar:has(.backBtn) { gap:5px; }
+  .page-sale .saleTopbar .brandHeader { gap:4px; }
+  .page-sale .saleTopbar .brandLogo { width:34px; height:34px; }
+  .page-sale .saleTopbar .brandName { font-size:.61rem; letter-spacing:.045em; }
+  .page-sale .saleSellerPill { padding:0 6px; font-size:.8rem; }
 }
 
 .saleSummary {

@@ -6,7 +6,7 @@ const test = require("node:test");
 
 const source = fs.readFileSync(path.join(__dirname, "../apps-script/11_collective_goals.js"), "utf8");
 const apiSource = fs.readFileSync(path.join(__dirname, "../docs/lugdurum-api.js"), "utf8");
-const homeSource = fs.readFileSync(path.join(__dirname, "../docs/home.js"), "utf8");
+const homeSource = fs.readFileSync(path.join(__dirname, "../docs/collective-goal.js"), "utf8");
 const FIRST_DAY = "J_NOEL_2026_20261128_CHARLY";
 const SECOND_DAY = "J_NOEL_2026_20261128_COMMUNAY";
 
