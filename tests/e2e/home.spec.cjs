@@ -1012,3 +1012,20 @@ test('vente : header compact, objectif partagé, actualisation et détail vendeu
   await expect(page.locator('#collectiveGoalSyncState')).toHaveText('Dernier total connu');
   await expect(page.locator('#collectiveGoalPercent')).toHaveText('59 %');
 });
+
+test('régression accueil : contexte vendeur en ligne malgré objectif déjà en cache', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('__lugdurum_e2e_today', '2026-12-06');
+    localStorage.setItem('lugdurum_collective_goal_cache_v1', JSON.stringify({
+      amount: 9065.75, targets: [15000,16000,17500], milestone: 50
+    }));
+  });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('index.html');
+  await expect(page.locator('#missionTitle')).toContainText('Genas');
+  await expect(page.locator('#missionTitle')).not.toContainText('Connexion indisponible');
+  await expect(page.locator('#lugdurumDataStateBadge')).toContainText('Données en ligne');
+  await expect(page.locator('#todayRevenue')).toContainText('350');
+  expect(errors.filter(message => /readCollectiveGoalCache|renderCollectiveGoal/.test(message))).toEqual([]);
+});
