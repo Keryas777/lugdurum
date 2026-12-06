@@ -6,14 +6,15 @@ const path = require('node:path');
 
 const apiSource = fs.readFileSync(path.join(__dirname, '../docs/lugdurum-api.js'), 'utf8');
 
-function createApi({ config = {}, token = 'synthetic-access-token', fetchImpl, storageApi, syncApi } = {}) {
+function createApi({ config = {}, token = 'synthetic-access-token', fetchImpl, storageApi, syncApi, storageLog = [], initialStorage = {}, hostname = '127.0.0.1', search = '' } = {}) {
   const values = new Map();
+  for (const [key, value] of Object.entries(initialStorage)) values.set(key, String(value));
   let timerId = 0;
   const localStorage = {
     get length() { return values.size; },
-    getItem(key) { return values.has(String(key)) ? values.get(String(key)) : null; },
-    setItem(key, value) { values.set(String(key), String(value)); },
-    removeItem(key) { values.delete(String(key)); },
+    getItem(key) { storageLog.push(['get', String(key)]); return values.has(String(key)) ? values.get(String(key)) : null; },
+    setItem(key, value) { storageLog.push(['set', String(key)]); values.set(String(key), String(value)); },
+    removeItem(key) { storageLog.push(['remove', String(key)]); values.delete(String(key)); },
     key(index) { return [...values.keys()][index] || null; }
   };
   const window = {
@@ -21,7 +22,7 @@ function createApi({ config = {}, token = 'synthetic-access-token', fetchImpl, s
     LugdurumV3Auth: { getAccessToken: async () => token, isAuthenticated: () => Boolean(token) },
     LugdurumStorageV3: storageApi,
     LugdurumSyncV3: syncApi,
-    location: { search: '' },
+    location: { hostname, search },
     addEventListener() {},
     dispatchEvent() {},
     setTimeout() { timerId += 1; return timerId; },
@@ -120,6 +121,40 @@ test('V3 home facade sends selection hints but never a client identity', async (
   assert.equal(call.options.credentials, 'omit');
   assert.equal(call.options.cache, 'no-store');
   assert.equal(call.options.headers.Authorization, 'Bearer synthetic-access-token');
+});
+
+test('aperçu local V3 ne lit ni ne rejoue la file Apps Script V2', async () => {
+  const storageLog = [];
+  const v2Queue = JSON.stringify([{ action: 'saveVenteRapideBundle', payload: { transaction: { transaction_id: 'PENDING_V2_TEST' } } }]);
+  const requestUrls = [];
+  const api = createApi({
+    config: {
+      environment: 'development',
+      apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev',
+      modules: { home: 'v3' }
+    },
+    initialStorage: { lugdurum_pending_writes: v2Queue, lugdurum_last_sync_state: '{"status":"pending"}' },
+    storageLog,
+    search: '?backend=v3',
+    fetchImpl: async (url) => {
+      requestUrls.push(String(url));
+      return new Response(JSON.stringify({ ok: true, api_mode: 'getHomeData' }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
+  });
+  assert.deepEqual(storageLog, []);
+  assert.equal(api.getPendingWritesCount(), 0);
+  assert.deepEqual({ ...(await api.flushPendingWrites()) }, {
+    ok: false, blocked: 'legacy_v2_queue_disabled_in_v3_preview', pending_count: 0
+  });
+  await api.getHomeData({}, { backend: 'v3' });
+  await assert.rejects(api.getHomeData(), /Lecture V2 désactivée/);
+  await assert.rejects(api.saveFrais({ frais_id: 'TEST_FEE_V2_BLOCKED' }), /Écriture V2 désactivée/);
+
+  assert.deepEqual(storageLog, []);
+  assert.deepEqual(requestUrls.map((url) => new URL(url).pathname), ['/api/v3/home-data']);
+  assert.equal(requestUrls.some((url) => url.includes('script.google.com/macros/')), false);
 });
 
 test('V3 event-plan reader paginates all three tables with server revisions and caches them atomically', async () => {

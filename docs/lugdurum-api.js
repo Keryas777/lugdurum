@@ -31,6 +31,13 @@
   const API_URL =
     "https://script.google.com/macros/s/AKfycbzPnUPJsS-cdZk15j8J1cp_jSeE4yv0ki-I9mKt6sO9iPTsAsLMyeY7EBt_Uv954NXd/exec";
 
+  const LOCAL_V3_PREVIEW = Boolean(
+    window.LugdurumV3Config?.environment === "development" &&
+    Object.values(window.LugdurumV3Config?.modules || {}).includes("v3") &&
+    new URLSearchParams(window.location.search || "").get("backend") === "v3" &&
+    ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase())
+  );
+
   const STORAGE_KEYS = {
     pendingWrites: "lugdurum_pending_writes",
     lastSyncState: "lugdurum_last_sync_state",
@@ -462,6 +469,7 @@
   };
 
   const getCurrentUserIdFromRuntime = (params = {}) => {
+    if (LOCAL_V3_PREVIEW) return "";
     const explicit =
       params.user_id ||
       params.current_user_id ||
@@ -490,6 +498,8 @@
 
   const setCurrentUserId = (userId) => {
     const value = String(userId || "").trim();
+
+    if (LOCAL_V3_PREVIEW) return value;
 
     if (value) {
       safeLocalSet(STORAGE_KEYS.currentUserId, value);
@@ -614,7 +624,7 @@
     const safeStatus = DATA_STATE_LABELS[status] ? status : "local";
     const label = details.label || DATA_STATE_LABELS[safeStatus];
     const message = String(details.message || "").trim();
-    const pendingCount = Array.isArray(readJson(STORAGE_KEYS.pendingWrites, []))
+    const pendingCount = LOCAL_V3_PREVIEW ? 0 : Array.isArray(readJson(STORAGE_KEYS.pendingWrites, []))
       ? readJson(STORAGE_KEYS.pendingWrites, []).length
       : 0;
     const text = safeStatus === "online"
@@ -633,7 +643,7 @@
       updated_at: nowIso()
     };
 
-    writeJson(STORAGE_KEYS.dataState, state);
+    if (!LOCAL_V3_PREVIEW) writeJson(STORAGE_KEYS.dataState, state);
 
     const render = () => {
       const badge = ensureDataStateBadge();
@@ -681,7 +691,12 @@
   };
 
   const getDataState = () =>
-    readJson(STORAGE_KEYS.dataState, {
+    LOCAL_V3_PREVIEW ? {
+      status: "local",
+      label: DATA_STATE_LABELS.local,
+      message: "Aperçu V3 local",
+      updated_at: ""
+    } : readJson(STORAGE_KEYS.dataState, {
       status: "local",
       label: DATA_STATE_LABELS.local,
       message: "",
@@ -689,6 +704,7 @@
     });
 
   const initDataStateBadge = () => {
+    if (LOCAL_V3_PREVIEW) return;
     const saved = getDataState();
 
     setDataState(saved.status || "local", {
@@ -743,6 +759,7 @@
   };
 
   const getPendingWrites = () => {
+    if (LOCAL_V3_PREVIEW) return [];
     const writes = readJson(STORAGE_KEYS.pendingWrites, []);
     return Array.isArray(writes) ? writes : [];
   };
@@ -750,6 +767,7 @@
   const getPendingWritesCount = () => getPendingWrites().length;
 
   const getLegacyPendingTransactions = () => {
+    if (LOCAL_V3_PREVIEW) return [];
     const transactions = readJson(STORAGE_KEYS.legacyPendingTransactions, []);
     return Array.isArray(transactions) ? transactions : [];
   };
@@ -761,7 +779,7 @@
     getLegacyPendingTransactions().length;
 
   const buildSyncState = (patch = {}) => {
-    const previous = readJson(STORAGE_KEYS.lastSyncState, {});
+    const previous = LOCAL_V3_PREVIEW ? {} : readJson(STORAGE_KEYS.lastSyncState, {});
 
     return {
       ...previous,
@@ -777,7 +795,7 @@
   const writeSyncState = (patch = {}) => {
     const next = buildSyncState(patch);
 
-    writeJson(STORAGE_KEYS.lastSyncState, next);
+    if (!LOCAL_V3_PREVIEW) writeJson(STORAGE_KEYS.lastSyncState, next);
 
     window.dispatchEvent(
       new CustomEvent("lugdurum:sync-status", {
@@ -826,7 +844,13 @@
   };
 
   const getSyncState = () =>
-    readJson(STORAGE_KEYS.lastSyncState, {
+    LOCAL_V3_PREVIEW ? {
+      pending_count: 0,
+      legacy_pending_transactions_count: 0,
+      online: isOnline(),
+      is_flushing: false,
+      updated_at: ""
+    } : readJson(STORAGE_KEYS.lastSyncState, {
       pending_count: getPendingWritesCount(),
       legacy_pending_transactions_count: getLegacyPendingTransactionsCount(),
       online: isOnline(),
@@ -1290,6 +1314,7 @@
   };
 
   const flushPendingWrites = async () => {
+    if (LOCAL_V3_PREVIEW) return { ok: false, blocked: "legacy_v2_queue_disabled_in_v3_preview", pending_count: 0 };
     if (isFlushing) {
       return {
         ok: true,
@@ -1531,6 +1556,7 @@
   };
 
   const scheduleFlush = (delay = 350) => {
+    if (LOCAL_V3_PREVIEW) return;
     if (flushTimer !== null) {
       window.clearTimeout(flushTimer);
     }
@@ -1580,6 +1606,10 @@
 
   const requestGetJsonp = (action, params = {}, timeoutMs = 15000) =>
     new Promise((resolve, reject) => {
+      if (LOCAL_V3_PREVIEW) {
+        reject(new Error("Lecture V2 désactivée dans l’aperçu V3 local."));
+        return;
+      }
       if (!API_URL) {
         reject(new Error("API_URL manquante dans lugdurum-api.js"));
         return;
@@ -1663,6 +1693,7 @@
     });
 
   const requestGet = async (action, params = {}, options = {}) => {
+    if (LOCAL_V3_PREVIEW) throw new Error("Lecture V2 désactivée dans l’aperçu V3 local.");
     const startedAt = Date.now();
     const flushBeforeRead = options.flushBeforeRead !== false;
     const maintenance = options.maintenance === true;
@@ -2100,6 +2131,7 @@
   };
 
   const requestPost = async (action, payload = {}, options = {}) => {
+    if (LOCAL_V3_PREVIEW) throw new Error("Écriture V2 désactivée dans l’aperçu V3 local.");
     const queueIfUnavailable = options.queueIfUnavailable === true;
 
     if (queueIfUnavailable && !isOnline()) {
@@ -2384,10 +2416,12 @@
       });
   };
 
-  const requestQueuedPost = (action, payload = {}) =>
-    runUserWrite(() => requestPost(action, payload, {
+  const requestQueuedPost = (action, payload = {}) => {
+    if (LOCAL_V3_PREVIEW) return Promise.reject(new Error("Écriture V2 désactivée dans l’aperçu V3 local."));
+    return runUserWrite(() => requestPost(action, payload, {
       queueIfUnavailable: true
     }));
+  };
 
   const isUnknownPostActionError = (error, action) => {
     const message = String(error?.message || "");
@@ -2511,9 +2545,9 @@
   };
 
   const buildHomeDataParams = (params = {}) => {
-    const context = readJson(STORAGE_KEYS.preparationContext, {});
-    const urlSelected = getSelectedContextFromUrl();
-    const ignoreLegacyContext = params.ignore_legacy_context === true || params.work_context === true;
+    const context = LOCAL_V3_PREVIEW ? {} : readJson(STORAGE_KEYS.preparationContext, {});
+    const urlSelected = LOCAL_V3_PREVIEW ? {} : getSelectedContextFromUrl();
+    const ignoreLegacyContext = LOCAL_V3_PREVIEW || params.ignore_legacy_context === true || params.work_context === true;
 
     const userId = getCurrentUserIdFromRuntime(params);
 
@@ -3908,6 +3942,7 @@
   };
 
   window.addEventListener("online", () => {
+    if (LOCAL_V3_PREVIEW) return;
     consecutiveSyncFailures = 0;
     retryNotBefore = 0;
 
@@ -3924,6 +3959,7 @@
   });
 
   window.addEventListener("offline", () => {
+    if (LOCAL_V3_PREVIEW) return;
     writeSyncState({
       status: "offline",
       last_message: "Connexion perdue. Les prochaines écritures seront gardées localement."
@@ -3935,25 +3971,27 @@
   });
 
   window.addEventListener("focus", () => {
+    if (LOCAL_V3_PREVIEW) return;
     scheduleFlush(450);
   });
 
   document.addEventListener("visibilitychange", () => {
+    if (LOCAL_V3_PREVIEW) return;
     if (document.visibilityState === "visible") {
       scheduleFlush(450);
     }
   });
 
-  initDataStateBadge();
-
-  writeSyncState({
-    status: getPendingWritesCount() > 0 ? "pending" : "idle",
-    last_message:
-      getPendingWritesCount() > 0
-        ? `${getPendingWritesCount()} écriture(s) en attente.`
-        : "Aucune écriture en attente.",
-    last_error: getPendingWritesCount() > 0 ? getSyncState().last_error || "" : ""
-  });
-
-  scheduleFlush(900);
+  if (!LOCAL_V3_PREVIEW) {
+    initDataStateBadge();
+    writeSyncState({
+      status: getPendingWritesCount() > 0 ? "pending" : "idle",
+      last_message:
+        getPendingWritesCount() > 0
+          ? `${getPendingWritesCount()} écriture(s) en attente.`
+          : "Aucune écriture en attente.",
+      last_error: getPendingWritesCount() > 0 ? getSyncState().last_error || "" : ""
+    });
+    scheduleFlush(900);
+  }
 })();

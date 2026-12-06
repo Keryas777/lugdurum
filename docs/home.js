@@ -3,9 +3,16 @@
 
   /* Accueil vendeur : une seule source de contexte, la journée ouverte affectée. */
 
+  const V3_HOME_PREVIEW = Boolean(
+    window.LugdurumV3Config?.environment === "development" &&
+    window.LugdurumV3Config?.modules?.home === "v3" &&
+    new URLSearchParams(window.location.search || "").get("backend") === "v3" &&
+    ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase())
+  );
+
   // La sélection du vendeur est locale à chaque appareil.
   // Aucun utilisateur n'est attribué automatiquement lors d'un premier accès.
-  const initialUser = window.LugdurumUsers?.getCurrent() || null;
+  const initialUser = V3_HOME_PREVIEW ? null : (window.LugdurumUsers?.getCurrent() || null);
   const CURRENT_USER = {
     user_id: initialUser?.user_id || "",
     nom: initialUser?.nom || "Choisir vendeur",
@@ -480,12 +487,14 @@
   const daySelectionExplicitKey = (userId = CURRENT_USER.user_id) => `${daySelectionKey(userId)}:explicit`;
 
   const readSelectedDayId = (userId = CURRENT_USER.user_id) => {
+    if (V3_HOME_PREVIEW) return "";
     try { return String(localStorage.getItem(daySelectionKey(userId)) || "").trim(); }
     catch { return ""; }
   };
 
   const saveSelectedDayId = (dayId, userId = CURRENT_USER.user_id) => {
     state.selectedDayId = String(dayId || "").trim();
+    if (V3_HOME_PREVIEW) return;
     try {
       if (state.selectedDayId) localStorage.setItem(daySelectionKey(userId), state.selectedDayId);
       else localStorage.removeItem(daySelectionKey(userId));
@@ -493,12 +502,14 @@
   };
 
   const readExplicitDaySelection = (userId = CURRENT_USER.user_id) => {
+    if (V3_HOME_PREVIEW) return false;
     try { return localStorage.getItem(daySelectionExplicitKey(userId)) === "true"; }
     catch { return false; }
   };
 
   const saveExplicitDaySelection = (explicit, userId = CURRENT_USER.user_id) => {
     state.forceSelectedDay = Boolean(explicit);
+    if (V3_HOME_PREVIEW) return;
     try {
       if (state.forceSelectedDay) localStorage.setItem(daySelectionExplicitKey(userId), "true");
       else localStorage.removeItem(daySelectionExplicitKey(userId));
@@ -759,6 +770,9 @@
     if (context?.journee_id && !context.stock_mission_id && url.pathname.endsWith("/missions.html")) {
       url.searchParams.set("auto_select", "1");
     }
+    if (V3_HOME_PREVIEW && url.pathname.endsWith("/frais.html")) {
+      url.searchParams.set("backend", "v3");
+    }
 
     return `${url.pathname.split("/").pop()}${url.search}${url.hash}`;
   };
@@ -826,6 +840,7 @@
   };
 
   const getPendingWritesCount = () => {
+    if (V3_HOME_PREVIEW) return 0;
     if (hasApi() && typeof api().getPendingWritesCount === "function") {
       return toNumber(api().getPendingWritesCount(), 0);
     }
@@ -852,6 +867,7 @@
   };
 
   const getUnmatchedLegacyPendingTransactions = (remoteTransactions = []) => {
+    if (V3_HOME_PREVIEW) return [];
     const localPending = getArray(STORAGE_KEYS.pendingTransactions);
 
     if (localPending.length === 0) return [];
@@ -1075,6 +1091,11 @@
   };
 
   const refreshPendingCounts = () => {
+    if (V3_HOME_PREVIEW) {
+      state.pendingWritesCount = 0;
+      state.legacyPendingTransactionsCount = 0;
+      return;
+    }
     state.pendingWritesCount = getPendingWritesCount();
     state.legacyPendingTransactionsCount =
       getUnmatchedLegacyPendingTransactions(state.data.transactions).length;
@@ -1249,7 +1270,10 @@
     }
 
     const startedAt = performance.now();
-    const payload = await api().getHomeData(buildSelectedParams());
+    const payload = await api().getHomeData(
+      buildSelectedParams(),
+      V3_HOME_PREVIEW ? { backend: "v3" } : {}
+    );
     if (!isCurrent()) return null;
     const networkElapsedMs = Math.round(performance.now() - startedAt);
     console.info("[Lugdurum accueil] getHomeData réseau :", networkElapsedMs, "ms");
@@ -1371,6 +1395,18 @@
     if (!isCurrent()) return null;
     if (!ready) {
       throw new Error("lugdurum-api.js n’est pas chargé.");
+    }
+
+    if (V3_HOME_PREVIEW) {
+      if (!window.LugdurumV3Auth?.isAuthenticated?.()) {
+        throw new Error("Connexion V3 requise.");
+      }
+      const data = await loadRemoteDataWithHomeData(isCurrent);
+      if (!isCurrent() || !data) return null;
+      updateRawCounts(data, state.lastHomePayload?.rawCounts || {});
+      state.pendingWritesCount = 0;
+      state.legacyPendingTransactionsCount = 0;
+      return data;
     }
 
     let data;
@@ -2205,6 +2241,8 @@
     parent.querySelector("#diagnosticSyncLink")?.remove();
     parent.querySelector("#storageRecoveryLink")?.remove();
 
+    if (V3_HOME_PREVIEW) return;
+
     ensureDiagnosticSyncLinkStyle();
 
     const storageLink = document.createElement("a");
@@ -2302,8 +2340,11 @@
       return;
     }
     state.manualSelectionThisSession = true;
-    saveSelectedDayId(selectedId);
-    saveExplicitDaySelection(true);
+    state.forceSelectedDay = true;
+    if (!V3_HOME_PREVIEW) {
+      saveSelectedDayId(selectedId);
+      saveExplicitDaySelection(true);
+    }
     state.homeRequestId += 1;
     // Mise à jour immédiate de toute la page à partir des lignes déjà chargées.
     renderHome();
@@ -2373,10 +2414,76 @@
     }
   };
 
-  const initCollectiveGoal = () => window.LugdurumCollectiveGoal?.init();
+  const initCollectiveGoal = (options) => window.LugdurumCollectiveGoal?.init(options);
   const refreshCollectiveGoal = options => window.LugdurumCollectiveGoal?.refresh(options);
 
+  const handleV3HomeAuthChange = async (detail = {}) => {
+    if (!V3_HOME_PREVIEW) return;
+    const root = document.documentElement;
+    if (!detail.authenticated || !detail.session?.user) {
+      state.homeRequestId += 1;
+      root.classList.remove("v3-home-auth-ready");
+      CURRENT_USER.user_id = "";
+      CURRENT_USER.nom = "Connexion requise";
+      CURRENT_USER.role = "";
+      CURRENT_USER.capabilities = [];
+      state.selectedDayId = "";
+      state.forceSelectedDay = false;
+      state.manualSelectionThisSession = false;
+      state.data = normalizeRemoteData({});
+      state.dataSource = "loading";
+      state.loadError = "";
+      setDataState("local", "Préproduction V3 · connexion requise");
+      if (qs("#sellerGoalOverlay")) qs("#sellerGoalOverlay").hidden = true;
+      return;
+    }
+
+    const user = detail.session.user;
+    CURRENT_USER.user_id = String(user.user_id || "").trim();
+    CURRENT_USER.nom = String(user.nom || CURRENT_USER.user_id || "Utilisateur V3");
+    CURRENT_USER.role = String(user.role || "");
+    CURRENT_USER.capabilities = [];
+    state.selectedDayId = String(getUrlParams().get("journee_id") || "").trim();
+    state.forceSelectedDay = Boolean(state.selectedDayId);
+    state.manualSelectionThisSession = false;
+    root.classList.add("v3-home-auth-ready");
+    setDataState("refreshing", "Lecture du Worker V3…");
+    refreshCollectiveGoal({ force: true });
+    await refreshHomeFromRemote();
+  };
+
   const initHome = async () => {
+    if (V3_HOME_PREVIEW) {
+      document.body.classList.add("v3HomePreview");
+      const notice = qs("#v3PreviewNotice");
+      if (notice) notice.hidden = false;
+      document.addEventListener("click", (event) => {
+        const link = event.target?.closest?.("a[href]");
+        if (!link || link.target === "_blank") return;
+        let destination;
+        try { destination = new URL(link.href, window.location.href); }
+        catch { return; }
+        if (destination.origin !== window.location.origin) return;
+        if (destination.pathname.endsWith("/frais.html")) {
+          destination.searchParams.set("backend", "v3");
+          link.href = destination.href;
+          return;
+        }
+        event.preventDefault();
+        setDataState(state.dataSource === "remote" ? "online" : "local", "Cette action n’est pas encore ouverte en V3.");
+      }, true);
+      initCollectiveGoal({ canRefresh: () => Boolean(window.LugdurumV3Auth?.isAuthenticated?.()) });
+      window.addEventListener("lugdurum-v3-auth-change", (event) => {
+        void handleV3HomeAuthChange(event.detail || {});
+      });
+      if (window.LugdurumV3Auth?.isAuthenticated?.()) {
+        await handleV3HomeAuthChange({ authenticated: true, session: window.LugdurumV3Auth.getSession() });
+      } else {
+        setDataState("local", "Préproduction V3 · connexion requise");
+      }
+      return;
+    }
+
     initCollectiveGoal();
     const requestId = ++state.homeRequestId;
     const isCurrent = () => requestId === state.homeRequestId;
@@ -2420,6 +2527,7 @@
   };
 
   window.addEventListener("lugdurum:sync-status", (event) => {
+    if (V3_HOME_PREVIEW) return;
     const detail = event.detail || {};
 
     state.pendingWritesCount = toNumber(
@@ -2449,6 +2557,14 @@
   });
 
   window.addEventListener("offline", () => {
+    if (V3_HOME_PREVIEW) {
+      if (state.dataSource !== "remote") return;
+      state.dataSource = "local";
+      state.loadError = "Connexion perdue · aperçu V3 conservé en mémoire uniquement";
+      setDataState("local", "Hors connexion · aperçu V3 en mémoire");
+      renderHome();
+      return;
+    }
     if (state.dataSource !== "loading") state.homeRequestId += 1;
     // La réponse réseau déjà chargée reste utilisable en mémoire, avec son état hors ligne explicite.
     if (state.dataSource !== "remote") return;
@@ -2469,7 +2585,7 @@
 
   document.getElementById("homeDaySelect")?.addEventListener("change", applySelectedHomeDay);
 
-  window.LugdurumUsers?.mount({
+  if (!V3_HOME_PREVIEW) window.LugdurumUsers?.mount({
     button: document.querySelector(".userPill"),
     nameElement: document.getElementById("currentUserName"),
     onChange(user) {

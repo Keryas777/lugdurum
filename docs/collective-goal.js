@@ -3,6 +3,12 @@
   "use strict";
   const qs = selector => document.querySelector(selector);
   const api = () => window.LugdurumAPI || null;
+  const V3_COLLECTIVE_GOAL_PREVIEW = Boolean(
+    window.LugdurumV3Config?.environment === "development" &&
+    window.LugdurumV3Config?.modules?.collectiveGoal === "v3" &&
+    new URLSearchParams(window.location.search || "").get("backend") === "v3" &&
+    ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase())
+  );
   const getPendingWritesCount = () => {
     try { return Number(api()?.getPendingWritesCount?.()) || 0; }
     catch { return 0; }
@@ -26,6 +32,7 @@
   let highestCollectiveGoalMilestone = 0;
 
   const readCollectiveGoalCache = () => {
+    if (V3_COLLECTIVE_GOAL_PREVIEW) return null;
     try {
       const raw = localStorage.getItem(COLLECTIVE_GOAL.cacheKey);
       const value = raw ? JSON.parse(raw) : null;
@@ -54,6 +61,7 @@
     return targets;
   };
   const saveCollectiveGoalCache = (amount, updatedAt, milestone, contributions, dailyContributions, dailyDate, targets) => {
+    if (V3_COLLECTIVE_GOAL_PREVIEW) return;
     try {
       localStorage.setItem(COLLECTIVE_GOAL.cacheKey, JSON.stringify({
         amount: Number(amount) || 0,
@@ -240,7 +248,10 @@
       return;
     }
 
-    collectiveGoalRequest = Promise.resolve().then(() => api().getCollectiveGoal({ goal_id: COLLECTIVE_GOAL.id }))
+    collectiveGoalRequest = Promise.resolve().then(() => api().getCollectiveGoal(
+      { goal_id: COLLECTIVE_GOAL.id },
+      V3_COLLECTIVE_GOAL_PREVIEW ? { backend: "v3" } : {}
+    ))
       .then((payload) => {
         const normalized = payload?.goal || payload?.data || payload;
         if (!normalized || normalized.available === false || normalized.amount == null || !Number.isFinite(Number(normalized.amount))) {
@@ -294,7 +305,10 @@
       // Reuse the production read-only seller endpoint; never show a partial total.
       const ids = Object.keys(sellers);
       const responses = await Promise.all(ids.map(async id => {
-        const response = await api().getCollectiveGoalSellerDetails({goal_id:COLLECTIVE_GOAL.id,seller_id:id});
+        const response = await api().getCollectiveGoalSellerDetails(
+          {goal_id:COLLECTIVE_GOAL.id,seller_id:id},
+          V3_COLLECTIVE_GOAL_PREVIEW ? { backend: "v3" } : {}
+        );
         const data = response?.data || response?.goal || response;
         const total = data?.periods?.total;
         if (data?.available === false || data?.seller_id !== id ||
@@ -346,6 +360,7 @@
       content.innerHTML = '<p class="saleDetailsSubtitleDate">'+escape(periodLabel)+'</p><p class="sellerGoalRevenueLabel">Chiffre d’affaires encaissé</p><div class="sellerGoalRevenue">'+money(amount)+'</div><div class="sellerGoalPayGrid"><div class="sellerGoalPayCard"><span>Carte bancaire</span><strong>'+money(model.card)+'</strong></div><div class="sellerGoalPayCard"><span>Espèces</span><strong>'+money(model.cash)+'</strong></div></div>'+(Number(model.other)>0?'<p>Autres moyens de paiement : '+money(model.other)+'</p>':'')+(amount===0?'<p class="saleDetailsNotice">Aucune vente enregistrée pour cette période.</p>':'')+parts;
     };
     const load = async () => {
+      if (V3_COLLECTIVE_GOAL_PREVIEW && !canRefresh()) { payload = null; render(); return; }
       if (!navigator.onLine || !sellerId) { if (!payload) render(); return; }
       if (loading) { refreshQueued = true; return; }
       loading = true;
@@ -353,7 +368,10 @@
       try {
         const result = sellerId === collectiveId
           ? await loadCollective()
-          : await api().getCollectiveGoalSellerDetails({goal_id:COLLECTIVE_GOAL.id,seller_id:sellerId});
+          : await api().getCollectiveGoalSellerDetails(
+            {goal_id:COLLECTIVE_GOAL.id,seller_id:sellerId},
+            V3_COLLECTIVE_GOAL_PREVIEW ? { backend: "v3" } : {}
+          );
         const data = result?.data || result?.goal || result;
         if (seq !== requestSeq || overlay.hidden || data.seller_id !== sellerId) return;
         payload = data; render();
