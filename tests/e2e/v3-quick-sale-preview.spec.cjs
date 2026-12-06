@@ -138,7 +138,7 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
   await page.locator('#v3QuickSalePayment').selectOption('CHQ');
   await page.locator('#v3SaveSale').click();
   await expect(page.locator('#v3SaleStatus')).toContainText('en attente de synchronisation');
-  await expect(page.locator('#v3PendingSaleCount')).toContainText('1 vente locale en attente de synchronisation');
+  await expect(page.locator('#v3PendingSaleCount')).toContainText('1 vente locale en attente');
 
   const persisted = await page.evaluate(async () => {
     const db = window.LugdurumStorageV3.create();
@@ -200,6 +200,25 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
   expect(storedState.values.join('\\n')).not.toContain(accessKey);
   expect(storedState.values.join('\\n')).not.toContain(accessToken);
 
+  const foreignSale = await page.evaluate(async () => {
+    const db = window.LugdurumStorageV3.create();
+    const [transactions, lines, movements] = await Promise.all([
+      db.getAll('transactions'), db.getAll('ventes_lignes'), db.getAll('mouvements_stock')
+    ]);
+    const source = transactions.find(row => row.user_id === 'TEST_USER_JEROME');
+    const sourceLine = lines.find(row => row.transaction_id === source.transaction_id);
+    const sourceMovement = movements.find(row => row.transaction_id === source.transaction_id);
+    const transactionId = 'TEST_FOREIGN_USER_TX_001';
+    const lineId = 'TEST_FOREIGN_USER_TX_001_L01';
+    return db.persistSaleBundle({
+      transaction: { ...source, transaction_id: transactionId, user_id: 'TEST_OTHER_USER', sync_status: 'pending', server_cursor: 0 },
+      lines: [{ ...sourceLine, ligne_id: lineId, transaction_id: transactionId }],
+      movements: [{ ...sourceMovement, mouvement_stock_id: `MVT_${lineId}_VENTE`, transaction_id: transactionId, ligne_id: lineId }],
+      operation: { operation_id: 'op:foreign-user-sale-001', type: 'sale.create', user_id: 'TEST_OTHER_USER' }
+    });
+  });
+  expect(foreignSale.saved).toBe(true);
+
   await page.goto(`vente-rapide-v3.html?backend=v3&sync=v3&journee_id=${dayId}&stock_mission_id=${stockId}`);
   await expect(page.locator('#v3AuthPanel')).toBeVisible();
   await page.locator('#v3AuthUserId').fill(userId);
@@ -215,8 +234,10 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
     ]);
     return { transactions, operations };
   });
-  expect(afterGateClosed.transactions[0]).toMatchObject({ sync_status: 'pending' });
-  expect(afterGateClosed.operations[0]).toMatchObject({ state: 'needs_intervention', last_error: 'sale_write_disabled' });
+  const localSaleAfterGate = afterGateClosed.transactions.find(row => row.transaction_id === persisted.transactions[0].transaction_id);
+  const localOperationAfterGate = afterGateClosed.operations.find(row => row.operation_id === persisted.operations[0].operation_id);
+  expect(localSaleAfterGate).toMatchObject({ sync_status: 'pending' });
+  expect(localOperationAfterGate).toMatchObject({ state: 'needs_intervention', last_error: 'sale_write_disabled' });
 
   await page.locator('#v3SaleSyncRetry').click();
   await expect(page.locator('#v3PendingSaleSyncStatus')).toContainText('vente confirmée par le Worker');
@@ -228,8 +249,14 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
     ]);
     return { transactions, operations };
   });
-  expect(finalState.transactions[0]).toMatchObject({ sync_status: 'confirmed', server_cursor: 64 });
-  expect(finalState.operations[0]).toMatchObject({ state: 'confirmed', type: 'sale.create', user_id: userId });
+  const localSaleAfterSync = finalState.transactions.find(row => row.transaction_id === persisted.transactions[0].transaction_id);
+  const localOperationAfterSync = finalState.operations.find(row => row.operation_id === persisted.operations[0].operation_id);
+  const foreignTransaction = finalState.transactions.find(row => row.transaction_id === 'TEST_FOREIGN_USER_TX_001');
+  const foreignOperation = finalState.operations.find(row => row.operation_id === 'op:foreign-user-sale-001');
+  expect(localSaleAfterSync).toMatchObject({ sync_status: 'confirmed', server_cursor: 64 });
+  expect(localOperationAfterSync).toMatchObject({ state: 'confirmed', type: 'sale.create', user_id: userId });
+  expect(foreignTransaction).toMatchObject({ user_id: 'TEST_OTHER_USER', sync_status: 'pending' });
+  expect(foreignOperation).toMatchObject({ state: 'pending', type: 'sale.create', user_id: 'TEST_OTHER_USER' });
   expect(saleSyncBodies).toHaveLength(2);
   expect(saleSyncBodies[0].operation_id).toBe(persisted.operations[0].operation_id);
   expect(saleSyncBodies[1].operation_id).toBe(saleSyncBodies[0].operation_id);
