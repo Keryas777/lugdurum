@@ -1,6 +1,9 @@
 .collectiveGoal { position:relative; grid-column:1 / -1; margin:0; padding:9px 12px; border:1px solid #d9c9af; border-radius:16px; background:linear-gradient(145deg,#fffdf8,#f3eadb); box-shadow:0 4px 12px rgba(65,48,26,.08); user-select:none; }
 .collectiveGoalToggle { display:block; width:100%; padding:0; border:0; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; }
-.collectiveGoalDetails { margin-top:10px; border-top:1px solid #d9c9af; padding-top:6px; }
+.collectiveGoalDetails { margin-top:10px; }
+.collectiveGoalDailyTotal { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px 10px; padding:9px 10px; margin-bottom:10px; border-radius:10px; background:#ebe2d3; color:#1f1b16; font-weight:700; }
+.collectiveGoalDailyTotal strong { margin-left:auto; color:#8a5a2b; font-size:1.15em; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.collectiveGoalDailyTotal + .collectiveGoalSeller { border-top:1px solid #d9c9af; padding-top:11px; }
 .collectiveGoalSeller { display:flex; align-items:center; gap:10px; padding:5px 0; color:#1f1b16; }
 .collectiveGoalSeller img { width:36px; height:36px; border-radius:50%; object-fit:cover; }
 .collectiveGoalSeller strong { margin-left:auto; font-variant-numeric:tabular-nums; }
