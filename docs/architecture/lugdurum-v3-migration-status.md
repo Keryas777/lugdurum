@@ -1,6 +1,6 @@
 # Lugdurum V3 — suivi de migration
 
-Dernière mise à jour : 6 décembre 2026, lot `.16` déployé en développement, après correction de la régression de paiement mixte détectée par Playwright. Document de suivi du chantier isolé ; aucune bascule de production n'est autorisée.
+Dernière mise à jour : 6 décembre 2026, lot `.17` déployé en développement après ajout de l'authentification par clé opérateur et application du schéma `0003`. Document de suivi du chantier isolé ; aucune bascule de production n'est autorisée.
 
 ## Instructions permanentes de mission
 
@@ -17,7 +17,7 @@ Dernière mise à jour : 6 décembre 2026, lot `.16` déployé en développement
 - Base actuelle de la PR : `9a006f95ea1820f4b5811ae0e97d9d7e349d4d3e` (PR #85, total quotidien de l'objectif Noël, après #84).
 - Branche de travail : `work/lugdurum-v3-indexeddb-d1`.
 - PR principale : [#78 — brouillon](https://github.com/Keryas777/lugdurum/pull/78).
-- Dernier HEAD vérifié : `bb2e53e44c15afa680038f0a5aadeb96b0265768`; il contient le lot `.16`, la synchronisation de la PR avec `main` (`9a006f9`) et la restauration des comportements actuels de paiement mixte après détection d'une régression de fusion. La PR #78 reste ouverte, non fusionnée et en brouillon.
+- Dernier HEAD vérifié : `aa9cf08674f7cbbff851c95f3e9629a5d712c989`; il contient le lot `.17` d'authentification et la restauration antérieure des comportements actuels de paiement mixte après détection d'une régression de fusion. La PR #78 reste ouverte, non fusionnée et en brouillon.
 - Jalons précédents conservés : préparation du stock `.14` (`254c582…`) et synchronisation atomique du plan d'évènement `.15` (`f416b8d…`).
 - Production : aucune modification des pages, Apps Script, Google Sheets, SumUp ou PWA par ce chantier.
 - Workflows examinés : les workflows PR sont des validations ; les deux workflows Apps Script de déploiement sont déclenchés manuellement (`workflow_dispatch`). La branche V3 ne déclenche pas ces déploiements.
@@ -27,11 +27,11 @@ Dernière mise à jour : 6 décembre 2026, lot `.16` déployé en développement
 - Profil sélectionné : `lugdurum@gmail.com` — connexion « Lugdurum ».
 - Compte vérifié par lecture : `e2d01eb15dd9753c10ea381c46421cb6`, affiché comme `Lugdurum@gmail.com's Account`.
 - Workers et bases D1 présents avant le chantier : aucun.
-- Base D1 `lugdurum-v3-dev` : créée le 5 décembre 2026, UUID `9d65d0be-1e1b-440a-8c37-fa927956800a`, région UE, réplication désactivée. Migrations `0001` et `0002` appliquées ; 35 tables au total. Lecture SQL fraîche du 6 décembre : version `0002`, 9 lignes métier synthétiques et 1 ligne de configuration `noel-2026`; aucune donnée métier de production.
+- Base D1 `lugdurum-v3-dev` : créée le 5 décembre 2026, UUID `9d65d0be-1e1b-440a-8c37-fa927956800a`, région UE, réplication désactivée. Migrations `0001` à `0003` appliquées ; 36 tables au total. Lecture SQL fraîche du 6 décembre : version `0003`, 9 lignes métier synthétiques, 1 ligne de configuration `noel-2026` et 0 identifiant d'authentification; aucune donnée métier de production.
 - Sous-domaine Workers de développement : `lugdurum-v3-test.workers.dev` (créé car le compte n'en avait pas).
-- Worker `lugdurum-api-v3-dev` : connexion Cloudflare native « Lugdurum » explicitement vérifiée. Version `.16` affectée à 100 % : déploiement `5373e10a-9a8e-4b23-a2c8-6cb6bca2c116`, version `abba0d60-8bbe-4e4c-8bfa-82e4cff20baa`, créée le 6 décembre à 16:01 heure de Paris. Santé relue dans le navigateur après rechargement : HTTP `200`, `api_version=lugdurum-api-v3-dev.16`, `schema_version=0002`, `database=ready`. Configuration relue : binding D1 `lugdurum-v3-dev`, `ENVIRONMENT=development`; aucun secret `AUTH_SECRET` ni flag `BUSINESS_WRITE_ENABLED`/`SALES_WRITE_ENABLED`. Aucun changement D1 n'a été appliqué pour ce lot. Le sous-domaine Workers reste réservé au développement; les URLs de prévisualisation sont désactivées.
-- `AUTH_SECRET` absent, aucune valeur secrète liée au Worker, et les flags d'écriture absents : les routes métier échouent fermé (`auth_not_configured`). Aucun changement de données D1 n'a été produit par le déploiement Worker.
-- Cloudflare Access n'est pas activé sur le compte Lugdurum (les GET Access renvoient `access.api.error.not_enabled`). La documentation Cloudflare indique qu'un Zero Trust Free reste gratuit, mais que l'onboarding exige de sélectionner le plan et de saisir des informations de paiement. Cette étape est interdite par la contrainte « aucune carte » ; aucune activation n'a été tentée. L'authentification serveur exploitable par les vendeurs reste donc à décider/configurer ; toutes les routes métier du Worker restent fermées.
+- Worker `lugdurum-api-v3-dev` : connexion Cloudflare native « Lugdurum » explicitement vérifiée. Version `.17` affectée à 100 % : déploiement `62bef165-b74c-4aab-b065-24a7f0b0c626`, version `e97230f8-8bbe-4e4c-8bfa-82e4cff20baa`, créée le 6 décembre à 16:24 heure de Paris. Santé live vérifiée : HTTP `200`, `api_version=lugdurum-api-v3-dev.17`, `schema_version=0003`, `database=ready`. Configuration relue : binding D1 `lugdurum-v3-dev`, `ENVIRONMENT=development`; aucun secret `AUTH_SECRET` ni flag `BUSINESS_WRITE_ENABLED`/`SALES_WRITE_ENABLED`. Le sous-domaine Workers reste réservé au développement; les URLs de prévisualisation sont désactivées.
+- Le Worker `.17` implémente `POST /api/v3/auth/login` : clé aléatoire opérateur de 256 bits, seul le hash SHA-256 est stocké, JWT signé côté serveur limité à une heure, pas d'inscription publique. `AUTH_SECRET` est toujours absent et aucune clé n'a été créée : le login et les routes métier échouent fermé (`auth_not_configured`). D1 compte 0 credential; aucune donnée métier n'a été créée par ce lot.
+- Cloudflare Access n'est pas activé sur le compte Lugdurum. Aucune activation ni option payante n'a été tentée. La méthode retenue pour le développement V3 est l'authentification Worker par clé provisionnée hors bande; le client de session et la distribution d'identifiants aux vendeurs restent à achever avant de lire des données réelles.
 - Aucune option payante ni carte de paiement n'a été activée.
 
 Les limites gratuites consultées dans la documentation Cloudflare au 5 décembre 2026 sont : D1, 5 millions de lignes lues/jour, 100 000 lignes écrites/jour, 500 Mo maximum par base, 5 Go de stockage total par compte et 7 jours de Time Travel ; Workers Free, 100 000 requêtes/jour et 10 ms CPU par requête. Le dépassement des limites D1 Free rend les requêtes indisponibles jusqu'à réinitialisation ; la file locale doit donc rester la voie de continuité. Sources : [limites D1](https://developers.cloudflare.com/d1/platform/limits/) et [limites Workers](https://developers.cloudflare.com/workers/platform/limits/).
@@ -53,14 +53,14 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 4. `referentiel` est une table large à colonnes de catégories, sans identifiant de ligne standard. Il ne faut pas la convertir naïvement en table clé/valeur ni perdre l'ordre des valeurs.
 5. Les colonnes actuelles comprennent des champs plus récents que les structures historiques, notamment pour événements, journées, paiements mixtes et cuvées. Les en-têtes présents dans le classeur priment.
 6. Le frontend porte le commentaire `Lugdurum API V21`, tandis que `apps-script/00_config.js` annonce `V18_MIXED_PAYMENT_CAPABILITY` ; la version Apps Script de production rapportée dans le dossier utilisateur est 30. Ces numéros décrivent des couches différentes et ne doivent pas être fusionnés en une seule version.
-7. Le choix du vendeur dans `docs/lugdurum-users.js` est une préférence locale. Le serveur V2 ne reçoit pas une preuve d'identité forte. L'authentification fiable de la V3 et la distribution d'identifiants aux vendeurs restent un point à résoudre avant une exposition de données réelles ; aucun secret ou jeton ne sera placé dans le frontend.
+7. Le choix du vendeur dans `docs/lugdurum-users.js` est une préférence locale. Le serveur V2 ne reçoit pas une preuve d'identité forte. La V3 dispose maintenant d'un login opérateur par clé aléatoire hashée, mais aucun identifiant n'est provisionné ou distribué; aucun secret, jeton ou clé vendeur ne sera placé dans le frontend.
 
 ## Matrice de transposition
 
 | Fonction | V2 : pages / données / opérations | Hors ligne et protections existantes | V3 | Statut |
 |---|---|---|---|---|
 | Accueil, profil et contexte | `index.html`, `home.js`, `lugdurum-users.js`, `getHomeData`, `getCoreData` | caches localStorage, préférence vendeur et journée, contexte local | Projection Worker V3 opt-in, sélection et contexte scoppés ; index historique des tickets remplacé par IndexedDB | Lecture API testée ; page toujours sur V2 |
-| Inscriptions évènements | `inscriptions-evenements.*`, `saveInscriptionEventBundle`, `cancelInscriptionEvenement` | file d'écritures V2 et alias d'onglets | façade et écriture atomique `event-plan.save`, lecture paginée avec révisions admin, cache IndexedDB et seed depuis localStorage | `.16` prévisualisable uniquement sur localhost avec `?backend=v3`; 192 tests navigateur réussis; API distante encore fermée faute d'authentification; aucune bascule de page par défaut |
+| Inscriptions évènements | `inscriptions-evenements.*`, `saveInscriptionEventBundle`, `cancelInscriptionEvenement` | file d'écritures V2 et alias d'onglets | façade et écriture atomique `event-plan.save`, lecture paginée avec révisions admin, cache IndexedDB et seed depuis localStorage | `.16/.17` prévisualisable uniquement sur localhost avec `?backend=v3`; `.17` ajoute le login Worker, mais le client de session n'est pas encore intégré et l'API distante reste fermée; aucune bascule de page par défaut |
 | Évènements et journées | `missions.*`, `saisie-ancienne-journee.*`, `journees-cloturees.*`, `saveJournee` | reprises d'historiques, statuts et contexte journée | mêmes transitions et liens mission/journée | Création d'un plan lié `.15/.16`; édition générale, saisie historique, clôture/réouverture et pages associées restent à migrer |
 | Missions et préparation stock | `missions.*`, `preparation-stock.*`, `saveMissionStockBundle`, `saveStockPreparation` | file locale ; stock partagé et reports | `stock-preparation.save` atomique dans IndexedDB et batch D1 avec révisions, affectations et idempotence | Sauvegarde V3 opt-in testée et incluse dans le Worker `.15`; pages V2, création de mission et lecture V3 ciblée restent à migrer |
 | Vente rapide | `vente-rapide.*`, `getVenteRapideData`, `saveVenteRapideBundle`, `saveTransaction` | panier, queue, protections quota et idempotence V2 | IndexedDB pour l'écriture locale ; Worker contrôle les bundles et stock ; lectures ciblées du catalogue, contexte et CA journée | Lecture Worker déployée/testée ; raccordement de page et migration de l'écriture restent à faire |
@@ -81,7 +81,7 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 | Vérifier l'identité Cloudflare Lugdurum et l'absence de ressources existantes | Terminé | profil, compte, D1 et Workers lus en GET |
 | Inventorier les onglets et en-têtes réels du classeur | Terminé (lecture seule) | 27 onglets, colonnes et anomalies agrégées consignés |
 | Ouvrir la PR de suivi | Terminé | PR brouillon #78, branche dédiée ; aucun déploiement de production associé |
-| Créer D1/Worker de développement | Terminé jusqu'à `.16` | D1/Worker dédiés au compte Lugdurum ; `.16` affecté à 100 %, configuration et santé runtime vérifiées ; aucun accès de production |
+| Créer D1/Worker de développement | Terminé jusqu'à `.17` | D1/Worker dédiés au compte Lugdurum ; schéma `0003`, `.17` affecté à 100 %, configuration et santé runtime vérifiées ; aucun accès de production |
 | Implémenter migrations, API, stockage local, synchronisation et tests | En cours | schéma source, fondation IDB, ventes, frais, clôtures et préparation de stock avec écritures locales atomiques ; les autres routes et le raccordement des pages restent à faire |
 | Import, réconciliation et benchmark | À faire | fixtures synthétiques d'abord ; aucun import réel dans la base de test sans rapport préalable |
 | Préproduction et validation physique | À faire | origine distincte ; pas de mise en production |
@@ -112,7 +112,16 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 - Point bloquant avant exposition des données réelles : le profil vendeur V2 n'est pas une identité serveur. Il faut définir une distribution d'identifiants d'authentification sans secret dans l'application statique. Le contrôle atomique du stock est testé et déployé en développement. Le contrôle vendeur du flux différentiel est testé et déployé en développement. Garder les routes métier fermées tant qu'une identité serveur n'est pas configurée.
 - Le synchroniseur conserve les opérations dans la file quand aucun jeton n'est fourni. Le Worker ne possède toujours aucun `AUTH_SECRET` et `SALES_WRITE_ENABLED` reste désactivé ; les tests du synchroniseur utilisent uniquement un faux fournisseur de jeton et un faux serveur.
 
-## Reprise autonome — prochain travail
+## Reprise autonome — état actuel au `.17`
+
+- HEAD de branche : `aa9cf08674f7cbbff851c95f3e9629a5d712c989`; PR #78 ouverte et en brouillon, parent `main` `9a006f95ea1820f4b5811ae0e97d9d7e349d4d3e`. Mise à jour du ref via l'API GitHub, le push Git direct restant indisponible.
+- Vérifications sur ce HEAD : suite locale complète 338/338; CI V3 `47665617387`, vente rapide `47665617471`, simulation Apps Script `47665617464` et navigateur `47665617383` réussis.
+- Préproduction : D1 `0003` appliquée à `lugdurum-v3-dev` (36 tables, 0 credential); Worker `.17` `e97230f8-cb5b-4461-b20c-5990936ea2a9` déployé à 100 % (`62bef165-b74c-4aab-b065-24a7f0b0c626`), santé HTTP 200 et schéma `0003`.
+- Le Worker n'a pas `AUTH_SECRET` et les flags `BUSINESS_WRITE_ENABLED`/`SALES_WRITE_ENABLED` sont absents. Aucune clé utilisateur n'est provisionnée. Les routes métier restent fermées; aucune page n'est basculée et la production, Sheets et Apps Script restent inchangés.
+- Prochain travail : développer le client `LugdurumV3Auth` (connexion, jeton conservé en mémoire, expiration/reconnexion), ajouter les tests frontend/session et un test d'intégration Worker en développement avec données synthétiques. Ne configurer des secrets dev qu'en cas de besoin réel pour ce test. Puis raccorder la première page à la lecture/cache/synchronisation V3, sans fallback Apps Script; poursuivre la matrice en préservant les liens événement/mission de stock, l'offline, les révisions et l'idempotence.
+
+## Reprise historique — état au `.16`
+
 
 - HEAD de branche : `bb2e53e44c15afa680038f0a5aadeb96b0265768`; PR #78 ouverte, en brouillon et mergeable. Parent `main` : `9a006f95ea1820f4b5811ae0e97d9d7e349d4d3e`. Le push Git direct n’est pas disponible; la branche a été mise à jour via l’API GitHub puis relue par fetch.
 - Résultats acquis sur le HEAD de code `bb2e53e` : V3 `47663691799`, navigateur `47663691798` (192/192), vente rapide `47663691811`, Apps Script `47663691787` (simulation sans écriture). Le premier navigateur sur `8124fd3` a échoué 189/192 à cause de la régression de paiement mixte; le comportement a été restauré puis validé sur les trois navigateurs.

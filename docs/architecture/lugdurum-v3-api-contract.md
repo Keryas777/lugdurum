@@ -28,6 +28,17 @@ La génération d'une clé reste opérateur uniquement via
 et une instruction SQL ne contenant que son condensat; la sortie ne doit pas
 être conservée dans Git ni dans un artefact partagé.
 
+`POST /api/v3/auth/login` reçoit les champs `user_id` et `access_key`.
+La clé doit être la valeur base64url de 32 octets aléatoires (43 caractères);
+le corps est plafonné à 1 Kio. Le Worker retrouve le hash dans
+`auth_credentials`, vérifie l'expiration/révocation de la clé ainsi que le
+statut et le rôle de l'utilisateur D1. Toutes les clés ou identifiants invalides
+ont une réponse `401 invalid_credentials`; sans D1 ou `AUTH_SECRET`, le login
+renvoie `503 auth_not_configured`. Le succès renvoie un bearer JWT HS256 et
+`expires_at`, avec `Cache-Control: no-store`. La révocation empêche les
+connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expiration
+(une heure) ou à la rotation de `AUTH_SECRET`.
+
 ## Routes
 
 | Méthode et route | Accès | Comportement |
