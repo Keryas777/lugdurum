@@ -13,7 +13,7 @@
     const localHosts = new Set(['localhost', '127.0.0.1']);
     const params = new URLSearchParams(window.location.search || '');
     return Boolean(config && config.environment === 'development' &&
-      config.modules?.eventTracking === 'v3' && params.get('backend') === 'v3' &&
+      Object.values(config.modules || {}).includes('v3') && params.get('backend') === 'v3' &&
       localHosts.has(String(window.location.hostname || '').toLowerCase()));
   };
 

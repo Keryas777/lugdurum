@@ -18,7 +18,7 @@ function createApi({ config = {}, token = 'synthetic-access-token', fetchImpl, s
   };
   const window = {
     LugdurumV3Config: config,
-    LugdurumV3Auth: { getAccessToken: async () => token },
+    LugdurumV3Auth: { getAccessToken: async () => token, isAuthenticated: () => Boolean(token) },
     LugdurumStorageV3: storageApi,
     LugdurumSyncV3: syncApi,
     location: { search: '' },
@@ -47,6 +47,24 @@ function createApi({ config = {}, token = 'synthetic-access-token', fetchImpl, s
   };
   vm.runInNewContext(apiSource, context, { filename: 'docs/lugdurum-api.js' });
   return window.LugdurumAPI;
+}
+
+function createFeeStorage() {
+  const rows = { missions_stock: [], journees_vente: [], frais: [] };
+  return {
+    create: () => ({
+      async putEntities(entities) {
+        for (const [store, items] of Object.entries(entities)) {
+          const key = store === 'missions_stock' ? 'mission_id' : store === 'journees_vente' ? 'journee_id' : 'frais_id';
+          const byId = new Map((rows[store] || []).map((row) => [row[key], row]));
+          for (const item of items) byId.set(item[key], item);
+          rows[store] = [...byId.values()];
+        }
+        return { written: Object.values(entities).reduce((count, items) => count + items.length, 0), skipped: 0 };
+      },
+      async getAll(store) { return rows[store] || []; }
+    })
+  };
 }
 
 test('V3 quick-sale facade sends only context identifiers to the isolated Worker', async () => {
@@ -157,6 +175,87 @@ test('V3 event-plan reader paginates all three tables with server revisions and 
   assert.equal(requestCalls.length, 4);
   assert.ok(requestCalls.every(({ url, options }) => url.searchParams.get('include_revisions') === '1' &&
     options.credentials === 'omit' && options.headers.Authorization === 'Bearer synthetic-access-token'));
+});
+
+test('V3 expense reader caches the selected stock mission in IndexedDB and keeps a pending local fee', async () => {
+  let call;
+  const cached = {
+    missions_stock: [],
+    journees_vente: [],
+    frais: [{ frais_id: 'TEST_FEE_PENDING', stock_mission_id: 'TEST_STOCK_01', montant: 4.5, _v3_sync_state: 'pending' }]
+  };
+  const storage = {
+    async putEntities(rows, options) {
+      assert.equal(options.preservePending, true);
+      for (const [store, items] of Object.entries(rows)) {
+        const byId = new Map((cached[store] || []).map((row) => [row.frais_id || row.mission_id || row.journee_id, row]));
+        for (const row of items) {
+          const id = row.frais_id || row.mission_id || row.journee_id;
+          if (store === 'frais' && byId.get(id)?._v3_sync_state === 'pending') continue;
+          byId.set(id, { ...row, _v3_sync_state: row._v3_sync_state || 'synced' });
+        }
+        cached[store] = [...byId.values()];
+      }
+      return { written: 3, skipped: 1 };
+    },
+    async getAll(store) { return cached[store] || []; }
+  };
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    storageApi: { create: () => storage },
+    fetchImpl: async (url, options) => {
+      call = { url: new URL(url), options };
+      return new Response(JSON.stringify({ ok: true, api_mode: 'getFraisData', stock_mission_id: 'TEST_STOCK_01',
+        stockMission: { mission_id: 'TEST_STOCK_01', nom: 'Stock test' },
+        journees: [{ journee_id: 'TEST_DAY_01', stock_mission_id: 'TEST_STOCK_01' }],
+        frais: [{ frais_id: 'TEST_FEE_REMOTE', stock_mission_id: 'TEST_STOCK_01', montant: 2.25, _server_revision: 1 }] }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
+  });
+
+  const result = await api.getFraisData({ stock_mission_id: 'TEST_STOCK_01' }, { backend: 'v3' });
+  assert.equal(call.url.pathname, '/api/v3/frais-data');
+  assert.equal(call.url.searchParams.get('stock_mission_id'), 'TEST_STOCK_01');
+  assert.equal(call.options.credentials, 'omit');
+  assert.equal(call.options.cache, 'no-store');
+  assert.equal(call.options.headers.Authorization, 'Bearer synthetic-access-token');
+  assert.equal(result.stockMission.mission_id, 'TEST_STOCK_01');
+  assert.equal(result.journees[0].journee_id, 'TEST_DAY_01');
+  assert.deepEqual(Array.from(result.frais, (row) => row.frais_id).sort(), ['TEST_FEE_PENDING', 'TEST_FEE_REMOTE']);
+  assert.equal(result.frais.find((row) => row.frais_id === 'TEST_FEE_PENDING').montant, 4.5);
+  assert.equal(result.frais.find((row) => row.frais_id === 'TEST_FEE_REMOTE')._server_revision, 1);
+});
+
+test('V3 expense reader uses IndexedDB only for a network failure and never hides an authorization failure', async () => {
+  const cached = {
+    missions_stock: [{ mission_id: 'TEST_STOCK_02' }],
+    journees_vente: [{ journee_id: 'TEST_DAY_02', stock_mission_id: 'TEST_STOCK_02' }],
+    frais: [{ frais_id: 'TEST_FEE_CACHE', stock_mission_id: 'TEST_STOCK_02', montant: 3 }]
+  };
+  const storage = { async putEntities() { throw new Error('must not write when offline'); }, async getAll(store) { return cached[store] || []; } };
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    storageApi: { create: () => storage },
+    fetchImpl: async () => { throw new TypeError('Failed to fetch'); }
+  });
+  const offline = await api.getFraisData({ stock_mission_id: 'TEST_STOCK_02' }, { backend: 'v3' });
+  assert.equal(offline.offline, true);
+  assert.equal(offline.api_mode, 'getFraisDataV3-cache');
+  assert.equal(offline.frais[0].frais_id, 'TEST_FEE_CACHE');
+
+  const unauthorizedApi = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    storageApi: { create: () => storage },
+    fetchImpl: async () => new Response(JSON.stringify({ ok: false, error: 'invalid_token' }), {
+      status: 401, headers: { 'content-type': 'application/json' }
+    })
+  });
+  await assert.rejects(unauthorizedApi.getFraisData({ stock_mission_id: 'TEST_STOCK_02' }, { backend: 'v3' }), (error) => {
+    assert.equal(error.status, 401);
+    assert.equal(error.message, 'invalid_token');
+    return true;
+  });
 });
 
 test('V3 fee facade persists locally before starting the opt-in Worker sync', async () => {
@@ -516,9 +615,11 @@ test('V3 frais facade sends only the stock mission context to the development Wo
   let call;
   const api = createApi({
     config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    storageApi: createFeeStorage(),
     fetchImpl: async (url, options) => {
       call = { url: new URL(url), options };
-      return new Response(JSON.stringify({ ok: true, api_mode: 'getFraisData' }), {
+      return new Response(JSON.stringify({ ok: true, api_mode: 'getFraisData',
+        stockMission: { mission_id: 'STOCK-01' }, journees: [], frais: [] }), {
         status: 200, headers: { 'content-type': 'application/json' }
       });
     }
@@ -541,6 +642,7 @@ test('V3 frais facade does not fall back to Apps Script after Worker errors', as
   let requests = 0;
   const api = createApi({
     config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    storageApi: createFeeStorage(),
     fetchImpl: async () => {
       requests += 1;
       return new Response(JSON.stringify({ ok: false, error: 'expense_context_not_found' }), {

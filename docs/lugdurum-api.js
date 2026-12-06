@@ -1839,6 +1839,95 @@
     return { ok: true, api_mode: "getEventPlanDataV3", cache, inscriptions, missions, journees };
   };
 
+  const getFraisDataV3 = async (stockMissionId, options = {}) => {
+    const stockId = String(stockMissionId || "").trim();
+    if (!stockId || stockId.length > 128) throw new TypeError("Identifiant de mission de stock invalide.");
+    const storageApi = window.LugdurumStorageV3;
+    if (!storageApi || typeof storageApi.create !== "function") {
+      throw new Error("IndexedDB V3 indisponible : LugdurumStorageV3 doit être chargé.");
+    }
+    const storage = options.storage || storageApi.create(options.storageOptions || {});
+    if (typeof storage.putEntities !== "function" || typeof storage.getAll !== "function") {
+      throw new Error("Le stockage V3 ne sait pas mettre à jour le cache des frais.");
+    }
+
+    const readCache = async () => {
+      const [stockMissions, journees, frais] = await Promise.all([
+        storage.getAll("missions_stock", { limit: 5000 }),
+        storage.getAll("journees_vente", { limit: 5000 }),
+        storage.getAll("frais", { limit: 5000 })
+      ]);
+      const stockMission = stockMissions.find((row) => String(row.mission_id || "").trim() === stockId);
+      const linkedDays = journees.filter((row) => String(row.stock_mission_id || row.mission_stock_id || "").trim() === stockId);
+      const linkedFees = frais.filter((row) => {
+        const rowStockId = String(row.stock_mission_id || "").trim();
+        const rowMissionId = String(row.mission_id || "").trim();
+        return rowStockId === stockId || (!rowStockId && rowMissionId === stockId);
+      });
+      return { stockMission, journees: linkedDays, frais: linkedFees };
+    };
+
+    try {
+      const result = await requestV3ReadData("/api/v3/frais-data", "getFraisData", {
+        stock_mission_id: stockId
+      }, options);
+      const stockMission = result.stockMission || result.tables?.missionsStock?.[0] || null;
+      if (!stockMission || String(stockMission.mission_id || "").trim() !== stockId) {
+        throw new Error("Réponse V3 sans mission de stock attendue.");
+      }
+      const journees = Array.isArray(result.journees) ? result.journees : [];
+      const frais = Array.isArray(result.frais) ? result.frais : [];
+      const cache = await storage.putEntities({
+        missions_stock: [stockMission],
+        journees_vente: journees,
+        frais
+      }, { preservePending: true });
+      const cached = await readCache();
+      const cachedFees = new Map(cached.frais.map((row) => [String(row.frais_id || ""), row]));
+      for (const row of frais) {
+        const id = String(row.frais_id || "");
+        const local = cachedFees.get(id);
+        if (!local || local._v3_sync_state !== "pending") cachedFees.set(id, row);
+      }
+      const mergedFees = [...cachedFees.values()].sort((a, b) =>
+        String(b.date || "").localeCompare(String(a.date || "")) ||
+        String(b.created_at || "").localeCompare(String(a.created_at || ""))
+      );
+      markDataOnline("getFraisData V3", Number(result.duration_ms) || 0);
+      return {
+        ...result,
+        stockMission: cached.stockMission || stockMission,
+        journees: cached.journees,
+        frais: mergedFees,
+        tables: { ...(result.tables || {}), missionsStock: [cached.stockMission || stockMission], journees: cached.journees, frais: mergedFees },
+        cache
+      };
+    } catch (error) {
+      const auth = window.LugdurumV3Auth;
+      const authenticated = typeof auth?.isAuthenticated === "function" && auth.isAuthenticated();
+      const status = Number(error?.status) || 0;
+      const networkFailure = !status && /fetch|network|load failed|timeout|abort/i.test(`${error?.name || ""} ${error?.message || ""}`);
+      const serverFailure = status >= 500 && !["auth_not_configured", "authentication_unavailable"].includes(String(error?.message || ""));
+      if (!authenticated || (status && !serverFailure && ![408, 425, 429].includes(status)) || (!networkFailure && !serverFailure && globalThis.navigator?.onLine !== false)) {
+        throw error;
+      }
+      const cached = await readCache();
+      if (!cached.stockMission) throw error;
+      markDataLocalAfterReadError("getFraisData V3", error);
+      return {
+        ok: true,
+        api_mode: "getFraisDataV3-cache",
+        offline: true,
+        stock_mission_id: stockId,
+        stockMission: cached.stockMission,
+        journees: cached.journees,
+        frais: cached.frais,
+        tables: { missionsStock: [cached.stockMission], journees: cached.journees, frais: cached.frais },
+        cache_error: String(error?.message || "Lecture distante indisponible.")
+      };
+    }
+  };
+
   const requestQuickSaleDataV3 = async (params = {}, options = {}) => {
     const config = window.LugdurumV3Config || {};
     if (config.environment !== "development") {
@@ -3628,9 +3717,7 @@
     getFraisData(context = {}, options = {}) {
       const stock_mission_id = context.stock_mission_id || context.stockMissionId || context.mission_id || "";
       if (options.backend === "v3" || context.backend === "v3") {
-        return requestV3ReadData("/api/v3/frais-data", "getFraisData", {
-          stock_mission_id
-        }, options);
+        return getFraisDataV3(stock_mission_id, options);
       }
       return Promise.all([this.getMissionsStock(), this.getJournees(), this.getFrais()]).then(([
         missionsStock, journees, frais

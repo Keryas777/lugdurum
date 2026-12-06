@@ -127,6 +127,12 @@ test('V3 auth client is absent from the default non-preview page', () => {
   assert.equal(h.window.LugdurumV3Auth, undefined);
 });
 
+test('V3 auth client also supports another explicitly enabled local module', () => {
+  const config = { environment: 'development', apiBaseUrl, modules: { fees: 'v3' } };
+  const h = boot({ config });
+  assert.equal(typeof h.window.LugdurumV3Auth?.login, 'function');
+});
+
 test('V3 auth client refuses an API host outside the development Worker', () => {
   const config = { environment: 'development', apiBaseUrl: 'https://example.com', modules: { eventTracking: 'v3' } };
   assert.throws(() => boot({ config }), (error) => error.code === 'api_origin_not_allowed');

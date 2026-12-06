@@ -301,7 +301,10 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
   `expense_data_too_large` au dépassement. La façade
   `LugdurumAPI.getFraisData(context, { backend: "v3" })` transmet uniquement
   l'identifiant de mission au Worker et n'utilise pas Apps Script en cas
-  d'erreur. La page des frais reste sur V2.
+  d'erreur. En prévisualisation V3, elle remplace le cache IndexedDB de la
+  mission en préservant les frais locaux en attente. En cas de panne réseau,
+  elle peut réafficher le cache de la mission après authentification; une erreur
+  401/403 ne masque jamais le défaut d'accès.
 
 ### Synchronisation d'un frais
 
@@ -329,6 +332,22 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 - La route reste fermée tant que `BUSINESS_WRITE_ENABLED` n'est pas explicitement
   activé dans un environnement de développement. Elle n'est pas utilisée par la
   page V2 et n'active aucune écriture Apps Script.
+
+### Page Frais en prévisualisation V3
+
+- `frais.html?backend=v3&stock_mission_id=…` active le mode V3 seulement si la
+  page est servie depuis `localhost` ou `127.0.0.1` et si la configuration locale
+  expose explicitement le module `fees: "v3"`. L'URL doit transmettre la mission
+  de stock; la page ne déduit jamais `mission_id` depuis une préférence vendeur.
+- Le mode réutilise la session en mémoire de `LugdurumV3Auth`, affiche les frais
+  uniquement après connexion et lit uniquement la mission de stock choisie.
+  Création, modification et annulation n'écrivent pas dans les caches
+  `localStorage` : elles passent par `saveFrais(..., { backend: "v3" })`, qui
+  écrit le frais et son `fee.upsert` dans IndexedDB avant tout appel Worker.
+- Si l'écriture serveur est verrouillée ou échoue, l'opération reste en file
+  locale avec son état de synchronisation visible. La page n'utilise jamais
+  Apps Script en mode V3. Sans configuration auth/origine et credential actif,
+  l'aperçu distant reste inaccessible; aucune route d'écriture n'est activée.
 
 ### Flux différentiel `changes`
 
@@ -386,8 +405,8 @@ environnement de développement, l'origine exacte du Worker Lugdurum et
 `window.LugdurumV3Auth.getAccessToken`. Elle n'envoie pas les cookies et ne
 revient pas à Apps Script en cas d'erreur.
 
-La page Inscriptions possède un mode V3 local opt-in, limité à `localhost` ou
-`127.0.0.1` avec `?backend=v3`. Son client de session transmet la clé opérateur
+Les pages Inscriptions et Frais possèdent un mode V3 local opt-in, limité à
+`localhost` ou `127.0.0.1` avec `?backend=v3`. Leur client de session transmet la clé opérateur
 uniquement à `POST /api/v3/auth/login`, l'efface du champ après chaque essai,
 conserve le jeton et l'expiration en mémoire, et n'écrit ni clé ni jeton dans
 localStorage/sessionStorage. Les requêtes métier utilisent `Authorization`
@@ -396,7 +415,8 @@ l'expiration ou à la déconnexion. Tant que l'origine n'est pas autorisée par
 `CORS_ORIGINS`, que `AUTH_SECRET` est absent ou qu'aucun credential actif
 n'existe, aucune lecture distante n'est possible : la page reste sur son cache
 IndexedDB et les écritures restent en file locale, sans fallback Apps Script.
-Les autres pages restent sur V2. La pagination des plans est consommée dans
+La lecture Frais est liée à une mission de stock explicite. Les autres pages
+restent sur V2. La pagination des plans est consommée dans
 son intégralité et la borne de cache IndexedDB est de 5 000 lignes par
 collection. Le journal couvre les ventes, frais, clôtures et préparations de
 stock écrits par le Worker ; il ne contient pas encore les imports ni toutes

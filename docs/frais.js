@@ -13,14 +13,19 @@
     - Ajoute la catégorie COMPENSATION_PERTE_SALAIRE.
   */
 
-  const activeUser = window.LugdurumUsers?.getCurrent() || null;
+  const routeParams = new URLSearchParams(window.location.search);
+  const V3_FEES_PREVIEW = (() => {
+    const config = window.LugdurumV3Config;
+    return Boolean(config?.environment === "development" && config.modules?.fees === "v3" &&
+      routeParams.get("backend") === "v3" && ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase()));
+  })();
+  const activeUser = V3_FEES_PREVIEW ? null : window.LugdurumUsers?.getCurrent() || null;
   const CURRENT_USER = {
     user_id: String(activeUser?.user_id || "").trim(),
-    nom: String(activeUser?.nom || "Utilisateur").trim()
+    nom: String(activeUser?.nom || (V3_FEES_PREVIEW ? "Utilisateur V3" : "Utilisateur")).trim()
   };
-  const routeParams = new URLSearchParams(window.location.search);
   const routeUserId = String(routeParams.get("user_id") || "").trim();
-  const ROUTE_CONTEXT_MISMATCH = Boolean(routeUserId && routeUserId !== CURRENT_USER.user_id);
+  const ROUTE_CONTEXT_MISMATCH = !V3_FEES_PREVIEW && Boolean(routeUserId && routeUserId !== CURRENT_USER.user_id);
   const ROUTE_CONTEXT_REQUESTED = routeParams.has("journee_id") || routeParams.has("stock_mission_id");
   const ROUTE_CONTEXT_MISSING_STOCK = ROUTE_CONTEXT_REQUESTED &&
     !String(routeParams.get("stock_mission_id") || "").trim();
@@ -33,6 +38,8 @@
         user_id: CURRENT_USER.user_id
       }
     : null;
+
+  if (V3_FEES_PREVIEW) document.body.classList.add("v3PreviewFees");
 
   const OPERATORS = {
     U_JEROME: "Jérôme",
@@ -262,19 +269,34 @@
     }
   };
 
+  const ensureV3CurrentUserOption = () => {
+    if (!V3_FEES_PREVIEW || !CURRENT_USER.user_id || !els.expensePaidByInput) return;
+    els.expensePaidByInput.querySelector("[data-v3-auth-user]")?.remove();
+    const exists = [...els.expensePaidByInput.options].some((option) => option.value === CURRENT_USER.user_id);
+    if (exists) return;
+    const option = document.createElement("option");
+    option.value = CURRENT_USER.user_id;
+    option.textContent = CURRENT_USER.nom || CURRENT_USER.user_id;
+    option.dataset.v3AuthUser = "true";
+    els.expensePaidByInput.insertBefore(option, els.expensePaidByInput.firstChild);
+  };
+
   const cacheData = () => {
+    if (V3_FEES_PREVIEW) return;
     writeJson(STORAGE_KEYS.stockMissions, state.stockMissions);
     writeJson(STORAGE_KEYS.journees, state.journees);
     writeJson(STORAGE_KEYS.frais, state.frais);
   };
 
   const loadLocalCaches = () => {
+    if (V3_FEES_PREVIEW) return;
     state.stockMissions = readJson(STORAGE_KEYS.stockMissions, []);
     state.journees = readJson(STORAGE_KEYS.journees, []);
     state.frais = readJson(STORAGE_KEYS.frais, []);
   };
 
   const getContextMissionId = () =>
+    V3_FEES_PREVIEW ? String(ROUTE_CONTEXT?.stock_mission_id || "").trim() :
     ROUTE_CONTEXT_INVALID ? "" :
     String(
       state.context?.stock_mission_id ||
@@ -285,6 +307,7 @@
     ).trim();
 
   const getContextJourneeId = () =>
+    V3_FEES_PREVIEW ? String(ROUTE_CONTEXT?.journee_id || "").trim() :
     String(
       state.context?.journee_id ||
       localStorage.getItem(STORAGE_KEYS.activeJourneeId) ||
@@ -316,6 +339,16 @@
   };
 
   const loadContext = () => {
+    if (V3_FEES_PREVIEW) {
+      state.context = ROUTE_CONTEXT;
+      if (ROUTE_CONTEXT_INVALID || !ROUTE_CONTEXT?.stock_mission_id) {
+        state.stockMission = null;
+        state.missionJournees = [];
+        setStatus("Ouvre les frais depuis une journée liée à une mission de stock.", "isError");
+        return false;
+      }
+      return refreshContextFromState();
+    }
     const fraisContext = readJson(STORAGE_KEYS.fraisContext, null);
     const preparationContext = readJson(STORAGE_KEYS.preparationContext, null);
 
@@ -392,6 +425,7 @@
   };
 
   const getPendingWritesCount = () => {
+    if (V3_FEES_PREVIEW) return 0;
     if (hasApi() && typeof api().getPendingWritesCount === "function") {
       return api().getPendingWritesCount();
     }
@@ -460,7 +494,10 @@
       libelle: els.expenseLabelInput.value.trim(),
       montant: amount,
       paye_par: els.expensePaidByInput.value,
-      paye_par_nom: OPERATORS[els.expensePaidByInput.value] || els.expensePaidByInput.value,
+      paye_par_nom: OPERATORS[els.expensePaidByInput.value] ||
+        (V3_FEES_PREVIEW && els.expensePaidByInput.value === CURRENT_USER.user_id
+          ? CURRENT_USER.nom
+          : els.expensePaidByInput.value),
       mode_paiement: els.expensePaymentInput.value,
       mode_paiement_label:
         PAYMENT_LABELS[els.expensePaymentInput.value] || els.expensePaymentInput.value,
@@ -468,6 +505,7 @@
       statut: "valide",
       note: els.expenseNoteInput.value.trim(),
       user_id: CURRENT_USER.user_id,
+      ...(V3_FEES_PREVIEW ? { _server_revision: Number(existing?._server_revision) || 0 } : {}),
       created_at: existing?.created_at || now,
       updated_at: now
     };
@@ -482,7 +520,7 @@
       throw new Error("LugdurumAPI.saveFrais() est indisponible.");
     }
 
-    await api().saveFrais(frais);
+    return api().saveFrais(frais, V3_FEES_PREVIEW ? { backend: "v3" } : undefined);
   };
 
   const saveExpense = async () => {
@@ -492,15 +530,33 @@
 
     if (!frais) return;
 
-    upsertLocalFrais(frais);
-    renderAll();
+    if (!V3_FEES_PREVIEW) {
+      upsertLocalFrais(frais);
+      renderAll();
+    }
 
     setSaving(true);
     setStatus("Enregistrement du frais...");
 
     try {
       if (hasApi() && typeof api().saveFrais === "function") {
-        await saveExpenseToApi(frais);
+        const result = await saveExpenseToApi(frais);
+
+        if (V3_FEES_PREVIEW) {
+          upsertLocalFrais(result?.frais || frais);
+          const confirmed = result?.sync?.results?.some((item) => item.state === "confirmed");
+          if (confirmed) {
+            setStatus("Frais enregistré sur D1.", "isSuccess");
+            await loadRemoteData();
+          } else {
+            const reason = result?.sync?.results?.find((item) => item.state === "needs_intervention")?.error ||
+              result?.sync?.blocked || "synchronisation_en_attente";
+            setStatus(`Frais conservé dans IndexedDB V3. Synchronisation en attente : ${reason}.`, "isError");
+          }
+          resetForm({ keepStatus: true });
+          renderAll();
+          return;
+        }
 
         const pendingCount = getPendingWritesCount();
 
@@ -517,7 +573,9 @@
       resetForm({ keepStatus: true });
       renderAll();
     } catch (error) {
-      setStatus(`Frais gardé en local, erreur API : ${error.message}`, "isError");
+      setStatus(V3_FEES_PREVIEW
+        ? `Enregistrement V3 impossible : ${error.message}`
+        : `Frais gardé en local, erreur API : ${error.message}`, "isError");
       renderAll();
     } finally {
       setSaving(false);
@@ -539,18 +597,30 @@
       updated_at: new Date().toISOString()
     };
 
-    upsertLocalFrais(cancelled);
-    renderAll();
+    if (!V3_FEES_PREVIEW) {
+      upsertLocalFrais(cancelled);
+      renderAll();
+    }
 
     try {
       if (hasApi() && typeof api().saveFrais === "function") {
-        await saveExpenseToApi(cancelled);
-        setStatus("Frais annulé.", "isSuccess");
+        const result = await saveExpenseToApi(cancelled);
+        if (V3_FEES_PREVIEW) {
+          upsertLocalFrais(result?.frais || cancelled);
+          renderAll();
+        }
+        if (V3_FEES_PREVIEW && !result?.sync?.results?.some((item) => item.state === "confirmed")) {
+          setStatus("Annulation conservée dans IndexedDB V3; envoi au Worker en attente.", "isError");
+        } else {
+          setStatus("Frais annulé.", "isSuccess");
+        }
       } else {
         setStatus("Frais annulé en local. Connexion API à finaliser demain.", "isSuccess");
       }
     } catch (error) {
-      setStatus(`Annulation gardée en local, erreur API : ${error.message}`, "isError");
+      setStatus(V3_FEES_PREVIEW
+        ? `Annulation V3 impossible : ${error.message}`
+        : `Annulation gardée en local, erreur API : ${error.message}`, "isError");
     }
   };
 
@@ -564,6 +634,7 @@
     els.expenseDayInput.value = frais.journee_id || "";
     els.expenseCategoryInput.value = frais.categorie || "AUTRE";
     els.expenseAmountInput.value = frais.montant || "";
+    ensureV3CurrentUserOption();
     els.expensePaidByInput.value = frais.paye_par || CURRENT_USER.user_id;
     els.expensePaymentInput.value = frais.mode_paiement || "CB";
     els.expenseLabelInput.value = frais.libelle || "";
@@ -589,6 +660,7 @@
 
     els.expenseIdInput.value = "";
     els.expenseDateInput.value = formatIsoDate(new Date());
+    ensureV3CurrentUserOption();
     els.expensePaidByInput.value = CURRENT_USER.user_id;
     els.expensePaymentInput.value = "CB";
 
@@ -752,6 +824,22 @@
       throw new Error("lugdurum-api.js n’est pas chargé.");
     }
 
+    if (V3_FEES_PREVIEW) {
+      const stockMissionId = String(ROUTE_CONTEXT?.stock_mission_id || "").trim();
+      if (!stockMissionId) throw new Error("Contexte stock absent : ouvre la page depuis l’accueil V3.");
+      const result = await api().getFraisData({ stock_mission_id: stockMissionId }, { backend: "v3" });
+      const stockMission = result.stockMission || result.tables?.missionsStock?.[0] || null;
+      if (!stockMission || String(stockMission.mission_id || "").trim() !== stockMissionId) {
+        throw new Error("Mission de stock absente des données V3.");
+      }
+      state.stockMissions = [stockMission];
+      state.journees = Array.isArray(result.journees) ? result.journees : [];
+      state.frais = Array.isArray(result.frais) ? result.frais : [];
+      state.context = { ...ROUTE_CONTEXT, user_id: CURRENT_USER.user_id };
+      if (!refreshContextFromState()) throw new Error("La mission de stock n’est pas présente dans le cache V3.");
+      return result;
+    }
+
     const [
       stockMissions,
       journees,
@@ -805,8 +893,69 @@
     }
   });
 
+  const handleV3AuthChange = async (detail = {}) => {
+    if (!V3_FEES_PREVIEW) return;
+    if (!detail.authenticated || !detail.session?.user) {
+      document.body.classList.remove("v3AuthReady");
+      CURRENT_USER.user_id = "";
+      CURRENT_USER.nom = "Utilisateur V3";
+      state.context = ROUTE_CONTEXT;
+      state.stockMission = null;
+      state.missionJournees = [];
+      state.stockMissions = [];
+      state.journees = [];
+      state.frais = [];
+      renderAll();
+      setStatus(detail.reason === "expired" ? "Session expirée. Connecte-toi de nouveau." : "Connecte-toi pour lire les frais V3.", "isError");
+      return;
+    }
+
+    CURRENT_USER.user_id = String(detail.session.user.user_id || "").trim();
+    CURRENT_USER.nom = String(detail.session.user.nom || CURRENT_USER.user_id || "Utilisateur V3");
+    if (!CURRENT_USER.user_id) {
+      setStatus("Le Worker n’a pas renvoyé d’identité utilisateur valide.", "isError");
+      return;
+    }
+    if (!ROUTE_CONTEXT?.stock_mission_id || ROUTE_CONTEXT_INVALID) {
+      setStatus("Ouvre les frais depuis une journée liée à une mission de stock.", "isError");
+      return;
+    }
+    if (ROUTE_CONTEXT) ROUTE_CONTEXT.user_id = CURRENT_USER.user_id;
+    document.body.classList.add("v3AuthReady");
+    ensureV3CurrentUserOption();
+    setStatus("Chargement des frais depuis le Worker de développement…");
+    try {
+      const result = await loadRemoteData();
+      renderAll();
+      setStatus(result?.offline
+        ? "Worker indisponible · données restaurées depuis IndexedDB."
+        : "Frais V3 à jour.", result?.offline ? "isError" : "isSuccess");
+    } catch (error) {
+      state.stockMission = null;
+      state.missionJournees = [];
+      setStatus(`Lecture V3 impossible : ${error.message}`, "isError");
+      renderAll();
+    }
+  };
+
+  window.addEventListener("lugdurum-v3-auth-change", (event) => {
+    if (V3_FEES_PREVIEW) void handleV3AuthChange(event.detail || {});
+  });
+
   const init = async () => {
     renderCategoryOptions();
+    if (V3_FEES_PREVIEW) {
+      state.context = ROUTE_CONTEXT;
+      renderAll();
+      resetForm({ keepStatus: true });
+      if (window.LugdurumV3Auth?.isAuthenticated?.()) {
+        await handleV3AuthChange({ authenticated: true, session: window.LugdurumV3Auth.getSession() });
+      } else {
+        setStatus("Connecte-toi pour lire les frais de cette mission de stock.");
+      }
+      return;
+    }
+
     loadLocalCaches();
     loadContext();
     renderAll();
