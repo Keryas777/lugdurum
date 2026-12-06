@@ -167,7 +167,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.8');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.9');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 2);
 });
@@ -198,6 +198,76 @@ test('business endpoints fail closed until server authentication is configured',
   });
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error, 'auth_not_configured');
+});
+
+test('cloture read is scoped to the authorized day and shared stock mission', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_DAY_20261206', 'TEST_EVENT_20261206', 'TEST_STOCK_20261205', '2026-12-06', 'EN_COURS',
+      JSON.stringify([{ user_id: 'TEST_USER_OTHER' }]));
+  h.database.prepare(`INSERT INTO missions_vente
+    (mission_id, nom, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_EVENT_20261206', 'Autre évènement de la même mission de stock');
+  h.database.prepare(`INSERT INTO transactions
+    (transaction_id, mission_id, stock_mission_id, journee_id, statut, paiement_statut,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_TX_PENDING_NO_DETAIL', 'TEST_EVENT_20261205', 'TEST_STOCK_20261205', 'TEST_DAY_20261205', 'en_attente', 'EN_ATTENTE');
+  h.database.prepare(`INSERT INTO transactions
+    (transaction_id, mission_id, stock_mission_id, journee_id,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_TX_OTHER_DAY', 'TEST_EVENT_20261206', 'TEST_STOCK_20261205', 'TEST_DAY_20261206');
+  h.database.prepare(`INSERT INTO mouvements_stock
+    (mouvement_stock_id, mission_id, stock_mission_id, journee_id, type_mouvement, sens, sku_id, quantite,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, '', ?, ?, ?, ?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_LEGACY_STOCK_MOVE', 'TEST_STOCK_20261205', 'TEST_DAY_20261205', 'PREPARATION', 'ENTREE', 'TEST_SKU_OC_50', '4');
+  h.database.prepare(`INSERT INTO frais
+    (frais_id, mission_id, stock_mission_id, journee_id, montant_ttc, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_FEE_DAY', 'TEST_EVENT_20261205', 'TEST_STOCK_20261205', 'TEST_DAY_20261205', '3.50');
+  h.database.prepare(`INSERT INTO frais
+    (frais_id, mission_id, montant_ttc, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_FEE_EVENT_LEGACY', 'TEST_EVENT_20261205', '2.00');
+  h.database.prepare(`INSERT INTO frais
+    (frais_id, mission_id, stock_mission_id, journee_id, montant_ttc, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_FEE_OTHER_DAY', 'TEST_EVENT_20261206', 'TEST_STOCK_20261205', 'TEST_DAY_20261206', '99.00');
+  h.database.prepare(`INSERT INTO clotures_journees
+    (salon_id, cloture_id, journee_id, stock_mission_id, statut, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_DAY_20261205', 'TEST_CLOSURE', 'TEST_DAY_20261205', 'TEST_STOCK_20261205', 'brouillon');
+
+  const url = 'https://dev.example/api/v3/cloture-data?journee_id=TEST_DAY_20261205&stock_mission_id=TEST_STOCK_20261205';
+  const response = await handleRequest(new Request(url, { headers: { authorization: `Bearer ${h.token}` } }), h.env);
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.api_mode, 'getClotureData');
+  assert.equal(data.journee_id, 'TEST_DAY_20261205');
+  assert.equal(data.stock_mission_id, 'TEST_STOCK_20261205');
+  assert.deepEqual(data.missions.map((row) => row.mission_id).sort(), ['TEST_EVENT_20261205', 'TEST_EVENT_20261206']);
+  assert.deepEqual(data.journees.map((row) => row.journee_id).sort(), ['TEST_DAY_20261205', 'TEST_DAY_20261206']);
+  assert.deepEqual(data.transactions.map((row) => row.transaction_id).sort(), ['TEST_TX_20261205_001', 'TEST_TX_PENDING_NO_DETAIL']);
+  assert.deepEqual(data.ventesLignes.map((row) => row.transaction_id), ['TEST_TX_20261205_001']);
+  assert.ok(data.mouvementsStock.some((row) => row.mouvement_stock_id === 'TEST_LEGACY_STOCK_MOVE'));
+  assert.deepEqual(data.frais.map((row) => row.frais_id).sort(), ['TEST_FEE_DAY', 'TEST_FEE_EVENT_LEGACY']);
+  assert.deepEqual(data.clotures.map((row) => row.cloture_id), ['TEST_CLOSURE']);
+
+  h.database.prepare(`INSERT INTO utilisateurs
+    (user_id, role, actif, _source_row_number, _source_values_json, _source_import_id)
+    VALUES ('TEST_USER_OTHER', 'vendeur', 'true', 0, '{}', 'worker-cloture-test')`).run();
+  const otherToken = await signedToken('worker-test-secret', {
+    aud: 'lugdurum-v3', sub: 'TEST_USER_OTHER', role: 'vendeur', exp: Math.floor(Date.now() / 1000) + 3600
+  });
+  const forbidden = await handleRequest(new Request(url, { headers: { authorization: `Bearer ${otherToken}` } }), h.env);
+  assert.equal(forbidden.status, 404);
+  assert.equal((await forbidden.json()).error, 'closure_context_not_found');
 });
 
 test('seller change feed returns only visible records and advances over hidden changes', async () => {
