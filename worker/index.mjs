@@ -1,6 +1,6 @@
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.7";
+const API_VERSION = "lugdurum-api-v3-dev.8";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -439,11 +439,12 @@ function amountFromTransactionCents(transaction) {
   return 0;
 }
 
-function paidTransactionFilterSql() {
-  return `lower(trim(coalesce(statut, ''))) NOT IN ('paiement_en_attente','sumup_lance','partiellement_paye','en_attente','attente','annule','annulee','annulé','annulée','refuse','refusee','refusé','refusée','rembourse','remboursee','remboursé','remboursée')
-    AND lower(trim(coalesce(paiement_statut, ''))) NOT IN ('paiement_en_attente','sumup_lance','partiellement_paye','en_attente','attente','annule','annulee','annulé','annulée','refuse','refusee','refusé','refusée','rembourse','remboursee','remboursé','remboursée')
-    AND (lower(trim(coalesce(statut, ''))) IN ('validee','valide','validée','validé','cloture','cloturee','clôture','clôturée')
-      OR lower(trim(coalesce(paiement_statut, ''))) IN ('paye','payee','payé','payée'))`;
+function paidTransactionFilterSql(alias = "") {
+  const column = (name) => alias ? `${alias}."${name}"` : `"${name}"`;
+  return `lower(trim(coalesce(${column("statut")}, ''))) NOT IN ('paiement_en_attente','sumup_lance','partiellement_paye','en_attente','attente','annule','annulee','annulé','annulée','refuse','refusee','refusé','refusée','rembourse','remboursee','remboursé','remboursée')
+    AND lower(trim(coalesce(${column("paiement_statut")}, ''))) NOT IN ('paiement_en_attente','sumup_lance','partiellement_paye','en_attente','attente','annule','annulee','annulé','annulée','refuse','refusee','refusé','refusée','rembourse','remboursee','remboursé','remboursée')
+    AND (lower(trim(coalesce(${column("statut")}, ''))) IN ('validee','valide','validée','validé','cloture','cloturee','clôture','clôturée')
+      OR lower(trim(coalesce(${column("paiement_statut")}, ''))) IN ('paye','payee','payé','payée'))`;
 }
 
 function centsSql(column) {
@@ -687,6 +688,209 @@ async function readQuickSaleData(url, env, authUser) {
     });
   } catch {
     return json({ ok: false, error: "quick_sale_data_unavailable" }, 503);
+  }
+}
+
+function parseGoalJsonArray(value, limit, maxLength = 128) {
+  let parsed;
+  try { parsed = JSON.parse(String(value || "[]")); } catch { return null; }
+  if (!Array.isArray(parsed) || !parsed.length || parsed.length > limit) return null;
+  const normalized = parsed.map((item) => String(item || "").trim());
+  if (normalized.some((item) => !item || item.length > maxLength)) return null;
+  return [...new Set(normalized)];
+}
+
+function collectiveGoalTransactionFilterSql(alias = "t") {
+  const normalized = (column) => `replace(replace(replace(replace(replace(lower(trim(coalesce(${alias}."${column}", ''))), 'é', 'e'), 'è', 'e'), 'ê', 'e'), ' ', '_'), '-', '_')`;
+  const status = normalized("statut");
+  const payment = normalized("paiement_statut");
+  const excluded = ["annule", "refuse", "rembourse", "sumup_lance", "partiellement_paye", "en_attente", "attente", "lance"];
+  const notExcluded = (expression) => excluded.map((marker) => `${expression} NOT LIKE '%${marker}%'`).join(" AND ");
+  return `(${notExcluded(status)}) AND (${notExcluded(payment)})
+    AND (${status} IN ('validee','valide','cloture','cloturee') OR ${payment} IN ('paye','payee'))`;
+}
+
+function parseCollectiveGoal(row) {
+  const targets = parseGoalJsonArray(row?.targets_json, 50, 32)?.map(Number);
+  const journeeIds = parseGoalJsonArray(row?.journee_ids_json, 900);
+  const sellerIds = parseGoalJsonArray(row?.seller_ids_json, 100);
+  if (!targets?.length || !journeeIds?.length || !sellerIds?.length ||
+      targets.some((value, index) => !Number.isFinite(value) || value <= 0 ||
+        (index > 0 && value <= targets[index - 1]))) return null;
+  return {
+    id: String(row.goal_id || ""), title: String(row.title || ""),
+    starts_on: String(row.starts_on || ""), ends_on: String(row.ends_on || ""),
+    targets, journeeIds, sellerIds
+  };
+}
+
+async function loadCollectiveGoal(env, goalId) {
+  const row = await env.DB.prepare(`SELECT goal_id, title, starts_on, ends_on,
+      targets_json, journee_ids_json, seller_ids_json
+    FROM objectifs_collectifs WHERE goal_id = ? AND actif = 1 LIMIT 1`).bind(goalId).first();
+  if (!row) return { ok: false, status: 404, error: "goal_not_found" };
+  const goal = parseCollectiveGoal(row);
+  return goal ? { ok: true, goal } : { ok: false, status: 503, error: "goal_config_invalid" };
+}
+
+function goalPeriod() {
+  return { revenueCents: 0, cardCents: 0, cashCents: 0, otherCents: 0,
+    bottles: { "50": 0, "20": 0 }, products: [] };
+}
+
+function parseGoalTicket(value) {
+  try {
+    const parsed = typeof value === "string" ? JSON.parse(value || "[]") : value;
+    return Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.items) ? parsed.items : [];
+  } catch { return []; }
+}
+
+function addGoalProduct(period, item, inheritedFormat, inheritedQuantity, catalogueByCode) {
+  if (typeof item === "string") item = { parfum_code: item };
+  if (!item || typeof item !== "object") return;
+  const format = Number(inheritedFormat || item.format_cl || 0);
+  const quantity = Number(inheritedQuantity || item.quantite || 1);
+  const code = String(item.parfum_code || item.sku_id || "").trim();
+  const catalogue = catalogueByCode.get(code);
+  const name = String(item.parfum_nom || item.label || catalogue?.parfum_nom || code).trim();
+  if (![20, 50].includes(format) || !code || !Number.isFinite(quantity) || quantity <= 0) return;
+  const key = `${format}|${code}`;
+  let product = period.products.find((entry) => entry.key === key);
+  if (!product) {
+    product = { key, format_cl: format, code, name, quantity: 0 };
+    period.products.push(product);
+  }
+  product.quantity += quantity;
+  period.bottles[String(format)] += quantity;
+}
+
+function finalizeGoalPeriod(period) {
+  const round = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
+  period.revenue = round(period.revenueCents / 100);
+  period.card = round(period.cardCents / 100);
+  period.cash = round(period.cashCents / 100);
+  period.other = round(period.otherCents / 100);
+  delete period.revenueCents;
+  delete period.cardCents;
+  delete period.cashCents;
+  delete period.otherCents;
+  period.products.sort((a, b) => b.quantity - a.quantity || a.name.localeCompare(b.name) || a.code.localeCompare(b.code));
+  return period;
+}
+
+async function readCollectiveGoal(url, env) {
+  if (!env.DB) return json({ ok: false, error: "d1_binding_missing" }, 503);
+  const goalId = String(url.searchParams.get("goal_id") || url.searchParams.get("goalId") || "").trim();
+  if (!goalId || goalId.length > 128) return json({ ok: false, error: "invalid_goal_id" }, 400);
+  try {
+    const loaded = await loadCollectiveGoal(env, goalId);
+    if (!loaded.ok) return json({ ok: false, error: loaded.error }, loaded.status);
+    const { goal } = loaded;
+    const today = currentParisDate();
+    const total = `COALESCE(NULLIF(t.total_encaisse_ttc, ''), NULLIF(t.total_catalogue_ttc, ''), '0')`;
+    const rows = await env.DB.prepare(`SELECT COALESCE(t.user_id, '') AS user_id,
+        COUNT(*) AS tickets,
+        COALESCE(SUM(${centsSql(total)}), 0) AS total_cents,
+        COALESCE(SUM(CASE WHEN substr(COALESCE(d.date, ''), 1, 10) = ? THEN ${centsSql(total)} ELSE 0 END), 0) AS daily_cents
+      FROM transactions AS t
+      JOIN json_each(?) AS goal_day ON goal_day.value = t.journee_id
+      LEFT JOIN journees_vente AS d ON d.journee_id = t.journee_id
+      WHERE ${collectiveGoalTransactionFilterSql("t")}
+      GROUP BY COALESCE(t.user_id, '')`)
+      .bind(today, JSON.stringify(goal.journeeIds)).all();
+    const contributions = Object.fromEntries(goal.sellerIds.map((id) => [id, 0]));
+    const dailyContributions = Object.fromEntries(goal.sellerIds.map((id) => [id, 0]));
+    let amountCents = 0;
+    let ticketCount = 0;
+    for (const row of rows.results || []) {
+      const totalCents = Number(row.total_cents) || 0;
+      const dailyCents = Number(row.daily_cents) || 0;
+      const userId = String(row.user_id || "");
+      amountCents += totalCents;
+      ticketCount += Number(row.tickets) || 0;
+      if (Object.hasOwn(contributions, userId)) {
+        contributions[userId] += totalCents;
+        dailyContributions[userId] += dailyCents;
+      }
+    }
+    for (const userId of goal.sellerIds) {
+      contributions[userId] /= 100;
+      dailyContributions[userId] /= 100;
+    }
+    const targetIndex = Math.min(goal.targets.length - 1,
+      goal.targets.findIndex((target) => amountCents < Math.round(target * 100)) < 0
+        ? goal.targets.length - 1
+        : goal.targets.findIndex((target) => amountCents < Math.round(target * 100)));
+    const target = goal.targets[targetIndex];
+    const targetCents = Math.round(target * 100);
+    const amount = amountCents / 100;
+    return json({ ok: true, available: true, goal_id: goal.id, title: goal.title,
+      starts_on: goal.starts_on, ends_on: goal.ends_on, targets: goal.targets,
+      target_index: targetIndex + 1, target, complete: targetIndex === goal.targets.length - 1 && amountCents >= targetCents,
+      amount, contributions, daily_contributions: dailyContributions, daily_date: today,
+      percent: targetCents ? Math.floor(amountCents / targetCents * 100) : 0,
+      remaining: Math.max(0, targetCents - amountCents) / 100,
+      eligible_day_count: goal.journeeIds.length, transaction_count: ticketCount,
+      updated_at: new Date().toISOString() });
+  } catch {
+    return json({ ok: false, error: "goal_data_unavailable" }, 503);
+  }
+}
+
+async function readCollectiveGoalSellerDetails(url, env) {
+  if (!env.DB) return json({ ok: false, error: "d1_binding_missing" }, 503);
+  const goalId = String(url.searchParams.get("goal_id") || url.searchParams.get("goalId") || "").trim();
+  const sellerId = String(url.searchParams.get("seller_id") || url.searchParams.get("sellerId") || "").trim();
+  if (!goalId || goalId.length > 128 || !sellerId || sellerId.length > 128) {
+    return json({ ok: false, error: "invalid_goal_or_seller" }, 400);
+  }
+  try {
+    const loaded = await loadCollectiveGoal(env, goalId);
+    if (!loaded.ok) return json({ ok: false, error: loaded.error }, loaded.status);
+    const { goal } = loaded;
+    if (!goal.sellerIds.includes(sellerId)) return json({ ok: false, error: "seller_not_available" }, 400);
+    const [rows, catalogueRows] = await Promise.all([
+      env.DB.prepare(`SELECT t.user_id, t.journee_id, t.mode_paiement, t.paiement_statut,
+          t.statut, t.total_encaisse_ttc, t.total_catalogue_ttc,
+          t.montant_esp, t.montant_cb, t.montant_chq, t.detail_ticket,
+          substr(COALESCE(d.date, ''), 1, 10) AS journee_date
+        FROM transactions AS t
+        JOIN json_each(?) AS goal_day ON goal_day.value = t.journee_id
+        LEFT JOIN journees_vente AS d ON d.journee_id = t.journee_id
+        WHERE t.user_id = ? AND ${collectiveGoalTransactionFilterSql("t")}`)
+        .bind(JSON.stringify(goal.journeeIds), sellerId).all(),
+      readEntityRows(env, "catalogue", "", [], 1000)
+    ]);
+    const catalogueByCode = new Map(catalogueRows.map((item) => [String(item.parfum_code || "").trim(), item]));
+    const periods = { total: goalPeriod(), daily: goalPeriod() };
+    const today = currentParisDate();
+    for (const transaction of rows.results || []) {
+      const amountCents = amountFromTransactionCents(transaction);
+      const targets = [periods.total];
+      if (String(transaction.journee_date || "") === today) targets.push(periods.daily);
+      const mode = String(transaction.mode_paiement || "").trim().toUpperCase();
+      for (const period of targets) {
+        period.revenueCents += amountCents;
+        const splitValues = [transaction.montant_esp, transaction.montant_cb, transaction.montant_chq];
+        if (mode === "MIXTE" && splitValues.some((value) => value !== "" && value !== null && value !== undefined)) {
+          period.cashCents += centsFromReadValue(transaction.montant_esp);
+          period.cardCents += centsFromReadValue(transaction.montant_cb);
+          period.otherCents += centsFromReadValue(transaction.montant_chq);
+        } else if (mode === "CB") period.cardCents += amountCents;
+        else if (mode === "ESP") period.cashCents += amountCents;
+        else period.otherCents += amountCents;
+        for (const item of parseGoalTicket(transaction.detail_ticket)) {
+          if (Array.isArray(item?.composition)) {
+            for (const part of item.composition) addGoalProduct(period, part, Number(item.format_cl) || 20, 1, catalogueByCode);
+          } else addGoalProduct(period, item, null, null, catalogueByCode);
+        }
+      }
+    }
+    Object.values(periods).forEach(finalizeGoalPeriod);
+    return json({ ok: true, available: true, goal_id: goal.id, seller_id: sellerId,
+      daily_date: today, periods });
+  } catch {
+    return json({ ok: false, error: "goal_seller_details_unavailable" }, 503);
   }
 }
 
@@ -1132,6 +1336,10 @@ export async function handleRequest(request, env = {}) {
     response = await readCoreData(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/vente-rapide-data") {
     response = await readQuickSaleData(url, env, databaseUser.user);
+  } else if (request.method === "GET" && url.pathname === "/api/v3/collective-goal") {
+    response = await readCollectiveGoal(url, env);
+  } else if (request.method === "GET" && url.pathname === "/api/v3/collective-goal/seller-details") {
+    response = await readCollectiveGoalSellerDetails(url, env);
   } else if (request.method === "GET" && url.pathname === "/api/v3/changes") {
     try { response = await getChanges(url, env, databaseUser.user); }
     catch { response = json({ ok: false, error: "change_feed_unavailable" }, 503); }

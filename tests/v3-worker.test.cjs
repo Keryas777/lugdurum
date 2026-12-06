@@ -8,6 +8,7 @@ const { handleRequest } = require('../worker/index.mjs');
 
 const root = path.resolve(__dirname, '..');
 const schemaSql = fs.readFileSync(path.join(root, 'db/migrations/0001_v3_schema.sql'), 'utf8');
+const collectiveGoalsSql = fs.readFileSync(path.join(root, 'db/migrations/0002_collective_goals.sql'), 'utf8');
 
 function d1For(database) {
   const prepared = (sql, args = []) => ({
@@ -55,6 +56,7 @@ async function signedToken(secret, claims) {
 async function saleHarness({ enabled = true } = {}) {
   const database = new DatabaseSync(':memory:');
   database.exec(schemaSql);
+  database.exec(collectiveGoalsSql);
   const fixture = JSON.parse(require('node:child_process').execFileSync(process.execPath,
     [path.join(__dirname, 'fixtures/lugdurum-v3-synthetic-export.cjs')], { encoding: 'utf8' }));
   const plan = prepareImport({ input: fixture, importId: 'fixture:worker-test' });
@@ -105,13 +107,44 @@ async function saleHarness({ enabled = true } = {}) {
   return { database, env, token, post, request, body };
 }
 
+function seedCollectiveGoalSales(database) {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date());
+  const dayId = `GOAL_DAY_${today.replaceAll('-', '')}`;
+  database.prepare(`UPDATE objectifs_collectifs SET targets_json=?, journee_ids_json=?, seller_ids_json=?, updated_at=? WHERE goal_id=?`)
+    .run(JSON.stringify([10, 20, 30]), JSON.stringify([dayId]),
+      JSON.stringify(['U_ANTHONY', 'U_JEROME', 'U_WILL']), new Date().toISOString(), 'noel-2026');
+  database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, 'GOAL_EVENT', 'GOAL_STOCK', ?, 'EN_COURS', '[]', 0, '{}', 'worker-goal-test')`)
+    .run(dayId, today);
+
+  const insert = database.prepare(`INSERT INTO transactions
+    (transaction_id, mission_id, stock_mission_id, journee_id, user_id, mode_paiement,
+     paiement_statut, total_encaisse_ttc, montant_esp, montant_cb, montant_chq,
+     statut, detail_ticket, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, 'GOAL_EVENT', 'GOAL_STOCK', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '{}', 'worker-goal-test')`);
+  insert.run('GOAL_TX_JEROME', dayId, 'U_JEROME', 'MIXTE', 'PAYE', '15.67', '5.67', '10.00', '0.00', 'validee',
+    JSON.stringify([
+      { parfum_code: 'TEST_OC', parfum_nom: 'Orange test', format_cl: 50, quantite: 1 },
+      { type: 'box', format_cl: 20, composition: [
+        { parfum_code: 'TEST_OC', parfum_nom: 'Orange test' },
+        { parfum_code: 'TEST_AT', parfum_nom: 'Abricot test' }
+      ] }
+    ]));
+  insert.run('GOAL_TX_ANTHONY', dayId, 'U_ANTHONY', 'ESP', 'PAYE', '12.00', '', '', '', 'validee',
+    JSON.stringify([{ parfum_code: 'TEST_OC', format_cl: 50, quantite: 2 }]));
+  insert.run('GOAL_TX_CANCELLED', dayId, 'U_WILL', 'ESP', 'PAYE', '99.00', '', '', '', 'vente_annulée', '[]');
+  return { today, dayId };
+}
+
 test('health reports the isolated D1 schema without exposing business data', async () => {
   const queries = [];
   const DB = {
     prepare(sql) {
       queries.push(sql);
       return { first: async () => sql.includes('schema_versions')
-        ? { version: '0001', applied_at: '2026-12-05T00:00:00.000Z' }
+      ? { version: '0002', applied_at: '2026-12-05T00:00:00.000Z' }
         : { ready: 1 } };
     }
   };
@@ -122,8 +155,8 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.7');
-  assert.equal(body.schema_version, '0001');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.8');
+  assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 2);
 });
 
@@ -345,6 +378,56 @@ test('quick-sale totals stay complete when the transaction preview is capped at 
   assert.equal(next.transactions_pagination.has_more, false);
   assert.equal(next.transactions_pagination.next_cursor, null);
   assert.equal(next.resume.nb_transactions, 501);
+});
+
+test('collective-goal summary uses D1 configuration, exact cents, eligible sales and Paris-day contributions', async () => {
+  const h = await saleHarness();
+  const { today } = seedCollectiveGoalSales(h.database);
+  const response = await handleRequest(new Request(
+    'https://dev.example/api/v3/collective-goal?goal_id=noel-2026',
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.available, true);
+  assert.equal(result.goal_id, 'noel-2026');
+  assert.equal(result.amount, 27.67);
+  assert.equal(result.target_index, 3);
+  assert.equal(result.target, 30);
+  assert.equal(result.percent, 92);
+  assert.equal(result.remaining, 2.33);
+  assert.equal(result.complete, false);
+  assert.equal(result.transaction_count, 2);
+  assert.equal(result.daily_date, today);
+  assert.deepEqual(result.contributions, { U_ANTHONY: 12, U_JEROME: 15.67, U_WILL: 0 });
+  assert.deepEqual(result.daily_contributions, { U_ANTHONY: 12, U_JEROME: 15.67, U_WILL: 0 });
+});
+
+test('collective-goal seller detail preserves mixed-payment legacy totals and counts box contents', async () => {
+  const h = await saleHarness();
+  seedCollectiveGoalSales(h.database);
+  const response = await handleRequest(new Request(
+    'https://dev.example/api/v3/collective-goal/seller-details?goal_id=noel-2026&seller_id=U_JEROME',
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.available, true);
+  assert.equal(result.seller_id, 'U_JEROME');
+  assert.equal(result.periods.total.revenue, 15.67);
+  assert.equal(result.periods.total.cash, 5.67);
+  assert.equal(result.periods.total.card, 10);
+  assert.equal(result.periods.total.other, 0);
+  assert.deepEqual(result.periods.total.bottles, { '20': 2, '50': 1 });
+  assert.equal(result.periods.total.products.length, 3);
+  assert.equal(result.periods.daily.revenue, 15.67);
+
+  const denied = await handleRequest(new Request(
+    'https://dev.example/api/v3/collective-goal/seller-details?goal_id=noel-2026&seller_id=U_OTHER',
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  assert.equal(denied.status, 400);
+  assert.equal((await denied.json()).error, 'seller_not_available');
 });
 
 test('seller user listing omits email and exposes active profiles only', async () => {

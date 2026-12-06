@@ -106,3 +106,31 @@ test('V3 quick-sale facade reports Worker errors without falling back to Apps Sc
   });
   assert.equal(requests, 1);
 });
+
+test('V3 collective-goal facade requests configured goal and seller aggregates only from the dev Worker', async () => {
+  const calls = [];
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    fetchImpl: async (url, options) => {
+      calls.push({ url: new URL(url), options });
+      return new Response(JSON.stringify({ ok: true, available: true }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
+  });
+
+  await api.getCollectiveGoal({ goal_id: 'noel-2026', user_id: 'UNTRUSTED' }, { backend: 'v3' });
+  await api.getCollectiveGoalSellerDetails({ goalId: 'future-goal', sellerId: 'U_JEROME' }, { backend: 'v3' });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url.pathname, '/api/v3/collective-goal');
+  assert.equal(calls[0].url.searchParams.get('goal_id'), 'noel-2026');
+  assert.equal(calls[0].url.searchParams.has('user_id'), false);
+  assert.equal(calls[1].url.pathname, '/api/v3/collective-goal/seller-details');
+  assert.equal(calls[1].url.searchParams.get('goal_id'), 'future-goal');
+  assert.equal(calls[1].url.searchParams.get('seller_id'), 'U_JEROME');
+  for (const call of calls) {
+    assert.equal(call.options.credentials, 'omit');
+    assert.equal(call.options.cache, 'no-store');
+    assert.equal(call.options.headers.Authorization, 'Bearer synthetic-access-token');
+  }
+});

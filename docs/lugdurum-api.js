@@ -1864,6 +1864,66 @@
     }
   };
 
+  const requestCollectiveGoalDataV3 = async (path, action, params = {}, options = {}) => {
+    const config = window.LugdurumV3Config || {};
+    if (config.environment !== "development") {
+      throw new Error("La configuration API V3 de développement est absente ou invalide.");
+    }
+    let endpoint;
+    try { endpoint = new URL(String(config.apiBaseUrl || "")); }
+    catch { throw new Error("URL de l'API V3 de développement invalide."); }
+    if (endpoint.protocol !== "https:" ||
+        endpoint.hostname !== "lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev" ||
+        !["", "/"].includes(endpoint.pathname) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+      throw new Error("L'API V3 doit utiliser une origine Workers HTTPS de développement.");
+    }
+    const auth = window.LugdurumV3Auth;
+    if (!auth || typeof auth.getAccessToken !== "function") {
+      throw new Error("Authentification V3 indisponible : aucun fournisseur de jeton.");
+    }
+    let accessToken = "";
+    try { accessToken = String(await auth.getAccessToken() || "").trim(); } catch { accessToken = ""; }
+    if (!accessToken) throw new Error("Authentification V3 requise.");
+
+    const url = new URL(path, endpoint.origin);
+    for (const key of ["goal_id", "seller_id"]) {
+      const value = String(params[key] || "").trim();
+      if (value) url.searchParams.set(key, value);
+    }
+    const startedAt = Date.now();
+    try {
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timeout = controller
+        ? window.setTimeout(() => controller.abort(), Math.max(1000, Number(options.timeoutMs) || 15000))
+        : null;
+      let response;
+      try {
+        response = await fetch(url.toString(), {
+          method: "GET", cache: "no-store", credentials: "omit",
+          headers: { Accept: "application/json", Authorization: `Bearer ${accessToken}` },
+          ...(controller ? { signal: controller.signal } : {})
+        });
+      } finally {
+        if (timeout !== null) window.clearTimeout(timeout);
+      }
+      let result;
+      try { result = await response.json(); }
+      catch { throw new Error("Réponse JSON V3 invalide."); }
+      if (!response.ok || result?.ok !== true) {
+        const error = new Error(String(result?.error || `Erreur API V3 HTTP ${response.status}`));
+        error.status = response.status;
+        error.api_result = result;
+        error.action = action;
+        throw error;
+      }
+      markDataOnline(`${action} V3`, Date.now() - startedAt);
+      return result;
+    } catch (error) {
+      markDataLocalAfterReadError(`${action} V3`, error);
+      throw error;
+    }
+  };
+
   const afterSuccessfulDirectWrite = (action) => {
     // Un POST direct a réussi : la connexion est probablement rétablie.
     // Ne pas conserver le délai de repli d'une précédente erreur réseau.
@@ -3150,6 +3210,11 @@
 
     getHomeData,
     getCollectiveGoal(params = {}, options = {}) {
+      if (options.backend === "v3" || params.backend === "v3") {
+        return requestCollectiveGoalDataV3("/api/v3/collective-goal", "getCollectiveGoal", {
+          goal_id: params.goal_id || params.goalId || ""
+        }, options);
+      }
       return requestGet(
         "getCollectiveGoal",
         { goal_id: params.goal_id || "" },
@@ -3157,6 +3222,12 @@
       );
     },
     getCollectiveGoalSellerDetails(params = {}, options = {}) {
+      if (options.backend === "v3" || params.backend === "v3") {
+        return requestCollectiveGoalDataV3("/api/v3/collective-goal/seller-details", "getCollectiveGoalSellerDetails", {
+          goal_id: params.goal_id || params.goalId || "",
+          seller_id: params.seller_id || params.sellerId || ""
+        }, options);
+      }
       return requestGet(
         "getCollectiveGoalSellerDetails",
         {

@@ -1,6 +1,6 @@
 # Lugdurum V3 — contrat API en cours
 
-Ce document décrit le premier contrat HTTP implémenté dans `worker/index.mjs`.
+Ce document décrit les contrats HTTP progressivement implémentés dans `worker/index.mjs`.
 Il est versionné avec le Worker. Les actions V2 qui ne sont pas listées ici ne
 sont pas encore transposées.
 
@@ -25,6 +25,8 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 | `GET /api/v3/bootstrap` | Utilisateur authentifié et actif | Identité vérifiée par D1 et noms des entités connues. |
 | `GET /api/v3/core-data?tables=catalogue,offresVente` | Utilisateur authentifié et actif | Lecture de tables autorisées, sous forme de tableaux indexés par les clés V2 demandées. |
 | `GET /api/v3/vente-rapide-data` | Utilisateur authentifié et actif | Catalogue, offres, contexte de stock/journée autorisé et résumé des ventes payées de la journée ; aucune lecture des mouvements historiques. |
+| `GET /api/v3/collective-goal?goal_id=noel-2026` | Utilisateur authentifié et actif | Agrégats de chiffre d'affaires et contributions calculés sur les journées définies dans D1. |
+| `GET /api/v3/collective-goal/seller-details?goal_id=noel-2026&seller_id=U_JEROME` | Utilisateur authentifié et actif | Agrégats du vendeur, ventilation des paiements et quantités par produit, sans renvoyer les tickets individuels. |
 | `GET /api/v3/changes?cursor=0&limit=100` | Utilisateur authentifié et actif | Flux borné du journal de changements. L'administrateur voit tous les changements ; le vendeur ne reçoit que les lignes encore présentes et visibles dans son périmètre. |
 | `POST /api/v3/sync/sales` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Accepte `operation_id`, `transaction` et `lines`. Le Worker écrit transaction, lignes, mouvements dérivés et curseur de changement dans un batch atomique. SumUp non vérifié est refusé. |
 
@@ -82,6 +84,28 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
   Worker de test, omet les cookies, ne transmet pas le `user_id` fourni par le
   client et ne revient pas vers Apps Script en cas d'erreur. Les pages ne sont
   pas encore basculées vers cette méthode.
+
+### Objectifs collectifs
+
+- La migration `0002_collective_goals.sql` ajoute `objectifs_collectifs`, une
+  table de configuration V3 ; les objectifs ne sont pas codés dans le Worker.
+  La ligne `noel-2026` reproduit les seuils, les 21 journées et les trois
+  vendeurs de la configuration Apps Script actuelle. Les prochains objectifs
+  pourront utiliser d'autres journées, dates, seuils et vendeurs.
+- `GET /api/v3/collective-goal` renvoie les champs de compatibilité
+  `available`, `goal_id`, `targets`, `target_index`, `target`, `amount`,
+  `contributions`, `daily_contributions`, `daily_date`, `percent`, `remaining`,
+  `eligible_day_count` et `transaction_count`. Le jour courant est calculé en
+  Europe/Paris. Ventes annulées, refusées, remboursées et paiements en attente
+  sont exclus. Les totaux monétaires sont agrégés en centimes.
+- `GET /api/v3/collective-goal/seller-details` n'accepte qu'un vendeur référencé
+  par la configuration de l'objectif. Il reprend `periods.total` et
+  `periods.daily`, les totaux par moyen de paiement et les bouteilles 20/50 cL ;
+  les coffrets sont décomposés à partir de `detail_ticket` comme en V2.
+- La façade `LugdurumAPI.getCollectiveGoal(params, { backend: "v3" })` et
+  `getCollectiveGoalSellerDetails` utilisent uniquement le Worker de
+  développement, omettent les cookies et n'envoient pas de `user_id` client.
+  Le dashboard n'est pas encore basculé.
 
 ### Flux différentiel `changes`
 
