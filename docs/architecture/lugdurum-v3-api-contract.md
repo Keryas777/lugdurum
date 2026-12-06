@@ -114,10 +114,11 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
   est conservé dans la fermeture JavaScript, avec expiration automatique, et
   n'est pas écrit en stockage navigateur. Aucune clé de préproduction n'est
   incluse dans le dépôt.
-- Le Worker `.16` permet à l'administrateur de récupérer `_server_revision` via
-  `core-data`. La route d'écriture `.15` reste verrouillée sans `AUTH_SECRET` et
-  `BUSINESS_WRITE_ENABLED`; les opérations de prévisualisation restent donc en
-  attente locale tant qu'aucune authentification n'est configurée.
+- Le Worker `.17` permet à l'administrateur de récupérer `_server_revision` via
+  `core-data` et ajoute l'authentification opérateur. La préproduction possède
+  maintenant un credential synthétique limité dans le temps; login et lectures
+  réelles ont été vérifiés. Les écritures restent fermées par défaut tant que
+  `BUSINESS_WRITE_ENABLED` ou `SALES_WRITE_ENABLED` sont absents.
 
 ### Lecture `vente-rapide-data`
 
@@ -346,8 +347,11 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
   écrit le frais et son `fee.upsert` dans IndexedDB avant tout appel Worker.
 - Si l'écriture serveur est verrouillée ou échoue, l'opération reste en file
   locale avec son état de synchronisation visible. La page n'utilise jamais
-  Apps Script en mode V3. Sans configuration auth/origine et credential actif,
-  l'aperçu distant reste inaccessible; aucune route d'écriture n'est activée.
+  Apps Script en mode V3. L'authentification, CORS et les lectures ont été
+  vérifiés contre le Worker réel. Une activation temporaire du verrou métier a
+  permis de tester la création, le rejeu idempotent et l'annulation d'un frais
+  synthétique de 0 €; le flag a été retiré aussitôt et aucune route d'écriture
+  n'est actuellement activée.
 
 ### Flux différentiel `changes`
 
@@ -390,11 +394,12 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 - Les erreurs réseau et serveur temporaires utilisent un délai progressif. Les
   conflits et erreurs d'identité sont conservés pour intervention; ils ne sont
   pas rejoués agressivement. Cette file ne confirme jamais un paiement SumUp.
-- Le point d'accès est déployé uniquement dans le Worker de développement et
-  reste fermé tant que l'authentification n'est pas configurée et que
-  `SALES_WRITE_ENABLED` n'est pas explicitement activé dans cet environnement.
-  Les routes frais, clôture et préparation du stock utilisent le verrou
-  `BUSINESS_WRITE_ENABLED`, également absent de la configuration Cloudflare.
+- Le point d'accès est déployé uniquement dans le Worker de développement.
+  L'authentification réelle a été testée avec un vendeur synthétique; les ventes
+  restent fermées tant que `SALES_WRITE_ENABLED` est absent. Les routes frais,
+  clôture, préparation du stock et plans évènement utilisent
+  `BUSINESS_WRITE_ENABLED`, absent de la configuration Cloudflare après le test
+  synthétique ponctuel des frais.
 
 ## Limites présentes
 
@@ -421,3 +426,12 @@ son intégralité et la borne de cache IndexedDB est de 5 000 lignes par
 collection. Le journal couvre les ventes, frais, clôtures et préparations de
 stock écrits par le Worker ; il ne contient pas encore les imports ni toutes
 les autres mutations métier.
+
+La configuration préproduction actuelle autorise uniquement les origines
+localhost sur le port 4173. Un smoke test réel a validé health, login, bootstrap,
+home-data, frais-data, objectifs collectifs, CORS et le refus des routes de
+vente/frais. Le contrôle reproductible est fourni par
+[`ops/smoke-v3-preprod.cjs`](../../ops/smoke-v3-preprod.cjs) : il lit la clé
+depuis l'environnement du processus sans l'afficher. `BUSINESS_WRITE_ENABLED`
+a été activé uniquement le temps d'un test synthétique de frais (0 €), puis
+supprimé; `SALES_WRITE_ENABLED` n'a jamais été activé.
