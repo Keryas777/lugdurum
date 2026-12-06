@@ -3,7 +3,7 @@ import { buildHomeDataResponse_ } from "./home-data.mjs";
 import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.22";
+const API_VERSION = "lugdurum-api-v3-dev.23";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
