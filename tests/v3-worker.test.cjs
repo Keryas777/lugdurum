@@ -167,7 +167,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.9');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.10');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 2);
 });
@@ -268,6 +268,45 @@ test('cloture read is scoped to the authorized day and shared stock mission', as
   const forbidden = await handleRequest(new Request(url, { headers: { authorization: `Bearer ${otherToken}` } }), h.env);
   assert.equal(forbidden.status, 404);
   assert.equal((await forbidden.json()).error, 'closure_context_not_found');
+});
+
+test('expense read returns only one authorized stock mission and preserves legacy stock fees', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-expense-test')`)
+    .run('TEST_DAY_20261206', 'TEST_EVENT_20261206', 'TEST_STOCK_20261205', '2026-12-06', 'EN_COURS',
+      JSON.stringify([{ user_id: 'TEST_USER_OTHER' }]));
+  const addFee = h.database.prepare(`INSERT INTO frais
+    (frais_id, mission_id, stock_mission_id, montant_ttc, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, 0, '{}', 'worker-expense-test')`);
+  addFee.run('TEST_FEE_STOCK', 'TEST_EVENT_20261205', 'TEST_STOCK_20261205', '5.00');
+  addFee.run('TEST_FEE_LEGACY_STOCK', 'TEST_STOCK_20261205', '', '2.50');
+  addFee.run('TEST_FEE_OTHER_EVENT', 'TEST_EVENT_FOREIGN', 'OTHER_STOCK', '99.00');
+
+  const url = 'https://dev.example/api/v3/frais-data?stock_mission_id=TEST_STOCK_20261205';
+  const response = await handleRequest(new Request(url, {
+    headers: { authorization: `Bearer ${h.token}` }
+  }), h.env);
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.api_mode, 'getFraisData');
+  assert.equal(data.stockMission.mission_id, 'TEST_STOCK_20261205');
+  assert.deepEqual(data.journees.map((row) => row.journee_id), ['TEST_DAY_20261205', 'TEST_DAY_20261206']);
+  assert.deepEqual(data.frais.map((row) => row.frais_id).sort(), ['TEST_FEE_LEGACY_STOCK', 'TEST_FEE_STOCK']);
+
+  h.database.prepare(`INSERT INTO utilisateurs
+    (user_id, role, actif, _source_row_number, _source_values_json, _source_import_id)
+    VALUES ('TEST_USER_OUTSIDER', 'vendeur', 'true', 0, '{}', 'worker-expense-test')`).run();
+  const otherToken = await signedToken('worker-test-secret', {
+    aud: 'lugdurum-v3', sub: 'TEST_USER_OUTSIDER', role: 'vendeur', exp: Math.floor(Date.now() / 1000) + 3600
+  });
+  const forbidden = await handleRequest(new Request(url, {
+    headers: { authorization: `Bearer ${otherToken}` }
+  }), h.env);
+  assert.equal(forbidden.status, 404);
+  assert.equal((await forbidden.json()).error, 'expense_context_not_found');
 });
 
 test('seller change feed returns only visible records and advances over hidden changes', async () => {
