@@ -221,6 +221,46 @@ test('sync posts the stock preparation as one operation and confirms mission, da
   assert.equal((await storage.get('mouvements_stock', movement.mouvement_stock_id))._v3_sync_state, 'synced');
 });
 
+test('sync posts an accepted event plan as one operation and confirms its local revisions', async () => {
+  const storage = makeStorage();
+  const inscription = { inscription_id: 'TEST_SYNC_EVENT_PLAN_INS', evenement_id: 'TEST_SYNC_EVENT_PLAN_EVT',
+    statut: 'ACCEPTE', acceptation: true, _server_revision: 0 };
+  const event = { mission_id: 'TEST_SYNC_EVENT_PLAN_EVT', inscription_id: inscription.inscription_id,
+    date_debut: '2026-12-20', date_fin: '2026-12-20', statut: 'prevu', _server_revision: 0 };
+  const day = { journee_id: 'TEST_SYNC_EVENT_PLAN_DAY', mission_id: event.mission_id,
+    evenement_id: event.mission_id, stock_mission_id: '', date: '2026-12-20', statut: 'prevu', _server_revision: 0 };
+  const payload = { inscription, event, journees: [day], expected_revisions: {
+    inscription: 0, mission: 0, days: { [day.journee_id]: 0 }
+  } };
+  const operation = { operation_id: 'TEST_SYNC_EVENT_PLAN_OP', type: 'event-plan.save', payload,
+    created_at: FIXED_NOW.toISOString(), next_attempt_at: FIXED_NOW.toISOString() };
+  await storage.persistEventPlanBundle(payload, operation);
+  let request;
+  const sync = createSync(storage, async (url, options) => {
+    request = { url, options };
+    return new Response(JSON.stringify({ ok: true, status: 'confirmed', idempotent: false, server_cursor: 260,
+      updated_at: '2026-12-05T22:01:00.000Z', revision: {
+        [`inscriptions_evenements:${inscription.inscription_id}`]: 1,
+        [`missions_vente:${event.mission_id}`]: 1,
+        [`journees_vente:${day.journee_id}`]: 1
+      } }), { status: 200, headers: { 'content-type': 'application/json' } });
+  });
+  const result = await sync.syncOnce();
+  assert.equal(result.processed, 1);
+  assert.equal(request.url, 'https://v3-dev.example/api/v3/sync/event-plans');
+  assert.equal(request.options.credentials, 'omit');
+  const sent = JSON.parse(request.options.body);
+  assert.equal(sent.operation_id, operation.operation_id);
+  assert.equal(sent.inscription.inscription_id, inscription.inscription_id);
+  assert.equal(sent.event.mission_id, event.mission_id);
+  assert.equal(sent.journees[0].mission_id, event.mission_id);
+  assert.equal(sent.journees[0].stock_mission_id, '');
+  assert.equal((await storage.get('pending_operations', operation.operation_id)).state, 'confirmed');
+  assert.equal((await storage.get('inscriptions_evenements', inscription.inscription_id))._server_revision, 1);
+  assert.equal((await storage.get('missions_vente', event.mission_id))._v3_sync_state, 'synced');
+  assert.equal((await storage.get('journees_vente', day.journee_id))._v3_sync_state, 'synced');
+});
+
 test('business writes disabled by the Worker are held for intervention without retry loops', async () => {
   const storage = makeStorage();
   const fee = { frais_id: 'TEST_SYNC_FEE_DISABLED', montant_ttc: '2.00', _server_revision: 0 };

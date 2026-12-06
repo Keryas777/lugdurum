@@ -2549,12 +2549,13 @@
       inscription_id: inscriptionId
     });
 
-  const saveInscriptionEventBundle = ({ inscription, event, mission, journees }) =>
-    requestQueuedPost("saveInscriptionEventBundle", {
-      inscription,
-      event,
-      mission,
-      journees
+  const saveInscriptionEventBundle = (bundle = {}, options = {}) => options.backend === "v3"
+    ? saveInscriptionEventBundleV3(bundle, options)
+    : requestQueuedPost("saveInscriptionEventBundle", {
+      inscription: bundle.inscription,
+      event: bundle.event,
+      mission: bundle.mission,
+      journees: bundle.journees
     });
 
   const saveMission = (mission) =>
@@ -2969,6 +2970,73 @@
     const sync = syncApi.create({ baseUrl: endpoint.origin, storage, getAccessToken: () => auth.getAccessToken() });
     const syncResult = await sync.syncOnce({ limit: 1 });
     return { ...local, mission_stock: missionStock, journees: days, mouvements: movements, sync: syncResult };
+  };
+
+  const saveInscriptionEventBundleV3 = async (bundle, options = {}) => {
+    const config = window.LugdurumV3Config || {};
+    if (config.environment !== "development") {
+      throw new Error("La configuration API V3 de développement est absente ou invalide.");
+    }
+    let endpoint;
+    try { endpoint = new URL(String(config.apiBaseUrl || "")); }
+    catch { throw new Error("URL de l'API V3 de développement invalide."); }
+    if (endpoint.protocol !== "https:" ||
+        endpoint.hostname !== "lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev" ||
+        !["", "/"].includes(endpoint.pathname) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+      throw new Error("L'API V3 doit utiliser une origine Workers HTTPS de développement.");
+    }
+    const inscription = bundle?.inscription;
+    const event = bundle?.event || bundle?.mission || null;
+    const days = Array.isArray(bundle?.journees) ? bundle.journees : [];
+    if (!inscription || typeof inscription !== "object" || Array.isArray(inscription)) {
+      throw new TypeError("Une inscription complète est requise pour le plan évènement V3.");
+    }
+    const supplied = options.expected_revisions || bundle.expected_revisions || {};
+    const expectedRevisions = {
+      inscription: Number(supplied.inscription ?? inscription._server_revision ?? 0),
+      mission: event ? Number(supplied.mission ?? event._server_revision ?? 0) : null,
+      days: { ...(supplied.days || {}) }
+    };
+    for (const day of days) {
+      if (day?.journee_id && expectedRevisions.days[day.journee_id] === undefined && day._server_revision !== undefined) {
+        expectedRevisions.days[day.journee_id] = Number(day._server_revision);
+      }
+    }
+    if (!Number.isSafeInteger(expectedRevisions.inscription) || expectedRevisions.inscription < 0 ||
+        (event && (!Number.isSafeInteger(expectedRevisions.mission) || expectedRevisions.mission < 0)) ||
+        Object.values(expectedRevisions.days).some((revision) => !Number.isSafeInteger(Number(revision)) || Number(revision) < 0)) {
+      throw new TypeError("Révisions serveur invalides pour le plan évènement V3.");
+    }
+    const payload = { inscription: { ...inscription }, event: event ? { ...event } : null,
+      journees: days.map((day) => ({ ...day })), expected_revisions: expectedRevisions };
+    const storageApi = window.LugdurumStorageV3;
+    if (!storageApi || typeof storageApi.create !== "function") {
+      throw new Error("IndexedDB V3 indisponible : LugdurumStorageV3 doit être chargé.");
+    }
+    const storage = options.storage || storageApi.create(options.storageOptions || {});
+    if (typeof storage.persistEventPlanBundle !== "function") {
+      throw new Error("Le stockage V3 ne sait pas enregistrer atomiquement le plan évènement.");
+    }
+    const uuid = window.crypto?.randomUUID?.() || `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const operation = {
+      operation_id: String(options.operation_id || `event-plan:${uuid}`),
+      type: "event-plan.save",
+      payload,
+      user_id: "",
+      created_at: new Date().toISOString(),
+      next_attempt_at: new Date().toISOString()
+    };
+    const local = await storage.persistEventPlanBundle(payload, operation);
+    if (!local.saved) return { ...local, inscription, event, journees: days, sync: null };
+
+    const auth = window.LugdurumV3Auth;
+    const syncApi = window.LugdurumSyncV3;
+    if (!auth || typeof auth.getAccessToken !== "function" || !syncApi || typeof syncApi.create !== "function") {
+      return { ...local, inscription, event, journees: days, sync: { ok: false, blocked: "authentication_required" } };
+    }
+    const sync = syncApi.create({ baseUrl: endpoint.origin, storage, getAccessToken: () => auth.getAccessToken() });
+    const syncResult = await sync.syncOnce({ limit: 1 });
+    return { ...local, inscription, event, journees: days, sync: syncResult };
   };
 
   const saveJourneeHistoriqueBundleFallback = async ({

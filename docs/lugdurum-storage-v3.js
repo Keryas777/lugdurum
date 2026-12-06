@@ -72,6 +72,13 @@
     return JSON.stringify(canonicalize(value));
   }
 
+  function isIsoCalendarDate(value) {
+    const date = String(value || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+    const parsed = new Date(`${date}T00:00:00.000Z`);
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+  }
+
   function normalizedEntity(storeName, value) {
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       throw new TypeError(`Un enregistrement ${storeName} doit être un objet.`);
@@ -766,6 +773,178 @@
       });
     }
 
+    function validateEventPlanBundle(bundle, operation) {
+      const inscription = normalizedEntity("inscriptions_evenements", bundle?.inscription);
+      const mission = bundle?.event || bundle?.mission
+        ? normalizedEntity("missions_vente", bundle.event || bundle.mission) : null;
+      const days = Array.isArray(bundle?.journees) ? bundle.journees.map((row) => normalizedEntity("journees_vente", row)) : [];
+      const operationId = String(operation?.operation_id || "").trim();
+      if (!/^[A-Za-z0-9._:-]{8,128}$/.test(operationId) || String(operation?.type || "") !== "event-plan.save") {
+        throw new TypeError("Identifiant et type d'opération de plan évènement invalides.");
+      }
+      const inscriptionId = String(inscription.inscription_id || "").trim();
+      if (!inscriptionId) throw new TypeError("L'inscription doit posséder un inscription_id stable.");
+      const missionId = String(mission?.mission_id || "").trim();
+      if (mission && (!missionId || String(mission.inscription_id || "") !== inscriptionId ||
+          String(inscription.evenement_id || inscription.mission_id || "") !== missionId)) {
+        throw new TypeError("L'évènement doit être lié à la même inscription.");
+      }
+      if (mission && (!isIsoCalendarDate(mission.date_debut) || !isIsoCalendarDate(mission.date_fin) ||
+          String(mission.date_fin) < String(mission.date_debut))) {
+        throw new TypeError("Les dates ISO de l'évènement sont invalides.");
+      }
+      if (days.length > 100 || (days.length && !mission)) throw new TypeError("Lot de journées invalide ou sans évènement.");
+      const expected = bundle.expected_revisions || {};
+      const rows = [{ store: "inscriptions_evenements", table: "inscriptions_evenements", key: inscriptionId,
+        record: inscription, revision: Number(expected.inscription ?? inscription._server_revision ?? 0) }];
+      if (mission) rows.push({ store: "missions_vente", table: "missions_vente", key: missionId,
+        record: mission, revision: Number(expected.mission ?? mission._server_revision ?? 0) });
+      const dayIds = new Set();
+      const activeDates = new Set();
+      for (const day of days) {
+        const dayId = String(day.journee_id || "").trim();
+        const status = String(day.statut || "prevu").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+        if (!dayId || dayIds.has(dayId) || String(day.mission_id || "") !== missionId ||
+            String(day.evenement_id || missionId) !== missionId || String(day.stock_mission_id || "").trim() ||
+            !["prevu", "annule"].includes(status) || day.started_at || day.closed_at || !isIsoCalendarDate(day.date) ||
+            (status === "prevu" && (String(day.date) < String(mission.date_debut) || String(day.date) > String(mission.date_fin) || activeDates.has(String(day.date))))) {
+          throw new TypeError("Journée invalide ou déjà utilisée pour modifier un plan évènement.");
+        }
+        dayIds.add(dayId);
+        if (status === "prevu") activeDates.add(String(day.date));
+        rows.push({ store: "journees_vente", table: "journees_vente", key: dayId, record: day,
+          revision: Number(expected.days?.[dayId] ?? day._server_revision ?? 0) });
+      }
+      if (rows.some((row) => !Number.isSafeInteger(row.revision) || row.revision < 0)) {
+        throw new TypeError("Révisions serveur invalides pour le plan évènement.");
+      }
+      const payload = { inscription, event: mission, journees: days,
+        expected_revisions: { inscription: rows[0].revision, mission: mission ? rows.find((row) => row.table === "missions_vente").revision : null,
+          days: Object.fromEntries(rows.filter((row) => row.table === "journees_vente").map((row) => [row.key, row.revision])) } };
+      return { operationId, rows, payload };
+    }
+
+    async function persistEventPlanBundle(bundle, operation) {
+      const validated = validateEventPlanBundle(bundle, operation);
+      const fingerprint = stableJson(validated.payload);
+      const operationRecord = {
+        ...operation,
+        operation_id: validated.operationId,
+        type: "event-plan.save",
+        payload: validated.payload,
+        payload_fingerprint: fingerprint,
+        state: operation.state || "pending",
+        attempts: Number(operation.attempts) || 0,
+        created_at: String(operation.created_at || nowIso()),
+        next_attempt_at: String(operation.next_attempt_at || nowIso())
+      };
+      const storeNames = [...new Set([...validated.rows.map((row) => row.store), "pending_operations"])];
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeNames, "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const operationRequest = operationStore.get(operationRecord.operation_id);
+        const requests = validated.rows.map((row) => transaction.objectStore(row.store).get(row.key));
+        const results = new Array(requests.length);
+        let remaining = requests.length + 1;
+        let answer;
+        let failure;
+        const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
+        const decide = () => {
+          if (--remaining > 0) return;
+          const priorOperation = results[0];
+          const priorRows = results.slice(1);
+          if (priorOperation) {
+            if (priorOperation.type === operationRecord.type && priorOperation.payload_fingerprint === fingerprint) {
+              answer = { saved: false, idempotent: true, local: true, operation_id: operationRecord.operation_id };
+              return;
+            }
+            abort(makeError("ConflictError", "operation_id réutilisé avec un contenu différent."));
+            return;
+          }
+          for (let index = 0; index < validated.rows.length; index += 1) {
+            const row = validated.rows[index], prior = priorRows[index];
+            if ((row.revision === 0 && prior) || (row.revision > 0 && (!prior ||
+                Number(prior._server_revision || 0) !== row.revision || prior._v3_sync_state === "pending"))) {
+              abort(makeError("ConflictError", `La révision locale de ${row.store}:${row.key} est obsolète.`));
+              return;
+            }
+          }
+          try {
+            validated.rows.forEach((row) => transaction.objectStore(row.store).put({
+              ...row.record, _server_revision: row.revision, _v3_sync_state: "pending"
+            }));
+            operationStore.add(operationRecord);
+            answer = { saved: true, local: true, operation_id: operationRecord.operation_id };
+          } catch (error) { abort(error); }
+        };
+        operationRequest.onsuccess = () => { results[0] = operationRequest.result; decide(); };
+        operationRequest.onerror = () => abort(operationRequest.error || new Error("Lecture de l'opération évènement impossible."));
+        requests.forEach((request, index) => {
+          request.onsuccess = () => { results[index + 1] = request.result; decide(); };
+          request.onerror = () => abort(request.error || new Error("Lecture du plan évènement impossible."));
+        });
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Écriture locale du plan évènement annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    async function confirmEventPlanOperation(operationId, serverReceipt = {}) {
+      const safeOperationId = String(operationId || "").trim();
+      const queued = await get("pending_operations", safeOperationId);
+      if (!queued || queued.type !== "event-plan.save") throw new Error("Opération locale de plan évènement inconnue.");
+      const payload = queued.payload || {};
+      const rows = [
+        ...(payload.inscription ? [{ store: "inscriptions_evenements", table: "inscriptions_evenements", row: payload.inscription }] : []),
+        ...(payload.event ? [{ store: "missions_vente", table: "missions_vente", row: payload.event }] : []),
+        ...(Array.isArray(payload.journees) ? payload.journees.map((row) => ({ store: "journees_vente", table: "journees_vente", row })) : [])
+      ];
+      if (!rows.length) throw new Error("Le plan évènement local ne contient aucune ligne.");
+      const revisionMap = serverReceipt.revision || {};
+      const storeNames = [...new Set(["pending_operations", ...rows.map((row) => row.store)])];
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeNames, "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const operationRequest = operationStore.get(safeOperationId);
+        const requests = rows.map((item) => transaction.objectStore(item.store).get(item.row[item.store === "inscriptions_evenements" ? "inscription_id" : item.store === "missions_vente" ? "mission_id" : "journee_id"]));
+        const results = new Array(requests.length);
+        let remaining = requests.length + 1;
+        let operation;
+        let answer;
+        let failure;
+        const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
+        const decide = () => {
+          if (--remaining > 0) return;
+          if (!operation || operation.type !== "event-plan.save") { abort(new Error("Opération de plan évènement absente.")); return; }
+          if (operation.state === "confirmed") { answer = { confirmed: true, idempotent: true, operation_id: safeOperationId }; return; }
+          const updatedAt = String(serverReceipt.updated_at || nowIso());
+          for (let index = 0; index < rows.length; index += 1) {
+            const item = rows[index], saved = results[index];
+            const key = item.row[item.store === "inscriptions_evenements" ? "inscription_id" : item.store === "missions_vente" ? "mission_id" : "journee_id"];
+            const revision = Number(revisionMap[`${item.table}:${key}`]);
+            if (!saved || !Number.isSafeInteger(revision) || revision < 1) { abort(new Error(`Accusé serveur incomplet pour ${item.table}:${key}.`)); return; }
+            transaction.objectStore(item.store).put({ ...saved, updated_at: updatedAt, _server_revision: revision, _v3_sync_state: "synced" });
+          }
+          const cursor = Number(serverReceipt.server_cursor) || 0;
+          operationStore.put({ ...operation, state: "confirmed", claimed_by: "", lease_until: "",
+            confirmed_at: nowIso(), server_cursor: cursor,
+            server_receipt: { status: "confirmed", idempotent: Boolean(serverReceipt.idempotent), revision: revisionMap, server_cursor: cursor }, last_error: "" });
+          answer = { confirmed: true, idempotent: false, operation_id: safeOperationId, server_cursor: cursor };
+        };
+        operationRequest.onsuccess = () => { operation = operationRequest.result; decide(); };
+        operationRequest.onerror = () => abort(operationRequest.error || new Error("Lecture de l'opération évènement impossible."));
+        requests.forEach((request, index) => {
+          request.onsuccess = () => { results[index] = request.result; decide(); };
+          request.onerror = () => abort(request.error || new Error("Lecture de confirmation évènement impossible."));
+        });
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Confirmation locale du plan évènement annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
     async function enqueueOperation(operation) {
       if (!operation || !String(operation.operation_id || "").trim() || !String(operation.type || "").trim()) {
         throw new TypeError("Une opération à synchroniser doit avoir un operation_id et un type stables.");
@@ -1157,6 +1336,7 @@
       persistEntityOperation,
       persistClosureBundle,
       persistStockPreparationBundle,
+      persistEventPlanBundle,
       enqueueOperation,
       updateOperation,
       claimOperation,
@@ -1164,6 +1344,7 @@
       confirmFeeOperation,
       confirmClosureOperation,
       confirmStockPreparationOperation,
+      confirmEventPlanOperation,
       listPendingOperations,
       migrateLegacyStorage,
       diagnostics

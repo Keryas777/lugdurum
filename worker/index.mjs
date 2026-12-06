@@ -1,7 +1,7 @@
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 import { buildHomeDataResponse_ } from "./home-data.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.14";
+const API_VERSION = "lugdurum-api-v3-dev.15";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -12,6 +12,8 @@ const MAX_CLOSURE_ROWS = 2000;
 const MAX_PREPARATION_BYTES = 256 * 1024;
 const MAX_PREPARATION_MOVEMENTS = 300;
 const MAX_PREPARATION_DAYS = 100;
+const MAX_EVENT_PLAN_BYTES = 256 * 1024;
+const MAX_EVENT_PLAN_DAYS = 100;
 const TABLE_NAMES = Object.freeze([
   "utilisateurs", "catalogue", "offres_vente", "inscriptions_evenements",
   "missions_vente", "missions_stock", "journees_vente", "mouvements_stock",
@@ -2419,6 +2421,201 @@ async function saveSaleBundle(request, env, authUser) {
   }
 }
 
+function eventPlanRevision(value, field) {
+  const revision = Number(value ?? 0);
+  if (!Number.isSafeInteger(revision) || revision < 0 || revision > 1000000000) {
+    throw new TypeError(`invalid_${field}_revision`);
+  }
+  return revision;
+}
+
+function isIsoCalendarDate(value) {
+  const date = String(value || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const parsed = new Date(`${date}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
+
+function validateEventPlanBundle(body, authUser) {
+  if (authUser.role !== "admin") throw new TypeError("event_plan_admin_required");
+  const operationId = String(body?.operation_id || "").trim();
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(operationId)) throw new TypeError("invalid_operation_id");
+  const rawInscription = body?.inscription;
+  if (!rawInscription || typeof rawInscription !== "object" || Array.isArray(rawInscription)) {
+    throw new TypeError("invalid_event_plan_inscription");
+  }
+  const inscriptionId = String(rawInscription.inscription_id || "").trim();
+  if (!inscriptionId || inscriptionId.length > 128) throw new TypeError("event_plan_inscription_id_required");
+  const expected = body.expected_revisions && typeof body.expected_revisions === "object" ? body.expected_revisions : {};
+  const now = new Date().toISOString();
+  const inscription = prepareVersionedRow("inscriptions_evenements", rawInscription, now);
+  const inscriptionRevision = eventPlanRevision(expected.inscription ?? rawInscription._server_revision, "inscription");
+
+  const rawEvent = body.event || body.mission || null;
+  let event = null;
+  let eventId = "";
+  let eventRevision = null;
+  if (rawEvent !== null) {
+    if (!rawEvent || typeof rawEvent !== "object" || Array.isArray(rawEvent)) throw new TypeError("invalid_event_plan_event");
+    eventId = String(rawEvent.mission_id || "").trim();
+    if (!eventId || eventId.length > 128 || String(rawEvent.inscription_id || "") !== inscriptionId ||
+        String(inscription.evenement_id || inscription.mission_id || "") !== eventId) {
+      throw new TypeError("event_plan_event_link_mismatch");
+    }
+    event = prepareVersionedRow("missions_vente", rawEvent, now);
+    eventRevision = eventPlanRevision(expected.mission ?? rawEvent._server_revision, "mission");
+    if (!isIsoCalendarDate(event.date_debut) || !isIsoCalendarDate(event.date_fin) || event.date_fin < event.date_debut) {
+      throw new TypeError("event_plan_event_dates_invalid");
+    }
+    const acceptedStatus = String(inscription.statut || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toUpperCase() === "ACCEPTE";
+    const acceptedFlag = truthyDatabaseValue(inscription.acceptation);
+    if (eventRevision === 0 && !acceptedStatus && !acceptedFlag) throw new TypeError("event_plan_inscription_not_accepted");
+  }
+
+  const rawDays = body.journees || [];
+  if (!Array.isArray(rawDays) || rawDays.length > MAX_EVENT_PLAN_DAYS || (rawDays.length > 0 && !event)) {
+    throw new TypeError("invalid_event_plan_days");
+  }
+  const dayIds = new Set();
+  const activeDates = new Set();
+  const days = rawDays.map((raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("invalid_event_plan_day");
+    const dayId = String(raw.journee_id || "").trim();
+    const status = String(raw.statut || "prevu").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+    if (!dayId || dayId.length > 128 || dayIds.has(dayId) || String(raw.mission_id || "") !== eventId ||
+        (raw.evenement_id && String(raw.evenement_id) !== eventId) || String(raw.stock_mission_id || "").trim() ||
+        !["prevu", "annule"].includes(status) || String(raw.started_at || "").trim() || String(raw.closed_at || "").trim() ||
+        !isIsoCalendarDate(raw.date)) {
+      throw new TypeError("event_plan_day_context_mismatch");
+    }
+    if (status === "prevu" && (String(raw.date) < String(event.date_debut) || String(raw.date) > String(event.date_fin) || activeDates.has(String(raw.date)))) {
+      throw new TypeError("event_plan_day_outside_event_dates");
+    }
+    if (status === "prevu") activeDates.add(String(raw.date));
+    dayIds.add(dayId);
+    const revision = eventPlanRevision(expected.days?.[dayId] ?? raw._server_revision, "day");
+    return { id: dayId, revision, row: prepareVersionedRow("journees_vente", { ...raw, evenement_id: eventId }, now) };
+  });
+
+  const rows = [
+    { table: "inscriptions_evenements", id: inscriptionId, revision: inscriptionRevision, row: inscription },
+    ...(event ? [{ table: "missions_vente", id: eventId, revision: eventRevision, row: event }] : []),
+    ...days.map((item) => ({ table: "journees_vente", id: item.id, revision: item.revision, row: item.row }))
+  ];
+  const canonicalRows = rows.map((item) => ({ table: item.table, id: item.id, revision: item.revision,
+    row: { ...item.row, created_at: undefined, updated_at: undefined } }));
+  return { operationId, inscriptionId, eventId, inscription, event, days, rows, canonicalRows, now };
+}
+
+async function saveEventPlanBundle(request, env, authUser) {
+  if (env.ENVIRONMENT !== "development" || env.BUSINESS_WRITE_ENABLED !== "true") {
+    return json({ ok: false, error: "business_write_disabled" }, 503);
+  }
+  if (authUser.role !== "admin") return json({ ok: false, error: "admin_required" }, 403);
+  if (!env.DB || typeof env.DB.batch !== "function") return json({ ok: false, error: "d1_batch_unavailable" }, 503);
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_EVENT_PLAN_BYTES) return json({ ok: false, error: "payload_too_large" }, 413);
+  let body;
+  try { body = JSON.parse(rawBody); }
+  catch { return json({ ok: false, error: "invalid_json" }, 400); }
+  let plan;
+  try { plan = validateEventPlanBundle(body, authUser); }
+  catch (error) {
+    const code = String(error?.message || "invalid_event_plan").split(":")[0];
+    return json({ ok: false, error: code }, code === "event_plan_admin_required" ? 403 : 400);
+  }
+
+  const fingerprint = await sha256(JSON.stringify(canonicalize(plan.canonicalRows)));
+  const operationRows = {
+    inscription: plan.inscription,
+    event: plan.event,
+    journees: plan.days.map((item) => item.row),
+    expected_revisions: {
+      inscription: plan.rows[0].revision,
+      mission: plan.event ? plan.rows.find((row) => row.table === "missions_vente").revision : null,
+      days: Object.fromEntries(plan.days.map((item) => [item.id, item.revision]))
+    }
+  };
+  const resultPayload = {
+    inscription_id: plan.inscriptionId,
+    mission_id: plan.eventId || "",
+    revision: Object.fromEntries(plan.rows.map((item) => [`${item.table}:${item.id}`, item.revision + 1])),
+    day_count: plan.days.length,
+    updated_at: plan.now
+  };
+  const revisionGuards = plan.rows.map((item) => closureRevisionGuard(
+    item.table, SOURCE_TABLES[item.table].keyField, item.id, item.revision));
+  const safeDayGuards = plan.days.map((item) => ({
+    sql: `(${item.revision === 0 ? "1 = 1" : `NOT EXISTS (
+      SELECT 1 FROM journees_vente AS current_day
+      WHERE current_day.journee_id = ? AND (
+        coalesce(current_day.stock_mission_id,'') <> '' OR coalesce(current_day.started_at,'') <> '' OR
+        coalesce(current_day.closed_at,'') <> '' OR
+        lower(trim(coalesce(current_day.statut,'prevu'))) NOT IN ('prevu','annule')
+      )
+    )`})`,
+    params: item.revision === 0 ? [] : [item.id]
+  }));
+  const dateChangeGuard = plan.event ? {
+    sql: `NOT EXISTS (
+      SELECT 1 FROM missions_vente AS current_event
+      WHERE current_event.mission_id = ?
+        AND (coalesce(current_event.date_debut,'') <> ? OR coalesce(current_event.date_fin,'') <> ?)
+        AND EXISTS (SELECT 1 FROM journees_vente AS d WHERE d.mission_id = current_event.mission_id
+          AND (coalesce(d.stock_mission_id,'') <> '' OR coalesce(d.started_at,'') <> '' OR coalesce(d.closed_at,'') <> ''
+            OR lower(trim(coalesce(d.statut,''))) NOT IN ('prevu','annule')))
+    )`,
+    params: [plan.eventId, String(plan.event.date_debut || ""), String(plan.event.date_fin || "")]
+  } : null;
+  const guardsSql = [...revisionGuards.map((item) => item.sql), ...safeDayGuards.map((item) => item.sql), ...(dateChangeGuard ? [dateChangeGuard.sql] : [])].join(" AND ");
+  const guardParams = [...revisionGuards.flatMap((item) => item.params), ...safeDayGuards.flatMap((item) => item.params), ...(dateChangeGuard?.params || [])];
+  const payloadJson = JSON.stringify(canonicalize(operationRows));
+  const statements = [env.DB.prepare(`INSERT OR IGNORE INTO sync_operations
+    (operation_id, operation_type, user_id, payload_json, payload_fingerprint, status, result_json, created_at, updated_at, server_cursor)
+    SELECT ?, 'event-plan.save', ?, ?, ?, 'pending', ?, ?, ?, NULL WHERE ${guardsSql}`)
+    .bind(plan.operationId, authUser.user_id, payloadJson, fingerprint, JSON.stringify(resultPayload), plan.now, plan.now, ...guardParams)];
+  for (const item of plan.rows) {
+    const upsert = makeClosureUpsert(item.table, item.row, plan.operationId, fingerprint, item.revision);
+    statements.push(env.DB.prepare(upsert.sql).bind(...upsert.params));
+  }
+  for (const item of plan.rows) {
+    const table = SOURCE_TABLES[item.table];
+    statements.push(env.DB.prepare(`INSERT INTO change_log
+      (entity_type, record_id, change_type, revision, changed_at, operation_id)
+      SELECT ?, ?, ?, entity."_revision", ?, ? FROM ${quoteIdentifier(item.table)} AS entity
+      WHERE entity.${quoteIdentifier(table.keyField)} = ? AND entity."updated_at" = ? AND EXISTS (
+        SELECT 1 FROM sync_operations WHERE operation_id = ? AND payload_fingerprint = ? AND status = 'pending')`)
+      .bind(item.table, item.id, item.revision === 0 ? "create" : "upsert", plan.now, plan.operationId,
+        item.id, plan.now, plan.operationId, fingerprint));
+  }
+  statements.push(env.DB.prepare(`UPDATE sync_operations SET status = 'confirmed', result_json = ?,
+      server_cursor = (SELECT max(cursor) FROM change_log WHERE operation_id = ?), updated_at = ?
+      WHERE operation_id = ? AND payload_fingerprint = ? AND status = 'pending'
+        AND (SELECT count(*) FROM change_log WHERE operation_id = ?) = ?`)
+    .bind(JSON.stringify(resultPayload), plan.operationId, plan.now, plan.operationId, fingerprint,
+      plan.operationId, plan.rows.length));
+  statements.push(env.DB.prepare(`DELETE FROM sync_operations WHERE operation_id = ? AND status = 'pending'
+      AND NOT EXISTS (SELECT 1 FROM change_log WHERE operation_id = ?)`)
+    .bind(plan.operationId, plan.operationId));
+
+  let batchResults;
+  try { batchResults = await env.DB.batch(statements); }
+  catch { return json({ ok: false, error: "event_plan_write_failed" }, 503); }
+  try {
+    const existing = await env.DB.prepare(`SELECT operation_type, user_id, payload_fingerprint, status, result_json, server_cursor
+      FROM sync_operations WHERE operation_id = ?`).bind(plan.operationId).first();
+    if (existing) {
+      if (existing.operation_type !== "event-plan.save" || existing.user_id !== authUser.user_id ||
+          existing.payload_fingerprint !== fingerprint || existing.status !== "confirmed") {
+        return json({ ok: false, error: "idempotency_conflict" }, 409);
+      }
+      return json({ ok: true, status: "confirmed", idempotent: Number(batchResults?.[0]?.meta?.changes || 0) === 0,
+        ...(existing.result_json ? JSON.parse(existing.result_json) : {}), server_cursor: Number(existing.server_cursor || 0) });
+    }
+    return json({ ok: false, error: "event_plan_revision_conflict" }, 409);
+  } catch { return json({ ok: false, error: "event_plan_write_unavailable" }, 503); }
+}
+
 export async function handleRequest(request, env = {}) {
   const url = new URL(request.url);
   if (request.method === "OPTIONS") {
@@ -2473,6 +2670,8 @@ export async function handleRequest(request, env = {}) {
     response = await saveClosureBundle(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/stock-preparation") {
     response = await saveStockPreparationBundle(request, env, databaseUser.user);
+  } else if (request.method === "POST" && url.pathname === "/api/v3/sync/event-plans") {
+    response = await saveEventPlanBundle(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/sales") {
     response = await saveSaleBundle(request, env, databaseUser.user);
   } else {

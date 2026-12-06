@@ -35,6 +35,7 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 | `POST /api/v3/sync/fees` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Upsert idempotent d'un frais attribué à l'utilisateur authentifié, avec `expected_revision`, contrôle du contexte évènement/journée/stock et journal de changement atomique. Accepte l'alias V2 `montant` ou le champ canonique `montant_ttc`, en rejetant deux montants contradictoires. |
 | `POST /api/v3/sync/closures` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit le snapshot de clôture, les mouvements de comptage, la journée et la mission de stock dans un batch D1 idempotent et protégé par révisions. |
 | `POST /api/v3/sync/stock-preparation` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit les mouvements `PREPARATION`, la mission de stock et les journées liées dans un batch D1 idempotent ; vérifie les révisions, la mission active et l'affectation vendeur à chaque journée. |
+| `POST /api/v3/sync/event-plans` | Administrateur authentifié ; écriture aussi verrouillée par environnement | Écrit une inscription, son évènement confirmé éventuel et les journées prévues/annulées dans un batch D1 idempotent, avec révisions explicites. Une création d'évènement requiert une inscription acceptée ; une journée déjà affectée au stock, commencée ou clôturée ne peut pas être écrasée. |
 
 ### Lecture `core-data`
 
@@ -202,6 +203,33 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
   lignes et la file. Un rejeu du même `operation_id` et du même contenu retourne
   la confirmation existante. La route reste sous `BUSINESS_WRITE_ENABLED` et
   la page de préparation n'est pas encore basculée.
+
+### Synchronisation inscription, évènement et journées
+
+- `LugdurumAPI.saveInscriptionEventBundle(bundle, { backend: "v3" })` persiste
+  l'inscription, l'évènement lié éventuel, ses journées et une seule opération
+  `event-plan.save` dans une transaction IndexedDB. La façade n'appelle pas la
+  V2 en repli; si l'authentification n'est pas disponible, le bundle reste dans
+  la file locale pour reprise.
+- Le Worker réserve cette écriture aux administrateurs et exige le lien
+  `inscriptions_evenements.evenement_id = missions_vente.mission_id`, ainsi que
+  `missions_vente.inscription_id = inscriptions_evenements.inscription_id`.
+  Une nouvelle mission requiert `statut = ACCEPTE` ou un indicateur
+  `acceptation` vrai. Chaque journée conserve `mission_id` et
+  `evenement_id` vers l'évènement; elle ne reçoit pas de mission de stock dans
+  cette étape. Les dates doivent être des jours calendaires ISO valides; les
+  journées prévues doivent rester dans la plage de l'évènement et ne pas se
+  dupliquer.
+- L'upsert complet des enregistrements et les entrées `change_log` sont
+  atomiques. Les révisions empêchent les écrasements concurrents. Le Worker
+  refuse une modification de dates qui rendrait incohérente une journée déjà
+  utilisée et refuse l'écrasement d'une journée dont le stock est affecté, qui
+  a commencé ou qui est clôturée. Les conflits restent dans la file et ne sont
+  pas rejoués automatiquement.
+- `BUSINESS_WRITE_ENABLED` demeure absent sur le Worker; cette route est
+  testée localement et reste inutilisable en écriture en préproduction tant
+  que le verrou de développement n'est pas explicitement activé. La page
+  `inscriptions-evenements` reste sur V2.
 
 ### Frais
 

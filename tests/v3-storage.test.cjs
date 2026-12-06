@@ -271,6 +271,87 @@ test('confirms stock preparation revisions and its queue in one IndexedDB transa
   assert.equal((await storage.get('mouvements_stock', bundle.mouvements[0].mouvement_stock_id))._v3_sync_state, 'synced');
 });
 
+function eventPlanBundle(suffix = '001') {
+  const inscriptionId = `TEST_EVENT_PLAN_INS_${suffix}`;
+  const eventId = `TEST_EVENT_PLAN_EVT_${suffix}`;
+  const dayId = `TEST_EVENT_PLAN_DAY_${suffix}`;
+  return {
+    inscription: { inscription_id: inscriptionId, evenement_id: eventId, statut: 'ACCEPTE', _server_revision: 0 },
+    event: { mission_id: eventId, inscription_id: inscriptionId, date_debut: '2026-12-20', date_fin: '2026-12-20',
+      statut: 'prevu', _server_revision: 0 },
+    journees: [{ journee_id: dayId, mission_id: eventId, evenement_id: eventId, stock_mission_id: '',
+      date: '2026-12-20', statut: 'prevu', _server_revision: 0 }],
+    expected_revisions: { inscription: 0, mission: 0, days: { [dayId]: 0 } }
+  };
+}
+
+test('persists inscription, event, sale days and their queue atomically with revision protection', async () => {
+  const storage = makeStorage();
+  const bundle = eventPlanBundle();
+  const operation = { operation_id: 'TEST_OP_EVENT_PLAN_001', type: 'event-plan.save', payload: bundle };
+  const saved = await storage.persistEventPlanBundle(bundle, operation);
+  const replay = await storage.persistEventPlanBundle(bundle, operation);
+  assert.equal(saved.saved, true);
+  assert.equal(replay.idempotent, true);
+  assert.equal((await storage.get('inscriptions_evenements', bundle.inscription.inscription_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.get('missions_vente', bundle.event.mission_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.get('journees_vente', bundle.journees[0].journee_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.getAll('pending_operations')).length, 1);
+
+  const differentPayload = structuredClone(bundle);
+  differentPayload.inscription.nom = 'Autre contenu';
+  await assert.rejects(storage.persistEventPlanBundle(differentPayload, operation), { name: 'ConflictError' });
+  await assert.rejects(storage.persistEventPlanBundle(bundle, {
+    operation_id: 'TEST_OP_EVENT_PLAN_STALE', type: 'event-plan.save', payload: bundle
+  }), { name: 'ConflictError' });
+  assert.equal((await storage.getAll('pending_operations')).length, 1);
+});
+
+test('confirms all event plan revisions and queue state atomically in IndexedDB', async () => {
+  const storage = makeStorage();
+  const bundle = eventPlanBundle('ACK');
+  const operationId = 'TEST_OP_EVENT_PLAN_ACK';
+  await storage.persistEventPlanBundle(bundle, { operation_id: operationId, type: 'event-plan.save', payload: bundle });
+  const receipt = { status: 'confirmed', idempotent: false, server_cursor: 250,
+    updated_at: '2026-12-06T10:00:00.000Z', revision: {
+      [`inscriptions_evenements:${bundle.inscription.inscription_id}`]: 1,
+      [`missions_vente:${bundle.event.mission_id}`]: 1,
+      [`journees_vente:${bundle.journees[0].journee_id}`]: 1
+    } };
+  const confirmed = await storage.confirmEventPlanOperation(operationId, receipt);
+  const replay = await storage.confirmEventPlanOperation(operationId, receipt);
+  assert.equal(confirmed.confirmed, true);
+  assert.equal(confirmed.server_cursor, 250);
+  assert.equal(replay.idempotent, true);
+  assert.equal((await storage.get('pending_operations', operationId)).state, 'confirmed');
+  for (const [store, key] of [
+    ['inscriptions_evenements', bundle.inscription.inscription_id],
+    ['missions_vente', bundle.event.mission_id],
+    ['journees_vente', bundle.journees[0].journee_id]
+  ]) {
+    const row = await storage.get(store, key);
+    assert.equal(row._server_revision, 1);
+    assert.equal(row._v3_sync_state, 'synced');
+    assert.equal(row.updated_at, receipt.updated_at);
+  }
+});
+
+test('rejects event plans that reassign a day already used by stock preparation', async () => {
+  const storage = makeStorage();
+  const bundle = eventPlanBundle('USED');
+  const day = { ...bundle.journees[0], stock_mission_id: 'TEST_USED_STOCK', _server_revision: 3 };
+  await storage.putEntity('inscriptions_evenements', { ...bundle.inscription, _server_revision: 2 });
+  await storage.putEntity('missions_vente', { ...bundle.event, _server_revision: 4 });
+  await storage.putEntity('journees_vente', day);
+  const attempted = { ...bundle, inscription: { ...bundle.inscription, _server_revision: 2 },
+    event: { ...bundle.event, _server_revision: 4 }, journees: [day],
+    expected_revisions: { inscription: 2, mission: 4, days: { [day.journee_id]: 3 } } };
+  await assert.rejects(storage.persistEventPlanBundle(attempted, {
+    operation_id: 'TEST_OP_EVENT_PLAN_USED', type: 'event-plan.save', payload: attempted
+  }), /Journée invalide/);
+  assert.equal((await storage.getAll('pending_operations')).length, 0);
+});
+
 test('persists closure snapshot, stock counts, day, mission and queue atomically in IndexedDB', async () => {
   const storage = makeStorage();
   const bundle = closureBundle();

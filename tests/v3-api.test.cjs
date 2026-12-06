@@ -277,6 +277,61 @@ test('V3 stock preparation remains durable locally while authentication is unava
   assert.equal(result.sync.blocked, 'authentication_required');
 });
 
+test('V3 event plan facade persists inscription, event and days before the opt-in sync', async () => {
+  const order = [];
+  let persisted;
+  let syncOptions;
+  const storage = {
+    async persistEventPlanBundle(bundle, operation) {
+      order.push('persist');
+      persisted = { bundle, operation };
+      return { saved: true, local: true, operation_id: operation.operation_id };
+    }
+  };
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    storageApi: { create: () => storage },
+    syncApi: { create(options) {
+      syncOptions = options;
+      return { async syncOnce(runOptions) { order.push('sync'); return { ok: true, processed: 1, ...runOptions }; } };
+    } }
+  });
+  const bundle = {
+    inscription: { inscription_id: 'INS-01', evenement_id: 'EVENT-01', _server_revision: 2 },
+    event: { mission_id: 'EVENT-01', inscription_id: 'INS-01', _server_revision: 3 },
+    journees: [{ journee_id: 'DAY-01', mission_id: 'EVENT-01', evenement_id: 'EVENT-01',
+      stock_mission_id: '', statut: 'prevu', _server_revision: 4 }]
+  };
+  const result = await api.saveInscriptionEventBundle(bundle, { backend: 'v3', operation_id: 'op:api-eventplan-001' });
+  assert.deepEqual(order, ['persist', 'sync']);
+  assert.equal(result.local, true);
+  assert.equal(result.sync.processed, 1);
+  assert.equal(persisted.operation.type, 'event-plan.save');
+  assert.equal(persisted.operation.operation_id, 'op:api-eventplan-001');
+  assert.equal(persisted.bundle.expected_revisions.inscription, 2);
+  assert.equal(persisted.bundle.expected_revisions.mission, 3);
+  assert.equal(persisted.bundle.expected_revisions.days['DAY-01'], 4);
+  assert.equal(persisted.operation.payload.journees[0].mission_id, 'EVENT-01');
+  assert.equal(syncOptions.baseUrl, 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev');
+});
+
+test('V3 event plan facade keeps a local operation when authentication is unavailable', async () => {
+  let persisted = 0;
+  const storage = { async persistEventPlanBundle() { persisted += 1; return { saved: true, local: true }; } };
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    storageApi: { create: () => storage },
+    token: '',
+    syncApi: { create() { return { async syncOnce() { return { ok: false, blocked: 'authentication_required' }; } }; } }
+  });
+  const result = await api.saveInscriptionEventBundle({
+    inscription: { inscription_id: 'INS-NO-AUTH' }, event: null, journees: []
+  }, { backend: 'v3' });
+  assert.equal(persisted, 1);
+  assert.equal(result.local, true);
+  assert.equal(result.sync.blocked, 'authentication_required');
+});
+
 test('V3 home facade reports Worker errors without falling back to Apps Script', async () => {
   let requests = 0;
   const api = createApi({

@@ -168,7 +168,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.14');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.15');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 2);
 });
@@ -628,6 +628,132 @@ function stockPreparationBundle(h, suffix = '001') {
       movements: { [movementId]: 0 } }
   };
 }
+
+async function adminRequest(h, body, path = '/api/v3/sync/event-plans') {
+  h.database.prepare('UPDATE utilisateurs SET role=? WHERE user_id=?').run('admin', 'TEST_USER_JEROME');
+  const token = await signedToken('worker-test-secret', {
+    aud: 'lugdurum-v3', sub: 'TEST_USER_JEROME', role: 'admin', exp: Math.floor(Date.now() / 1000) + 3600
+  });
+  return handleRequest(new Request(`https://dev.example${path}`, {
+    method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  }), h.env);
+}
+
+function eventPlanBundle(suffix = '001') {
+  const inscriptionId = `TEST_EVENT_PLAN_INS_${suffix}`;
+  const eventId = `TEST_EVENT_PLAN_EVT_${suffix}`;
+  const dayId = `TEST_EVENT_PLAN_DAY_${suffix}`;
+  return {
+    operation_id: `op:event-plan-${suffix}`,
+    inscription: { inscription_id: inscriptionId, nom: `Évènement fixture ${suffix}`, statut: 'ACCEPTE',
+      acceptation: true, evenement_id: eventId, date_debut: '2026-12-20', date_fin: '2026-12-20', source: 'INSCRIPTION' },
+    event: { mission_id: eventId, inscription_id: inscriptionId, nom: `Évènement fixture ${suffix}`,
+      date_debut: '2026-12-20', date_fin: '2026-12-20', statut: 'prevu', source: 'INSCRIPTION' },
+    journees: [{ journee_id: dayId, mission_id: eventId, evenement_id: eventId, stock_mission_id: '',
+      date: '2026-12-20', jour_label: 'J1', statut: 'prevu', source: 'INSCRIPTION' }],
+    expected_revisions: { inscription: 0, mission: 0, days: { [dayId]: 0 } }
+  };
+}
+
+test('event plan bundle creates inscription, confirmed event and sale days atomically and replays idempotently', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  const payload = eventPlanBundle();
+  const response = await adminRequest(h, payload);
+  assert.equal(response.status, 200, await response.clone().text());
+  const result = await response.json();
+  assert.equal(result.status, 'confirmed');
+  assert.equal(result.idempotent, false);
+  assert.equal(result.inscription_id, payload.inscription.inscription_id);
+  assert.equal(result.mission_id, payload.event.mission_id);
+  assert.deepEqual(result.revision, {
+    [`inscriptions_evenements:${payload.inscription.inscription_id}`]: 1,
+    [`missions_vente:${payload.event.mission_id}`]: 1,
+    [`journees_vente:${payload.journees[0].journee_id}`]: 1
+  });
+  assert.equal(h.database.prepare('SELECT evenement_id, _revision FROM inscriptions_evenements WHERE inscription_id=?')
+    .get(payload.inscription.inscription_id).evenement_id, payload.event.mission_id);
+  const day = h.database.prepare('SELECT mission_id, stock_mission_id, evenement_id, _revision FROM journees_vente WHERE journee_id=?')
+    .get(payload.journees[0].journee_id);
+  assert.equal(day.mission_id, payload.event.mission_id);
+  assert.equal(day.evenement_id, payload.event.mission_id);
+  assert.equal(day.stock_mission_id, '');
+  assert.equal(Number(day._revision), 1);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?').get(payload.operation_id).n, 3);
+
+  const replay = await adminRequest(h, payload);
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).idempotent, true);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?').get(payload.operation_id).n, 3);
+
+  const collision = structuredClone(payload);
+  collision.inscription.nom = 'Contenu différent';
+  const conflict = await adminRequest(h, collision);
+  assert.equal(conflict.status, 409);
+  assert.equal((await conflict.json()).error, 'idempotency_conflict');
+});
+
+test('event plan rejects unaccepted events, sellers, stale revisions and modifications to stock-linked days', async () => {
+  const sellerHarness = await saleHarness({ businessWritesEnabled: true });
+  const unaccepted = eventPlanBundle('UNACCEPTED');
+  unaccepted.inscription.statut = 'EN_ATTENTE_REPONSE';
+  unaccepted.inscription.acceptation = false;
+  const unacceptedResponse = await adminRequest(sellerHarness, unaccepted);
+  assert.equal(unacceptedResponse.status, 400);
+  assert.equal((await unacceptedResponse.json()).error, 'event_plan_inscription_not_accepted');
+
+  const outsideRange = eventPlanBundle('OUTSIDE_RANGE');
+  outsideRange.journees[0].date = '2026-12-21';
+  const outsideRangeResponse = await adminRequest(sellerHarness, outsideRange);
+  assert.equal(outsideRangeResponse.status, 400);
+  assert.equal((await outsideRangeResponse.json()).error, 'event_plan_day_outside_event_dates');
+
+  const deniedHarness = await saleHarness({ businessWritesEnabled: true });
+  const denied = await handleRequest(deniedHarness.request(eventPlanBundle('SELLER'), '/api/v3/sync/event-plans'), deniedHarness.env);
+  assert.equal(denied.status, 403);
+  assert.equal((await denied.json()).error, 'admin_required');
+
+  const h = await saleHarness({ businessWritesEnabled: true });
+  const initial = eventPlanBundle('REVISION');
+  assert.equal((await adminRequest(h, initial)).status, 200);
+  const stale = structuredClone(initial);
+  stale.operation_id = 'op:event-plan-stale';
+  const staleResponse = await adminRequest(h, stale);
+  assert.equal(staleResponse.status, 409);
+  assert.equal((await staleResponse.json()).error, 'event_plan_revision_conflict');
+
+  const dayId = initial.journees[0].journee_id;
+  h.database.prepare(`UPDATE journees_vente SET stock_mission_id=?, statut=?, _revision=_revision+1 WHERE journee_id=?`)
+    .run('TEST_EVENT_PLAN_STOCK', 'pret', dayId);
+  const attemptedErase = structuredClone(initial);
+  attemptedErase.operation_id = 'op:event-plan-stockday';
+  attemptedErase.expected_revisions = { inscription: 1, mission: 1, days: { [dayId]: 2 } };
+  attemptedErase.inscription._server_revision = 1;
+  attemptedErase.event._server_revision = 1;
+  attemptedErase.journees[0]._server_revision = 2;
+  const protectedResponse = await adminRequest(h, attemptedErase);
+  assert.equal(protectedResponse.status, 409);
+  assert.equal((await protectedResponse.json()).error, 'event_plan_revision_conflict');
+  assert.equal(h.database.prepare('SELECT stock_mission_id FROM journees_vente WHERE journee_id=?').get(dayId).stock_mission_id,
+    'TEST_EVENT_PLAN_STOCK');
+});
+
+test('event plan batch rolls back all rows when a change-log insert fails', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  h.database.exec(`CREATE TRIGGER fail_event_plan_change_log BEFORE INSERT ON change_log
+    WHEN NEW.entity_type = 'journees_vente' BEGIN SELECT RAISE(ABORT, 'simulated event plan log failure'); END`);
+  const payload = eventPlanBundle('ROLLBACK');
+  const response = await adminRequest(h, payload);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'event_plan_write_failed');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM inscriptions_evenements WHERE inscription_id=?')
+    .get(payload.inscription.inscription_id).n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM missions_vente WHERE mission_id=?')
+    .get(payload.event.mission_id).n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM journees_vente WHERE journee_id=?')
+    .get(payload.journees[0].journee_id).n, 0);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='event-plan.save'").get().n, 0);
+});
 
 test('stock preparation saves movements, mission and linked days atomically and replays idempotently', async () => {
   const h = await saleHarness({ businessWritesEnabled: true });

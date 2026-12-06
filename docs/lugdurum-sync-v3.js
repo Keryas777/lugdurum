@@ -85,7 +85,7 @@
           continue;
         }
         const operationType = String(operation.type || "");
-        if (!["sale.create", "fee.upsert", "closure.save", "stock-preparation.save"].includes(operationType)) {
+        if (!["sale.create", "fee.upsert", "closure.save", "stock-preparation.save", "event-plan.save"].includes(operationType)) {
           results.push(await recordIntervention(operation, "operation_type_not_supported"));
           continue;
         }
@@ -125,7 +125,7 @@
             mission_stock: operation.payload?.mission_stock || null,
             expected_revisions: operation.payload?.expected_revisions || {}
           };
-        } else {
+        } else if (operationType === "stock-preparation.save") {
           const missionStock = operation.payload?.mission_stock;
           const movements = operation.payload?.mouvements;
           const days = operation.payload?.journees;
@@ -139,6 +139,22 @@
             mission_stock: missionStock,
             journees: days,
             mouvements: movements,
+            expected_revisions: operation.payload?.expected_revisions || {}
+          };
+        } else {
+          const inscription = operation.payload?.inscription;
+          const event = operation.payload?.event || null;
+          const days = operation.payload?.journees;
+          if (!inscription?.inscription_id || !Array.isArray(days) || (event && !event.mission_id)) {
+            results.push(await recordIntervention(operation, "event_plan_payload_incomplete"));
+            continue;
+          }
+          requestPath = "/api/v3/sync/event-plans";
+          requestBody = {
+            operation_id: operation.operation_id,
+            inscription,
+            event,
+            journees: days,
             expected_revisions: operation.payload?.expected_revisions || {}
           };
         }
@@ -171,6 +187,8 @@
               await storage.confirmClosureOperation(operation.operation_id, body);
             } else if (operationType === "stock-preparation.save") {
               await storage.confirmStockPreparationOperation(operation.operation_id, body);
+            } else if (operationType === "event-plan.save") {
+              await storage.confirmEventPlanOperation(operation.operation_id, body);
             } else {
               await storage.confirmOperation(operation.operation_id, body);
             }
