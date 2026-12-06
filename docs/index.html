@@ -19,7 +19,7 @@
     <title>Lugdurum — Accueil</title>
 
     <link rel="stylesheet" href="./style.css?v=29" />
-    <link rel="stylesheet" href="./collective-goal.css?v=1" />
+    <link rel="stylesheet" href="./collective-goal.css?v=2" />
     <style>
       .page-home .homeDayTitleRow:has(.homeDayLoadingProgress:not([hidden])) { display:flex; align-items:center; gap:12px; }
       .page-home .homeDayTitleRow:has(.homeDayLoadingProgress:not([hidden])) h2 { flex:0 0 auto; margin-right:0; }
@@ -43,7 +43,7 @@
     <script src="./lugdurum-users.js?v=3" defer></script>
     <script src="./lugdurum-day-context.js?v=3" defer></script>
     <script src="./lugdurum-payment.js?v=1" defer></script>
-    <script src="./collective-goal.js?v=1" defer></script>
+    <script src="./collective-goal.js?v=2" defer></script>
     <script src="./home.js?v=48" defer></script>
     <script src="./pwa.js?v=16" defer></script>
   </head>
@@ -110,6 +110,7 @@
             <span id="collectiveGoalSyncState" aria-live="polite"></span>
           </div>
           <div class="collectiveGoalDetails" id="collectiveGoalDetails" hidden>
+            <div class="collectiveGoalDailyTotal"><span>Total du jour</span><strong id="collectiveGoalDailyTotal">—</strong></div>
             <div class="collectiveGoalSeller"><button class="collectiveGoalSellerBtn" data-seller-id="U_ANTHONY" type="button"><img src="./assets/avatars/anthony.webp" alt="" width="36" height="36"><span>Anthony</span><span class="collectiveGoalSellerAmounts"><strong id="collectiveGoalSeller_U_ANTHONY">—</strong><small class="collectiveGoalSellerDaily" id="collectiveGoalDaily_U_ANTHONY">(—)</small></span><span aria-hidden="true">›</span></button></div>
             <div class="collectiveGoalSeller"><button class="collectiveGoalSellerBtn" data-seller-id="U_JEROME" type="button"><img src="./assets/avatars/jerome.webp" alt="" width="36" height="36"><span>Jérôme</span><span class="collectiveGoalSellerAmounts"><strong id="collectiveGoalSeller_U_JEROME">—</strong><small class="collectiveGoalSellerDaily" id="collectiveGoalDaily_U_JEROME">(—)</small></span><span aria-hidden="true">›</span></button></div>
             <div class="collectiveGoalSeller"><button class="collectiveGoalSellerBtn" data-seller-id="U_WILL" type="button"><img src="./assets/avatars/william.webp" alt="" width="36" height="36"><span>William</span><span class="collectiveGoalSellerAmounts"><strong id="collectiveGoalSeller_U_WILL">—</strong><small class="collectiveGoalSellerDaily" id="collectiveGoalDaily_U_WILL">(—)</small></span><span aria-hidden="true">›</span></button></div>

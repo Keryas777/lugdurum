@@ -83,11 +83,16 @@
     const daily = normalizeCollectiveGoalContributions(payload?.daily_contributions);
     const dateParts = new Intl.DateTimeFormat("fr-CA", { timeZone:"Europe/Paris", year:"numeric", month:"2-digit", day:"2-digit" }).formatToParts(new Date());
     const today = ["year","month","day"].map(type=>dateParts.find(part=>part.type===type)?.value||"").join("-");
+    const hasCurrentDaily = daily && payload?.daily_date === today;
+    const dailyTotalNode = qs("#collectiveGoalDailyTotal");
+    if (dailyTotalNode) dailyTotalNode.textContent = hasCurrentDaily
+      ? collectiveGoalSellerFormat.format(collectiveGoalSellerIds.reduce((cents, id) => cents + Math.round(daily[id] * 100), 0) / 100)
+      : "—";
     collectiveGoalSellerIds.forEach(id => {
       const node = qs("#collectiveGoalSeller_" + id);
       if (node) node.textContent = contributions ? collectiveGoalSellerFormat.format(contributions[id]) : "—";
       const dailyNode = qs("#collectiveGoalDaily_" + id);
-      if (dailyNode) dailyNode.textContent = daily && payload.daily_date === today
+      if (dailyNode) dailyNode.textContent = hasCurrentDaily
         ? "(" + collectiveGoalSellerFormat.format(daily[id]) + ")" : "(—)";
     });
     if (contributions) {
