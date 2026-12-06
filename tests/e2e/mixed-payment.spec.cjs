@@ -160,4 +160,40 @@ test('Paiement mixte : la modale mobile calcule le complément CB en centimes', 
   await expect(page.locator('#mixedCardAmount')).toHaveText(/10\s*€/);
   await expect(page.locator('#mixedDiscountRecap')).toHaveText(/Total à encaisser\s*:\s*60\s*€.*Remise\s*:\s*5,98\s*€/);
   await expect(page.locator('#mixedPaymentConfirmBtn')).toBeEnabled();
+
+  // Une tentative de l'ancienne version, déjà partiellement encaissée.
+  await page.evaluate(() => {
+    const transaction = {
+      transaction_id: 'TX_OLD_MIXED', mode_paiement: 'MIXTE',
+      paiement_statut: 'PARTIELLEMENT_PAYE', statut: 'paiement_en_attente',
+      paiement_provider: 'SUMUP', user_id: 'U_JEROME', journee_id: 'J_MIXTE',
+      mission_id: 'EV_MIXTE', stock_mission_id: 'MS_MIXTE',
+      total_catalogue_ttc: 65.98, total_encaisse_ttc: 50, montant_esp: 50,
+      montant_chq: 0, montant_cb: 0,
+      paiement_repartition_prevue_json: JSON.stringify({ especes: 50, cheque: 0, cb: 15.98 }),
+      detail_ticket: JSON.stringify([
+        { item_id: 'LP', type: 'bottle', sku_id: 'LP_50', parfum_code: 'LP', parfum_nom: 'Litchi', format_cl: 50, quantite: 1, prix_unitaire_ttc: 31.99 },
+        { item_id: 'VB', type: 'bottle', sku_id: 'VB_50', parfum_code: 'VB', parfum_nom: 'Vanille', format_cl: 50, quantite: 1, prix_unitaire_ttc: 33.99 }
+      ])
+    };
+    localStorage.setItem('lugdurum_mixed_payment_partial', JSON.stringify({
+      transaction, sumup_resolution_status: 'FAILED', saved_at: new Date().toISOString()
+    }));
+  });
+  await page.reload();
+  await expect(page.locator('#ticketPanelTotal')).toContainText('65,98');
+  await expect(page.locator('#mixedResumeBtn')).toBeVisible();
+  await page.locator('#mixedResumeBtn').click();
+  await expect(dialog).toBeVisible();
+  await expect(cash).toHaveValue('50.00');
+  await expect(cash).toHaveJSProperty('readOnly', true);
+  await expect(card).toHaveValue('15.98');
+  await card.fill('10');
+  await expect(page.locator('#mixedDiscountRecap')).toContainText('5,98');
+  await page.locator('#mixedPaymentCancelBtn').click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('#mixedResumeBtn')).toBeVisible();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('lugdurum_mixed_payment_partial')));
+  expect(saved.transaction.transaction_id).toBe('TX_OLD_MIXED');
+  expect(saved.transaction.montant_esp).toBe(50);
 });
