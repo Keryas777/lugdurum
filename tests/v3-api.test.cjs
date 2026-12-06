@@ -134,3 +134,49 @@ test('V3 collective-goal facade requests configured goal and seller aggregates o
     assert.equal(call.options.headers.Authorization, 'Bearer synthetic-access-token');
   }
 });
+
+test('V3 cloture facade sends only day and stock context and does not fall back', async () => {
+  let call;
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    fetchImpl: async (url, options) => {
+      call = { url: new URL(url), options };
+      return new Response(JSON.stringify({ ok: true, api_mode: 'getClotureData' }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
+  });
+
+  const result = await api.getClotureData({
+    journee_id: 'DAY-01', stock_mission_id: 'STOCK-01', user_id: 'UNTRUSTED_USER'
+  }, { backend: 'v3', timeoutMs: 45000 });
+  assert.equal(result.api_mode, 'getClotureData');
+  assert.equal(call.url.pathname, '/api/v3/cloture-data');
+  assert.equal(call.url.searchParams.get('journee_id'), 'DAY-01');
+  assert.equal(call.url.searchParams.get('stock_mission_id'), 'STOCK-01');
+  assert.equal(call.url.searchParams.has('user_id'), false);
+  assert.equal(call.options.credentials, 'omit');
+  assert.equal(call.options.cache, 'no-store');
+  assert.equal(call.options.headers.Authorization, 'Bearer synthetic-access-token');
+});
+
+test('V3 cloture facade reports API failures without retrying Apps Script', async () => {
+  let requests = 0;
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    fetchImpl: async () => {
+      requests += 1;
+      return new Response(JSON.stringify({ ok: false, error: 'closure_context_not_found' }), {
+        status: 404, headers: { 'content-type': 'application/json' }
+      });
+    }
+  });
+
+  await assert.rejects(api.getClotureData({ journee_id: 'DAY-01', stock_mission_id: 'STOCK-01' }, { backend: 'v3' }), (error) => {
+    assert.equal(error.message, 'closure_context_not_found');
+    assert.equal(error.status, 404);
+    assert.equal(error.action, 'getClotureData');
+    return true;
+  });
+  assert.equal(requests, 1);
+});
