@@ -25,6 +25,7 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 | `GET /api/v3/bootstrap` | Utilisateur authentifié et actif | Identité vérifiée par D1 et noms des entités connues. |
 | `GET /api/v3/core-data?tables=catalogue,offresVente` | Utilisateur authentifié et actif | Lecture de tables autorisées, sous forme de tableaux indexés par les clés V2 demandées. |
 | `GET /api/v3/vente-rapide-data` | Utilisateur authentifié et actif | Catalogue, offres, contexte de stock/journée autorisé et résumé des ventes payées de la journée ; aucune lecture des mouvements historiques. |
+| `GET /api/v3/cloture-data?journee_id=…&stock_mission_id=…` | Utilisateur authentifié ; journée explicitement affectée au vendeur | Données bornées à la mission de stock et à la journée : évènements liés, journées, tickets, lignes manquantes dans les détails de ticket, frais, mouvements et clôtures. |
 | `GET /api/v3/collective-goal?goal_id=noel-2026` | Utilisateur authentifié et actif | Agrégats de chiffre d'affaires et contributions calculés sur les journées définies dans D1. |
 | `GET /api/v3/collective-goal/seller-details?goal_id=noel-2026&seller_id=U_JEROME` | Utilisateur authentifié et actif | Agrégats du vendeur, ventilation des paiements et quantités par produit, sans renvoyer les tickets individuels. |
 | `GET /api/v3/changes?cursor=0&limit=100` | Utilisateur authentifié et actif | Flux borné du journal de changements. L'administrateur voit tous les changements ; le vendeur ne reçoit que les lignes encore présentes et visibles dans son périmètre. |
@@ -106,6 +107,26 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
   `getCollectiveGoalSellerDetails` utilisent uniquement le Worker de
   développement, omettent les cookies et n'envoient pas de `user_id` client.
   Le dashboard n'est pas encore basculé.
+
+### Clôture
+
+- `GET /api/v3/cloture-data` exige `journee_id` et `stock_mission_id`. Le lien
+  explicite `journees_vente.stock_mission_id` est requis ; le Worker ne déduit
+  pas une mission de stock depuis `mission_id`, qui désigne l'évènement.
+- Le contrôle vendeur est appliqué à la journée avant toute lecture. Les
+  requêtes suivantes sont indexées et limitées à cette journée ou à cette
+  mission de stock ; le Worker ne parcourt pas les ventes globales.
+- Les mouvements historiques dont `stock_mission_id` est vide gardent la
+  compatibilité V2 uniquement si leur ancienne colonne `mission_id` correspond
+  à la mission de stock demandée. Les tickets sont renvoyés pour la journée,
+  et les lignes ne sont lues que si un ticket éligible n'a pas de détail
+  produit complet. Une ligne manquante renvoie `closure_sale_detail_missing`.
+- Chaque collection est bornée à 2 000 lignes. Une lecture trop volumineuse
+  renvoie `closure_data_too_large` au lieu de tronquer silencieusement le stock
+  ou l'historique de la journée. La façade
+  `LugdurumAPI.getClotureData(context, { backend: "v3" })` utilise le Worker
+  de développement sans cookie ni repli vers Apps Script. La page clôture
+  n'est pas encore basculée.
 
 ### Flux différentiel `changes`
 
