@@ -9,7 +9,7 @@ const eventId = 'TEST_EVENT_PREPROD_01';
 const dayId = 'TEST_DAY_PREPROD_20261206_01';
 const stockId = 'TEST_STOCK_PREPROD_01';
 
-test('vente rapide V3 lit le Worker puis conserve une simulation isolée sans créer de vente ni lancer SumUp', async ({ page }) => {
+test('vente rapide V3 lit le Worker puis enregistre une vente durable locale sans synchroniser ni lancer SumUp', async ({ page }) => {
   const calls = [];
   const requestedUrls = [];
   await page.addInitScript(() => {
@@ -122,8 +122,8 @@ test('vente rapide V3 lit le Worker puis conserve une simulation isolée sans cr
   await expect(page.locator('#v3CartTotal')).toContainText('32,99');
   await page.locator('#v3QuickSalePayment').selectOption('CHQ');
   await page.locator('#v3SaveSale').click();
-  await expect(page.locator('#v3SaleStatus')).toContainText('métadonnées de test IndexedDB');
-  await expect(page.locator('#v3TestTicketCount')).toContainText('1 simulation locale conservée');
+  await expect(page.locator('#v3SaleStatus')).toContainText('en attente de synchronisation');
+  await expect(page.locator('#v3PendingSaleCount')).toContainText('1 vente locale en attente de synchronisation');
 
   const persisted = await page.evaluate(async () => {
     const db = window.LugdurumStorageV3.create();
@@ -133,27 +133,32 @@ test('vente rapide V3 lit le Worker puis conserve une simulation isolée sans cr
     ]);
     return { transactions, lines, movements, operations, testTickets: metadata.filter(entry => entry.key.startsWith('quick-sale-test:v1:')) };
   });
-  expect(persisted.transactions).toHaveLength(0);
-  expect(persisted.lines).toHaveLength(0);
-  expect(persisted.movements).toHaveLength(0);
-  expect(persisted.operations).toHaveLength(0);
-  expect(persisted.testTickets).toHaveLength(1);
-  const simulation = persisted.testTickets[0].value;
-  expect(simulation).toMatchObject({ kind: 'quick-sale-test-ticket', user_id: userId });
-  expect(simulation.transaction).toMatchObject({
-    mission_id: eventId,
-    stock_mission_id: stockId,
-    journee_id: dayId,
-    user_id: userId,
-    mode_paiement: 'CHQ',
-    source: 'WEBAPP_CHEQUE',
-    paiement_statut: 'SIMULE',
-    statut: 'test_local',
-    total_catalogue_ttc: 32.99,
-    sync_status: 'test_only'
+  expect(persisted.transactions).toHaveLength(1);
+  expect(persisted.lines).toHaveLength(1);
+  expect(persisted.movements).toHaveLength(1);
+  expect(persisted.operations).toHaveLength(1);
+  expect(persisted.testTickets).toHaveLength(0);
+  const sale = persisted.transactions[0];
+  expect(sale).toMatchObject({ mission_id: eventId, stock_mission_id: stockId, journee_id: dayId, user_id: userId, mode_paiement: 'CHQ', paiement_provider: '', source: 'WEBAPP_CHEQUE', paiement_statut: 'PAYE', statut: 'valide', total_catalogue_ttc: 32.99, sync_status: 'pending' });
+  expect(persisted.lines[0]).toMatchObject({ transaction_id: sale.transaction_id, mission_id: eventId, stock_mission_id: stockId, journee_id: dayId, quantite: 1 });
+  expect(persisted.movements[0]).toMatchObject({ transaction_id: sale.transaction_id, mission_id: eventId, stock_mission_id: stockId, journee_id: dayId, sens: 'SORTIE' });
+  expect(persisted.operations[0]).toMatchObject({ type: 'sale.create', state: 'pending', user_id: userId });
+  expect(persisted.operations[0].payload.transaction).toMatchObject({ transaction_id: sale.transaction_id, paiement_statut: 'PAYE', statut: 'valide' });
+
+  await page.reload();
+  await expect(page.locator('#v3AuthPanel')).toBeVisible();
+  const recovered = await page.evaluate(async () => {
+    const db = window.LugdurumStorageV3.create();
+    const [transactions, lines, movements, operations] = await Promise.all([
+      db.getAll('transactions'), db.getAll('ventes_lignes'),
+      db.getAll('mouvements_stock'), db.getAll('pending_operations')
+    ]);
+    return { transactions, lines, movements, operations };
   });
-  expect(simulation.lines[0]).toMatchObject({ mission_id: eventId, stock_mission_id: stockId, journee_id: dayId, quantite: 1 });
-  expect(simulation.movements[0]).toMatchObject({ mission_id: eventId, stock_mission_id: stockId, journee_id: dayId, sens: 'SORTIE' });
+  expect(recovered.transactions).toHaveLength(1);
+  expect(recovered.lines).toHaveLength(1);
+  expect(recovered.movements).toHaveLength(1);
+  expect(recovered.operations[0]).toMatchObject({ operation_id: persisted.operations[0].operation_id, type: 'sale.create', state: 'pending', user_id: userId });
 
   expect(calls.map(call => `${call.method} ${call.pathname}`)).toEqual([
     'POST /api/v3/auth/login', 'GET /api/v3/vente-rapide-data'

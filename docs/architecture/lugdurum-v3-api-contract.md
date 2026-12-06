@@ -150,35 +150,36 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
   client et ne revient pas vers Apps Script en cas d'erreur. L'aperçu dédié
   décrit ci-dessous utilise cette méthode; `vente-rapide.html` reste sur V2.
 
-### Aperçu local de vente rapide V3 (`.21`)
+### Aperçu local de vente rapide V3 (`.25`)
 
 - `vente-rapide-v3.html?backend=v3` n'est activé que sur `localhost` ou
-  `127.0.0.1` avec `environment: "development"` et
+  `127.0.0.1`, avec `environment: "development"` et
   `modules.quickSale: "v3"`. L'accueil lui transmet `journee_id`,
   `mission_id` (évènement) et `stock_mission_id` (mission de stock).
-- La connexion réutilise `LugdurumV3Auth`: le champ de clé est vidé après
-  login, le jeton ne reste qu'en mémoire et aucun cookie/localStorage ne sert
-  d'identité. Le mode normal et la page de vente V2 restent inchangés.
-- Catalogue, offres, journée, mission de stock et résumé de ventes sont lus via
-  `GET /api/v3/vente-rapide-data`. Un instantané borné au contexte et propre à
-  l'utilisateur est conservé dans `sync_meta`; il expire après sept jours et
-  peut être relu hors ligne. Les entrées expirées sont supprimées. Un cache
-  d'une autre journée ou mission ne remplace jamais le contexte demandé.
-- Le panier de l'aperçu ne confirme aucune vente. La simulation ESP/CHQ est
-  stockée sous `quick-sale-test:v1:<user_id>:<transaction_id>` dans
-  `sync_meta`, avec `statut: "test_local"`, `paiement_statut: "SIMULE"` et
-  `sync_status: "test_only"`. Elle est plafonnée à 25 par utilisateur local
-  et supprimée après sept jours. Elle n'est écrite ni dans les stores métier
-  `transactions`, `ventes_lignes`, `mouvements_stock`, ni dans
-  `pending_operations`.
-- La page n'inclut pas le synchroniseur V3, n'appelle pas
-  `POST /api/v3/sync/sales`, ne déclenche pas SumUp et ne fait aucun paiement.
-  Elle ne peut pas vérifier l'inventaire restant; seules les bouteilles à
-  l'unité avec tarifs connus sont proposées. Coffrets, remises, cadeaux, prix
-  manuel 20 cL, annulation et modes CB/mixte ne font pas partie de cette
-  simulation. La vente distante reste verrouillée tant que la migration
-  complète du paiement et son rapprochement serveur ne sont pas validés.
-
+- La connexion réutilise `LugdurumV3Auth` : la clé est vidée après connexion,
+  le jeton reste en mémoire et l'identité ne vient pas de localStorage. La page
+  normale et le parcours V2 restent inchangés.
+- Catalogue, offres, journée, mission de stock et résumé des ventes sont lus
+  via `GET /api/v3/vente-rapide-data`. L'instantané est borné au contexte,
+  propre à l'utilisateur, conservé dans `sync_meta` et expiré après sept jours;
+  il peut être relu hors ligne. Un cache d'une autre journée ou mission ne
+  remplace pas le contexte demandé.
+- La page propose actuellement des bouteilles vendables à l'unité avec tarifs
+  connus, en espèces ou par chèque. Après confirmation locale, une transaction,
+  ses lignes, ses mouvements de sortie et l'opération `sale.create` sont
+  ajoutés dans une seule transaction IndexedDB via `persistSaleBundle()`.
+  L'opération et la vente portent l'état local `pending`; la vente est
+  utilisateur/journée contextualisée et l'identifiant d'opération est stable
+  pour les tentatives de rejeu.
+- Cette sauvegarde reste sur l'appareil. La page ne charge pas le
+  synchroniseur, n'appelle pas `POST /api/v3/sync/sales`, n'écrit pas dans D1
+  et ne lance pas SumUp. La disponibilité du stock n'est pas encore validée
+  par le Worker pour ce parcours local; la vente doit rester en attente, sans
+  être présentée comme confirmée côté serveur. Les données V3 ne sont pas
+  reprises par l'application V2.
+- Coffrets, offres complètes, remises, cadeaux, prix manuel 20 cL, annulation,
+  CB, paiement mixte, SumUp, validation atomique du stock et synchronisation
+  restent à migrer. Aucun paiement réel n'est lancé.
 ### Tentatives et vérification SumUp V3 (`.22`)
 
 - La migration `0004_sumup_payment_attempts.sql` ajoute une table technique

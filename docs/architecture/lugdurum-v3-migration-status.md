@@ -1,7 +1,6 @@
 # Lugdurum V3 — suivi de migration
 
-Dernière mise à jour : 6 décembre 2026, lot `.24`. Le commit `8b8f99c58a3905e8930fe0c712a2d699306221fd` réduit le contrôle de santé à une seule lecture D1 et expose `api_version=.24`. Les quatre workflows CI sont verts : V3 `47698832609`, vente rapide `47698832618`, simulation Apps Script `47698832748`, navigateur `47698832607`. Aucun test local n'a été relancé, l'exécuteur étant hors ligne; les suites GitHub valident ce commit. Dans le compte Cloudflare Lugdurum, le Worker `lugdurum-api-v3-dev` est à 100 % sur la version `1eda4fa0-4b9e-40b9-9520-05a0bd3e9c1d`, déploiement `3a2ac67d-2a6a-4c5b-b5b3-c09584add2a9`. D1 de développement reste en `0004`, 37 tables applicatives. Les bindings `AUTH_SECRET`, `CORS_ORIGINS`, `DB` et `ENVIRONMENT=development` sont présents; aucun flag d'écriture ou secret SumUp n'est ajouté. Le temps de santé mesuré sous `.23` (3,17 à 8,8 s) reste à re-mesurer sous `.24`; aucune amélioration de performance n'est revendiquée sans benchmark. Production inchangée; PR #78 reste en brouillon.
-
+Dernière mise à jour : 6 décembre 2026, lot `.25` en cours de validation. Le code rend maintenant possible l'enregistrement local atomique d'une vente via IndexedDB (transaction, lignes, mouvements et file `sale.create`); le contrat précise que la disponibilité du stock n'est pas encore vérifiée par le Worker pour ce parcours. Les ventes restent `pending` localement, sans appel `/api/v3/sync/sales`, écriture D1 ou appel SumUp. Les tests CI de ce jalon sont en attente. L'état de préproduction vérifié au lot `.24` demeure le suivant : Worker `lugdurum-api-v3-dev` à 100 % sur la version `1eda4fa0-4b9e-40b9-9520-05a0bd3e9c1d`, déploiement `3a2ac67d-2a6a-4c5b-b5b3-c09584add2a9`; D1 de développement en `0004`, 37 tables applicatives; bindings existants `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT=development`; aucun flag métier ou secret SumUp ajouté. La latence de santé `.24` n'a pas encore été mesurée; aucun gain de performance n'est revendiqué. Production inchangée; PR #78 reste en brouillon.
 ## Instructions permanentes de mission
 
 - Terminer la migration complète V2 → V3 vers IndexedDB, Worker et D1, sans perte fonctionnelle, avec un coût mensuel de 0 €.
@@ -64,7 +63,7 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 | Inscriptions évènements | `inscriptions-evenements.*`, `saveInscriptionEventBundle`, `cancelInscriptionEvenement` | file d'écritures V2 et alias d'onglets | façade et écriture atomique `event-plan.save`, lecture paginée avec révisions admin, cache IndexedDB et seed depuis localStorage | Aperçu localhost `.18` avec session en mémoire; authentification et origine préproduction configurées; lecture `event-plan` live et écriture V3 restent à valider; aucun basculement par défaut |
 | Évènements et journées | `missions.*`, `saisie-ancienne-journee.*`, `journees-cloturees.*`, `saveJournee` | reprises d'historiques, statuts et contexte journée | mêmes transitions et liens mission/journée | Création d'un plan lié `.15/.16`; édition générale, saisie historique, clôture/réouverture et pages associées restent à migrer |
 | Missions et préparation stock | `missions.*`, `preparation-stock.*`, `saveMissionStockBundle`, `saveStockPreparation` | file locale ; stock partagé et reports | `stock-preparation.save` atomique dans IndexedDB et batch D1 avec révisions, affectations et idempotence | Sauvegarde V3 opt-in testée et incluse dans le Worker `.15`; pages V2, création de mission et lecture V3 ciblée restent à migrer |
-| Vente rapide | `vente-rapide.*`, `getVenteRapideData`, `saveVenteRapideBundle`, `saveTransaction` | panier, queue, protections quota et idempotence V2 | IndexedDB pour le cache et le panier ; Worker contrôle les bundles et le stock ; lectures ciblées du catalogue, contexte et CA journée | `.21` aperçu localhost authentifié en lecture Worker, cache IndexedDB lié au vendeur/journée avec rétention de 7 jours, panier et simulations isolées dans `sync_meta`. Aucun ticket métier, mouvement ou envoi Worker n'est créé. Coffrets, remises, cadeaux, validation du stock disponible et synchronisation restent à migrer; aucun basculement par défaut |
+| Vente rapide | `vente-rapide.*`, `getVenteRapideData`, `saveVenteRapideBundle`, `saveTransaction` | panier, queue, protections quota et idempotence V2 | IndexedDB pour lecture/cache et file durable; Worker contrôle les bundles et le stock; lectures ciblées du catalogue, contexte et CA journée | `.25` aperçu localhost authentifié; transaction, lignes, mouvements et `sale.create` enregistrés atomiquement dans IndexedDB avec état `pending`. Aucun appel `/sync/sales`, écriture D1, paiement SumUp ou reprise dans V2. Stock disponible non encore validé par le Worker; coffrets, remises, cadeaux, annulation, CB/mixte et synchronisation restent à migrer; V2 reste le défaut |
 | SumUp et paiements mixtes | `vente-rapide.js`, `lugdurum-payment.js`, `getSumupPaymentStatus`, vérification Apps Script | tentative persistée, retour non autoritaire, reprise et rapprochement | état de paiement séparé de la vente locale et idempotence serveur | Lot `.23` : consommation atomique de la preuve validée; lot `.24` : santé Worker réduite à une seule lecture D1 et déployée en dev après CI verte. D1 `0004`, 37 tables. La latence `.23` n'est pas encore re-mesurée sous `.24`; benchmark requis. La page `.21` reste simulée; aucun paiement réel ni vente V3 d'interface |
 | Frais et clôtures | `frais.*`, `cloture.*`, `getClotureData`, `saveFrais`, `saveCloture` | queue, snapshots et rapports de clôture | opérations de frais et clôture idempotentes avec révisions ; lot de clôture comprend mouvements, journée et mission | `.19` branche Frais en aperçu localhost : lecture Worker + cache IDB, opérations locales atomiques et file `fee.upsert`, sans fallback Sheets. Préproduction réelle : lecture 200, création/réexécution idempotente/annulation testées sur un frais synthétique de 0 €; flag métier retiré ensuite. Clôture encore V2 |
 | Objectifs collectifs | `dashboard.*`, `getCollectiveGoal`, `getCollectiveGoalSellerDetails` | caches et filtre d'accès | configuration D1 dynamique, agrégations SQL en centimes et détail vendeur compact | `.20` panneau d'accueil et détail reliés au Worker dans l'aperçu local authentifié; pas de cache V2 lu/écrit en mode aperçu. Autres écrans dashboard et mode hors ligne à migrer |
@@ -158,6 +157,31 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 - `persistSaleBundle()` valide la preuve vérifiée dans IndexedDB et écrit le ticket, les lignes, mouvements, opération en file et état `consumed` dans une transaction locale unique. Le synchroniseur propage ensuite `payment_attempt_id`; les tests couvrent succès CB, part CB MIXTE, mismatch, rejeu, réutilisation et rollback local/D1. Une preuve vérifiée peut être synchronisée hors ligne après sa fenêtre initiale de 30 minutes.
 - Limite fonctionnelle : l'aperçu `.21` reste simulé et ne crée aucune vente métier; la page ne crée ni ne vérifie de tentative et n'appelle pas SumUp. Aucun vrai paiement n'est lancé. Les drapeaux et secrets SumUp restent absents.
 - Prochain jalon : diagnostiquer la latence D1/Worker avec une mesure répétable, puis raccorder progressivement la file et le parcours de vente V3 sans ouvrir les verrous de paiement. La matrice garde encore à migrer les ventes/offres complètes, clôtures, tableaux de bord/statistiques, clients/commandes/facturation, recettes/matières, diagnostics/PWA, import/réconciliation, validation offline et retour arrière. Ne jamais toucher à `main`, à la PWA de production, Apps Script, Google Sheets, les paiements réels ou le compte Cloudflare MSF.
+
+## Reprise autonome — lot `.25` vente locale durable
+
+- Sur la base du code `.24`, la page `vente-rapide-v3.html` reste opt-in sur
+  localhost avec `?backend=v3`; l'accueil et le parcours V2 sont inchangés.
+- La page enregistre maintenant transaction, lignes de ticket, mouvements de
+  sortie et opération `sale.create` via `persistSaleBundle()` dans une seule
+  transaction IndexedDB. La file est utilisateur-scopée; la vente demeure
+  marquée en attente de synchronisation. Les données ne sont pas écrites dans
+  `sync_meta` comme simulation et ne sont pas récupérées par le parcours V2.
+- La page ne charge pas le synchroniseur, n'appelle pas `/api/v3/sync/sales`,
+  ne modifie pas D1 et n'appelle pas SumUp. Le choix reste limité aux espèces
+  et chèques. Il n'y a pas de validation de stock disponible dans ce parcours
+  local; le contrôle serveur et la confirmation distante restent à faire avant
+  une synchronisation métier. Coffrets, remises, cadeaux, annulation, CB/mixte
+  et paiements SumUp restent incomplets.
+- Test navigateur mis à jour pour vérifier l'enregistrement des quatre
+  catégories de données, l'état local `pending`, l'absence de requête de
+  synchronisation/paiement, et l'absence d'effet sur le localStorage V2.
+  Résultats CI en attente sur ce checkpoint; aucune validation locale
+  supplémentaire n'est revendiquée.
+- Ne pas déployer le Worker pour ce changement frontend, ne pas activer les
+  routes d'écriture. Après les checks CI, actualiser ce journal et la
+  description de la PR avec les résultats réels, puis poursuivre le contrôle
+  de disponibilité du stock et les autres éléments de la matrice.
 
 ## Reprise autonome — lot `.24` santé du Worker
 

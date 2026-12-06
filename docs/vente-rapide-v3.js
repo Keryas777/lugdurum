@@ -7,8 +7,6 @@
     config.modules?.quickSale === "v3" && params.get("backend") === "v3" &&
     ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase()));
   const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-  const TEST_TICKET_PREFIX = (userId) => `quick-sale-test:v1:${userId}:`;
-  const MAX_TEST_TICKETS_PER_USER = 25;
   const UNIT_20_PRICE_CENTS = 1500;
   const UNIT_20_PE_PRICE_CENTS = 1600;
   const state = {
@@ -235,28 +233,23 @@
     text("#v3SaleContextMeta", data.hasContext
       ? `${date} · ${stock.nom || stock.mission_id} · ${Number(data.resume.nb_transactions || 0)} vente(s) confirmée(s) · CA ${formatCurrency(toCents(data.resume.ca_jour_ttc || 0))}${state.offline ? " · cache IndexedDB" : " · Worker en ligne"}`
       : "Aucune journée unique et vendable n’a été résolue. Ouvre cette page depuis l’accueil V3 avec une journée explicite.");
-    text("#v3QueueTitle", `Historique de test · ${state.userName || state.userId}`);
+    text("#v3QueueTitle", `File de ventes V3 · ${state.userName || state.userId}`);
     renderCart();
-    void refreshTestTicketCount();
+    void refreshPendingSaleCount();
   };
 
-  const refreshTestTicketCount = async () => {
+  const refreshPendingSaleCount = async () => {
     const db = storage();
     if (!db || !state.userId) return;
-    const prefix = TEST_TICKET_PREFIX(state.userId);
-    const entries = await db.getAll("sync_meta").catch(() => []);
-    const now = Date.now();
-    let count = 0;
-    for (const entry of entries) {
-      if (!String(entry?.key || "").startsWith(prefix)) continue;
-      const savedAt = Date.parse(entry.value?.saved_at || entry.updated_at || "");
-      if (!Number.isFinite(savedAt) || now - savedAt > CACHE_TTL_MS) {
-        await db.deleteMeta(entry.key).catch(() => {});
-      } else {
-        count += 1;
-      }
-    }
-    text("#v3TestTicketCount", `${count} simulation${count === 1 ? "" : "s"} locale${count === 1 ? "" : "s"} conservée${count === 1 ? "" : "s"} sur cet appareil`);
+    const operations = await db.getAll("pending_operations").catch(() => []);
+    const count = operations.filter((operation) =>
+      String(operation?.user_id || "") === state.userId &&
+      String(operation?.type || "") === "sale.create" &&
+      String(operation?.state || "") !== "confirmed"
+    ).length;
+    text("#v3PendingSaleCount", count
+      ? `${count} vente locale${count === 1 ? "" : "s"} en attente de synchronisation`
+      : "Aucune vente locale en attente de synchronisation.");
   };
 
   const loadAndRender = async () => {
@@ -336,7 +329,7 @@
       user_id: state.userId,
       mode_paiement: paymentMode,
       paiement_provider: "",
-      paiement_statut: "SIMULE",
+      paiement_statut: "PAYE",
       source,
       source_id: "",
       total_catalogue_ttc: fromCents(totalCents),
@@ -345,12 +338,12 @@
       total_encaisse_ttc: fromCents(totalCents),
       remise_totale: 0,
       motif_remise: "",
-      statut: "test_local",
-      note: "Simulation locale V3 · paiement non effectué",
+      statut: "valide",
+      note: "",
       detail_ticket: JSON.stringify(state.items.map((item) => ({ ...item }))),
       created_at: createdAt,
       updated_at: createdAt,
-      sync_status: "test_only"
+      sync_status: "pending"
     };
     const lines = state.items.map((item, index) => {
       const lineId = `${transactionId}_L${String(index + 1).padStart(2, "0")}`;
@@ -405,38 +398,14 @@
       updated_at: createdAt,
       note: line.note
     }));
-    return { transaction, lines, movements };
-  };
-
-  const persistTestTicket = async (db, bundle) => {
-    const prefix = TEST_TICKET_PREFIX(state.userId);
-    const allMetadata = await db.getAll("sync_meta");
-    const now = Date.now();
-    const existing = [];
-    for (const entry of allMetadata) {
-      if (!String(entry?.key || "").startsWith(prefix)) continue;
-      const savedAt = Date.parse(entry.value?.saved_at || entry.updated_at || "");
-      if (!Number.isFinite(savedAt) || now - savedAt > CACHE_TTL_MS) {
-        await db.deleteMeta(entry.key);
-      } else {
-        existing.push({ key: entry.key, savedAt });
-      }
-    }
-    existing.sort((a, b) => a.savedAt - b.savedAt);
-    while (existing.length >= MAX_TEST_TICKETS_PER_USER) {
-      const oldest = existing.shift();
-      await db.deleteMeta(oldest.key);
-    }
-    const key = `${prefix}${bundle.transaction.transaction_id}`;
-    return db.putMeta(key, {
-      kind: "quick-sale-test-ticket",
-      schema_version: 1,
+    const operation = {
+      operation_id: `OP_${window.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`}`,
+      type: "sale.create",
       user_id: state.userId,
-      saved_at: new Date().toISOString(),
-      transaction: bundle.transaction,
-      lines: bundle.lines,
-      movements: bundle.movements
-    });
+      created_at: createdAt,
+      next_attempt_at: createdAt
+    };
+    return { transaction, lines, movements, operation };
   };
 
   const saveSaleLocally = async () => {
@@ -445,15 +414,16 @@
     renderCart();
     try {
       const db = storage();
-      if (!db?.putMeta || !db?.getAll || !db?.deleteMeta) throw new Error("IndexedDB V3 indisponible.");
+      if (!db?.persistSaleBundle || !db?.getAll) throw new Error("IndexedDB V3 indisponible.");
       const bundle = createSaleBundle();
-      await persistTestTicket(db, bundle);
+      const result = await db.persistSaleBundle(bundle);
+      if (!result.saved && !result.idempotent) throw new Error("La vente n’a pas été conservée.");
       state.items = [];
       renderCart();
-      await refreshTestTicketCount();
-      setStatus(`Simulation conservée dans les métadonnées de test IndexedDB · ${formatCurrency(toCents(bundle.transaction.total_catalogue_ttc))}. Aucune vente, aucun paiement et aucun envoi au Worker.`);
+      await refreshPendingSaleCount();
+      setStatus(`Vente enregistrée sur cet appareil · ${formatCurrency(toCents(bundle.transaction.total_catalogue_ttc))} · en attente de synchronisation. Aucune écriture Worker/D1 n’a été tentée.`);
     } catch (error) {
-      setStatus(`Ticket non enregistré : ${error.message}`, true);
+      setStatus(`Vente non enregistrée : ${error.message}`, true);
     } finally {
       state.busy = false;
       renderCart();
