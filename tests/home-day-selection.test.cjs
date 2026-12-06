@@ -100,8 +100,13 @@ test("l’accueil dérive tous ses blocs du contexte journée et transmet les qu
   const users = read("docs/lugdurum-users.js");
   assert.match(home, /hasCapability\("manage_inscriptions"\)/);
   assert.match(home, /hasCapability\("prepare_stock"\)/);
-  assert.match(home, /U_WILL: \{ name:"William", avatar:"\.\/assets\/avatars\/william\.webp" \}/);
-  const sellerModal = home.slice(home.indexOf("  const initCollectiveGoalSellerModal ="), home.indexOf("  const initCollectiveGoal ="));
+  const goal = read("docs/collective-goal.js");
+  assert.match(goal, /U_WILL: \{ name:"William", avatar:"\.\/assets\/avatars\/william\.webp" \}/);
+  const sellerModal = goal.slice(goal.indexOf("  const initCollectiveGoalSellerModal ="), goal.indexOf("  const initCollectiveGoal ="));
+  assert.ok(sellerModal.length > 0);
+  for (const page of ["docs/index.html", "docs/vente-rapide.html"]) {
+    assert.match(read(page), /collective-goal\.js\?v=\d+/);
+  }
   assert.doesNotMatch(sellerModal, /setCurrentUserId|setCurrent\(|applySelectedHomeDay|activeJourneeId|activeMissionId/);
   assert.match(users, /capabilities: \["sell", "manage_expenses", "close_day"\]/);
   assert.match(home, /const context = homeState\?\.workContext/);
