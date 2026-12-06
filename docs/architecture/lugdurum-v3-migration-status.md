@@ -17,7 +17,7 @@ Dernière mise à jour : 6 décembre 2026, reprise `.22` après premier contrôl
 - Base actuelle de la PR : `9a006f95ea1820f4b5811ae0e97d9d7e349d4d3e` (PR #85, total quotidien de l'objectif Noël, après #84).
 - Branche de travail : `work/lugdurum-v3-indexeddb-d1`.
 - PR principale : [#78 — brouillon](https://github.com/Keryas777/lugdurum/pull/78).
-- Dernier HEAD distant vérifié : `414ff30de19e56bd8f31e4ed6eee9f9f3079dc8c`; il contient les lots `.19` Frais, `.20` accueil/objectif, `.21` aperçu de vente rapide et `.22` socle de vérification SumUp. La PR #78 reste ouverte, non fusionnée et en brouillon. Le correctif de tests/UI indiqué ci-dessus est encore local jusqu'au prochain checkpoint.
+- Dernier HEAD distant vérifié : `b54163ca9a08ffbd7ed523a84635d8a6dd40322b`; il contient les lots `.19` Frais, `.20` accueil/objectif, `.21` aperçu de vente rapide, `.22` socle SumUp et les premiers correctifs de CI. Le correctif du message de journée refusée est prêt à être poussé avec ce journal. PR #78 reste ouverte, non fusionnée et en brouillon.
 - Jalons précédents conservés : préparation du stock `.14` (`254c582…`) et synchronisation atomique du plan d'évènement `.15` (`f416b8d…`).
 - Production : aucune modification des pages, Apps Script, Google Sheets, SumUp ou PWA par ce chantier.
 - Workflows examinés : les workflows PR sont des validations ; les deux workflows Apps Script de déploiement sont déclenchés manuellement (`workflow_dispatch`). La branche V3 ne déclenche pas ces déploiements.
@@ -65,7 +65,7 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 | Évènements et journées | `missions.*`, `saisie-ancienne-journee.*`, `journees-cloturees.*`, `saveJournee` | reprises d'historiques, statuts et contexte journée | mêmes transitions et liens mission/journée | Création d'un plan lié `.15/.16`; édition générale, saisie historique, clôture/réouverture et pages associées restent à migrer |
 | Missions et préparation stock | `missions.*`, `preparation-stock.*`, `saveMissionStockBundle`, `saveStockPreparation` | file locale ; stock partagé et reports | `stock-preparation.save` atomique dans IndexedDB et batch D1 avec révisions, affectations et idempotence | Sauvegarde V3 opt-in testée et incluse dans le Worker `.15`; pages V2, création de mission et lecture V3 ciblée restent à migrer |
 | Vente rapide | `vente-rapide.*`, `getVenteRapideData`, `saveVenteRapideBundle`, `saveTransaction` | panier, queue, protections quota et idempotence V2 | IndexedDB pour le cache et le panier ; Worker contrôle les bundles et le stock ; lectures ciblées du catalogue, contexte et CA journée | `.21` aperçu localhost authentifié en lecture Worker, cache IndexedDB lié au vendeur/journée avec rétention de 7 jours, panier et simulations isolées dans `sync_meta`. Aucun ticket métier, mouvement ou envoi Worker n'est créé. Coffrets, remises, cadeaux, validation du stock disponible et synchronisation restent à migrer; aucun basculement par défaut |
-| SumUp et paiements mixtes | `vente-rapide.js`, `lugdurum-payment.js`, `getSumupPaymentStatus`, vérification Apps Script | tentative persistée, retour non autoritaire, reprise et rapprochement | état de paiement séparé de la vente locale et idempotence serveur | `.22` socle local/Worker développé : tentative locale immuable dans IndexedDB, tentative serveur liée au vendeur/journée/évènement/stock et vérification via secret Worker. Non poussé/déployé à cette mise à jour; pages et file de vente pas encore raccordées; aucun vrai paiement ni vente SumUp permis |
+| SumUp et paiements mixtes | `vente-rapide.js`, `lugdurum-payment.js`, `getSumupPaymentStatus`, vérification Apps Script | tentative persistée, retour non autoritaire, reprise et rapprochement | état de paiement séparé de la vente locale et idempotence serveur | `.22` socle Worker/IndexedDB sauvegardé; après CI verte, migration `0004` et Worker seront déployés uniquement en développement avec les flags fermés. Page et file de vente restent à raccorder; aucun vrai paiement ni vente SumUp permis |
 | Frais et clôtures | `frais.*`, `cloture.*`, `getClotureData`, `saveFrais`, `saveCloture` | queue, snapshots et rapports de clôture | opérations de frais et clôture idempotentes avec révisions ; lot de clôture comprend mouvements, journée et mission | `.19` branche Frais en aperçu localhost : lecture Worker + cache IDB, opérations locales atomiques et file `fee.upsert`, sans fallback Sheets. Préproduction réelle : lecture 200, création/réexécution idempotente/annulation testées sur un frais synthétique de 0 €; flag métier retiré ensuite. Clôture encore V2 |
 | Objectifs collectifs | `dashboard.*`, `getCollectiveGoal`, `getCollectiveGoalSellerDetails` | caches et filtre d'accès | configuration D1 dynamique, agrégations SQL en centimes et détail vendeur compact | `.20` panneau d'accueil et détail reliés au Worker dans l'aperçu local authentifié; pas de cache V2 lu/écrit en mode aperçu. Autres écrans dashboard et mode hors ligne à migrer |
 | Dashboard, revenus et statistiques | `dashboard.*`, `revenus.*`, `stats-annee.*`, `stats-evenements.*`, `stats-produits.*` | caches reconstructibles | agrégations SQL et pagination historique | À migrer |
@@ -141,34 +141,11 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
   consommer une référence une seule fois dans le même batch atomique que vente,
   lignes, mouvements et stock. Ne pas ouvrir les drapeaux tant que ce raccord
   et ses tests ne sont pas terminés.
-- Première CI sur ce lot : workflows V3 `47689266689`, vente rapide
-  `47689266979` et Apps Script `47689266997` réussissent. Le navigateur
-  `47689266654` échoue à `199/204` : trois assertions du stockage attendent
-  encore la version `1`, le long scénario mixte est interrompu par son délai
-  global de 30 s sous WebKit, et la réponse tardive de l'accueil remplace le
-  message de refus d'une journée étrangère. Correctifs locaux : attendre la
-  version IDB `2`, porter le délai de ce scénario à `60 s`, invalider la
-  lecture accueil en vol après le refus. L'exécution locale Playwright ne peut
-  pas démarrer : Chromium/WebKit ne sont pas installés dans le checkout.
-- Vérifications locales sur ce lot : suite Node `357/357`, dont les cas de
-  création idempotente, lien au contexte vendeur, réponse SumUp simulée,
-  discordance et credential absent; `node --check` des modules Worker/IDB et
-  `git diff --check` réussis. Aucun appel réel SumUp, écriture D1, déploiement
-  Worker ou modification production n'a eu lieu pendant l'implémentation.
-- Préproduction relue le 6 décembre : Worker toujours en version `.17` à
-  100 % (`88abb1f3-3334-4a5e-828f-d68dd24d4a78`, déploiement
-  `04d5b1a2-52c6-42b1-9f19-37cec43d6728`); D1 toujours en `0001`–`0003`, 36
-  tables métier; bindings `AUTH_SECRET`, `CORS_ORIGINS`, `DB` et `ENVIRONMENT`
-  inchangés. Aucun drapeau métier/SumUp ni credential SumUp présent. Aucun
-  appel au service SumUp, écriture D1, paiement ou changement de production.
-- Prochaines actions : sauvegarder les corrections locales avec ce journal
-  dans un commit GitHub non-force sur la branche et relancer les workflows;
-  si tous sont verts, appliquer uniquement `0004` à `lugdurum-v3-dev`, puis
-  déployer `.22` sur `lugdurum-api-v3-dev` en gardant les drapeaux
-  d'écriture/vérification fermés et sans credential SumUp; relire santé,
-  schéma et bindings. Ensuite,
-  raccorder la page locale à la persistance/aux routes, puis à la file et au
-  lot de vente atomique avant toute ouverture préproduction.
+- Première matrice sur `414ff30` : V3 `47689266689`, vente rapide `47689266979` et Apps Script `47689266997` réussissent; navigateur `47689266654` échoue à `199/204`. Trois assertions attendaient IDB v1, le scénario paiement mixte dépassait 30 s sous WebKit et un rendu asynchrone effaçait le refus d'une journée étrangère.
+- Après corrections sauvegardées dans `b54163c`, la deuxième matrice passe à `203/204` (`47690946896`) : seuls les re-rendus WebKit rétablissent le libellé normal après un refus. Les workflows V3, vente rapide et Apps Script restent verts. Correctif local actuel : le refus est conservé dans l'état d'affichage jusqu'à une sélection valide ou un changement de session.
+- Vérifications locales après correctif : `node --test tests/*.test.cjs` passe `357/357`, `node --check docs/home.js` et `git diff --check` réussissent. Chromium/WebKit ne sont pas installés dans le checkout.
+- Préproduction relue le 6 décembre : Worker `.17` à 100 % (`88abb1f3-3334-4a5e-828f-d68dd24d4a78`, déploiement `04d5b1a2-52c6-42b1-9f19-37cec43d6728`); D1 `0001`–`0003`, 36 tables; bindings `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT` présents et inchangés. Tous les drapeaux écriture/SumUp et credentials SumUp sont absents. Aucun appel réel à SumUp ni changement production.
+- Prochaines actions : checkpoint non-force de ce correctif et du journal; relancer les workflows CI. S'ils sont tous verts, appliquer `0004` uniquement à `lugdurum-v3-dev`, déployer le Worker `.22` en développement avec les drapeaux fermés et sans secrets SumUp, puis relire santé, schéma et configuration. Ensuite raccorder la page de vente et la file à la tentative vérifiée et au bundle atomique avant toute activation.
 
 ## Reprise autonome — lot `.20`
 

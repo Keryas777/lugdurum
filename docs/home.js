@@ -91,6 +91,7 @@
     selectedDayId: "",
     forceSelectedDay: false,
     manualSelectionThisSession: false,
+    invalidDaySelection: false,
 
     apiMode: "",
     apiFetchedAt: "",
@@ -1706,6 +1707,7 @@
       saveSelectedDayId("");
       saveExplicitDaySelection(false);
       state.manualSelectionThisSession = false;
+      state.invalidDaySelection = false;
     } else if (resolved.day) {
       const chosenId = getDayId(resolved.day);
       if (chosenId !== state.selectedDayId) {
@@ -1713,6 +1715,7 @@
         if (resolved.schedule.mode === "today" || resolved.schedule.mode === "choose_today") {
           saveExplicitDaySelection(false);
           state.manualSelectionThisSession = false;
+      state.invalidDaySelection = false;
         }
       }
     }
@@ -2032,7 +2035,7 @@
       !hasCapability("manage_inscriptions") &&
       !hasCapability("manage_missions") && !hasCapability("prepare_stock")
     );
-    setText("#activeStatusLabel", uiState.label);
+    setText("#activeStatusLabel", state.invalidDaySelection ? "Journée indisponible" : uiState.label);
     setText("#missionTitle", uiState.title);
     const progress = qs("#homeDayLoadingProgress");
     if (progress) progress.hidden = true;
@@ -2342,9 +2345,11 @@
       // Une réponse d'accueil déjà partie ne doit pas effacer l'erreur de
       // sélection ni réappliquer le contexte après le refus de cette journée.
       state.homeRequestId += 1;
+      state.invalidDaySelection = true;
       setText("#activeStatusLabel", "Journée indisponible");
       return;
     }
+    state.invalidDaySelection = false;
     state.manualSelectionThisSession = true;
     state.forceSelectedDay = true;
     // The V3 preview keeps the chosen day in memory for the Worker request;
@@ -2444,6 +2449,7 @@
       state.selectedDayId = "";
       state.forceSelectedDay = false;
       state.manualSelectionThisSession = false;
+      state.invalidDaySelection = false;
       state.data = normalizeRemoteData({});
       state.dataSource = "loading";
       state.loadError = "";
@@ -2619,6 +2625,7 @@
       state.selectedDayId = readSelectedDayId(user.user_id);
       state.forceSelectedDay = readExplicitDaySelection(user.user_id);
       state.manualSelectionThisSession = false;
+      state.invalidDaySelection = false;
       const url = new URL(window.location.href);
       ["selected_type", "selected_id", "selectedType", "selectedId", "item_type", "item_id",
         "event_id", "mission_id", "stock_mission_id", "journee_id", "user_id"].forEach((key) =>
