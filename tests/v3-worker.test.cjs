@@ -167,7 +167,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.10');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.11');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 2);
 });
@@ -198,6 +198,42 @@ test('business endpoints fail closed until server authentication is configured',
   });
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error, 'auth_not_configured');
+});
+
+test('home read returns seller-scoped context without downloading a complete transaction index', async () => {
+  const h = await saleHarness();
+  const url = 'https://dev.example/api/v3/home-data?work_context=true&selected_day_id=TEST_DAY_20261205&manual_day_selection=true';
+  const response = await handleRequest(new Request(url, {
+    headers: { authorization: `Bearer ${h.token}` }
+  }), h.env);
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.api_mode, 'getHomeData');
+  assert.equal(data.active.journee.journee_id, 'TEST_DAY_20261205');
+  assert.equal(data.active.work_context.user_id, 'TEST_USER_JEROME');
+  assert.equal(data.transaction_ids_complete, false);
+  assert.deepEqual(data.transaction_ids, []);
+  assert.ok(data.tables.journees.every((row) => JSON.parse(row.vendeurs_autorises || '[]')
+    .some((vendor) => vendor.user_id === 'TEST_USER_JEROME')));
+  assert.equal(data.watchItems.some((item) => item.includes('Brut Sheets')), false);
+});
+
+test('home read does not activate a day outside the authenticated seller assignment', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-home-test')`)
+    .run('TEST_DAY_OTHER', 'TEST_EVENT_OTHER', 'TEST_STOCK_OTHER', '2026-12-07', 'EN_COURS',
+      JSON.stringify([{ user_id: 'TEST_USER_OTHER' }]));
+  const url = 'https://dev.example/api/v3/home-data?work_context=true&selected_day_id=TEST_DAY_OTHER&manual_day_selection=true';
+  const response = await handleRequest(new Request(url, {
+    headers: { authorization: `Bearer ${h.token}` }
+  }), h.env);
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.active.journee, null);
+  assert.equal(data.tables.journees.some((row) => row.journee_id === 'TEST_DAY_OTHER'), false);
 });
 
 test('cloture read is scoped to the authorized day and shared stock mission', async () => {
