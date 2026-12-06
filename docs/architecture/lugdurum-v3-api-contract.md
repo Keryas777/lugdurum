@@ -34,6 +34,7 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 | `POST /api/v3/sync/sales` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Accepte `operation_id`, `transaction` et `lines`. Le Worker écrit transaction, lignes, mouvements dérivés et curseur de changement dans un batch atomique. SumUp non vérifié est refusé. |
 | `POST /api/v3/sync/fees` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Upsert idempotent d'un frais attribué à l'utilisateur authentifié, avec `expected_revision`, contrôle du contexte évènement/journée/stock et journal de changement atomique. Accepte l'alias V2 `montant` ou le champ canonique `montant_ttc`, en rejetant deux montants contradictoires. |
 | `POST /api/v3/sync/closures` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit le snapshot de clôture, les mouvements de comptage, la journée et la mission de stock dans un batch D1 idempotent et protégé par révisions. |
+| `POST /api/v3/sync/stock-preparation` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit les mouvements `PREPARATION`, la mission de stock et les journées liées dans un batch D1 idempotent ; vérifie les révisions, la mission active et l'affectation vendeur à chaque journée. |
 
 ### Lecture `core-data`
 
@@ -180,6 +181,28 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
   La route reste verrouillée par `BUSINESS_WRITE_ENABLED` et n'est pas utilisée
   par la page V2.
 
+### Synchronisation d'une préparation de stock
+
+- `LugdurumAPI.saveStockPreparationBundleV3(bundle)` persiste en une seule
+  transaction IndexedDB la mission de stock, les journées éventuellement
+  passées à « prêt », les mouvements de préparation et l'opération
+  `stock-preparation.save`. Sans jeton disponible, le lot reste durablement en
+  attente locale.
+- Le Worker n'écrit que dans `missions_stock`, `journees_vente` et
+  `mouvements_stock`. Il exige une mission de stock ouverte, des identifiants
+  stables, des quantités entières non négatives, le type `PREPARATION` et le
+  sens `ENTREE`; un mouvement annulé doit porter une quantité nulle. Chaque
+  journée et chaque mouvement doivent être rattachés à la mission de stock.
+- Le contexte serveur vérifie que le vendeur est autorisé sur chaque journée
+  modifiée. Les révisions de mission, journée et mouvement empêchent une
+  préparation ancienne d'écraser les changements reçus entre-temps. Les
+  enregistrements et le journal différentiel sont écrits dans un unique batch
+  D1; un échec du journal annule le lot entier.
+- Le Worker renvoie les révisions attribuées; IndexedDB confirme ensemble les
+  lignes et la file. Un rejeu du même `operation_id` et du même contenu retourne
+  la confirmation existante. La route reste sous `BUSINESS_WRITE_ENABLED` et
+  la page de préparation n'est pas encore basculée.
+
 ### Frais
 
 - `GET /api/v3/frais-data` exige l'identifiant explicite de la mission de
@@ -268,7 +291,7 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 - Le point d'accès est déployé uniquement dans le Worker de développement et
   reste fermé tant que l'authentification n'est pas configurée et que
   `SALES_WRITE_ENABLED` n'est pas explicitement activé dans cet environnement.
-  Les routes frais et clôture utilisent le verrou
+  Les routes frais, clôture et préparation du stock utilisent le verrou
   `BUSINESS_WRITE_ENABLED`, également absent de la configuration Cloudflare.
 
 ## Limites présentes
@@ -282,5 +305,5 @@ Elle n'envoie pas les cookies et ne revient pas à Apps Script en cas d'erreur.
 Aucune page métier n'a encore été basculée sur V3. La pagination doit
 être consommée explicitement par la future couche de stockage V3; un premier lot
 seul ne représente pas un historique complet. Le journal couvre les ventes,
-frais et clôtures écrits par le Worker ; il ne contient pas encore les imports
+frais, clôtures et préparations de stock écrits par le Worker ; il ne contient pas encore les imports
 ni toutes les autres mutations métier.

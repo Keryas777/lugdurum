@@ -1,7 +1,7 @@
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 import { buildHomeDataResponse_ } from "./home-data.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.13";
+const API_VERSION = "lugdurum-api-v3-dev.14";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -9,6 +9,9 @@ const MAX_FEE_BYTES = 64 * 1024;
 const MAX_CLOSURE_WRITE_BYTES = 256 * 1024;
 const MAX_CLOSURE_MOVEMENTS = 300;
 const MAX_CLOSURE_ROWS = 2000;
+const MAX_PREPARATION_BYTES = 256 * 1024;
+const MAX_PREPARATION_MOVEMENTS = 300;
+const MAX_PREPARATION_DAYS = 100;
 const TABLE_NAMES = Object.freeze([
   "utilisateurs", "catalogue", "offres_vente", "inscriptions_evenements",
   "missions_vente", "missions_stock", "journees_vente", "mouvements_stock",
@@ -2092,6 +2095,236 @@ async function saveClosureBundle(request, env, authUser) {
   } catch { return json({ ok: false, error: "closure_write_unavailable" }, 503); }
 }
 
+function preparationRevision(value, field) {
+  const revision = Number(value ?? 0);
+  if (!Number.isSafeInteger(revision) || revision < 0 || revision > 1000000000) {
+    throw new TypeError(`invalid_${field}_revision`);
+  }
+  return revision;
+}
+
+function prepareVersionedRow(tableName, input, now) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("invalid_preparation_row");
+  const table = SOURCE_TABLES[tableName];
+  if (!table) throw new TypeError("invalid_preparation_table");
+  const allowed = new Set([...table.columns, "_server_revision"]);
+  if (Object.keys(input).some((key) => !allowed.has(key))) throw new TypeError(`unknown_column:${tableName}`);
+  const row = Object.fromEntries(table.columns.filter((key) => input[key] !== undefined).map((key) => [key, input[key]]));
+  row.created_at = String(row.created_at || now);
+  row.updated_at = now;
+  return prepareSourceRow(tableName, row);
+}
+
+function validateStockPreparationBundle(body, authUser) {
+  const operationId = String(body?.operation_id || "").trim();
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(operationId)) throw new TypeError("invalid_operation_id");
+  const rawMission = body?.mission_stock || body?.missionStock || body?.mission;
+  if (!rawMission || typeof rawMission !== "object" || Array.isArray(rawMission)) throw new TypeError("invalid_stock_mission");
+  const stockId = String(rawMission.mission_id || "").trim();
+  if (!stockId || stockId.length > 128) throw new TypeError("stock_mission_id_required");
+  const expected = body.expected_revisions && typeof body.expected_revisions === "object" ? body.expected_revisions : {};
+  const missionRevision = preparationRevision(expected.mission_stock ?? rawMission._server_revision, "mission_stock");
+  if (missionRevision < 1) throw new TypeError("stock_mission_revision_required");
+  const now = new Date().toISOString();
+  const missionStock = prepareVersionedRow("missions_stock", rawMission, now);
+  const missionStatus = String(missionStock.statut || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (["cloture", "cloturee", "annule", "annulee"].includes(missionStatus) || String(missionStock.closed_at || "").trim()) {
+    throw new TypeError("stock_mission_closed");
+  }
+
+  const rawDays = body.journees || body.days || [];
+  if (!Array.isArray(rawDays) || rawDays.length > MAX_PREPARATION_DAYS) throw new TypeError("invalid_preparation_days");
+  const dayIds = new Set();
+  const days = rawDays.map((raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("invalid_preparation_day");
+    const dayId = String(raw.journee_id || "").trim();
+    if (!dayId || dayId.length > 128 || dayIds.has(dayId) || String(raw.stock_mission_id || "") !== stockId) {
+      throw new TypeError("preparation_day_context_mismatch");
+    }
+    dayIds.add(dayId);
+    const dayStatus = String(raw.statut || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    if (["cloture", "cloturee", "annule", "annulee"].includes(dayStatus) || String(raw.closed_at || "").trim()) {
+      throw new TypeError("preparation_day_closed");
+    }
+    const revision = preparationRevision(expected.days?.[dayId] ?? raw._server_revision, "day");
+    return { id: dayId, revision, row: prepareVersionedRow("journees_vente", raw, now) };
+  });
+
+  const rawMovements = body.mouvements || body.movements || [];
+  if (!Array.isArray(rawMovements) || rawMovements.length > MAX_PREPARATION_MOVEMENTS) throw new TypeError("invalid_preparation_movements");
+  const movementIds = new Set();
+  const movements = rawMovements.map((raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("invalid_preparation_movement");
+    const movementId = String(raw.mouvement_stock_id || "").trim();
+    const dayId = String(raw.journee_id || "").trim();
+    if (!movementId || movementId.length > 128 || movementIds.has(movementId) ||
+        String(raw.stock_mission_id || "") !== stockId || !dayId || dayId.length > 128) {
+      throw new TypeError("preparation_movement_context_mismatch");
+    }
+    movementIds.add(movementId);
+    if (dayIds.size && !dayIds.has(dayId)) throw new TypeError("preparation_movement_day_not_in_bundle");
+    if (String(raw.type_mouvement || "").trim().toUpperCase() !== "PREPARATION" ||
+        String(raw.sens || "").trim().toUpperCase() !== "ENTREE" ||
+        String(raw.sku_id || "").trim().length === 0) throw new TypeError("invalid_preparation_movement_type");
+    const quantity = Number(String(raw.quantite ?? "").replace(/\s/g, "").replace(",", "."));
+    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > 100000 ||
+        (String(raw.statut || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase() !== "annule" && quantity <= 0)) {
+      throw new TypeError("invalid_preparation_quantity");
+    }
+    if (raw.user_id && String(raw.user_id).trim() !== authUser.user_id) throw new TypeError("user_mismatch");
+    const revision = preparationRevision(expected.movements?.[movementId] ?? raw._server_revision, "movement");
+    const normalized = prepareVersionedRow("mouvements_stock", { ...raw, user_id: authUser.user_id }, now);
+    return { id: movementId, dayId, revision, row: normalized };
+  });
+  if (!days.length && authUser.role === "vendeur" && !movements.length) throw new TypeError("preparation_context_required");
+
+  const canonicalRows = {
+    mission_stock: { ...missionStock, created_at: undefined, updated_at: undefined },
+    jours: days.map((item) => ({ id: item.id, revision: item.revision, row: { ...item.row, created_at: undefined, updated_at: undefined } })),
+    mouvements: movements.map((item) => ({ id: item.id, day_id: item.dayId, revision: item.revision,
+      row: { ...item.row, created_at: undefined, updated_at: undefined } }))
+  };
+  return { operationId, stockId, missionStock, missionRevision, days, movements, now, canonicalRows };
+}
+
+function stockPreparationContextSql(preparation, authUser) {
+  const params = [preparation.stockId];
+  const sellerAccess = authUser.role === "vendeur"
+    ? `EXISTS (SELECT 1 FROM journees_vente AS assigned_day
+        JOIN json_each(CASE WHEN json_valid(assigned_day.vendeurs_autorises)
+          THEN assigned_day.vendeurs_autorises ELSE '[]' END) AS vendor
+        WHERE assigned_day.stock_mission_id = s.mission_id
+          AND coalesce(json_extract(vendor.value, '$.user_id'), vendor.value) = ?)`
+    : "1 = 1";
+  if (authUser.role === "vendeur") params.push(authUser.user_id);
+  const clauses = [`EXISTS (SELECT 1 FROM missions_stock AS s
+    WHERE s.mission_id = ? AND lower(trim(coalesce(s.statut,''))) NOT IN ('cloture','cloturee','annule','annulee')
+      AND coalesce(s.closed_at,'') = '' AND ${sellerAccess})`];
+  for (const day of preparation.days) {
+    clauses.push(`EXISTS (SELECT 1 FROM journees_vente AS d WHERE d.journee_id = ?
+      AND d.stock_mission_id = ? AND lower(trim(coalesce(d.statut,''))) NOT IN ('cloture','cloturee','annule','annulee')
+      AND coalesce(d.closed_at,'') = ''${authUser.role === "vendeur"
+        ? ` AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(d.vendeurs_autorises)
+            THEN d.vendeurs_autorises ELSE '[]' END) AS vendor
+            WHERE coalesce(json_extract(vendor.value, '$.user_id'), vendor.value) = ?)` : ""})`);
+    params.push(day.id, preparation.stockId);
+    if (authUser.role === "vendeur") params.push(authUser.user_id);
+  }
+  for (const movement of preparation.movements) {
+    clauses.push(`EXISTS (SELECT 1 FROM journees_vente AS d WHERE d.journee_id = ? AND d.stock_mission_id = ?
+      AND lower(trim(coalesce(d.statut,''))) NOT IN ('cloture','cloturee','annule','annulee')
+      AND coalesce(d.closed_at,'') = ''${authUser.role === "vendeur"
+        ? ` AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(d.vendeurs_autorises)
+            THEN d.vendeurs_autorises ELSE '[]' END) AS vendor
+            WHERE coalesce(json_extract(vendor.value, '$.user_id'), vendor.value) = ?)` : ""})`);
+    params.push(movement.dayId, preparation.stockId);
+    if (authUser.role === "vendeur") params.push(authUser.user_id);
+  }
+  return { sql: clauses.join(" AND "), params };
+}
+
+async function saveStockPreparationBundle(request, env, authUser) {
+  if (env.ENVIRONMENT !== "development" || env.BUSINESS_WRITE_ENABLED !== "true") {
+    return json({ ok: false, error: "business_write_disabled" }, 503);
+  }
+  if (!env.DB || typeof env.DB.batch !== "function") return json({ ok: false, error: "d1_batch_unavailable" }, 503);
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_PREPARATION_BYTES) return json({ ok: false, error: "payload_too_large" }, 413);
+  let body;
+  try { body = JSON.parse(rawBody); }
+  catch { return json({ ok: false, error: "invalid_json" }, 400); }
+  let preparation;
+  try { preparation = validateStockPreparationBundle(body, authUser); }
+  catch (error) {
+    const code = String(error?.message || "invalid_preparation").split(":")[0];
+    return json({ ok: false, error: code }, 400);
+  }
+
+  const fingerprint = await sha256(JSON.stringify(canonicalize(preparation.canonicalRows)));
+  const now = preparation.now;
+  const changes = [
+    { table: "missions_stock", id: preparation.stockId, revision: preparation.missionRevision },
+    ...preparation.days.map((item) => ({ table: "journees_vente", id: item.id, revision: item.revision })),
+    ...preparation.movements.map((item) => ({ table: "mouvements_stock", id: item.id, revision: item.revision }))
+  ];
+  const resultPayload = {
+    stock_mission_id: preparation.stockId,
+    revision: Object.fromEntries(changes.map((item) => [`${item.table}:${item.id}`, item.revision + 1])),
+    day_count: preparation.days.length,
+    movement_count: preparation.movements.length
+  };
+  const context = stockPreparationContextSql(preparation, authUser);
+  const revisionGuards = [
+    closureRevisionGuard("missions_stock", "mission_id", preparation.stockId, preparation.missionRevision),
+    ...preparation.days.map((item) => closureRevisionGuard("journees_vente", "journee_id", item.id, item.revision)),
+    ...preparation.movements.map((item) => closureRevisionGuard("mouvements_stock", "mouvement_stock_id", item.id, item.revision))
+  ];
+  const guardsSql = [context.sql, ...revisionGuards.map((item) => item.sql)].join(" AND ");
+  const guardParams = [...context.params, ...revisionGuards.flatMap((item) => item.params)];
+  const payload = {
+    mission_stock: preparation.missionStock,
+    journees: preparation.days.map((item) => item.row),
+    mouvements: preparation.movements.map((item) => item.row),
+    expected_revisions: {
+      mission_stock: preparation.missionRevision,
+      days: Object.fromEntries(preparation.days.map((item) => [item.id, item.revision])),
+      movements: Object.fromEntries(preparation.movements.map((item) => [item.id, item.revision]))
+    }
+  };
+  const payloadJson = JSON.stringify(canonicalize(payload));
+  const statements = [env.DB.prepare(`INSERT OR IGNORE INTO sync_operations
+    (operation_id, operation_type, user_id, payload_json, payload_fingerprint, status, result_json, created_at, updated_at, server_cursor)
+    SELECT ?, 'stock-preparation.save', ?, ?, ?, 'pending', ?, ?, ?, NULL WHERE ${guardsSql}`)
+    .bind(preparation.operationId, authUser.user_id, payloadJson, fingerprint, JSON.stringify(resultPayload), now, now, ...guardParams)];
+  const rows = [
+    { table: "missions_stock", id: preparation.stockId, revision: preparation.missionRevision, row: preparation.missionStock },
+    ...preparation.days.map((item) => ({ table: "journees_vente", id: item.id, revision: item.revision, row: item.row })),
+    ...preparation.movements.map((item) => ({ table: "mouvements_stock", id: item.id, revision: item.revision, row: item.row }))
+  ];
+  for (const item of rows) {
+    const upsert = makeClosureUpsert(item.table, item.row, preparation.operationId, fingerprint, item.revision);
+    statements.push(env.DB.prepare(upsert.sql).bind(...upsert.params));
+  }
+  for (const item of rows) {
+    const table = SOURCE_TABLES[item.table];
+    statements.push(env.DB.prepare(`INSERT INTO change_log
+      (entity_type, record_id, change_type, revision, changed_at, operation_id)
+      SELECT ?, ?, ?, entity."_revision", ?, ? FROM ${quoteIdentifier(item.table)} AS entity
+      WHERE entity.${quoteIdentifier(table.keyField)} = ? AND entity."updated_at" = ? AND EXISTS (
+        SELECT 1 FROM sync_operations WHERE operation_id = ? AND payload_fingerprint = ? AND status = 'pending')`)
+      .bind(item.table, item.id, item.revision === 0 ? "create" : "upsert", now, preparation.operationId,
+        item.id, now, preparation.operationId, fingerprint));
+  }
+  statements.push(env.DB.prepare(`UPDATE sync_operations SET status = 'confirmed', result_json = ?,
+      server_cursor = (SELECT max(cursor) FROM change_log WHERE operation_id = ?), updated_at = ?
+      WHERE operation_id = ? AND payload_fingerprint = ? AND status = 'pending'
+        AND (SELECT count(*) FROM change_log WHERE operation_id = ?) = ?`)
+    .bind(JSON.stringify(resultPayload), preparation.operationId, now, preparation.operationId, fingerprint,
+      preparation.operationId, rows.length));
+  statements.push(env.DB.prepare(`DELETE FROM sync_operations WHERE operation_id = ? AND status = 'pending'
+      AND NOT EXISTS (SELECT 1 FROM change_log WHERE operation_id = ?)`)
+    .bind(preparation.operationId, preparation.operationId));
+
+  let batchResults;
+  try { batchResults = await env.DB.batch(statements); }
+  catch { return json({ ok: false, error: "stock_preparation_write_failed" }, 503); }
+  try {
+    const existing = await env.DB.prepare(`SELECT operation_type, user_id, payload_fingerprint, status, result_json, server_cursor
+      FROM sync_operations WHERE operation_id = ?`).bind(preparation.operationId).first();
+    if (existing) {
+      if (existing.operation_type !== "stock-preparation.save" || existing.user_id !== authUser.user_id ||
+          existing.payload_fingerprint !== fingerprint || existing.status !== "confirmed") {
+        return json({ ok: false, error: "idempotency_conflict" }, 409);
+      }
+      return json({ ok: true, status: "confirmed", idempotent: Number(batchResults?.[0]?.meta?.changes || 0) === 0,
+        ...(existing.result_json ? JSON.parse(existing.result_json) : {}), server_cursor: Number(existing.server_cursor || 0) });
+    }
+    const contextValid = await env.DB.prepare(`SELECT CASE WHEN ${context.sql} THEN 1 ELSE 0 END AS valid`).bind(...context.params).first();
+    if (!contextValid?.valid) return json({ ok: false, error: "stock_preparation_context_not_found" }, 404);
+    return json({ ok: false, error: "stock_preparation_revision_conflict" }, 409);
+  } catch { return json({ ok: false, error: "stock_preparation_write_unavailable" }, 503); }
+}
+
 async function saveSaleBundle(request, env, authUser) {
   if (env.ENVIRONMENT !== "development" || env.SALES_WRITE_ENABLED !== "true") {
     return json({ ok: false, error: "sale_write_disabled" }, 503);
@@ -2238,6 +2471,8 @@ export async function handleRequest(request, env = {}) {
     response = await saveFeeBundle(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/closures") {
     response = await saveClosureBundle(request, env, databaseUser.user);
+  } else if (request.method === "POST" && url.pathname === "/api/v3/sync/stock-preparation") {
+    response = await saveStockPreparationBundle(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/sales") {
     response = await saveSaleBundle(request, env, databaseUser.user);
   } else {

@@ -2895,6 +2895,82 @@
     ? saveClotureBundleV3(cloture, options)
     : requestQueuedPost("saveCloture", { cloture });
 
+  const saveStockPreparationBundleV3 = async (bundle, options = {}) => {
+    const config = window.LugdurumV3Config || {};
+    if (config.environment !== "development") {
+      throw new Error("La configuration API V3 de développement est absente ou invalide.");
+    }
+    let endpoint;
+    try { endpoint = new URL(String(config.apiBaseUrl || "")); }
+    catch { throw new Error("URL de l'API V3 de développement invalide."); }
+    if (endpoint.protocol !== "https:" ||
+        endpoint.hostname !== "lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev" ||
+        !["", "/"].includes(endpoint.pathname) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+      throw new Error("L'API V3 doit utiliser une origine Workers HTTPS de développement.");
+    }
+    const missionStock = bundle?.mission_stock || bundle?.missionStock || bundle?.mission;
+    if (!missionStock || typeof missionStock !== "object" || Array.isArray(missionStock) || !missionStock.mission_id) {
+      throw new TypeError("Une mission de stock complète est requise pour la préparation V3.");
+    }
+    const movements = Array.isArray(bundle.mouvements) ? bundle.mouvements :
+      Array.isArray(bundle.movements) ? bundle.movements : [];
+    const days = Array.isArray(bundle.journees) ? bundle.journees :
+      Array.isArray(bundle.days) ? bundle.days : [];
+    const supplied = options.expected_revisions || bundle.expected_revisions || {};
+    const movementRevisions = { ...(supplied.movements || {}) };
+    const dayRevisions = { ...(supplied.days || {}) };
+    for (const movement of movements) {
+      if (movement?.mouvement_stock_id && movementRevisions[movement.mouvement_stock_id] === undefined && movement._server_revision !== undefined) {
+        movementRevisions[movement.mouvement_stock_id] = Number(movement._server_revision);
+      }
+    }
+    for (const day of days) {
+      if (day?.journee_id && dayRevisions[day.journee_id] === undefined && day._server_revision !== undefined) {
+        dayRevisions[day.journee_id] = Number(day._server_revision);
+      }
+    }
+    const expectedRevisions = {
+      mission_stock: Number(supplied.mission_stock ?? missionStock._server_revision ?? 0),
+      days: dayRevisions,
+      movements: movementRevisions
+    };
+    if (!Number.isSafeInteger(expectedRevisions.mission_stock) || expectedRevisions.mission_stock < 1 ||
+        Object.values(dayRevisions).some((revision) => !Number.isSafeInteger(Number(revision)) || Number(revision) < 0) ||
+        Object.values(movementRevisions).some((revision) => !Number.isSafeInteger(Number(revision)) || Number(revision) < 0)) {
+      throw new TypeError("Révisions serveur invalides pour la préparation V3.");
+    }
+    const payload = { mission_stock: missionStock, journees: days, mouvements: movements, expected_revisions: expectedRevisions };
+    const storageApi = window.LugdurumStorageV3;
+    if (!storageApi || typeof storageApi.create !== "function") {
+      throw new Error("IndexedDB V3 indisponible : LugdurumStorageV3 doit être chargé.");
+    }
+    const storage = options.storage || storageApi.create(options.storageOptions || {});
+    if (typeof storage.persistStockPreparationBundle !== "function") {
+      throw new Error("Le stockage V3 ne sait pas enregistrer atomiquement une préparation de stock.");
+    }
+    const uuid = window.crypto?.randomUUID?.() || `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const operation = {
+      operation_id: String(options.operation_id || `stock-prep:${uuid}`),
+      type: "stock-preparation.save",
+      payload,
+      user_id: "",
+      created_at: new Date().toISOString(),
+      next_attempt_at: new Date().toISOString()
+    };
+    const local = await storage.persistStockPreparationBundle(payload, operation);
+    if (!local.saved) return { ...local, mission_stock: missionStock, journees: days, mouvements: movements, sync: null };
+
+    const auth = window.LugdurumV3Auth;
+    const syncApi = window.LugdurumSyncV3;
+    if (!auth || typeof auth.getAccessToken !== "function" || !syncApi || typeof syncApi.create !== "function") {
+      return { ...local, mission_stock: missionStock, journees: days, mouvements: movements,
+        sync: { ok: false, blocked: "authentication_required" } };
+    }
+    const sync = syncApi.create({ baseUrl: endpoint.origin, storage, getAccessToken: () => auth.getAccessToken() });
+    const syncResult = await sync.syncOnce({ limit: 1 });
+    return { ...local, mission_stock: missionStock, journees: days, mouvements: movements, sync: syncResult };
+  };
+
   const saveJourneeHistoriqueBundleFallback = async ({
     mission,
     mission_stock,
@@ -3532,6 +3608,7 @@
     saveStockPreparation,
     saveStockPreparationLine,
     saveStockPreparationWithLines,
+    saveStockPreparationBundleV3,
 
     // Vérification SumUp : lecture serveur seule, jamais de clé API dans la PWA.
     verifySumupPayment({ foreignTxId, amount, currency = "EUR" } = {}) {

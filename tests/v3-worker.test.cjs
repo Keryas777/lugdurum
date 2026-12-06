@@ -168,7 +168,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.13');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.14');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 2);
 });
@@ -603,6 +603,96 @@ test('closure batch rolls back every record if any change-log write fails', asyn
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM mouvements_stock WHERE mouvement_stock_id=?')
     .get('TEST_CLOSURE_MOVE_001').n, 0);
   assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='closure.save'").get().n, 0);
+});
+
+function stockPreparationBundle(h, suffix = '001') {
+  const stockId = 'TEST_STOCK_20261205';
+  const dayId = 'TEST_DAY_20261205';
+  const missionRevision = Number(h.database.prepare('SELECT _revision FROM missions_stock WHERE mission_id=?').get(stockId)._revision);
+  const dayRevision = Number(h.database.prepare('SELECT _revision FROM journees_vente WHERE journee_id=?').get(dayId)._revision);
+  const movementId = `TEST_PREPARATION_V3_${suffix}`;
+  return {
+    operation_id: `op:worker-preparation-${suffix}`,
+    mission_stock: { mission_id: stockId, statut: 'pret', stock_prepare: true,
+      total_bouteilles_preparees: 22, total_50cl_prepare: 11, total_20cl_prepare: 11,
+      _server_revision: missionRevision },
+    journees: [{ journee_id: dayId, mission_id: 'TEST_EVENT_20261205', stock_mission_id: stockId,
+      statut: 'pret', _server_revision: dayRevision }],
+    mouvements: [{ mouvement_stock_id: movementId, date_heure: '2026-12-05T09:00:00.000Z',
+      mission_id: stockId, stock_mission_id: stockId, journee_id: dayId,
+      type_mouvement: 'PREPARATION', sens: 'ENTREE', sku_id: 'TEST_SKU_OC_50',
+      parfum_code: 'TEST_OC', parfum_nom: 'Orange cannelle — fixture', format_cl: 50,
+      quantite: 2, source: 'PREPARATION_STOCK', statut: 'valide', user_id: 'TEST_USER_JEROME',
+      _server_revision: 0 }],
+    expected_revisions: { mission_stock: missionRevision, days: { [dayId]: dayRevision },
+      movements: { [movementId]: 0 } }
+  };
+}
+
+test('stock preparation saves movements, mission and linked days atomically and replays idempotently', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  const payload = stockPreparationBundle(h);
+  const post = (body) => handleRequest(h.request(body, '/api/v3/sync/stock-preparation'), h.env);
+  const response = await post(payload);
+  assert.equal(response.status, 200, await response.clone().text());
+  const result = await response.json();
+  assert.equal(result.status, 'confirmed');
+  assert.equal(result.idempotent, false);
+  assert.equal(result.stock_mission_id, 'TEST_STOCK_20261205');
+  assert.equal(result.movement_count, 1);
+  assert.equal(result.revision['missions_stock:TEST_STOCK_20261205'], 2);
+  assert.equal(result.revision['journees_vente:TEST_DAY_20261205'], 2);
+  assert.equal(result.revision['mouvements_stock:TEST_PREPARATION_V3_001'], 1);
+  assert.equal(h.database.prepare('SELECT statut, total_bouteilles_preparees, _revision FROM missions_stock WHERE mission_id=?')
+    .get('TEST_STOCK_20261205').total_bouteilles_preparees, '22');
+  assert.equal(h.database.prepare('SELECT statut, _revision FROM journees_vente WHERE journee_id=?')
+    .get('TEST_DAY_20261205').statut, 'pret');
+  assert.equal(h.database.prepare('SELECT type_mouvement, quantite, user_id, _revision FROM mouvements_stock WHERE mouvement_stock_id=?')
+    .get('TEST_PREPARATION_V3_001').user_id, 'TEST_USER_JEROME');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?').get(payload.operation_id).n, 3);
+
+  const replay = await post(payload);
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).idempotent, true);
+  assert.equal(h.database.prepare('SELECT _revision FROM missions_stock WHERE mission_id=?').get('TEST_STOCK_20261205')._revision, 2);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?').get(payload.operation_id).n, 3);
+});
+
+test('stock preparation rejects invalid relationships, stale revisions and unauthorized seller assignments', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  const post = (body) => handleRequest(h.request(body, '/api/v3/sync/stock-preparation'), h.env);
+  const invalid = stockPreparationBundle(h, 'INVALID');
+  invalid.mouvements[0].stock_mission_id = 'TEST_EVENT_20261205';
+  const invalidResponse = await post(invalid);
+  assert.equal(invalidResponse.status, 400);
+  assert.equal((await invalidResponse.json()).error, 'preparation_movement_context_mismatch');
+
+  const stale = stockPreparationBundle(h, 'STALE');
+  stale.expected_revisions.mission_stock = 99;
+  const staleResponse = await post(stale);
+  assert.equal(staleResponse.status, 409);
+  assert.equal((await staleResponse.json()).error, 'stock_preparation_revision_conflict');
+
+  const denied = stockPreparationBundle(h, 'DENIED');
+  h.database.prepare("UPDATE journees_vente SET vendeurs_autorises='[]' WHERE journee_id='TEST_DAY_20261205'").run();
+  const deniedResponse = await post(denied);
+  assert.equal(deniedResponse.status, 404);
+  assert.equal((await deniedResponse.json()).error, 'stock_preparation_context_not_found');
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='stock-preparation.save'").get().n, 0);
+});
+
+test('stock preparation batch rolls back all rows if a change-log insert fails', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  h.database.exec(`CREATE TRIGGER fail_preparation_change_log BEFORE INSERT ON change_log
+    WHEN NEW.entity_type = 'mouvements_stock' BEGIN SELECT RAISE(ABORT, 'simulated preparation log failure'); END`);
+  const payload = stockPreparationBundle(h, 'ROLLBACK');
+  const response = await handleRequest(h.request(payload, '/api/v3/sync/stock-preparation'), h.env);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'stock_preparation_write_failed');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM mouvements_stock WHERE mouvement_stock_id=?')
+    .get('TEST_PREPARATION_V3_ROLLBACK').n, 0);
+  assert.equal(h.database.prepare('SELECT _revision FROM missions_stock WHERE mission_id=?').get('TEST_STOCK_20261205')._revision, 1);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='stock-preparation.save'").get().n, 0);
 });
 
 test('seller change feed returns only visible records and advances over hidden changes', async () => {

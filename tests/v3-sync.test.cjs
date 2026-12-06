@@ -183,6 +183,44 @@ test('sync posts one closure bundle and confirms all local revisions atomically'
   assert.equal((await storage.get('missions_stock', 'TEST_SYNC_STOCK'))._v3_sync_state, 'synced');
 });
 
+test('sync posts the stock preparation as one operation and confirms mission, days and movements', async () => {
+  const storage = makeStorage();
+  const missionStock = { mission_id: 'TEST_SYNC_PREP_STOCK', statut: 'pret', _server_revision: 3 };
+  const day = { journee_id: 'TEST_SYNC_PREP_DAY', mission_id: 'TEST_SYNC_EVENT',
+    stock_mission_id: missionStock.mission_id, statut: 'pret', _server_revision: 4 };
+  const movement = { mouvement_stock_id: 'TEST_SYNC_PREP_MOVE', mission_id: missionStock.mission_id,
+    stock_mission_id: missionStock.mission_id, journee_id: day.journee_id, type_mouvement: 'PREPARATION',
+    sens: 'ENTREE', sku_id: 'TEST_SYNC_SKU', quantite: 2, statut: 'valide', _server_revision: 0 };
+  await storage.putEntity('missions_stock', missionStock);
+  await storage.putEntity('journees_vente', day);
+  const payload = { mission_stock: missionStock, journees: [day], mouvements: [movement],
+    expected_revisions: { mission_stock: 3, days: { [day.journee_id]: 4 }, movements: { [movement.mouvement_stock_id]: 0 } } };
+  const operation = { operation_id: 'TEST_SYNC_PREP_OP', type: 'stock-preparation.save', payload,
+    created_at: FIXED_NOW.toISOString(), next_attempt_at: FIXED_NOW.toISOString() };
+  await storage.persistStockPreparationBundle(payload, operation);
+  let request;
+  const sync = createSync(storage, async (url, options) => {
+    request = { url, options };
+    return new Response(JSON.stringify({ ok: true, status: 'confirmed', idempotent: false, server_cursor: 201,
+      revision: { 'missions_stock:TEST_SYNC_PREP_STOCK': 4, 'journees_vente:TEST_SYNC_PREP_DAY': 5,
+        'mouvements_stock:TEST_SYNC_PREP_MOVE': 1 } }), {
+      status: 200, headers: { 'content-type': 'application/json' }
+    });
+  });
+  const result = await sync.syncOnce();
+  const sent = JSON.parse(request.options.body);
+  assert.equal(result.processed, 1);
+  assert.equal(request.url, 'https://v3-dev.example/api/v3/sync/stock-preparation');
+  assert.equal(sent.operation_id, operation.operation_id);
+  assert.equal(sent.mission_stock.mission_id, missionStock.mission_id);
+  assert.equal(sent.journees.length, 1);
+  assert.equal(sent.mouvements.length, 1);
+  assert.equal((await storage.get('pending_operations', operation.operation_id)).state, 'confirmed');
+  assert.equal((await storage.get('missions_stock', missionStock.mission_id))._server_revision, 4);
+  assert.equal((await storage.get('journees_vente', day.journee_id))._server_revision, 5);
+  assert.equal((await storage.get('mouvements_stock', movement.mouvement_stock_id))._v3_sync_state, 'synced');
+});
+
 test('business writes disabled by the Worker are held for intervention without retry loops', async () => {
   const storage = makeStorage();
   const fee = { frais_id: 'TEST_SYNC_FEE_DISABLED', montant_ttc: '2.00', _server_revision: 0 };

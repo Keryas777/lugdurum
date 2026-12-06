@@ -85,7 +85,7 @@
           continue;
         }
         const operationType = String(operation.type || "");
-        if (!["sale.create", "fee.upsert", "closure.save"].includes(operationType)) {
+        if (!["sale.create", "fee.upsert", "closure.save", "stock-preparation.save"].includes(operationType)) {
           results.push(await recordIntervention(operation, "operation_type_not_supported"));
           continue;
         }
@@ -109,7 +109,7 @@
           }
           requestPath = "/api/v3/sync/fees";
           requestBody = { operation_id: operation.operation_id, frais: fee, expected_revision: expectedRevision };
-        } else {
+        } else if (operationType === "closure.save") {
           const closure = operation.payload?.cloture;
           const movements = operation.payload?.movements;
           if (!closure?.cloture_id || !closure?.salon_id || !Array.isArray(movements)) {
@@ -123,6 +123,22 @@
             movements,
             journee: operation.payload?.journee || null,
             mission_stock: operation.payload?.mission_stock || null,
+            expected_revisions: operation.payload?.expected_revisions || {}
+          };
+        } else {
+          const missionStock = operation.payload?.mission_stock;
+          const movements = operation.payload?.mouvements;
+          const days = operation.payload?.journees;
+          if (!missionStock?.mission_id || !Array.isArray(movements) || !Array.isArray(days)) {
+            results.push(await recordIntervention(operation, "stock_preparation_payload_incomplete"));
+            continue;
+          }
+          requestPath = "/api/v3/sync/stock-preparation";
+          requestBody = {
+            operation_id: operation.operation_id,
+            mission_stock: missionStock,
+            journees: days,
+            mouvements: movements,
             expected_revisions: operation.payload?.expected_revisions || {}
           };
         }
@@ -153,6 +169,8 @@
               await storage.confirmFeeOperation(operation.operation_id, body);
             } else if (operationType === "closure.save") {
               await storage.confirmClosureOperation(operation.operation_id, body);
+            } else if (operationType === "stock-preparation.save") {
+              await storage.confirmStockPreparationOperation(operation.operation_id, body);
             } else {
               await storage.confirmOperation(operation.operation_id, body);
             }

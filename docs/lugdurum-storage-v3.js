@@ -583,6 +583,189 @@
       });
     }
 
+    async function persistStockPreparationBundle(bundle, operation) {
+      const missionStock = normalizedEntity("missions_stock", bundle?.mission_stock || bundle?.missionStock);
+      const stockId = String(missionStock.mission_id || "").trim();
+      if (!stockId) throw new TypeError("Une préparation de stock doit référencer une mission_stock.");
+      if (!operation || String(operation.type || "") !== "stock-preparation.save" || !String(operation.operation_id || "").trim()) {
+        throw new TypeError("Une opération stable de préparation de stock est requise.");
+      }
+      const days = (Array.isArray(bundle.journees) ? bundle.journees : []).map((row) => normalizedEntity("journees_vente", row));
+      const movements = (Array.isArray(bundle.mouvements) ? bundle.mouvements : []).map((row) => normalizedEntity("mouvements_stock", row));
+      const dayIds = days.map((row) => String(row.journee_id || "").trim());
+      const movementIds = movements.map((row) => String(row.mouvement_stock_id || "").trim());
+      if (dayIds.some((id) => !id) || new Set(dayIds).size !== dayIds.length ||
+          days.some((row) => String(row.stock_mission_id || "") !== stockId)) {
+        throw new TypeError("Les journées préparées doivent référencer la mission de stock et avoir des identifiants uniques.");
+      }
+      if (movementIds.some((id) => !id) || new Set(movementIds).size !== movementIds.length ||
+          movements.some((row) => String(row.stock_mission_id || "") !== stockId || !String(row.journee_id || "").trim() ||
+            (dayIds.length && !dayIds.includes(String(row.journee_id))))) {
+        throw new TypeError("Les mouvements préparés doivent référencer la mission de stock et leurs journées.");
+      }
+      const expected = operation.payload?.expected_revisions || bundle.expected_revisions || {};
+      const missionRevision = Number(expected.mission_stock ?? missionStock._server_revision ?? 0);
+      const dayRevisions = Object.fromEntries(days.map((row) => [row.journee_id,
+        Number(expected.days?.[row.journee_id] ?? row._server_revision ?? 0)]));
+      const movementRevisions = Object.fromEntries(movements.map((row) => [row.mouvement_stock_id,
+        Number(expected.movements?.[row.mouvement_stock_id] ?? row._server_revision ?? 0)]));
+      if (![missionRevision, ...Object.values(dayRevisions), ...Object.values(movementRevisions)]
+        .every((revision) => Number.isSafeInteger(revision) && revision >= 0)) {
+        throw new TypeError("Révisions serveur invalides dans la préparation de stock.");
+      }
+      const payload = operation.payload || {
+        mission_stock: missionStock, journees: days, mouvements,
+        expected_revisions: { mission_stock: missionRevision, days: dayRevisions, movements: movementRevisions }
+      };
+      const fingerprint = String(operation.payload_fingerprint || stableJson(payload));
+      const now = nowIso();
+      const operationRecord = {
+        ...operation,
+        operation_id: String(operation.operation_id),
+        type: "stock-preparation.save",
+        payload,
+        payload_fingerprint: fingerprint,
+        user_id: String(operation.user_id || ""),
+        state: operation.state || "pending",
+        attempts: Number(operation.attempts) || 0,
+        created_at: String(operation.created_at || now),
+        next_attempt_at: String(operation.next_attempt_at || now)
+      };
+      const localMission = { ...missionStock, _server_revision: missionRevision, _v3_sync_state: "pending" };
+      const localDays = days.map((row) => ({ ...row, _server_revision: dayRevisions[row.journee_id], _v3_sync_state: "pending" }));
+      const localMovements = movements.map((row) => ({ ...row, _server_revision: movementRevisions[row.mouvement_stock_id], _v3_sync_state: "pending" }));
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["missions_stock", "journees_vente", "mouvements_stock", "pending_operations"], "readwrite");
+        const stockStore = transaction.objectStore("missions_stock");
+        const dayStore = transaction.objectStore("journees_vente");
+        const movementStore = transaction.objectStore("mouvements_stock");
+        const operationStore = transaction.objectStore("pending_operations");
+        const requests = [operationStore.get(operationRecord.operation_id), stockStore.get(stockId),
+          ...localDays.map((row) => dayStore.get(row.journee_id)),
+          ...localMovements.map((row) => movementStore.get(row.mouvement_stock_id))];
+        const results = new Array(requests.length);
+        let remaining = requests.length;
+        let answer;
+        let failure;
+        const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
+        const decide = () => {
+          if (--remaining > 0) return;
+          const [priorOperation, priorMission, ...rest] = results;
+          if (priorOperation) {
+            if (priorOperation.type === operationRecord.type && priorOperation.payload_fingerprint === fingerprint) {
+              answer = { saved: false, idempotent: true, local: true, operation_id: operationRecord.operation_id };
+              return;
+            }
+            abort(makeError("ConflictError", "operation_id réutilisé avec un payload différent."));
+            return;
+          }
+          if (!priorMission || Number(priorMission._server_revision ?? 0) !== missionRevision || priorMission._v3_sync_state === "pending") {
+            abort(makeError("ConflictError", "La mission de stock locale ne correspond pas à la révision serveur lue."));
+            return;
+          }
+          const priorDays = rest.slice(0, localDays.length);
+          for (let index = 0; index < localDays.length; index += 1) {
+            const prior = priorDays[index];
+            if (!prior || Number(prior._server_revision ?? 0) !== dayRevisions[localDays[index].journee_id] || prior._v3_sync_state === "pending") {
+              abort(makeError("ConflictError", "Une journée locale ne correspond pas à sa révision serveur."));
+              return;
+            }
+          }
+          const priorMovements = rest.slice(localDays.length);
+          for (let index = 0; index < localMovements.length; index += 1) {
+            const prior = priorMovements[index];
+            const expectedRevision = movementRevisions[localMovements[index].mouvement_stock_id];
+            if ((expectedRevision === 0 && prior) || (expectedRevision > 0 &&
+                (!prior || Number(prior._server_revision ?? 0) !== expectedRevision || prior._v3_sync_state === "pending"))) {
+              abort(makeError("ConflictError", "Un mouvement local ne correspond pas à sa révision serveur."));
+              return;
+            }
+          }
+          try {
+            stockStore.put(localMission);
+            for (const row of localDays) dayStore.put(row);
+            for (const row of localMovements) movementStore.put(row);
+            operationStore.add(operationRecord);
+            answer = { saved: true, local: true, operation_id: operationRecord.operation_id };
+          } catch (error) { abort(error); }
+        };
+        requests.forEach((request, index) => {
+          request.onsuccess = () => { results[index] = request.result; decide(); };
+          request.onerror = () => abort(request.error || new Error("Lecture locale de préparation de stock impossible."));
+        });
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Écriture locale de préparation de stock annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    async function confirmStockPreparationOperation(operationId, serverReceipt = {}) {
+      const safeOperationId = String(operationId || "").trim();
+      if (!safeOperationId) throw new TypeError("operation_id manquant pour confirmer la préparation.");
+      const queued = await get("pending_operations", safeOperationId);
+      if (!queued || queued.type !== "stock-preparation.save") throw new Error("Opération locale de préparation inconnue.");
+      const payload = queued.payload || {};
+      const mission = payload.mission_stock;
+      const days = Array.isArray(payload.journees) ? payload.journees : [];
+      const movements = Array.isArray(payload.mouvements) ? payload.mouvements : [];
+      if (!mission?.mission_id) throw new Error("Mission de stock absente du payload de préparation.");
+      const revisionMap = serverReceipt.revision || {};
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["pending_operations", "missions_stock", "journees_vente", "mouvements_stock"], "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const stockStore = transaction.objectStore("missions_stock");
+        const dayStore = transaction.objectStore("journees_vente");
+        const movementStore = transaction.objectStore("mouvements_stock");
+        const requests = [operationStore.get(safeOperationId), stockStore.get(mission.mission_id),
+          ...days.map((row) => dayStore.get(row.journee_id)),
+          ...movements.map((row) => movementStore.get(row.mouvement_stock_id))];
+        const results = new Array(requests.length);
+        let remaining = requests.length;
+        let answer;
+        let failure;
+        const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
+        const decide = () => {
+          if (--remaining > 0) return;
+          const [operation, savedMission, ...rest] = results;
+          if (!operation) { abort(new Error("Opération locale de préparation introuvable.")); return; }
+          if (operation.state === "confirmed") { answer = { confirmed: true, idempotent: true, operation_id: safeOperationId }; return; }
+          if (!savedMission) { abort(new Error("Mission de stock locale absente au retour serveur.")); return; }
+          const updatedAt = String(serverReceipt.updated_at || savedMission.updated_at || nowIso());
+          const cursor = Number(serverReceipt.server_cursor) || 0;
+          const revisionFor = (table, key, saved) => Number(revisionMap[`${table}:${key}`]) || Number(saved._server_revision || 0) + 1;
+          stockStore.put({ ...savedMission, updated_at: updatedAt,
+            _server_revision: revisionFor("missions_stock", mission.mission_id, savedMission), _v3_sync_state: "synced" });
+          let offset = 0;
+          for (const row of days) {
+            const saved = rest[offset++];
+            if (!saved) { abort(new Error("Journée locale absente au retour serveur.")); return; }
+            dayStore.put({ ...saved, updated_at: updatedAt,
+              _server_revision: revisionFor("journees_vente", row.journee_id, saved), _v3_sync_state: "synced" });
+          }
+          for (const row of movements) {
+            const saved = rest[offset++];
+            if (!saved) { abort(new Error("Mouvement local absent au retour serveur.")); return; }
+            movementStore.put({ ...saved, updated_at: updatedAt,
+              _server_revision: revisionFor("mouvements_stock", row.mouvement_stock_id, saved), _v3_sync_state: "synced" });
+          }
+          operationStore.put({ ...operation, state: "confirmed", claimed_by: "", lease_until: "",
+            confirmed_at: nowIso(), server_cursor: cursor,
+            server_receipt: { status: "confirmed", idempotent: Boolean(serverReceipt.idempotent),
+              server_cursor: cursor, revision: revisionMap }, last_error: "" });
+          answer = { confirmed: true, idempotent: false, operation_id: safeOperationId, server_cursor: cursor };
+        };
+        requests.forEach((request, index) => {
+          request.onsuccess = () => { results[index] = request.result; decide(); };
+          request.onerror = () => abort(request.error || new Error("Lecture locale de confirmation de préparation impossible."));
+        });
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Confirmation locale de préparation annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
     async function enqueueOperation(operation) {
       if (!operation || !String(operation.operation_id || "").trim() || !String(operation.type || "").trim()) {
         throw new TypeError("Une opération à synchroniser doit avoir un operation_id et un type stables.");
@@ -973,12 +1156,14 @@
       persistSaleBundle,
       persistEntityOperation,
       persistClosureBundle,
+      persistStockPreparationBundle,
       enqueueOperation,
       updateOperation,
       claimOperation,
       confirmOperation,
       confirmFeeOperation,
       confirmClosureOperation,
+      confirmStockPreparationOperation,
       listPendingOperations,
       migrateLegacyStorage,
       diagnostics

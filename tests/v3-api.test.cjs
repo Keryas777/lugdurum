@@ -224,6 +224,59 @@ test('V3 closure facade rejects a production origin before writing IndexedDB or 
   assert.equal(storageOpens, 0);
 });
 
+test('V3 stock preparation facade persists the whole mission/day/movement batch before sync', async () => {
+  const order = [];
+  let persisted;
+  let syncOptions;
+  const storage = {
+    async persistStockPreparationBundle(bundle, operation) {
+      order.push('persist');
+      persisted = { bundle, operation };
+      return { saved: true, local: true, operation_id: operation.operation_id };
+    }
+  };
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    storageApi: { create: () => storage },
+    syncApi: { create(options) {
+      syncOptions = options;
+      return { async syncOnce(runOptions) { order.push('sync'); return { ok: true, processed: 1, ...runOptions }; } };
+    } }
+  });
+  const bundle = {
+    mission_stock: { mission_id: 'STOCK-01', _server_revision: 3 },
+    journees: [{ journee_id: 'DAY-01', mission_id: 'EVENT-01', stock_mission_id: 'STOCK-01', _server_revision: 4 }],
+    mouvements: [{ mouvement_stock_id: 'MOVE-01', journee_id: 'DAY-01', stock_mission_id: 'STOCK-01', _server_revision: 0 }]
+  };
+  const result = await api.saveStockPreparationBundleV3(bundle, { operation_id: 'op:api-stockprep-001' });
+  assert.deepEqual(order, ['persist', 'sync']);
+  assert.equal(result.local, true);
+  assert.equal(result.sync.processed, 1);
+  assert.equal(persisted.operation.type, 'stock-preparation.save');
+  assert.equal(persisted.bundle.expected_revisions.mission_stock, 3);
+  assert.equal(persisted.bundle.expected_revisions.days['DAY-01'], 4);
+  assert.equal(persisted.bundle.expected_revisions.movements['MOVE-01'], 0);
+  assert.equal(persisted.operation.payload.mission_stock.mission_id, 'STOCK-01');
+  assert.equal(persisted.operation.payload.journees.length, 1);
+  assert.equal(persisted.operation.payload.mouvements.length, 1);
+  assert.equal(syncOptions.baseUrl, 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev');
+});
+
+test('V3 stock preparation remains durable locally while authentication is unavailable', async () => {
+  let persisted = 0;
+  const storage = { async persistStockPreparationBundle() { persisted += 1; return { saved: true, local: true }; } };
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    storageApi: { create: () => storage }
+  });
+  const result = await api.saveStockPreparationBundleV3({
+    mission_stock: { mission_id: 'STOCK-NO-AUTH', _server_revision: 1 }, journees: [], mouvements: []
+  });
+  assert.equal(persisted, 1);
+  assert.equal(result.local, true);
+  assert.equal(result.sync.blocked, 'authentication_required');
+});
+
 test('V3 home facade reports Worker errors without falling back to Apps Script', async () => {
   let requests = 0;
   const api = createApi({

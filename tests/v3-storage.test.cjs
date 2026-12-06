@@ -208,6 +208,69 @@ function closureBundle(suffix = '001') {
   };
 }
 
+function stockPreparationBundle(suffix = '001') {
+  const stockId = `TEST_STOCK_PREP_${suffix}`;
+  const dayId = `TEST_DAY_PREP_${suffix}`;
+  const movementId = `TEST_MOVE_PREP_${suffix}`;
+  return {
+    mission_stock: { mission_id: stockId, statut: 'pret', total_bouteilles_preparees: 22, _server_revision: 3 },
+    journees: [{ journee_id: dayId, mission_id: `TEST_EVENT_${suffix}`, stock_mission_id: stockId,
+      statut: 'pret', _server_revision: 4 }],
+    mouvements: [{ mouvement_stock_id: movementId, mission_id: stockId, stock_mission_id: stockId,
+      journee_id: dayId, type_mouvement: 'PREPARATION', sens: 'ENTREE', sku_id: 'TEST_SKU',
+      quantite: 2, statut: 'valide', _server_revision: 0 }],
+    expected_revisions: { mission_stock: 3, days: { [dayId]: 4 }, movements: { [movementId]: 0 } }
+  };
+}
+
+async function seedStockPreparationContext(storage, bundle) {
+  await storage.putEntity('missions_stock', bundle.mission_stock);
+  for (const day of bundle.journees) await storage.putEntity('journees_vente', day);
+}
+
+test('persists stock preparation movement rows, mission, days and queue atomically', async () => {
+  const storage = makeStorage();
+  const bundle = stockPreparationBundle();
+  await seedStockPreparationContext(storage, bundle);
+  const operation = { operation_id: 'TEST_OP_STOCK_PREP_001', type: 'stock-preparation.save', payload: bundle };
+  const saved = await storage.persistStockPreparationBundle(bundle, operation);
+  const replay = await storage.persistStockPreparationBundle(bundle, operation);
+  assert.equal(saved.saved, true);
+  assert.equal(replay.idempotent, true);
+  assert.equal((await storage.get('missions_stock', bundle.mission_stock.mission_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.get('journees_vente', bundle.journees[0].journee_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.get('mouvements_stock', bundle.mouvements[0].mouvement_stock_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.getAll('pending_operations')).length, 1);
+  await assert.rejects(storage.persistStockPreparationBundle(bundle, {
+    operation_id: 'TEST_OP_STOCK_PREP_STALE', type: 'stock-preparation.save', payload: bundle
+  }), { name: 'ConflictError' });
+  assert.equal((await storage.getAll('pending_operations')).length, 1);
+});
+
+test('confirms stock preparation revisions and its queue in one IndexedDB transaction', async () => {
+  const storage = makeStorage();
+  const bundle = stockPreparationBundle('ACK');
+  await seedStockPreparationContext(storage, bundle);
+  const operationId = 'TEST_OP_STOCK_PREP_ACK';
+  await storage.persistStockPreparationBundle(bundle, { operation_id: operationId, type: 'stock-preparation.save', payload: bundle });
+  const receipt = { status: 'confirmed', idempotent: false, server_cursor: 200,
+    revision: {
+      [`missions_stock:${bundle.mission_stock.mission_id}`]: 4,
+      [`journees_vente:${bundle.journees[0].journee_id}`]: 5,
+      [`mouvements_stock:${bundle.mouvements[0].mouvement_stock_id}`]: 1
+    }};
+  const confirmed = await storage.confirmStockPreparationOperation(operationId, receipt);
+  const replay = await storage.confirmStockPreparationOperation(operationId, receipt);
+  assert.equal(confirmed.confirmed, true);
+  assert.equal(confirmed.server_cursor, 200);
+  assert.equal(replay.idempotent, true);
+  assert.equal((await storage.get('pending_operations', operationId)).state, 'confirmed');
+  assert.equal((await storage.get('missions_stock', bundle.mission_stock.mission_id))._server_revision, 4);
+  assert.equal((await storage.get('journees_vente', bundle.journees[0].journee_id))._server_revision, 5);
+  assert.equal((await storage.get('mouvements_stock', bundle.mouvements[0].mouvement_stock_id))._server_revision, 1);
+  assert.equal((await storage.get('mouvements_stock', bundle.mouvements[0].mouvement_stock_id))._v3_sync_state, 'synced');
+});
+
 test('persists closure snapshot, stock counts, day, mission and queue atomically in IndexedDB', async () => {
   const storage = makeStorage();
   const bundle = closureBundle();
