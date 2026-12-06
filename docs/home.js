@@ -2339,6 +2339,9 @@
     const selectedId = String(qs("#homeDaySelect")?.value || "").trim();
     const day = getOpenAuthorizedHomeDays().find((item) => getDayId(item) === selectedId);
     if (!day || !window.LugdurumDayContext?.isAuthorized(day, CURRENT_USER.user_id)) {
+      // Une réponse d'accueil déjà partie ne doit pas effacer l'erreur de
+      // sélection ni réappliquer le contexte après le refus de cette journée.
+      state.homeRequestId += 1;
       setText("#activeStatusLabel", "Journée indisponible");
       return;
     }

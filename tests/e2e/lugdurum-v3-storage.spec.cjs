@@ -48,7 +48,7 @@ test('creates the structured stores and persists a sale bundle atomically', asyn
     };
   }, databaseName);
 
-  expect(result.version).toBe(1);
+  expect(result.version).toBe(2);
   expect(result.storesPresent).toBe(true);
   expect(result.first.saved).toBe(true);
   expect(result.replay.idempotent).toBe(true);

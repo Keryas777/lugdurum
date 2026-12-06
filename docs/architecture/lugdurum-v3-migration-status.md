@@ -1,6 +1,6 @@
 # Lugdurum V3 — suivi de migration
 
-Dernière mise à jour : 6 décembre 2026, lot `.22` fondation de vérification SumUp en cours. Après le jalon `.21` (`1a0e7b5fdcaf66f9bfa154eea3de1aaf2c7dd2ea`, 204/204 tests navigateur CI), le lot `.22` ajoute la migration D1 `0004`, une persistance locale des tentatives et deux routes Worker de développement. La suite Node locale passe 357/357; syntaxes et `git diff --check` passent. Le lot n'est pas encore poussé ni déployé : la page `.21` ne l'appelle pas et les ventes SumUp restent bloquées. PR #78 en brouillon; production inchangée.
+Dernière mise à jour : 6 décembre 2026, reprise `.22` après premier contrôle CI. Le commit `414ff30de19e56bd8f31e4ed6eee9f9f3079dc8c` sauvegarde la migration D1 `0004`, la persistance locale des tentatives SumUp et les routes Worker de développement. Les workflows V3, vente rapide et simulation Apps Script réussissent (`47689266689`, `47689266979`, `47689266997`); le navigateur échoue à 199/204 (`47689266654`) : trois assertions attendent encore le schéma IDB v1, le scénario paiement mixte dépasse 30 s sous WebKit et un rendu asynchrone efface le message de journée étrangère refusée. Correctifs locaux en attente d'un nouveau checkpoint : assertion IDB v2, délai WebKit porté à 60 s, invalidation de la lecture accueil en vol après refus. La suite Node locale passe 357/357; navigateurs Playwright absents du checkout local, le navigateur n'a donc pas pu être reproduit ici. Aucune migration D1 ni version `.22` n'a été déployée. Lecture Cloudflare fraîche : Worker `lugdurum-api-v3-dev` toujours en développement, D1 `lugdurum-v3-dev` toujours en `0001`–`0003` avec 36 tables applicatives; `BUSINESS_WRITE_ENABLED`, `SALES_WRITE_ENABLED`, les deux nouveaux drapeaux SumUp et les bindings SumUp sont absents. PR #78 reste en brouillon; production inchangée.
 
 ## Instructions permanentes de mission
 
@@ -17,7 +17,7 @@ Dernière mise à jour : 6 décembre 2026, lot `.22` fondation de vérification 
 - Base actuelle de la PR : `9a006f95ea1820f4b5811ae0e97d9d7e349d4d3e` (PR #85, total quotidien de l'objectif Noël, après #84).
 - Branche de travail : `work/lugdurum-v3-indexeddb-d1`.
 - PR principale : [#78 — brouillon](https://github.com/Keryas777/lugdurum/pull/78).
-- Dernier HEAD distant vérifié : `1a0e7b5fdcaf66f9bfa154eea3de1aaf2c7dd2ea`; il contient les lots `.19` Frais, `.20` accueil/objectif et `.21` aperçu de vente rapide, plus les corrections de libellé, déconnexion, défilement mobile et sélection des produits vendables seuls. La PR #78 reste ouverte, non fusionnée, mergeable et en brouillon.
+- Dernier HEAD distant vérifié : `414ff30de19e56bd8f31e4ed6eee9f9f3079dc8c`; il contient les lots `.19` Frais, `.20` accueil/objectif, `.21` aperçu de vente rapide et `.22` socle de vérification SumUp. La PR #78 reste ouverte, non fusionnée et en brouillon. Le correctif de tests/UI indiqué ci-dessus est encore local jusqu'au prochain checkpoint.
 - Jalons précédents conservés : préparation du stock `.14` (`254c582…`) et synchronisation atomique du plan d'évènement `.15` (`f416b8d…`).
 - Production : aucune modification des pages, Apps Script, Google Sheets, SumUp ou PWA par ce chantier.
 - Workflows examinés : les workflows PR sont des validations ; les deux workflows Apps Script de déploiement sont déclenchés manuellement (`workflow_dispatch`). La branche V3 ne déclenche pas ces déploiements.
@@ -115,8 +115,8 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 
 ## Reprise autonome — lot `.22` vérification SumUp
 
-- Code actuellement en préparation sur le checkout de travail, à sauvegarder
-  sur la branche avant fin de session : migration D1
+- Code sauvegardé sur la branche au commit
+  `414ff30de19e56bd8f31e4ed6eee9f9f3079dc8c` : migration D1
   `db/migrations/0004_sumup_payment_attempts.sql`, `worker/sumup.mjs`, deux
   routes Worker et la version de stockage IndexedDB `2` avec transitions
   immuables pour `payment_attempts`.
@@ -141,17 +141,32 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
   consommer une référence une seule fois dans le même batch atomique que vente,
   lignes, mouvements et stock. Ne pas ouvrir les drapeaux tant que ce raccord
   et ses tests ne sont pas terminés.
+- Première CI sur ce lot : workflows V3 `47689266689`, vente rapide
+  `47689266979` et Apps Script `47689266997` réussissent. Le navigateur
+  `47689266654` échoue à `199/204` : trois assertions du stockage attendent
+  encore la version `1`, le long scénario mixte est interrompu par son délai
+  global de 30 s sous WebKit, et la réponse tardive de l'accueil remplace le
+  message de refus d'une journée étrangère. Correctifs locaux : attendre la
+  version IDB `2`, porter le délai de ce scénario à `60 s`, invalider la
+  lecture accueil en vol après le refus. L'exécution locale Playwright ne peut
+  pas démarrer : Chromium/WebKit ne sont pas installés dans le checkout.
 - Vérifications locales sur ce lot : suite Node `357/357`, dont les cas de
   création idempotente, lien au contexte vendeur, réponse SumUp simulée,
   discordance et credential absent; `node --check` des modules Worker/IDB et
-  `git diff --check` réussis. CI distante non lancée avant checkpoint. Aucun
-  appel réel SumUp, écriture D1, déploiement Worker ou modification production
-  n'a eu lieu pendant l'implémentation.
-- Prochaines actions : faire une dernière revue du diff; pousser le code et ce
-  journal par commit GitHub non-force sur la branche actuelle; attendre CI;
-  appliquer uniquement la migration `0004` à `lugdurum-v3-dev`; déployer
-  `.22` sur `lugdurum-api-v3-dev` en laissant les flags d'écriture/verif
-  désactivés et sans config SumUp; relire santé, schéma et bindings. Ensuite,
+  `git diff --check` réussis. Aucun appel réel SumUp, écriture D1, déploiement
+  Worker ou modification production n'a eu lieu pendant l'implémentation.
+- Préproduction relue le 6 décembre : Worker toujours en version `.17` à
+  100 % (`88abb1f3-3334-4a5e-828f-d68dd24d4a78`, déploiement
+  `04d5b1a2-52c6-42b1-9f19-37cec43d6728`); D1 toujours en `0001`–`0003`, 36
+  tables métier; bindings `AUTH_SECRET`, `CORS_ORIGINS`, `DB` et `ENVIRONMENT`
+  inchangés. Aucun drapeau métier/SumUp ni credential SumUp présent. Aucun
+  appel au service SumUp, écriture D1, paiement ou changement de production.
+- Prochaines actions : sauvegarder les corrections locales avec ce journal
+  dans un commit GitHub non-force sur la branche et relancer les workflows;
+  si tous sont verts, appliquer uniquement `0004` à `lugdurum-v3-dev`, puis
+  déployer `.22` sur `lugdurum-api-v3-dev` en gardant les drapeaux
+  d'écriture/vérification fermés et sans credential SumUp; relire santé,
+  schéma et bindings. Ensuite,
   raccorder la page locale à la persistance/aux routes, puis à la file et au
   lot de vente atomique avant toute ouverture préproduction.
 
