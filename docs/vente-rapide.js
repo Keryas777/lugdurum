@@ -1852,6 +1852,12 @@
     return { totalCents, cashCents, chequeCents, cbCents, valid: complete && split.valid };
   };
 
+  const mixedHasUncertainSale = () => {
+    const id = state.mixedPayment?.transactionId;
+    return Boolean(id && (state.failedTicket?.transaction?.transaction_id === id ||
+      readJson(STORAGE_KEYS.saleAttempt, null)?.transaction?.transaction_id === id));
+  };
+
   const openMixedPayment = () => {
     if (!els.mixedPaymentOverlay) return;
     const pending = getPendingSumup();

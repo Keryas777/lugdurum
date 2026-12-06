@@ -10,7 +10,7 @@ test('prévisualisation V3 reprend le cache historique dans IndexedDB sans vider
     localStorage.setItem('lugdurum_inscriptions_evenements', JSON.stringify(rows));
   }, legacyRows);
 
-  await page.goto('/inscriptions-evenements.html?backend=v3');
+  await page.goto('inscriptions-evenements.html?backend=v3');
   await expect(page.locator('.inscriptionCard')).toContainText('Salon local hors ligne');
   await expect(page.locator('#formStatus')).toContainText('Données IndexedDB affichées');
 
@@ -28,7 +28,7 @@ test('prévisualisation V3 reprend le cache historique dans IndexedDB sans vider
 });
 
 test('prévisualisation V3 enregistre une acceptation, son évènement et ses journées en une file locale', async ({ page }) => {
-  await page.goto('/inscriptions-evenements.html?backend=v3');
+  await page.goto('inscriptions-evenements.html?backend=v3');
   await page.locator('#nameInput').fill('Foire synthétique V3');
   await page.locator('#startDateInput').fill('2026-12-20');
   await page.locator('#endDateInput').fill('2026-12-21');
