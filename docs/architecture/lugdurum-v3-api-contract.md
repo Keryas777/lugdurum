@@ -150,36 +150,49 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
   client et ne revient pas vers Apps Script en cas d'erreur. L'aperçu dédié
   décrit ci-dessous utilise cette méthode; `vente-rapide.html` reste sur V2.
 
-### Aperçu local de vente rapide V3 (`.25`)
+### Aperçu local de vente rapide V3 (`.26`)
 
 - `vente-rapide-v3.html?backend=v3` n'est activé que sur `localhost` ou
   `127.0.0.1`, avec `environment: "development"` et
   `modules.quickSale: "v3"`. L'accueil lui transmet `journee_id`,
   `mission_id` (évènement) et `stock_mission_id` (mission de stock).
 - La connexion réutilise `LugdurumV3Auth` : la clé est vidée après connexion,
-  le jeton reste en mémoire et l'identité ne vient pas de localStorage. La page
-  normale et le parcours V2 restent inchangés.
+  le jeton reste en mémoire et l'identité vient de la session Worker, jamais
+  d'une préférence locale. Le parcours normal et V2 restent inchangés.
 - Catalogue, offres, journée, mission de stock et résumé des ventes sont lus
   via `GET /api/v3/vente-rapide-data`. L'instantané est borné au contexte,
   propre à l'utilisateur, conservé dans `sync_meta` et expiré après sept jours;
-  il peut être relu hors ligne. Un cache d'une autre journée ou mission ne
-  remplace pas le contexte demandé.
+  un cache d'une autre journée ou mission ne remplace pas le contexte demandé.
 - La page propose actuellement des bouteilles vendables à l'unité avec tarifs
   connus, en espèces ou par chèque. Après confirmation locale, une transaction,
   ses lignes, ses mouvements de sortie et l'opération `sale.create` sont
   ajoutés dans une seule transaction IndexedDB via `persistSaleBundle()`.
-  L'opération et la vente portent l'état local `pending`; la vente est
-  utilisateur/journée contextualisée et l'identifiant d'opération est stable
-  pour les tentatives de rejeu.
-- Cette sauvegarde reste sur l'appareil. La page ne charge pas le
-  synchroniseur, n'appelle pas `POST /api/v3/sync/sales`, n'écrit pas dans D1
-  et ne lance pas SumUp. La disponibilité du stock n'est pas encore validée
-  par le Worker pour ce parcours local; la vente doit rester en attente, sans
-  être présentée comme confirmée côté serveur. Les données V3 ne sont pas
-  reprises par l'application V2.
+  L'opération et la vente portent l'état local `pending`; l'identifiant
+  d'opération est stable pour les tentatives de rejeu.
+- La synchronisation n'est activée qu'avec le module
+  `quickSaleSync: "v3"` et le paramètre explicite `sync=v3`, en plus de
+  `backend=v3` et localhost/127.0.0.1. Le client ne sélectionne que les
+  opérations `sale.create` rattachées au vendeur authentifié. Les filtres
+  d'identifiant et de type sont appliqués par IndexedDB puis revérifiés avant
+  tout appel réseau; frais, opérations d'autres vendeurs et autres routes
+  restent intouchés. Le hostname du Worker de développement est vérifié
+  explicitement. Les modes sans `sync=v3`, V2 et la production ne synchronisent
+  pas ces ventes.
+- Une réponse `sale_write_disabled` conserve l'opération pour reprise
+  explicite lorsque le gate du Worker sera ouvert; `stock_conflict` reste en
+  intervention, sans écriture partielle. Les pannes réseau restent rejouables
+  avec délai progressif et identifiant idempotent. La transaction locale et la
+  file ne deviennent confirmées qu'après l'accusé Worker. En préproduction,
+  le Worker contrôle l'affectation et le stock puis écrit ventes, lignes,
+  mouvements et curseur de changement dans un batch D1 atomique.
+- Le test navigateur exerce le mode local sans sync, puis l'opt-in avec une
+  réponse simulée `sale_write_disabled` et une réponse simulée de confirmation;
+  il protège aussi les chemins Apps Script V2, frais, SumUp et stockage V2.
+  Ces mocks ne constituent pas une écriture D1 réelle; aucune vente n'a été
+  créée dans D1 par le lot `.26`.
 - Coffrets, offres complètes, remises, cadeaux, prix manuel 20 cL, annulation,
-  CB, paiement mixte, SumUp, validation atomique du stock et synchronisation
-  restent à migrer. Aucun paiement réel n'est lancé.
+  CB, paiement mixte et SumUp restent à migrer. Aucun paiement réel n'est lancé.
+
 ### Tentatives et vérification SumUp V3 (`.22`)
 
 - La migration `0004_sumup_payment_attempts.sql` ajoute une table technique

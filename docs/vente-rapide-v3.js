@@ -6,6 +6,8 @@
   const PREVIEW_ENABLED = Boolean(config.environment === "development" &&
     config.modules?.quickSale === "v3" && params.get("backend") === "v3" &&
     ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase()));
+  const SYNC_ENABLED = Boolean(PREVIEW_ENABLED && config.modules?.quickSaleSync === "v3" &&
+    params.get("sync") === "v3");
   const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
   const UNIT_20_PRICE_CENTS = 1500;
   const UNIT_20_PE_PRICE_CENTS = 1600;
@@ -18,6 +20,8 @@
     items: [],
     formatCl: 50,
     busy: false,
+    syncingSales: false,
+    syncRetryTimer: 0,
     offline: false,
     hasContext: false
   };
@@ -238,18 +242,188 @@
     void refreshPendingSaleCount();
   };
 
-  const refreshPendingSaleCount = async () => {
-    const db = storage();
-    if (!db || !state.userId) return;
+  const readSaleOperations = async (db = storage()) => {
+    if (!db || !state.userId) return [];
     const operations = await db.getAll("pending_operations").catch(() => []);
-    const count = operations.filter((operation) =>
+    return operations.filter((operation) =>
       String(operation?.user_id || "") === state.userId &&
-      String(operation?.type || "") === "sale.create" &&
-      String(operation?.state || "") !== "confirmed"
-    ).length;
-    text("#v3PendingSaleCount", count
-      ? `${count} vente locale${count === 1 ? "" : "s"} en attente de synchronisation`
+      String(operation?.type || "") === "sale.create"
+    );
+  };
+
+  const setSaleSyncStatus = (message, isError = false) => {
+    const element = qs("#v3PendingSaleSyncStatus");
+    if (!element) return;
+    element.textContent = String(message || "");
+    element.classList.toggle("error", Boolean(isError));
+  };
+
+  const refreshPendingSaleCount = async () => {
+    const operations = await readSaleOperations();
+    const unconfirmed = operations.filter((operation) => String(operation?.state || "") !== "confirmed");
+    const blocked = unconfirmed.filter((operation) => ["needs_intervention", "conflict"].includes(String(operation?.state || "")));
+    text("#v3PendingSaleCount", unconfirmed.length
+      ? `${unconfirmed.length} vente locale${unconfirmed.length === 1 ? "" : "s"} en attente${blocked.length ? ` · ${blocked.length} à traiter` : ""}`
       : "Aucune vente locale en attente de synchronisation.");
+    const ready = unconfirmed.some((operation) => ["pending", "retry", "syncing"].includes(String(operation?.state || "")));
+    const retryableGate = unconfirmed.some((operation) =>
+      String(operation?.state || "") === "needs_intervention" &&
+      String(operation?.last_error || "") === "sale_write_disabled"
+    );
+    const syncButton = qs("#v3SaleSyncButton");
+    if (syncButton) {
+      syncButton.hidden = !SYNC_ENABLED;
+      syncButton.disabled = !SYNC_ENABLED || state.syncingSales || !ready;
+    }
+    const retryButton = qs("#v3SaleSyncRetry");
+    if (retryButton) {
+      retryButton.hidden = !SYNC_ENABLED || !retryableGate;
+      retryButton.disabled = !SYNC_ENABLED || state.syncingSales || !retryableGate;
+    }
+    if (!SYNC_ENABLED) {
+      setSaleSyncStatus("La synchronisation n’est pas activée dans cette vue.");
+    } else if (retryableGate) {
+      setSaleSyncStatus("Le Worker de développement garde les écritures verrouillées. La vente reste conservée localement.");
+    } else if (blocked.length) {
+      setSaleSyncStatus("Une vente requiert une vérification avant tout nouvel envoi.", true);
+    }
+  };
+
+  const validateSaleSyncEndpoint = () => {
+    if (config.environment !== "development") throw new Error("Le Worker de développement n’est pas configuré.");
+    let endpoint;
+    try { endpoint = new URL(String(config.apiBaseUrl || "")); }
+    catch { throw new Error("URL du Worker V3 invalide."); }
+    if (endpoint.protocol !== "https:" ||
+        endpoint.hostname !== "lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev" ||
+        !["", "/"].includes(endpoint.pathname) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+      throw new Error("La synchronisation doit utiliser le Worker Lugdurum de développement.");
+    }
+    return endpoint;
+  };
+
+  const scheduleSaleRetry = (operationIds, nextAttemptAt) => {
+    const nextAt = Date.parse(nextAttemptAt || "");
+    if (!Number.isFinite(nextAt)) return;
+    if (state.syncRetryTimer) window.clearTimeout(state.syncRetryTimer);
+    state.syncRetryTimer = window.setTimeout(() => {
+      state.syncRetryTimer = 0;
+      void syncPendingSales({ operationIds });
+    }, Math.max(1000, nextAt - Date.now()));
+  };
+
+  const syncPendingSales = async (options = {}) => {
+    if (!SYNC_ENABLED || state.syncingSales) return;
+    const auth = window.LugdurumV3Auth;
+    if (!auth?.isAuthenticated?.() || !auth?.getAccessToken) {
+      setSaleSyncStatus("Reconnecte-toi pour envoyer les ventes locales.", true);
+      return;
+    }
+    const db = storage();
+    if (!db?.getAll || !db?.updateOperation || !window.LugdurumSyncV3?.create) {
+      setSaleSyncStatus("Le stockage ou le synchroniseur V3 est indisponible.", true);
+      return;
+    }
+    const requestedIds = new Set((Array.isArray(options.operationIds) ? options.operationIds : [])
+      .map((value) => String(value || "").trim()).filter(Boolean));
+    let operations = await readSaleOperations(db);
+    if (requestedIds.size) operations = operations.filter((operation) => requestedIds.has(String(operation.operation_id || "")));
+
+    if (options.retryWriteDisabled === true) {
+      const now = new Date().toISOString();
+      const blocked = operations.filter((operation) =>
+        String(operation.state || "") === "needs_intervention" &&
+        String(operation.last_error || "") === "sale_write_disabled"
+      );
+      for (const operation of blocked) {
+        await db.updateOperation(operation.operation_id, {
+          state: "pending",
+          next_attempt_at: now,
+          last_error: "",
+          needs_intervention_at: "",
+          claimed_by: "",
+          lease_until: ""
+        });
+      }
+      operations = await readSaleOperations(db);
+      if (requestedIds.size) operations = operations.filter((operation) => requestedIds.has(String(operation.operation_id || "")));
+    }
+
+    const nowMs = Date.now();
+    const eligible = operations.filter((operation) => {
+      const currentState = String(operation.state || "");
+      if (currentState === "pending") return true;
+      if (currentState !== "retry") return false;
+      const nextAttempt = Date.parse(operation.next_attempt_at || "");
+      return !Number.isFinite(nextAttempt) || nextAttempt <= nowMs;
+    });
+    const futureRetries = operations.filter((operation) => String(operation.state || "") === "retry")
+      .map((operation) => ({ operation_id: operation.operation_id, next_attempt_at: Date.parse(operation.next_attempt_at || "") }))
+      .filter((operation) => Number.isFinite(operation.next_attempt_at) && operation.next_attempt_at > nowMs);
+    if (!eligible.length) {
+      await refreshPendingSaleCount();
+      if (futureRetries.length) {
+        const nextAttempt = Math.min(...futureRetries.map((operation) => operation.next_attempt_at));
+        scheduleSaleRetry(futureRetries.map((operation) => operation.operation_id), new Date(nextAttempt).toISOString());
+        setSaleSyncStatus("Nouvelle tentative programmée; la vente reste en attente.");
+      } else if (!operations.some((operation) => ["needs_intervention", "conflict"].includes(String(operation.state || "")))) {
+        setSaleSyncStatus(operations.some((operation) => String(operation.state || "") === "confirmed")
+          ? "Aucune vente locale en attente."
+          : "Aucune vente prête à être envoyée.");
+      }
+      return;
+    }
+
+    let endpoint;
+    try { endpoint = validateSaleSyncEndpoint(); }
+    catch (error) {
+      setSaleSyncStatus(error.message, true);
+      return;
+    }
+
+    state.syncingSales = true;
+    await refreshPendingSaleCount();
+    setSaleSyncStatus("Envoi des ventes sélectionnées au Worker de développement…");
+    try {
+      const sync = window.LugdurumSyncV3.create({
+        baseUrl: endpoint.origin,
+        storage: db,
+        getAccessToken: () => auth.getAccessToken()
+      });
+      const result = await sync.syncOnce({
+        limit: Math.min(100, eligible.length),
+        operationIds: eligible.map((operation) => operation.operation_id),
+        operationTypes: ["sale.create"]
+      });
+      const firstIssue = result.results?.find((item) => item.state === "needs_intervention" || item.state === "conflict");
+      if (firstIssue?.error === "sale_write_disabled") {
+        setSaleSyncStatus("Le Worker de développement garde les écritures verrouillées. La vente reste conservée localement.");
+      } else if (firstIssue?.error === "stock_conflict") {
+        setSaleSyncStatus("Le Worker signale un conflit de stock. La vente reste locale et doit être vérifiée.", true);
+      } else if (result.blocked) {
+        setSaleSyncStatus("La synchronisation est bloquée : reconnecte-toi puis réessaie.", true);
+      } else if (result.processed > 0) {
+        setSaleSyncStatus(`${result.processed} vente${result.processed === 1 ? "" : "s"} confirmée${result.processed === 1 ? "" : "s"} par le Worker.`);
+      } else if (result.retried > 0) {
+        setSaleSyncStatus("Le Worker est injoignable. La vente reste conservée et sera réessayée.");
+        const retryResults = (result.results || []).filter((item) => item.state === "retry" && item.next_attempt_at);
+        if (retryResults.length) {
+          const nextAt = Math.min(...retryResults.map((item) => Date.parse(item.next_attempt_at)).filter(Number.isFinite));
+          if (Number.isFinite(nextAt)) scheduleSaleRetry(retryResults.map((item) => item.operation_id), new Date(nextAt).toISOString());
+        }
+      } else if (result.deferred > 0) {
+        setSaleSyncStatus("La nouvelle tentative est programmée; la vente reste en attente.");
+      } else if (firstIssue) {
+        setSaleSyncStatus("Une vente requiert une vérification avant tout nouvel envoi.", true);
+      } else {
+        setSaleSyncStatus("Aucune confirmation reçue; les ventes restent sur cet appareil.", true);
+      }
+    } catch (error) {
+      setSaleSyncStatus(`Synchronisation impossible : ${error.message}. La vente reste conservée localement.`, true);
+    } finally {
+      state.syncingSales = false;
+      await refreshPendingSaleCount();
+    }
   };
 
   const loadAndRender = async () => {
@@ -421,7 +595,8 @@
       state.items = [];
       renderCart();
       await refreshPendingSaleCount();
-      setStatus(`Vente enregistrée sur cet appareil · ${formatCurrency(toCents(bundle.transaction.total_catalogue_ttc))} · en attente de synchronisation. Aucune écriture Worker/D1 n’a été tentée.`);
+      setStatus(`Vente enregistrée sur cet appareil · ${formatCurrency(toCents(bundle.transaction.total_catalogue_ttc))} · en attente de synchronisation.`);
+      if (SYNC_ENABLED) void syncPendingSales({ operationIds: [bundle.operation.operation_id] });
     } catch (error) {
       setStatus(`Vente non enregistrée : ${error.message}`, true);
     } finally {
@@ -457,6 +632,7 @@
     const app = qs("#v3QuickSaleApp");
     if (app) app.hidden = false;
     await loadAndRender();
+    if (SYNC_ENABLED) void syncPendingSales();
   };
 
   if (!PREVIEW_ENABLED) {
@@ -466,10 +642,16 @@
     const error = qs("#v3LocalOnlyError");
     if (error) error.hidden = false;
   } else {
+    setSaleSyncStatus(SYNC_ENABLED
+      ? "La synchronisation V3 est activée pour cet essai local."
+      : "La synchronisation n’est pas activée dans cette vue.");
     window.addEventListener("lugdurum-v3-auth-change", (event) => { void handleAuthChange(event.detail || {}); });
     qs("#v3SaleRefresh")?.addEventListener("click", () => { void loadAndRender(); });
     qs("#v3SaleLogout")?.addEventListener("click", () => window.LugdurumV3Auth?.logout?.());
     qs("#v3SaveSale")?.addEventListener("click", () => { void saveSaleLocally(); });
+    qs("#v3SaleSyncButton")?.addEventListener("click", () => { void syncPendingSales(); });
+    qs("#v3SaleSyncRetry")?.addEventListener("click", () => { void syncPendingSales({ retryWriteDisabled: true }); });
+    window.addEventListener("online", () => { if (SYNC_ENABLED) void syncPendingSales(); });
     qs("#v3ProductGrid")?.addEventListener("click", (event) => {
       const button = event.target?.closest?.("[data-add-sku]");
       if (button && !button.disabled) addProduct(button.dataset.addSku);

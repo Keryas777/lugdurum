@@ -97,6 +97,45 @@ test('sync posts one sale, then atomically marks its local record confirmed', as
   assert.equal(transaction.server_cursor, 64);
 });
 
+test('sync can target only selected sale operations without flushing other users or business queues', async () => {
+  const storage = makeStorage();
+  const ignoredSale = await queueSale(storage, 'FILTER_IGNORED');
+  const selectedSale = await queueSale(storage, 'FILTER_SELECTED');
+  const fee = {
+    frais_id: 'TEST_SYNC_FILTER_FEE_001', mission_id: 'TEST_SYNC_EVENT',
+    stock_mission_id: 'TEST_SYNC_STOCK', journee_id: 'TEST_SYNC_DAY',
+    date: '2026-12-05', montant_ttc: '4.25', _server_revision: 0,
+    user_id: 'TEST_SYNC_USER'
+  };
+  const feeOperation = {
+    operation_id: 'TEST_SYNC_FILTER_FEE_OP_001', type: 'fee.upsert',
+    payload: { frais: fee, expected_revision: 0 },
+    user_id: 'TEST_SYNC_USER', created_at: FIXED_NOW.toISOString(),
+    next_attempt_at: FIXED_NOW.toISOString()
+  };
+  await storage.persistEntityOperation('frais', fee, feeOperation);
+  const requests = [];
+  const sync = createSync(storage, async (url, options) => {
+    requests.push({ url, options });
+    return new Response(JSON.stringify({ ok: true, status: 'confirmed', idempotent: false, server_cursor: 93 }), {
+      status: 201, headers: { 'content-type': 'application/json' }
+    });
+  });
+
+  const result = await sync.syncOnce({
+    limit: 25,
+    operationIds: [selectedSale.operation.operation_id],
+    operationTypes: ['sale.create']
+  });
+  assert.equal(result.processed, 1);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, 'https://v3-dev.example/api/v3/sync/sales');
+  assert.equal(JSON.parse(requests[0].options.body).operation_id, selectedSale.operation.operation_id);
+  assert.equal((await storage.get('pending_operations', selectedSale.operation.operation_id)).state, 'confirmed');
+  assert.equal((await storage.get('pending_operations', ignoredSale.operation.operation_id)).state, 'pending');
+  assert.equal((await storage.get('pending_operations', feeOperation.operation_id)).state, 'pending');
+});
+
 test('sync carries the verified SumUp attempt ID with the sale bundle', async () => {
   const storage = makeStorage();
   const bundle = saleBundle('SUMUP');

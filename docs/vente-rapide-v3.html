@@ -19,12 +19,13 @@
           window.LugdurumV3Config = {
             environment: "development",
             apiBaseUrl: "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev",
-            modules: { quickSale: "v3" }
+            modules: { quickSale: "v3", quickSaleSync: "v3" }
           };
         }
       })();
     </script>
     <script src="./lugdurum-storage-v3.js?v=2" defer></script>
+    <script src="./lugdurum-sync-v3.js?v=1" defer></script>
     <script src="./lugdurum-v3-auth.js?v=2" defer></script>
     <script src="./lugdurum-api.js?v=31" defer></script>
     <script src="./vente-rapide-v3.js?v=1" defer></script>
@@ -58,7 +59,7 @@
       </section>
 
       <main id="v3QuickSaleApp" class="v3QuickSaleApp" hidden>
-        <p class="v3SaleNotice"><strong>Préproduction V3 locale.</strong> La vente est enregistrée atomiquement dans IndexedDB et la file V3 de cet appareil. L’écriture du Worker reste verrouillée; la vente n’est donc pas synchronisée vers D1. La disponibilité du stock n’est pas encore validée dans cette étape. Cet aperçu ne lance pas SumUp.</p>
+        <p class="v3SaleNotice"><strong>Préproduction V3 locale.</strong> La vente est d’abord conservée atomiquement dans IndexedDB. La synchronisation vers D1 n’est tentée qu’avec <code>sync=v3</code>; le Worker contrôle le stock et peut refuser l’écriture. CB, paiement mixte et SumUp restent désactivés. Cet aperçu ne lance pas SumUp.</p>
         <button id="v3SaleLogout" class="v3SaleButton ghost v3SaleLogout" type="button">Fermer la session V3</button>
         <section class="v3SalePanel v3SaleContext" aria-labelledby="v3SaleContextTitle">
           <div>
@@ -105,6 +106,9 @@
             <h2 id="v3QueueTitle">File de ventes V3</h2>
           </div>
           <p id="v3PendingSaleCount" class="v3QueueCount">Aucune vente locale en attente de synchronisation.</p>
+          <p id="v3PendingSaleSyncStatus" class="v3SaleStatus" role="status" aria-live="polite">La synchronisation n’est pas activée dans cette vue.</p>
+          <button id="v3SaleSyncButton" class="v3SaleButton ghost" type="button" hidden disabled>Synchroniser les ventes en attente</button>
+          <button id="v3SaleSyncRetry" class="v3SaleButton ghost" type="button" hidden>Réessayer après réouverture du Worker</button>
           <p class="v3SaleMuted">Les ventes restent dans IndexedDB jusqu’à confirmation du Worker. Elles ne sont pas reprises par l’application V2.</p>
         </section>
 

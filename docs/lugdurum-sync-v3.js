@@ -64,7 +64,18 @@
       if (!accessToken) return { ok: false, blocked: "authentication_required", processed: 0, results: [] };
 
       const limit = Math.max(1, Math.min(100, Number(optionsForRun.limit) || 25));
-      const queued = await storage.listPendingOperations(limit, currentTime().toISOString());
+      const requestedIds = Array.isArray(optionsForRun.operationIds)
+        ? optionsForRun.operationIds : optionsForRun.operationId ? [optionsForRun.operationId] : [];
+      const operationIds = new Set(requestedIds.map((value) => String(value || "").trim()).filter(Boolean));
+      const requestedTypes = Array.isArray(optionsForRun.operationTypes)
+        ? optionsForRun.operationTypes : optionsForRun.operationType ? [optionsForRun.operationType] : [];
+      const operationTypes = new Set(requestedTypes.map((value) => String(value || "").trim()).filter(Boolean));
+      const filters = { operationIds: [...operationIds], operationTypes: [...operationTypes] };
+      const listed = await storage.listPendingOperations(limit, currentTime().toISOString(), filters);
+      const queued = listed
+        .filter((operation) => !operationIds.size || operationIds.has(String(operation.operation_id || "")))
+        .filter((operation) => !operationTypes.size || operationTypes.has(String(operation.type || "")))
+        .slice(0, limit);
       const results = [];
       for (const operation of queued) {
         const dueAt = Date.parse(operation.next_attempt_at || "");

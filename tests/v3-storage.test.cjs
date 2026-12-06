@@ -607,6 +607,35 @@ test('claims a sync operation atomically and allows recovery after its lease exp
   assert.equal(recovery.operation.claimed_by, 'tab-c');
 });
 
+test('filters pending operations by IDs and types before applying the batch limit', async () => {
+  const storage = makeStorage();
+  const firstSale = saleBundle('FILTER_FIRST');
+  const selectedSale = saleBundle('FILTER_SELECTED');
+  await storage.persistSaleBundle(firstSale);
+  await storage.persistSaleBundle(selectedSale);
+  const fee = {
+    frais_id: 'TEST_FILTER_FEE_001', user_id: 'TEST_VENDOR_FILTER_SELECTED',
+    journee_id: 'TEST_DAY_FILTER_SELECTED', stock_mission_id: 'TEST_STOCK_FILTER_SELECTED',
+    montant_ttc: 4.25
+  };
+  await storage.persistEntityOperation('frais', fee, {
+    operation_id: 'TEST_FILTER_FEE_OP_001',
+    type: 'fee.upsert',
+    payload: { frais: fee, expected_revision: 0 },
+    user_id: fee.user_id
+  });
+
+  const now = new Date().toISOString();
+  const salesOnly = await storage.listPendingOperations(10, now, { operationTypes: ['sale.create'] });
+  assert.deepEqual(salesOnly.map((operation) => operation.operation_id).sort(),
+    [firstSale.operation.operation_id, selectedSale.operation.operation_id].sort());
+  const selectedOnly = await storage.listPendingOperations(1, now, {
+    operationIds: [selectedSale.operation.operation_id],
+    operationTypes: ['sale.create']
+  });
+  assert.deepEqual(selectedOnly.map((operation) => operation.operation_id), [selectedSale.operation.operation_id]);
+});
+
 test('a not-yet-due retry does not crowd a ready sale out of the sync batch', async () => {
   const storage = makeStorage();
   const now = new Date('2026-12-05T22:00:00.000Z');

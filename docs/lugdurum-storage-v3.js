@@ -1463,10 +1463,14 @@
       });
     }
 
-    async function listPendingOperations(limit = 100, asOf = nowIso()) {
+    async function listPendingOperations(limit = 100, asOf = nowIso(), filters = {}) {
       const rows = await getAll("pending_operations", { limit: 5000 });
       const nowMs = Date.parse(asOf);
       const maxRows = Math.max(0, Math.min(500, Number(limit) || 100));
+      const operationIds = new Set((Array.isArray(filters.operationIds) ? filters.operationIds : [])
+        .map((value) => String(value || "").trim()).filter(Boolean));
+      const operationTypes = new Set((Array.isArray(filters.operationTypes) ? filters.operationTypes : [])
+        .map((value) => String(value || "").trim()).filter(Boolean));
       return rows
         .filter((row) => {
           const state = String(row.state);
@@ -1477,6 +1481,8 @@
           const leaseUntil = Date.parse(row.lease_until || "");
           return state === "syncing" && (!Number.isFinite(leaseUntil) || !Number.isFinite(nowMs) || leaseUntil <= nowMs);
         })
+        .filter((row) => !operationIds.size || operationIds.has(String(row.operation_id || "")))
+        .filter((row) => !operationTypes.size || operationTypes.has(String(row.type || "")))
         .sort((left, right) => String(left.created_at).localeCompare(String(right.created_at)))
         .slice(0, maxRows);
     }

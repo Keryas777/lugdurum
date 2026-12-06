@@ -12,6 +12,7 @@ const stockId = 'TEST_STOCK_PREPROD_01';
 test('vente rapide V3 lit le Worker puis enregistre une vente durable locale sans synchroniser ni lancer SumUp', async ({ page }) => {
   const calls = [];
   const requestedUrls = [];
+  const saleSyncBodies = [];
   await page.addInitScript(() => {
     localStorage.setItem('lugdurum_transactions_cache', 'legacy-sales-cache');
     localStorage.setItem('lugdurum_mouvements_stock', 'legacy-stock-cache');
@@ -55,6 +56,20 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
           expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
           authenticated_user: { user_id: userId, nom: 'Préproduction', role: 'vendeur' }
         })
+      });
+      return;
+    }
+    if (url.pathname === '/api/v3/sync/sales') {
+      expect(request.method()).toBe('POST');
+      expect(request.headers().authorization).toBe(`Bearer ${accessToken}`);
+      saleSyncBodies.push(JSON.parse(request.postData() || '{}'));
+      const attempt = saleSyncBodies.length;
+      await route.fulfill({
+        status: attempt === 1 ? 503 : 201,
+        headers: { ...cors, 'content-type': 'application/json' },
+        body: JSON.stringify(attempt === 1
+          ? { ok: false, error: 'sale_write_disabled' }
+          : { ok: true, status: 'confirmed', idempotent: false, transaction_id: 'local', line_count: 1, movement_count: 1, server_cursor: 64 })
       });
       return;
     }
@@ -168,7 +183,7 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
     'POST /api/v3/auth/login', 'GET /api/v3/vente-rapide-data'
   ]);
   expect(calls.some(call => call.pathname.includes('sync/sales'))).toBe(false);
-  expect(requestedUrls.some(url => url.includes('script.google.com/macros/') || /sumup/i.test(url))).toBe(false);
+
   const storedState = await page.evaluate(() => ({
     sales: localStorage.getItem('lugdurum_transactions_cache'),
     movements: localStorage.getItem('lugdurum_mouvements_stock'),
@@ -182,7 +197,47 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
     pending: JSON.stringify([{ action: 'v2-sentinel', payload: { marker: 'must-not-send' } }]),
     sync: 'legacy-sync-state'
   });
-  expect(storedState.values.join('\n')).not.toContain(accessKey);
-  expect(storedState.values.join('\n')).not.toContain(accessToken);
+  expect(storedState.values.join('\\n')).not.toContain(accessKey);
+  expect(storedState.values.join('\\n')).not.toContain(accessToken);
 
+  await page.goto(`vente-rapide-v3.html?backend=v3&sync=v3&journee_id=${dayId}&stock_mission_id=${stockId}`);
+  await expect(page.locator('#v3AuthPanel')).toBeVisible();
+  await page.locator('#v3AuthUserId').fill(userId);
+  await page.locator('#v3AuthAccessKey').fill(accessKey);
+  await page.locator('#v3AuthSubmit').click();
+  await expect(page.locator('#v3AuthSession')).toContainText('Préproduction (vendeur)');
+  await expect(page.locator('#v3PendingSaleSyncStatus')).toContainText('écritures verrouillées');
+  await expect(page.locator('#v3SaleSyncRetry')).toBeVisible();
+  const afterGateClosed = await page.evaluate(async () => {
+    const db = window.LugdurumStorageV3.create();
+    const [transactions, operations] = await Promise.all([
+      db.getAll('transactions'), db.getAll('pending_operations')
+    ]);
+    return { transactions, operations };
+  });
+  expect(afterGateClosed.transactions[0]).toMatchObject({ sync_status: 'pending' });
+  expect(afterGateClosed.operations[0]).toMatchObject({ state: 'needs_intervention', last_error: 'sale_write_disabled' });
+
+  await page.locator('#v3SaleSyncRetry').click();
+  await expect(page.locator('#v3PendingSaleSyncStatus')).toContainText('vente confirmée par le Worker');
+  await expect(page.locator('#v3PendingSaleCount')).toContainText('Aucune vente locale en attente');
+  const finalState = await page.evaluate(async () => {
+    const db = window.LugdurumStorageV3.create();
+    const [transactions, operations] = await Promise.all([
+      db.getAll('transactions'), db.getAll('pending_operations')
+    ]);
+    return { transactions, operations };
+  });
+  expect(finalState.transactions[0]).toMatchObject({ sync_status: 'confirmed', server_cursor: 64 });
+  expect(finalState.operations[0]).toMatchObject({ state: 'confirmed', type: 'sale.create', user_id: userId });
+  expect(saleSyncBodies).toHaveLength(2);
+  expect(saleSyncBodies[0].operation_id).toBe(persisted.operations[0].operation_id);
+  expect(saleSyncBodies[1].operation_id).toBe(saleSyncBodies[0].operation_id);
+  expect(calls.map(call => `${call.method} ${call.pathname}`)).toEqual([
+    'POST /api/v3/auth/login', 'GET /api/v3/vente-rapide-data',
+    'POST /api/v3/auth/login', 'GET /api/v3/vente-rapide-data',
+    'POST /api/v3/sync/sales', 'POST /api/v3/sync/sales'
+  ]);
+  expect(calls.some(call => call.pathname === '/api/v3/sync/fees')).toBe(false);
+  expect(requestedUrls.some(url => url.includes('script.google.com/macros/') || /sumup/i.test(url))).toBe(false);
 });
