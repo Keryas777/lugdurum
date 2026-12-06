@@ -122,7 +122,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.6');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.7');
   assert.equal(body.schema_version, '0001');
   assert.equal(queries.length, 2);
 });
@@ -247,6 +247,104 @@ test('seller core-data is restricted to their authorized days and blocks private
   const clients = await get(new URLSearchParams({ tables: 'clients' }));
   assert.equal(clients.status, 403);
   assert.equal((await clients.json()).error, 'table_not_authorized');
+});
+
+test('quick-sale read returns catalog, selected shared-stock context and paid day totals without stock history', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`UPDATE transactions SET statut=?, paiement_statut=?, mode_paiement=?,
+    montant_esp=?, montant_cb=?, montant_chq=? WHERE transaction_id=?`)
+    .run('validee', 'PAYE', 'MIXTE', '10.00', '5.00', '3.00', 'TEST_TX_20261205_001');
+  h.database.prepare(`INSERT INTO transactions
+    (transaction_id, mission_id, stock_mission_id, journee_id, user_id, statut, paiement_statut,
+     total_encaisse_ttc, mode_paiement, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_TX_PENDING', 'TEST_EVENT_20261205', 'TEST_STOCK_20261205', 'TEST_DAY_20261205',
+      'TEST_USER_JEROME', 'paiement_en_attente', 'en_attente', '27.00', 'CB');
+
+  const response = await handleRequest(new Request(
+    'https://dev.example/api/v3/vente-rapide-data?stock_mission_id=TEST_STOCK_20261205&journee_id=TEST_DAY_20261205',
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.api_mode, 'getVenteRapideData');
+  assert.equal(result.context_missing, false);
+  assert.equal(result.stock_mission_id, 'TEST_STOCK_20261205');
+  assert.equal(result.journee_id, 'TEST_DAY_20261205');
+  assert.equal(result.stockMission.mission_id, 'TEST_STOCK_20261205');
+  assert.equal(result.catalogue[0].format_cl, 50);
+  assert.equal(result.catalogue[0].actif, true);
+  assert.equal(result.offresVente.length, 0);
+  assert.deepEqual(result.transactions.map((transaction) => transaction.transaction_id), ['TEST_TX_20261205_001']);
+  assert.equal(result.resume.ca_jour_ttc, 18);
+  assert.deepEqual(result.resume.by_payment, { ESP: 10, CB: 5, CHQ: 3 });
+  assert.equal(result.tables.mouvementsStock.length, 0);
+  assert.equal(result.mouvements_stock_loaded, false);
+});
+
+test('quick-sale read does not reveal or select a day outside the seller assignment', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO missions_stock
+    (mission_id, nom, statut, stock_prepare, closed_at, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, '', 0, '{}', 'worker-test')`)
+    .run('TEST_STOCK_PRIVATE', 'Private fixture mission', 'EN_COURS', 'true');
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_DAY_PRIVATE', 'TEST_EVENT_PRIVATE', 'TEST_STOCK_PRIVATE', '2026-12-05', 'EN_COURS', '[]');
+
+  const response = await handleRequest(new Request(
+    'https://dev.example/api/v3/vente-rapide-data?stock_mission_id=TEST_STOCK_PRIVATE&journee_id=TEST_DAY_PRIVATE',
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.context_missing, true);
+  assert.equal(result.stockMission, null);
+  assert.equal(result.journee, null);
+  assert.equal(result.transactions.length, 0);
+  assert.equal(result.catalogue.length, 1);
+});
+
+test('quick-sale totals stay complete when the transaction preview is capped at 500 rows', async () => {
+  const h = await saleHarness();
+  const insert = h.database.prepare(`INSERT INTO transactions
+    (transaction_id, mission_id, stock_mission_id, journee_id, user_id, statut, paiement_statut,
+     total_encaisse_ttc, mode_paiement, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, 'validee', 'PAYE', '1.00', 'ESP', 0, '{}', 'worker-test')`);
+  for (let index = 0; index < 500; index += 1) {
+    insert.run(`TEST_TX_VOLUME_${String(index).padStart(3, '0')}`, 'TEST_EVENT_20261205',
+      'TEST_STOCK_20261205', 'TEST_DAY_20261205', 'TEST_USER_JEROME');
+  }
+  h.database.prepare(`UPDATE transactions SET statut='validee', paiement_statut='PAYE'
+    WHERE transaction_id='TEST_TX_20261205_001'`).run();
+
+  const response = await handleRequest(new Request(
+    'https://dev.example/api/v3/vente-rapide-data?journee_id=TEST_DAY_20261205',
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.transactions.length, 500);
+  assert.equal(result.transactions_count, 501);
+  assert.equal(result.transactions_truncated, true);
+  assert.equal(result.resume.nb_transactions, 501);
+  assert.equal(result.resume.ca_jour_ttc, 518);
+  assert.equal(result.resume.by_payment.ESP, 500);
+  assert.equal(result.resume.by_payment.ESPECES, 18);
+  assert.equal(result.transactions_pagination.has_more, true);
+  assert.ok(result.transactions_pagination.next_cursor);
+
+  const nextResponse = await handleRequest(new Request(
+    `https://dev.example/api/v3/vente-rapide-data?journee_id=TEST_DAY_20261205&transactions_cursor=${encodeURIComponent(result.transactions_pagination.next_cursor)}`,
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  const next = await nextResponse.json();
+  assert.equal(next.transactions.length, 1);
+  assert.equal(next.transactions_pagination.has_more, false);
+  assert.equal(next.transactions_pagination.next_cursor, null);
+  assert.equal(next.resume.nb_transactions, 501);
 });
 
 test('seller user listing omits email and exposes active profiles only', async () => {

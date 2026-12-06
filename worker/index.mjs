@@ -1,6 +1,6 @@
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.6";
+const API_VERSION = "lugdurum-api-v3-dev.7";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -393,6 +393,301 @@ async function readCoreData(url, env, authUser) {
     }
   }
   return json(response);
+}
+
+function normalizedStatus(value) {
+  return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .trim().toLowerCase().replace(/\s+/g, "_");
+}
+
+function isCancelledOrClosed(row) {
+  const status = normalizedStatus(row?.statut || row?.status || row?.paiement_statut);
+  return Boolean(row?.closed_at) || ["annule", "annulee", "refuse", "refusee", "cloture", "cloturee", "termine", "terminee"]
+    .includes(status);
+}
+
+function isHistoricalDay(row) {
+  return String(row?.source || "").trim().toUpperCase() === "SAISIE_HISTORIQUE" ||
+    String(row?.journee_id || "").startsWith("J_HIST_") ||
+    String(row?.mission_id || row?.evenement_id || "").startsWith("EVT_HIST_") ||
+    String(row?.stock_mission_id || "").startsWith("MST_HIST_");
+}
+
+function isSaleIncludedInQuickSummary(transaction) {
+  const status = normalizedStatus(transaction?.statut);
+  const paymentStatus = normalizedStatus(transaction?.paiement_statut);
+  const excluded = new Set(["paiement_en_attente", "sumup_lance", "partiellement_paye", "en_attente", "attente",
+    "annule", "annulee", "refuse", "refusee", "rembourse", "remboursee"]);
+  if (excluded.has(status) || excluded.has(paymentStatus)) return false;
+  return new Set(["validee", "valide", "cloture", "cloturee"]).has(status) ||
+    new Set(["paye", "payee"]).has(paymentStatus);
+}
+
+function centsFromReadValue(value) {
+  const normalized = String(value ?? "").trim().replace(/\s/g, "").replace(",", ".");
+  if (!normalized) return 0;
+  const amount = Number(normalized);
+  return Number.isFinite(amount) ? Math.round((amount + Number.EPSILON) * 100) : 0;
+}
+
+function amountFromTransactionCents(transaction) {
+  for (const field of ["total_encaisse_ttc", "total_encaisse", "total_catalogue_ttc", "total_catalogue"]) {
+    if (transaction?.[field] !== undefined && transaction[field] !== null && String(transaction[field]).trim() !== "") {
+      return centsFromReadValue(transaction[field]);
+    }
+  }
+  return 0;
+}
+
+function paidTransactionFilterSql() {
+  return `lower(trim(coalesce(statut, ''))) NOT IN ('paiement_en_attente','sumup_lance','partiellement_paye','en_attente','attente','annule','annulee','annulé','annulée','refuse','refusee','refusé','refusée','rembourse','remboursee','remboursé','remboursée')
+    AND lower(trim(coalesce(paiement_statut, ''))) NOT IN ('paiement_en_attente','sumup_lance','partiellement_paye','en_attente','attente','annule','annulee','annulé','annulée','refuse','refusee','refusé','refusée','rembourse','remboursee','remboursé','remboursée')
+    AND (lower(trim(coalesce(statut, ''))) IN ('validee','valide','validée','validé','cloture','cloturee','clôture','clôturée')
+      OR lower(trim(coalesce(paiement_statut, ''))) IN ('paye','payee','payé','payée'))`;
+}
+
+function centsSql(column) {
+  return `ROUND(CAST(REPLACE(REPLACE(TRIM(COALESCE(NULLIF(${column}, ''), '0')), ' ', ''), ',', '.') AS REAL) * 100)`;
+}
+
+async function readQuickSaleSummary(env, dayId, authUser) {
+  const where = ['"journee_id" = ?', paidTransactionFilterSql()];
+  const bindings = [dayId];
+  if (authUser.role === "vendeur") {
+    where.push(sellerScopeSql("transactions", authUser.user_id));
+    bindings.push(authUser.user_id);
+  }
+  const total = `COALESCE(NULLIF(total_encaisse_ttc, ''), NULLIF(total_catalogue_ttc, ''), '0')`;
+  const result = await env.DB.prepare(`SELECT UPPER(TRIM(COALESCE(NULLIF(mode_paiement, ''), 'AUTRE'))) AS mode,
+    COUNT(*) AS tickets,
+    COALESCE(SUM(${centsSql(total)}), 0) AS total_cents,
+    COALESCE(SUM(${centsSql("montant_esp")}), 0) AS cash_cents,
+    COALESCE(SUM(${centsSql("montant_cb")}), 0) AS card_cents,
+    COALESCE(SUM(${centsSql("montant_chq")}), 0) AS cheque_cents,
+    SUM(CASE WHEN (montant_esp IS NOT NULL AND trim(montant_esp) <> '') OR
+      (montant_cb IS NOT NULL AND trim(montant_cb) <> '') OR
+      (montant_chq IS NOT NULL AND trim(montant_chq) <> '') THEN 1 ELSE 0 END) AS breakdown_count
+    FROM transactions WHERE ${where.join(" AND ")} GROUP BY UPPER(TRIM(COALESCE(NULLIF(mode_paiement, ''), 'AUTRE')))`)
+    .bind(...bindings).all();
+  const paymentCents = {};
+  let ticketCount = 0;
+  let totalCents = 0;
+  for (const row of result.results || []) {
+    const mode = String(row.mode || "AUTRE");
+    const count = Number(row.tickets) || 0;
+    const amount = Number(row.total_cents) || 0;
+    ticketCount += count;
+    totalCents += amount;
+    if (mode === "MIXTE" && Number(row.breakdown_count) > 0) {
+      paymentCents.ESP = (paymentCents.ESP || 0) + (Number(row.cash_cents) || 0);
+      paymentCents.CB = (paymentCents.CB || 0) + (Number(row.card_cents) || 0);
+      paymentCents.CHQ = (paymentCents.CHQ || 0) + (Number(row.cheque_cents) || 0);
+    } else {
+      paymentCents[mode] = (paymentCents[mode] || 0) + amount;
+    }
+  }
+  return {
+    ticketCount,
+    totalCents,
+    byPayment: Object.fromEntries(Object.entries(paymentCents).map(([key, value]) => [key, value / 100]))
+  };
+}
+
+async function readEntityRows(env, tableName, whereSql = "", bindings = [], limit = 500) {
+  const table = SOURCE_TABLES[tableName];
+  if (!table) throw new TypeError("table_not_available");
+  const columns = table.columns.map(quoteIdentifier).join(", ");
+  const order = table.keyField ? quoteIdentifier(table.keyField) : '"_source_row_number"';
+  const result = await env.DB.prepare(`SELECT ${columns} FROM ${quoteIdentifier(tableName)}${whereSql ? ` WHERE ${whereSql}` : ""} ORDER BY ${order} LIMIT ?`)
+    .bind(...bindings, limit).all();
+  return (result.results || []).map((row) => Object.fromEntries(table.columns
+    .filter((column) => row[column] !== undefined)
+    .map((column) => [column, normalizedDatabaseValue(column, row[column])] )));
+}
+
+function currentParisDate() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
+}
+
+async function readQuickSaleData(url, env, authUser) {
+  if (!env.DB) return json({ ok: false, error: "d1_binding_missing" }, 503);
+  const startedAt = Date.now();
+  const requestedStockMissionId = String(url.searchParams.get("stock_mission_id") ||
+    url.searchParams.get("stockMissionId") || url.searchParams.get("mission_stock_id") ||
+    url.searchParams.get("mission_id") || "").trim();
+  const requestedDayId = String(url.searchParams.get("journee_id") ||
+    url.searchParams.get("journeeId") || url.searchParams.get("active_journee_id") || "").trim();
+  const transactionCursor = String(url.searchParams.get("transactions_cursor") || "").trim();
+  if (requestedStockMissionId.length > 128 || requestedDayId.length > 128 || transactionCursor.length > 128) {
+    return json({ ok: false, error: "invalid_context" }, 400);
+  }
+
+  try {
+    const [catalogue, offresVente] = await Promise.all([
+      readEntityRows(env, "catalogue", "", [], 1000),
+      readEntityRows(env, "offres_vente", "", [], 500)
+    ]);
+
+    const dayWhere = [];
+    const dayBindings = [];
+    if (requestedDayId) {
+      dayWhere.push('"journee_id" = ?');
+      dayBindings.push(requestedDayId);
+    }
+    if (authUser.role === "vendeur") {
+      dayWhere.push(sellerScopeSql("journees_vente", authUser.user_id));
+      dayBindings.push(authUser.user_id);
+    }
+    if (!requestedDayId && requestedStockMissionId) {
+      dayWhere.push('"stock_mission_id" = ?');
+      dayBindings.push(requestedStockMissionId);
+    }
+    dayWhere.push("coalesce(closed_at, '') = ''");
+    dayWhere.push("lower(coalesce(statut, '')) NOT LIKE '%clotur%'");
+    dayWhere.push("lower(coalesce(statut, '')) NOT LIKE '%annul%'");
+    dayWhere.push("upper(coalesce(source, '')) <> 'SAISIE_HISTORIQUE'");
+    const days = await readEntityRows(env, "journees_vente", dayWhere.join(" AND "), dayBindings, requestedDayId ? 2 : 500);
+    const selectableDays = days.filter((day) => !isCancelledOrClosed(day) && !isHistoricalDay(day));
+    let journee = null;
+    if (requestedDayId) {
+      journee = selectableDays.find((day) => String(day.journee_id || "") === requestedDayId) || null;
+    } else if (requestedStockMissionId) {
+      const current = selectableDays.filter((day) => normalizedStatus(day.statut) === "en_cours");
+      const pool = current.length ? current : selectableDays;
+      journee = pool.length === 1 ? pool[0] : null;
+    } else {
+      const today = currentParisDate();
+      const todayDays = selectableDays.filter((day) => String(day.date || "").slice(0, 10) === today);
+      const current = todayDays.filter((day) => normalizedStatus(day.statut) === "en_cours");
+      const pool = current.length ? current : todayDays;
+      journee = pool.length === 1 ? pool[0] : null;
+    }
+
+    let stockMissionId = requestedStockMissionId || String(journee?.stock_mission_id || "").trim();
+    if (journee && stockMissionId && String(journee.stock_mission_id || "") !== stockMissionId) journee = null;
+    if (journee && !stockMissionId) stockMissionId = String(journee.stock_mission_id || "").trim();
+
+    let stockMission = null;
+    let linkedDays = [];
+    let transactions = [];
+    let transactionsHasMore = false;
+    let summary = { ticketCount: 0, totalCents: 0, byPayment: {} };
+    if (journee && stockMissionId) {
+      const missionWhere = ['"mission_id" = ?'];
+      const missionBindings = [stockMissionId];
+      if (authUser.role === "vendeur") {
+        missionWhere.push(sellerScopeSql("missions_stock", authUser.user_id));
+        missionBindings.push(authUser.user_id);
+      }
+      const missions = await readEntityRows(env, "missions_stock", missionWhere.join(" AND "), missionBindings, 2);
+      stockMission = missions.find((item) => String(item.mission_id || "") === stockMissionId) || null;
+      if (stockMission && isCancelledOrClosed(stockMission)) stockMission = null;
+      if (stockMission) {
+        const linkedWhere = ['"stock_mission_id" = ?', "coalesce(closed_at, '') = ''",
+          "lower(coalesce(statut, '')) NOT LIKE '%clotur%'", "lower(coalesce(statut, '')) NOT LIKE '%annul%'",
+          "upper(coalesce(source, '')) <> 'SAISIE_HISTORIQUE'"];
+        const linkedBindings = [stockMissionId];
+        if (authUser.role === "vendeur") {
+          linkedWhere.push(sellerScopeSql("journees_vente", authUser.user_id));
+          linkedBindings.push(authUser.user_id);
+        }
+        const txWhere = ['"journee_id" = ?'];
+        const txBindings = [String(journee.journee_id || "")];
+        txWhere.push(paidTransactionFilterSql());
+        if (authUser.role === "vendeur") {
+          txWhere.push(sellerScopeSql("transactions", authUser.user_id));
+          txBindings.push(authUser.user_id);
+        }
+        if (transactionCursor) {
+          txWhere.push('"transaction_id" > ?');
+          txBindings.push(transactionCursor);
+        }
+        const [linkedRows, transactionRows, daySummary] = await Promise.all([
+          readEntityRows(env, "journees_vente", linkedWhere.join(" AND "), linkedBindings, 500),
+          readEntityRows(env, "transactions", txWhere.join(" AND "), txBindings, 501),
+          readQuickSaleSummary(env, String(journee.journee_id || ""), authUser)
+        ]);
+        linkedDays = linkedRows.filter((day) => !isCancelledOrClosed(day) && !isHistoricalDay(day));
+        transactionsHasMore = transactionRows.length > 500;
+        transactions = transactionRows.slice(0, 500).filter(isSaleIncludedInQuickSummary);
+        summary = daySummary;
+      } else {
+        journee = null;
+        stockMissionId = "";
+      }
+    } else {
+      journee = null;
+      stockMissionId = "";
+    }
+
+    const totalCents = summary.totalCents;
+    const byPayment = summary.byPayment;
+    const resume = {
+      ca_jour_ttc: totalCents / 100,
+      ca_total_ttc: totalCents / 100,
+      total_encaisse_ttc: totalCents / 100,
+      nb_transactions: summary.ticketCount,
+      tickets_count: summary.ticketCount,
+      by_payment: byPayment,
+      ventes_en_attente_sync: 0,
+      total_pending_sync: 0
+    };
+    return json({
+      ok: true,
+      api_mode: "getVenteRapideData",
+      generated_at: new Date().toISOString(),
+      duration_ms: Date.now() - startedAt,
+      requested_context: { stock_mission_id: requestedStockMissionId, mission_id: requestedStockMissionId, journee_id: requestedDayId },
+      context_missing: !stockMission || !journee,
+      stock_mission_id: stockMissionId,
+      mission_id: stockMissionId,
+      journee_id: String(journee?.journee_id || ""),
+      stockMission,
+      stock_mission: stockMission,
+      missionStock: stockMission,
+      mission_stock: stockMission,
+      journee,
+      activeJournee: journee,
+      active_journee: journee,
+      linkedDays,
+      linked_days: linkedDays,
+      catalogue,
+      offresVente,
+      offres_vente: offresVente,
+      transactions,
+      transactions_count: summary.ticketCount,
+      transactions_truncated: summary.ticketCount > transactions.length,
+      transactions_pagination: {
+        limit: 500,
+        has_more: transactionsHasMore,
+        next_cursor: transactionsHasMore && transactions.length
+          ? String(transactions[transactions.length - 1].transaction_id || "")
+          : null
+      },
+      resume,
+      resume_journee: resume,
+      tables: {
+        catalogue, offresVente, offres_vente: offresVente,
+        missionsStock: stockMission ? [stockMission] : [], missions_stock: stockMission ? [stockMission] : [],
+        journees: linkedDays, transactions, mouvementsStock: [], mouvements_stock: []
+      },
+      active: {
+        mission_id: stockMissionId, stock_mission_id: stockMissionId,
+        journee_id: String(journee?.journee_id || ""), stockMission, stock_mission: stockMission,
+        journee, activeJournee: journee, active_journee: journee, linkedDays, linked_days: linkedDays,
+        transactions, mouvementsStock: [], mouvements_stock: []
+      },
+      rawCounts: {
+        catalogue: catalogue.length, offresVente: offresVente.length,
+        missionsStock: stockMission ? 1 : 0, journees: linkedDays.length,
+        transactions_journee: transactions.length, mouvementsStock: 0
+      },
+      mouvements_stock_loaded: false,
+      mouvementsStockLoaded: false
+    });
+  } catch {
+    return json({ ok: false, error: "quick_sale_data_unavailable" }, 503);
+  }
 }
 
 const quoteIdentifier = (identifier) => {
@@ -835,6 +1130,8 @@ export async function handleRequest(request, env = {}) {
     });
   } else if (request.method === "GET" && url.pathname === "/api/v3/core-data") {
     response = await readCoreData(url, env, databaseUser.user);
+  } else if (request.method === "GET" && url.pathname === "/api/v3/vente-rapide-data") {
+    response = await readQuickSaleData(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/changes") {
     try { response = await getChanges(url, env, databaseUser.user); }
     catch { response = json({ ok: false, error: "change_feed_unavailable" }, 503); }

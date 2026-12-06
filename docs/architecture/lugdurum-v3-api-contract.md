@@ -24,6 +24,7 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 | `GET /api/v3/health` | Public, sans contenu métier | Version Worker, environnement et état du schéma D1. |
 | `GET /api/v3/bootstrap` | Utilisateur authentifié et actif | Identité vérifiée par D1 et noms des entités connues. |
 | `GET /api/v3/core-data?tables=catalogue,offresVente` | Utilisateur authentifié et actif | Lecture de tables autorisées, sous forme de tableaux indexés par les clés V2 demandées. |
+| `GET /api/v3/vente-rapide-data` | Utilisateur authentifié et actif | Catalogue, offres, contexte de stock/journée autorisé et résumé des ventes payées de la journée ; aucune lecture des mouvements historiques. |
 | `GET /api/v3/changes?cursor=0&limit=100` | Utilisateur authentifié et actif | Flux borné du journal de changements. L'administrateur voit tous les changements ; le vendeur ne reçoit que les lignes encore présentes et visibles dans son périmètre. |
 | `POST /api/v3/sync/sales` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Accepte `operation_id`, `transaction` et `lines`. Le Worker écrit transaction, lignes, mouvements dérivés et curseur de changement dans un batch atomique. SumUp non vérifié est refusé. |
 
@@ -53,6 +54,34 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 - Les erreurs utilisent un objet sans contenu sensible : `invalid_tables`,
   `invalid_limit`, `invalid_cursor`, `table_not_authorized` ou
   `core_data_unavailable`.
+
+### Lecture `vente-rapide-data`
+
+- Accepte les identifiants de contexte `stock_mission_id` et `journee_id` ; les
+  alias historiques de mission et journée sont aussi acceptés. Le `user_id` du
+  navigateur n'est jamais utilisé : l'identité provient du jeton et les
+  vendeurs ne voient que les journées où ils sont affectés.
+- Si le contexte n'est pas fourni, le Worker ne sélectionne une journée du jour
+  (date métier Europe/Paris) que lorsqu'il n'y a qu'un seul choix actif non
+  historique. Une ambiguïté laisse le contexte vide au lieu de choisir une
+  mission au hasard.
+- Le payload reprend les clés de compatibilité de `getVenteRapideData`, y
+  compris `catalogue`, `offresVente`, `stockMission`, `journee`, `linkedDays`,
+  `transactions`, `resume` et `tables`. Les mouvements restent vides, comme en
+  V2 à l'ouverture de la caisse.
+- Le résumé ne compte que les ventes validées et payées, exclut les paiements
+  en attente et ventile les paiements mixtes avec les montants encaissés. Les
+  sommes sont agrégées en centimes entiers. Le Worker ne renvoie que les
+  transactions de la journée sélectionnée, pas l'historique complet. Les
+  tickets sont paginés par `transaction_id` (500 par page) ; le résumé SQL
+  couvre la journée complète même lorsque la liste dépasse cette limite.
+  `transactions_count`, `transactions_truncated` et
+  `transactions_pagination` indiquent explicitement cette limite.
+- La façade expose cette lecture avec
+  `LugdurumAPI.getVenteRapideData(params, { backend: "v3" })`. Elle utilise le
+  Worker de test, omet les cookies, ne transmet pas le `user_id` fourni par le
+  client et ne revient pas vers Apps Script en cas d'erreur. Les pages ne sont
+  pas encore basculées vers cette méthode.
 
 ### Flux différentiel `changes`
 
@@ -101,11 +130,11 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 
 ## Limites présentes
 
-Cette route est une première lecture bornée, pas encore l'implémentation
-complète de `getHomeData`, `getVenteRapideData`, des statistiques ou des lectures
-de facturation/production. La façade `LugdurumAPI` sait appeler cette route
-uniquement avec `{ backend: "v3" }`; elle exige un environnement de développement,
-l'origine exacte du Worker Lugdurum et `window.LugdurumV3Auth.getAccessToken`.
+Ces routes sont des lectures initiales ciblées, pas encore l'implémentation
+complète de `getHomeData`, de toutes les lectures de vente, des statistiques ou
+des lectures de facturation/production. La façade `LugdurumAPI` exige un
+environnement de développement, l'origine exacte du Worker Lugdurum et
+`window.LugdurumV3Auth.getAccessToken`.
 Elle n'envoie pas les cookies et ne revient pas à Apps Script en cas d'erreur.
 Aucun module métier ni aucune page n'utilise encore ce mode. La pagination doit
 être consommée explicitement par la future couche de stockage V3; un premier lot
