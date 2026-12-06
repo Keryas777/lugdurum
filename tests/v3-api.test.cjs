@@ -75,6 +75,52 @@ test('V3 quick-sale facade sends only context identifiers to the isolated Worker
   assert.equal(call.options.headers.Authorization, 'Bearer synthetic-access-token');
 });
 
+test('V3 home facade sends selection hints but never a client identity', async () => {
+  let call;
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    fetchImpl: async (url, options) => {
+      call = { url: new URL(url), options };
+      return new Response(JSON.stringify({ ok: true, api_mode: 'getHomeData' }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
+  });
+
+  const result = await api.getHomeData({
+    work_context: true, selected_day_id: 'DAY-01', manual_day_selection: true,
+    preferred_day_selection: false, user_id: 'UNTRUSTED_USER'
+  }, { backend: 'v3' });
+  assert.equal(result.api_mode, 'getHomeData');
+  assert.equal(call.url.pathname, '/api/v3/home-data');
+  assert.equal(call.url.searchParams.get('work_context'), 'true');
+  assert.equal(call.url.searchParams.get('selected_day_id'), 'DAY-01');
+  assert.equal(call.url.searchParams.get('manual_day_selection'), 'true');
+  assert.equal(call.url.searchParams.has('user_id'), false);
+  assert.equal(call.options.credentials, 'omit');
+  assert.equal(call.options.cache, 'no-store');
+  assert.equal(call.options.headers.Authorization, 'Bearer synthetic-access-token');
+});
+
+test('V3 home facade reports Worker errors without falling back to Apps Script', async () => {
+  let requests = 0;
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    fetchImpl: async () => {
+      requests += 1;
+      return new Response(JSON.stringify({ ok: false, error: 'home_data_unavailable' }), {
+        status: 503, headers: { 'content-type': 'application/json' }
+      });
+    }
+  });
+  await assert.rejects(api.getHomeData({}, { backend: 'v3' }), (error) => {
+    assert.equal(error.message, 'home_data_unavailable');
+    assert.equal(error.action, 'getHomeData');
+    return true;
+  });
+  assert.equal(requests, 1);
+});
+
 test('V3 quick-sale facade rejects non-development origins before fetching', async () => {
   let requests = 0;
   const api = createApi({
