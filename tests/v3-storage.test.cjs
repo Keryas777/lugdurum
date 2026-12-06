@@ -1,0 +1,391 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { IDBFactory } = require('fake-indexeddb');
+const storageApi = require('../docs/lugdurum-storage-v3.js');
+
+let nextDatabase = 0;
+
+function makeStorage(localStorage = createLocalStorage()) {
+  return storageApi.create({
+    name: `lugdurum-v3-node-${++nextDatabase}`,
+    indexedDB: new IDBFactory(),
+    localStorage
+  });
+}
+
+function createLocalStorage(seed = {}) {
+  const values = new Map(Object.entries(seed));
+  return {
+    getItem: (key) => values.has(key) ? values.get(key) : null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: (key) => values.delete(key)
+  };
+}
+
+function saleBundle(suffix = '001') {
+  const transactionId = `TEST_TX_${suffix}`;
+  const stockMissionId = `TEST_STOCK_${suffix}`;
+  return {
+    transaction: {
+      transaction_id: transactionId,
+      journee_id: `TEST_DAY_${suffix}`,
+      stock_mission_id: stockMissionId,
+      user_id: `TEST_VENDOR_${suffix}`,
+      total_encaisse_ttc: 18
+    },
+    lines: [{
+      ligne_id: `TEST_LINE_${suffix}`,
+      transaction_id: transactionId,
+      sku_id: `TEST_SKU_${suffix}`,
+      quantite: 1,
+      total_catalogue_ligne_ttc: 18
+    }],
+    movements: [{
+      mouvement_stock_id: `TEST_MOVE_${suffix}`,
+      transaction_id: transactionId,
+      stock_mission_id: stockMissionId,
+      journee_id: `TEST_DAY_${suffix}`,
+      sku_id: `TEST_SKU_${suffix}`,
+      quantite: -1
+    }],
+    operation: {
+      operation_id: `TEST_OP_${suffix}`,
+      type: 'sale.create',
+      user_id: `TEST_VENDOR_${suffix}`
+    }
+  };
+}
+
+test('creates all métier stores and atomically persists an idempotent sale bundle', async () => {
+  const storage = makeStorage();
+  const db = await storage.open();
+  const expectedStores = [
+    'transactions', 'ventes_lignes', 'mouvements_stock', 'pending_operations',
+    'payment_attempts', 'legacy_imports', 'migration_state'
+  ];
+  const bundle = saleBundle();
+  const first = await storage.persistSaleBundle(bundle);
+  const replay = await storage.persistSaleBundle(bundle);
+  const counts = Object.fromEntries(await Promise.all(
+    ['transactions', 'ventes_lignes', 'mouvements_stock', 'pending_operations']
+      .map(async (store) => [store, (await storage.getAll(store)).length])
+  ));
+
+  assert.equal(db.version, 1);
+  assert.ok(expectedStores.every((store) => db.objectStoreNames.contains(store)));
+  assert.equal(first.saved, true);
+  assert.equal(replay.idempotent, true);
+  assert.deepEqual(counts, { transactions: 1, ventes_lignes: 1, mouvements_stock: 1, pending_operations: 1 });
+});
+
+test('rolls back all parts when an IndexedDB constraint rejects a sale line', async () => {
+  const storage = makeStorage();
+  const bundle = saleBundle('DUP');
+  bundle.lines.push({ ...bundle.lines[0] });
+
+  await assert.rejects(storage.persistSaleBundle(bundle));
+  assert.equal((await storage.getAll('transactions')).length, 0);
+  assert.equal((await storage.getAll('ventes_lignes')).length, 0);
+  assert.equal((await storage.getAll('mouvements_stock')).length, 0);
+  assert.equal((await storage.getAll('pending_operations')).length, 0);
+});
+
+test('rejects malformed bundles before writing any record', async () => {
+  const storage = makeStorage();
+  await assert.rejects(storage.persistSaleBundle({
+    transaction: { transaction_id: 'TEST_TX_BAD' },
+    lines: [{ transaction_id: 'OTHER_TX' }],
+    movements: [],
+    operation: { operation_id: 'TEST_OP_BAD' }
+  }), /ligne_id stable/);
+  assert.equal((await storage.getAll('transactions')).length, 0);
+  assert.equal((await storage.getAll('pending_operations')).length, 0);
+});
+
+test('copies legacy localStorage values durably, verifies them, and keeps the source intact', async () => {
+  const raw = JSON.stringify({ pending: [{ operation_id: 'TEST_OP_MIGRATE' }], revision: 3 });
+  const localStorage = createLocalStorage({ lugdurum_pending_writes: raw });
+  const storage = makeStorage(localStorage);
+  const first = await storage.migrateLegacyStorage(['lugdurum_pending_writes']);
+  const copied = await storage.get('legacy_imports', 'lugdurum_pending_writes');
+  const state = await storage.get('migration_state', 'localStorage:lugdurum_pending_writes');
+  const retry = await storage.migrateLegacyStorage(['lugdurum_pending_writes']);
+
+  assert.equal(first[0].state, 'verified');
+  assert.equal(retry[0].state, 'verified');
+  assert.equal(copied.raw_value, raw);
+  assert.equal(state.state, 'verified');
+  assert.equal(localStorage.getItem('lugdurum_pending_writes'), raw);
+});
+
+test('concurrent retries of one queued operation are idempotent and reject a changed payload', async () => {
+  const storage = makeStorage();
+  const operation = {
+    operation_id: 'TEST_OP_RACE', type: 'sale.create',
+    payload: { transaction_id: 'TEST_TX_RACE', total_encaisse_ttc: 18 }
+  };
+  const [first, second] = await Promise.all([
+    storage.enqueueOperation(operation),
+    storage.enqueueOperation(operation)
+  ]);
+
+  assert.equal([first, second].filter((result) => result.inserted).length, 1);
+  assert.equal((await storage.getAll('pending_operations')).length, 1);
+  await assert.rejects(
+    storage.enqueueOperation({ ...operation, payload: { transaction_id: 'TEST_TX_RACE', total_encaisse_ttc: 19 } }),
+    { name: 'ConflictError' }
+  );
+});
+
+test('persists a fee and its sync operation in one IndexedDB transaction with revision protection', async () => {
+  const storage = makeStorage();
+  const fee = {
+    frais_id: 'TEST_FEE_LOCAL_001', mission_id: 'TEST_EVENT', stock_mission_id: 'TEST_STOCK',
+    journee_id: 'TEST_DAY', montant_ttc: '3.50', _server_revision: 0
+  };
+  const operation = {
+    operation_id: 'TEST_OP_FEE_001', type: 'fee.upsert',
+    payload: { frais: fee, expected_revision: 0 }
+  };
+  const result = await storage.persistEntityOperation('frais', fee, operation);
+  assert.equal(result.saved, true);
+  assert.equal((await storage.get('frais', fee.frais_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.get('pending_operations', operation.operation_id)).payload.frais.frais_id, fee.frais_id);
+
+  const replay = await storage.persistEntityOperation('frais', fee, operation);
+  assert.equal(replay.idempotent, true);
+  await assert.rejects(storage.persistEntityOperation('frais', { ...fee, montant_ttc: '4.50' }, {
+    ...operation, payload: { frais: { ...fee, montant_ttc: '4.50' }, expected_revision: 0 }
+  }), { name: 'ConflictError' });
+  await assert.rejects(storage.persistEntityOperation('frais', { ...fee, montant_ttc: '4.00' }, {
+    operation_id: 'TEST_OP_FEE_STALE', type: 'fee.upsert',
+    payload: { frais: { ...fee, montant_ttc: '4.00' }, expected_revision: 1 }
+  }), { name: 'ConflictError' });
+  assert.equal((await storage.get('pending_operations', operation.operation_id)).state, 'pending');
+});
+
+test('confirms a fee revision and queue state atomically in IndexedDB', async () => {
+  const storage = makeStorage();
+  const fee = { frais_id: 'TEST_FEE_ACK', montant_ttc: '3.50', _server_revision: 0 };
+  await storage.persistEntityOperation('frais', fee, {
+    operation_id: 'TEST_OP_FEE_ACK', type: 'fee.upsert',
+    payload: { frais: fee, expected_revision: 0 }
+  });
+  const confirmation = await storage.confirmFeeOperation('TEST_OP_FEE_ACK', {
+    status: 'confirmed', idempotent: false, revision: 1, server_cursor: 91,
+    created_at: '2026-12-05T10:00:00.000Z', updated_at: '2026-12-05T10:01:00.000Z'
+  });
+  const operation = await storage.get('pending_operations', 'TEST_OP_FEE_ACK');
+  const savedFee = await storage.get('frais', 'TEST_FEE_ACK');
+  const replay = await storage.confirmFeeOperation('TEST_OP_FEE_ACK', { revision: 1, server_cursor: 91 });
+  assert.equal(confirmation.confirmed, true);
+  assert.equal(confirmation.revision, 1);
+  assert.equal(operation.state, 'confirmed');
+  assert.equal(operation.server_cursor, 91);
+  assert.equal(savedFee._server_revision, 1);
+  assert.equal(savedFee._v3_sync_state, 'synced');
+  assert.equal(savedFee.updated_at, '2026-12-05T10:01:00.000Z');
+  assert.equal(replay.idempotent, true);
+});
+
+function closureBundle(suffix = '001') {
+  const dayId = `TEST_DAY_CLOSURE_${suffix}`;
+  const stockId = `TEST_STOCK_CLOSURE_${suffix}`;
+  const closureId = `TEST_CLOSURE_${suffix}`;
+  const movementId = `TEST_CLOSURE_MOVE_${suffix}`;
+  return {
+    cloture: { salon_id: dayId, cloture_id: closureId, journee_id: dayId,
+      mission_id: `TEST_EVENT_${suffix}`, stock_mission_id: stockId, statut: 'cloturee',
+      total_reel: '18.00', _server_revision: 0 },
+    movements: [{ mouvement_stock_id: movementId, type_mouvement: 'CLOTURE_COMPTE',
+      mission_id: `TEST_EVENT_${suffix}`, stock_mission_id: stockId, journee_id: dayId,
+      source_type: 'CLOTURE', source_id: closureId, quantite: 1, _server_revision: 0 }],
+    journee: { journee_id: dayId, mission_id: `TEST_EVENT_${suffix}`, stock_mission_id: stockId,
+      statut: 'cloture', cloture_id: closureId, closed_at: '2026-12-05T20:00:00.000Z', _server_revision: 1 },
+    mission_stock: { mission_id: stockId, statut: 'cloture', _server_revision: 1 },
+    expected_revisions: { closure: 0, journee: 1, mission_stock: 1,
+      movements: { [movementId]: 0 } }
+  };
+}
+
+function stockPreparationBundle(suffix = '001') {
+  const stockId = `TEST_STOCK_PREP_${suffix}`;
+  const dayId = `TEST_DAY_PREP_${suffix}`;
+  const movementId = `TEST_MOVE_PREP_${suffix}`;
+  return {
+    mission_stock: { mission_id: stockId, statut: 'pret', total_bouteilles_preparees: 22, _server_revision: 3 },
+    journees: [{ journee_id: dayId, mission_id: `TEST_EVENT_${suffix}`, stock_mission_id: stockId,
+      statut: 'pret', _server_revision: 4 }],
+    mouvements: [{ mouvement_stock_id: movementId, mission_id: stockId, stock_mission_id: stockId,
+      journee_id: dayId, type_mouvement: 'PREPARATION', sens: 'ENTREE', sku_id: 'TEST_SKU',
+      quantite: 2, statut: 'valide', _server_revision: 0 }],
+    expected_revisions: { mission_stock: 3, days: { [dayId]: 4 }, movements: { [movementId]: 0 } }
+  };
+}
+
+async function seedStockPreparationContext(storage, bundle) {
+  await storage.putEntity('missions_stock', bundle.mission_stock);
+  for (const day of bundle.journees) await storage.putEntity('journees_vente', day);
+}
+
+test('persists stock preparation movement rows, mission, days and queue atomically', async () => {
+  const storage = makeStorage();
+  const bundle = stockPreparationBundle();
+  await seedStockPreparationContext(storage, bundle);
+  const operation = { operation_id: 'TEST_OP_STOCK_PREP_001', type: 'stock-preparation.save', payload: bundle };
+  const saved = await storage.persistStockPreparationBundle(bundle, operation);
+  const replay = await storage.persistStockPreparationBundle(bundle, operation);
+  assert.equal(saved.saved, true);
+  assert.equal(replay.idempotent, true);
+  assert.equal((await storage.get('missions_stock', bundle.mission_stock.mission_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.get('journees_vente', bundle.journees[0].journee_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.get('mouvements_stock', bundle.mouvements[0].mouvement_stock_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.getAll('pending_operations')).length, 1);
+  await assert.rejects(storage.persistStockPreparationBundle(bundle, {
+    operation_id: 'TEST_OP_STOCK_PREP_STALE', type: 'stock-preparation.save', payload: bundle
+  }), { name: 'ConflictError' });
+  assert.equal((await storage.getAll('pending_operations')).length, 1);
+});
+
+test('confirms stock preparation revisions and its queue in one IndexedDB transaction', async () => {
+  const storage = makeStorage();
+  const bundle = stockPreparationBundle('ACK');
+  await seedStockPreparationContext(storage, bundle);
+  const operationId = 'TEST_OP_STOCK_PREP_ACK';
+  await storage.persistStockPreparationBundle(bundle, { operation_id: operationId, type: 'stock-preparation.save', payload: bundle });
+  const receipt = { status: 'confirmed', idempotent: false, server_cursor: 200,
+    revision: {
+      [`missions_stock:${bundle.mission_stock.mission_id}`]: 4,
+      [`journees_vente:${bundle.journees[0].journee_id}`]: 5,
+      [`mouvements_stock:${bundle.mouvements[0].mouvement_stock_id}`]: 1
+    }};
+  const confirmed = await storage.confirmStockPreparationOperation(operationId, receipt);
+  const replay = await storage.confirmStockPreparationOperation(operationId, receipt);
+  assert.equal(confirmed.confirmed, true);
+  assert.equal(confirmed.server_cursor, 200);
+  assert.equal(replay.idempotent, true);
+  assert.equal((await storage.get('pending_operations', operationId)).state, 'confirmed');
+  assert.equal((await storage.get('missions_stock', bundle.mission_stock.mission_id))._server_revision, 4);
+  assert.equal((await storage.get('journees_vente', bundle.journees[0].journee_id))._server_revision, 5);
+  assert.equal((await storage.get('mouvements_stock', bundle.mouvements[0].mouvement_stock_id))._server_revision, 1);
+  assert.equal((await storage.get('mouvements_stock', bundle.mouvements[0].mouvement_stock_id))._v3_sync_state, 'synced');
+});
+
+test('persists closure snapshot, stock counts, day, mission and queue atomically in IndexedDB', async () => {
+  const storage = makeStorage();
+  const bundle = closureBundle();
+  const operation = { operation_id: 'TEST_OP_CLOSURE_001', type: 'closure.save', payload: bundle };
+  const first = await storage.persistClosureBundle(bundle, operation);
+  const replay = await storage.persistClosureBundle(bundle, operation);
+  assert.equal(first.saved, true);
+  assert.equal(replay.idempotent, true);
+  assert.equal((await storage.get('clotures_journees', bundle.cloture.salon_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.get('mouvements_stock', bundle.movements[0].mouvement_stock_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.get('journees_vente', bundle.journee.journee_id)).statut, 'cloture');
+  assert.equal((await storage.get('missions_stock', bundle.mission_stock.mission_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.getAll('pending_operations')).length, 1);
+
+  await assert.rejects(storage.persistClosureBundle(bundle, {
+    operation_id: 'TEST_OP_CLOSURE_STALE', type: 'closure.save', payload: bundle
+  }), { name: 'ConflictError' });
+  assert.equal((await storage.getAll('pending_operations')).length, 1);
+});
+
+test('confirms all parts of a closure and its durable queue in one IndexedDB transaction', async () => {
+  const storage = makeStorage();
+  const bundle = closureBundle('ACK');
+  const operationId = 'TEST_OP_CLOSURE_ACK';
+  await storage.persistClosureBundle(bundle, { operation_id: operationId, type: 'closure.save', payload: bundle });
+  const receipt = {
+    status: 'confirmed', idempotent: false, server_cursor: 143, updated_at: '2026-12-06T10:00:00.000Z',
+    revision: {
+      [`clotures_journees:${bundle.cloture.salon_id}`]: 1,
+      [`mouvements_stock:${bundle.movements[0].mouvement_stock_id}`]: 1,
+      [`journees_vente:${bundle.journee.journee_id}`]: 2,
+      [`missions_stock:${bundle.mission_stock.mission_id}`]: 2
+    }
+  };
+  const confirmation = await storage.confirmClosureOperation(operationId, receipt);
+  const replay = await storage.confirmClosureOperation(operationId, receipt);
+  assert.equal(confirmation.confirmed, true);
+  assert.equal(confirmation.server_cursor, 143);
+  assert.equal(replay.idempotent, true);
+  assert.equal((await storage.get('pending_operations', operationId)).state, 'confirmed');
+  assert.equal((await storage.get('clotures_journees', bundle.cloture.salon_id))._server_revision, 1);
+  assert.equal((await storage.get('mouvements_stock', bundle.movements[0].mouvement_stock_id))._server_revision, 1);
+  assert.equal((await storage.get('journees_vente', bundle.journee.journee_id))._server_revision, 2);
+  assert.equal((await storage.get('missions_stock', bundle.mission_stock.mission_id))._v3_sync_state, 'synced');
+});
+
+test('confirms the server receipt and local transaction atomically in IndexedDB', async () => {
+  const storage = makeStorage();
+  await storage.persistSaleBundle(saleBundle('ACK'));
+
+  const confirmation = await storage.confirmOperation('TEST_OP_ACK', {
+    status: 'confirmed', idempotent: false, server_cursor: 42
+  });
+  const operation = await storage.get('pending_operations', 'TEST_OP_ACK');
+  const transaction = await storage.get('transactions', 'TEST_TX_ACK');
+  const repeated = await storage.confirmOperation('TEST_OP_ACK', { server_cursor: 42 });
+
+  assert.equal(confirmation.confirmed, true);
+  assert.equal(confirmation.server_cursor, 42);
+  assert.equal(operation.state, 'confirmed');
+  assert.equal(operation.server_cursor, 42);
+  assert.equal(transaction.sync_status, 'confirmed');
+  assert.equal(transaction.server_cursor, 42);
+  assert.equal(repeated.idempotent, true);
+});
+
+test('does not confirm a queued operation if its local transaction is missing', async () => {
+  const storage = makeStorage();
+  await storage.persistSaleBundle(saleBundle('ACK_MISSING'));
+  await storage.deleteEntity('transactions', 'TEST_TX_ACK_MISSING');
+
+  await assert.rejects(storage.confirmOperation('TEST_OP_ACK_MISSING'));
+  const operation = await storage.get('pending_operations', 'TEST_OP_ACK_MISSING');
+  assert.equal(operation.state, 'pending');
+});
+
+test('claims a sync operation atomically and allows recovery after its lease expires', async () => {
+  const storage = makeStorage();
+  const createdAt = new Date();
+  const start = new Date(createdAt.getTime() + 1000);
+  const bundle = saleBundle('LEASE');
+  bundle.operation.created_at = createdAt.toISOString();
+  bundle.operation.next_attempt_at = createdAt.toISOString();
+  await storage.persistSaleBundle(bundle);
+
+  const claims = await Promise.all([
+    storage.claimOperation(bundle.operation.operation_id, 'tab-a', { now: start }),
+    storage.claimOperation(bundle.operation.operation_id, 'tab-b', { now: start })
+  ]);
+  assert.equal(claims.filter((result) => result.claimed).length, 1);
+  assert.equal(claims.filter((result) => result.reason === 'lease_active').length, 1);
+  assert.equal((await storage.listPendingOperations(10, new Date(start.getTime() + 30_000).toISOString())).length, 0);
+
+  const recoveredAt = new Date(start.getTime() + 61_000);
+  const recoveredQueue = await storage.listPendingOperations(10, recoveredAt.toISOString());
+  assert.equal(recoveredQueue.length, 1);
+  const recovery = await storage.claimOperation(bundle.operation.operation_id, 'tab-c', { now: recoveredAt });
+  assert.equal(recovery.claimed, true);
+  assert.equal(recovery.operation.claimed_by, 'tab-c');
+});
+
+test('a not-yet-due retry does not crowd a ready sale out of the sync batch', async () => {
+  const storage = makeStorage();
+  const now = new Date('2026-12-05T22:00:00.000Z');
+  const deferred = saleBundle('STARVED');
+  deferred.operation.created_at = now.toISOString();
+  deferred.operation.next_attempt_at = new Date(now.getTime() + 60_000).toISOString();
+  await storage.persistSaleBundle(deferred);
+
+  const ready = saleBundle('READY');
+  ready.operation.created_at = new Date(now.getTime() + 1000).toISOString();
+  ready.operation.next_attempt_at = now.toISOString();
+  await storage.persistSaleBundle(ready);
+
+  const batch = await storage.listPendingOperations(1, now.toISOString());
+  assert.equal(batch.length, 1);
+  assert.equal(batch[0].operation_id, ready.operation.operation_id);
+});

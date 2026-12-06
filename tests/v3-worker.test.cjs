@@ -1,0 +1,1147 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const { prepareImport } = require('../ops/prepare-v3-import.cjs');
+const { handleRequest } = require('../worker/index.mjs');
+
+const root = path.resolve(__dirname, '..');
+const schemaSql = fs.readFileSync(path.join(root, 'db/migrations/0001_v3_schema.sql'), 'utf8');
+const collectiveGoalsSql = fs.readFileSync(path.join(root, 'db/migrations/0002_collective_goals.sql'), 'utf8');
+
+function d1For(database) {
+  const prepared = (sql, args = []) => ({
+    sql,
+    args,
+    bind(...values) { this.args = values; return this; },
+    first() { return database.prepare(this.sql).get(...this.args) || null; },
+    all() { return { results: database.prepare(this.sql).all(...this.args) }; },
+    run() {
+      const result = database.prepare(this.sql).run(...this.args);
+      return { meta: { changes: Number(result.changes || 0), last_row_id: Number(result.lastInsertRowid || 0) } };
+    }
+  });
+  const adapter = {
+    prepare: (sql) => prepared(sql),
+    async batch(statements) {
+      database.exec('BEGIN');
+      try {
+        const results = statements.map((statement) => statement.run());
+        database.exec('COMMIT');
+        return results;
+      } catch (error) {
+        adapter.lastBatchError = String(error?.message || error);
+        database.exec('ROLLBACK');
+        throw error;
+      }
+    }
+  };
+  return adapter;
+}
+
+function encodeBase64Url(value) {
+  return Buffer.from(value).toString('base64url');
+}
+
+async function signedToken(secret, claims) {
+  const header = encodeBase64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payload = encodeBase64Url(JSON.stringify(claims));
+  const message = `${header}.${payload}`;
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+  return `${message}.${Buffer.from(signature).toString('base64url')}`;
+}
+
+async function saleHarness({ enabled = true, businessWritesEnabled = false } = {}) {
+  const database = new DatabaseSync(':memory:');
+  database.exec(schemaSql);
+  database.exec(collectiveGoalsSql);
+  const fixture = JSON.parse(require('node:child_process').execFileSync(process.execPath,
+    [path.join(__dirname, 'fixtures/lugdurum-v3-synthetic-export.cjs')], { encoding: 'utf8' }));
+  const plan = prepareImport({ input: fixture, importId: 'fixture:worker-test' });
+  for (const statement of plan.batches.flat()) database.exec(statement);
+  const secret = 'worker-test-secret';
+  const token = await signedToken(secret, {
+    aud: 'lugdurum-v3', sub: 'TEST_USER_JEROME', role: 'vendeur',
+    exp: Math.floor(Date.now() / 1000) + 3600
+  });
+  const DB = d1For(database);
+  const env = { DB, AUTH_SECRET: secret, ENVIRONMENT: 'development', SALES_WRITE_ENABLED: enabled ? 'true' : 'false',
+    BUSINESS_WRITE_ENABLED: businessWritesEnabled ? 'true' : 'false' };
+  const transaction = {
+    transaction_id: 'TEST_TX_V3_002', date_heure: '2026-12-05T11:00:00+01:00',
+    mission_id: 'TEST_EVENT_20261205', stock_mission_id: 'TEST_STOCK_20261205',
+    journee_id: 'TEST_DAY_20261205', user_id: 'TEST_USER_JEROME',
+    mode_paiement: 'ESP', paiement_provider: '', paiement_statut: 'PAYE',
+    total_catalogue_ttc: 18, total_catalogue_ht: 18, total_tva: 0,
+    total_encaisse_ttc: 18, remise_totale: 0, statut: 'validee', source: 'WEBAPP_ESPECES'
+  };
+  const lines = [{
+    ligne_id: 'TEST_TX_V3_002_L01', transaction_id: transaction.transaction_id,
+    mission_id: transaction.mission_id, stock_mission_id: transaction.stock_mission_id,
+    journee_id: transaction.journee_id, sku_id: 'TEST_SKU_OC_50', quantite: 1,
+    prix_unitaire_ttc: 18, prix_unitaire_ht: 18, total_catalogue_ligne_ttc: 18,
+    total_catalogue_ligne_ht: 18, parfum_code: 'TEST_OC', parfum_nom: 'Orange cannelle — fixture',
+    format_cl: 50, statut: 'valide', source: 'WEBAPP_ESPECES', note: 'Ligne test fixture'
+  }];
+  const request = (body, pathname = '/api/v3/sync/sales') => new Request(`https://dev.example${pathname}`, {
+    method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const post = (body) => handleRequest(request(body), env);
+  const body = (suffix = '002', dayId = 'TEST_DAY_20261205') => {
+    const transactionId = `TEST_TX_V3_${suffix}`;
+    const row = structuredClone(transaction);
+    row.transaction_id = transactionId;
+    row.journee_id = dayId;
+    const saleLines = structuredClone(lines).map((line, index) => ({
+      ...line, ligne_id: `${transactionId}_L${String(index + 1).padStart(2, '0')}`,
+      transaction_id: transactionId, journee_id: dayId
+    }));
+    return {
+      operation_id: suffix === '002' ? 'op:worker-sale-0002' : `op:worker-sale-${suffix}`,
+      transaction: row,
+      lines: saleLines
+    };
+  };
+  return { database, env, token, post, request, body };
+}
+
+function seedCollectiveGoalSales(database) {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date());
+  const dayId = `GOAL_DAY_${today.replaceAll('-', '')}`;
+  database.prepare(`UPDATE objectifs_collectifs SET targets_json=?, journee_ids_json=?, seller_ids_json=?, updated_at=? WHERE goal_id=?`)
+    .run(JSON.stringify([10, 20, 30]), JSON.stringify([dayId]),
+      JSON.stringify(['U_ANTHONY', 'U_JEROME', 'U_WILL']), new Date().toISOString(), 'noel-2026');
+  database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, 'GOAL_EVENT', 'GOAL_STOCK', ?, 'EN_COURS', '[]', 0, '{}', 'worker-goal-test')`)
+    .run(dayId, today);
+
+  const insert = database.prepare(`INSERT INTO transactions
+    (transaction_id, mission_id, stock_mission_id, journee_id, user_id, mode_paiement,
+     paiement_statut, total_encaisse_ttc, montant_esp, montant_cb, montant_chq,
+     statut, detail_ticket, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, 'GOAL_EVENT', 'GOAL_STOCK', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '{}', 'worker-goal-test')`);
+  insert.run('GOAL_TX_JEROME', dayId, 'U_JEROME', 'MIXTE', 'PAYE', '15.67', '5.67', '10.00', '0.00', 'validee',
+    JSON.stringify([
+      { parfum_code: 'TEST_OC', parfum_nom: 'Orange test', format_cl: 50, quantite: 1 },
+      { type: 'box', format_cl: 20, composition: [
+        { parfum_code: 'TEST_OC', parfum_nom: 'Orange test' },
+        { parfum_code: 'TEST_AT', parfum_nom: 'Abricot test' }
+      ] }
+    ]));
+  insert.run('GOAL_TX_ANTHONY', dayId, 'U_ANTHONY', 'ESP', 'PAYE', '12.00', '', '', '', 'validee',
+    JSON.stringify([{ parfum_code: 'TEST_OC', format_cl: 50, quantite: 2 }]));
+  insert.run('GOAL_TX_CANCELLED', dayId, 'U_WILL', 'ESP', 'PAYE', '99.00', '', '', '', 'vente_annulée', '[]');
+  return { today, dayId };
+}
+
+test('collective-goal migration 0002 is idempotent and preserves later goal edits', () => {
+  const database = new DatabaseSync(':memory:');
+  database.exec(schemaSql);
+  database.exec(collectiveGoalsSql);
+  database.prepare('UPDATE objectifs_collectifs SET title=? WHERE goal_id=?').run('Fixture éditée', 'noel-2026');
+  database.exec(collectiveGoalsSql);
+  assert.equal(database.prepare('SELECT count(*) AS n FROM objectifs_collectifs').get().n, 1);
+  assert.equal(database.prepare('SELECT title FROM objectifs_collectifs WHERE goal_id=?').get('noel-2026').title, 'Fixture éditée');
+  assert.equal(database.prepare("SELECT count(*) AS n FROM schema_versions WHERE version='0002'").get().n, 1);
+  database.close();
+});
+
+test('health reports the isolated D1 schema without exposing business data', async () => {
+  const queries = [];
+  const DB = {
+    prepare(sql) {
+      queries.push(sql);
+      return { first: async () => sql.includes('schema_versions')
+      ? { version: '0002', applied_at: '2026-12-05T00:00:00.000Z' }
+        : { ready: 1 } };
+    }
+  };
+  const response = await handleRequest(new Request('https://dev.example/api/v3/health'), {
+    DB, ENVIRONMENT: 'development'
+  });
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.environment, 'development');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.14');
+  assert.equal(body.schema_version, '0002');
+  assert.equal(queries.length, 2);
+});
+
+test('health fails closed when D1 is missing or not migrated', async () => {
+  const noBinding = await handleRequest(new Request('https://dev.example/api/v3/health'), {});
+  assert.equal(noBinding.status, 503);
+  assert.equal((await noBinding.json()).error, 'd1_binding_missing');
+
+  const brokenBinding = await handleRequest(new Request('https://dev.example/api/v3/health'), {
+    DB: { prepare: () => ({ first: async () => { throw new Error('no schema'); } }) }
+  });
+  assert.equal(brokenBinding.status, 503);
+  assert.equal((await brokenBinding.json()).error, 'd1_not_ready');
+});
+
+test('business endpoints reject unauthenticated callers', async () => {
+  const response = await handleRequest(new Request('https://dev.example/api/v3/bootstrap'), {
+    ENVIRONMENT: 'development', AUTH_SECRET: 'test-secret'
+  });
+  assert.equal(response.status, 401);
+  assert.equal((await response.json()).error, 'authentication_required');
+});
+
+test('business endpoints fail closed until server authentication is configured', async () => {
+  const response = await handleRequest(new Request('https://dev.example/api/v3/bootstrap'), {
+    ENVIRONMENT: 'development'
+  });
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'auth_not_configured');
+});
+
+test('home read returns seller-scoped context without downloading a complete transaction index', async () => {
+  const h = await saleHarness();
+  const url = 'https://dev.example/api/v3/home-data?work_context=true&selected_day_id=TEST_DAY_20261205&manual_day_selection=true';
+  const response = await handleRequest(new Request(url, {
+    headers: { authorization: `Bearer ${h.token}` }
+  }), h.env);
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.api_mode, 'getHomeData');
+  assert.equal(data.active.journee.journee_id, 'TEST_DAY_20261205');
+  assert.equal(data.active.work_context.user_id, 'TEST_USER_JEROME');
+  assert.equal(data.transaction_ids_complete, false);
+  assert.deepEqual(data.transaction_ids, []);
+  assert.ok(data.tables.journees.every((row) => JSON.parse(row.vendeurs_autorises || '[]')
+    .some((vendor) => vendor.user_id === 'TEST_USER_JEROME')));
+  assert.equal(data.watchItems.some((item) => item.includes('Brut Sheets')), false);
+});
+
+test('home read does not activate a day outside the authenticated seller assignment', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-home-test')`)
+    .run('TEST_DAY_OTHER', 'TEST_EVENT_OTHER', 'TEST_STOCK_OTHER', '2026-12-07', 'EN_COURS',
+      JSON.stringify([{ user_id: 'TEST_USER_OTHER' }]));
+  const url = 'https://dev.example/api/v3/home-data?work_context=true&selected_day_id=TEST_DAY_OTHER&manual_day_selection=true';
+  const response = await handleRequest(new Request(url, {
+    headers: { authorization: `Bearer ${h.token}` }
+  }), h.env);
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.active.journee, null);
+  assert.equal(data.tables.journees.some((row) => row.journee_id === 'TEST_DAY_OTHER'), false);
+});
+
+test('cloture read is scoped to the authorized day and shared stock mission', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_DAY_20261206', 'TEST_EVENT_20261206', 'TEST_STOCK_20261205', '2026-12-06', 'EN_COURS',
+      JSON.stringify([{ user_id: 'TEST_USER_OTHER' }]));
+  h.database.prepare(`INSERT INTO missions_vente
+    (mission_id, nom, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_EVENT_20261206', 'Autre évènement de la même mission de stock');
+  h.database.prepare(`INSERT INTO transactions
+    (transaction_id, mission_id, stock_mission_id, journee_id, statut, paiement_statut,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_TX_PENDING_NO_DETAIL', 'TEST_EVENT_20261205', 'TEST_STOCK_20261205', 'TEST_DAY_20261205', 'en_attente', 'EN_ATTENTE');
+  h.database.prepare(`INSERT INTO transactions
+    (transaction_id, mission_id, stock_mission_id, journee_id,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_TX_OTHER_DAY', 'TEST_EVENT_20261206', 'TEST_STOCK_20261205', 'TEST_DAY_20261206');
+  h.database.prepare(`INSERT INTO mouvements_stock
+    (mouvement_stock_id, mission_id, stock_mission_id, journee_id, type_mouvement, sens, sku_id, quantite,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, '', ?, ?, ?, ?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_LEGACY_STOCK_MOVE', 'TEST_STOCK_20261205', 'TEST_DAY_20261205', 'PREPARATION', 'ENTREE', 'TEST_SKU_OC_50', '4');
+  h.database.prepare(`INSERT INTO frais
+    (frais_id, mission_id, stock_mission_id, journee_id, montant_ttc, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_FEE_DAY', 'TEST_EVENT_20261205', 'TEST_STOCK_20261205', 'TEST_DAY_20261205', '3.50');
+  h.database.prepare(`INSERT INTO frais
+    (frais_id, mission_id, montant_ttc, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_FEE_EVENT_LEGACY', 'TEST_EVENT_20261205', '2.00');
+  h.database.prepare(`INSERT INTO frais
+    (frais_id, mission_id, stock_mission_id, journee_id, montant_ttc, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_FEE_OTHER_DAY', 'TEST_EVENT_20261206', 'TEST_STOCK_20261205', 'TEST_DAY_20261206', '99.00');
+  h.database.prepare(`INSERT INTO clotures_journees
+    (salon_id, cloture_id, journee_id, stock_mission_id, statut, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, 0, '{}', 'worker-cloture-test')`)
+    .run('TEST_DAY_20261205', 'TEST_CLOSURE', 'TEST_DAY_20261205', 'TEST_STOCK_20261205', 'brouillon');
+
+  const url = 'https://dev.example/api/v3/cloture-data?journee_id=TEST_DAY_20261205&stock_mission_id=TEST_STOCK_20261205';
+  const response = await handleRequest(new Request(url, { headers: { authorization: `Bearer ${h.token}` } }), h.env);
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.api_mode, 'getClotureData');
+  assert.equal(data.journee_id, 'TEST_DAY_20261205');
+  assert.equal(data.stock_mission_id, 'TEST_STOCK_20261205');
+  assert.deepEqual(data.missions.map((row) => row.mission_id).sort(), ['TEST_EVENT_20261205', 'TEST_EVENT_20261206']);
+  assert.deepEqual(data.journees.map((row) => row.journee_id).sort(), ['TEST_DAY_20261205', 'TEST_DAY_20261206']);
+  assert.deepEqual(data.transactions.map((row) => row.transaction_id).sort(), ['TEST_TX_20261205_001', 'TEST_TX_PENDING_NO_DETAIL']);
+  assert.deepEqual(data.ventesLignes.map((row) => row.transaction_id), ['TEST_TX_20261205_001']);
+  assert.ok(data.mouvementsStock.some((row) => row.mouvement_stock_id === 'TEST_LEGACY_STOCK_MOVE'));
+  assert.deepEqual(data.frais.map((row) => row.frais_id).sort(), ['TEST_FEE_DAY', 'TEST_FEE_EVENT_LEGACY']);
+  assert.equal(data.frais.find((row) => row.frais_id === 'TEST_FEE_DAY').montant, 3.5);
+  assert.equal(data.frais.find((row) => row.frais_id === 'TEST_FEE_DAY')._server_revision, 1);
+  assert.deepEqual(data.clotures.map((row) => row.cloture_id), ['TEST_CLOSURE']);
+
+  h.database.prepare(`INSERT INTO utilisateurs
+    (user_id, role, actif, _source_row_number, _source_values_json, _source_import_id)
+    VALUES ('TEST_USER_OTHER', 'vendeur', 'true', 0, '{}', 'worker-cloture-test')`).run();
+  const otherToken = await signedToken('worker-test-secret', {
+    aud: 'lugdurum-v3', sub: 'TEST_USER_OTHER', role: 'vendeur', exp: Math.floor(Date.now() / 1000) + 3600
+  });
+  const forbidden = await handleRequest(new Request(url, { headers: { authorization: `Bearer ${otherToken}` } }), h.env);
+  assert.equal(forbidden.status, 404);
+  assert.equal((await forbidden.json()).error, 'closure_context_not_found');
+});
+
+test('expense read returns only one authorized stock mission and preserves legacy stock fees', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-expense-test')`)
+    .run('TEST_DAY_20261206', 'TEST_EVENT_20261206', 'TEST_STOCK_20261205', '2026-12-06', 'EN_COURS',
+      JSON.stringify([{ user_id: 'TEST_USER_OTHER' }]));
+  const addFee = h.database.prepare(`INSERT INTO frais
+    (frais_id, mission_id, stock_mission_id, montant_ttc, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, 0, '{}', 'worker-expense-test')`);
+  addFee.run('TEST_FEE_STOCK', 'TEST_EVENT_20261205', 'TEST_STOCK_20261205', '5.00');
+  addFee.run('TEST_FEE_LEGACY_STOCK', 'TEST_STOCK_20261205', '', '2.50');
+  addFee.run('TEST_FEE_OTHER_EVENT', 'TEST_EVENT_FOREIGN', 'OTHER_STOCK', '99.00');
+
+  const url = 'https://dev.example/api/v3/frais-data?stock_mission_id=TEST_STOCK_20261205';
+  const response = await handleRequest(new Request(url, {
+    headers: { authorization: `Bearer ${h.token}` }
+  }), h.env);
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.api_mode, 'getFraisData');
+  assert.equal(data.stockMission.mission_id, 'TEST_STOCK_20261205');
+  assert.deepEqual(data.journees.map((row) => row.journee_id), ['TEST_DAY_20261205', 'TEST_DAY_20261206']);
+  assert.deepEqual(data.frais.map((row) => row.frais_id).sort(), ['TEST_FEE_LEGACY_STOCK', 'TEST_FEE_STOCK']);
+  assert.ok(data.frais.every((row) => row._server_revision === 1));
+  assert.equal(data.frais.find((row) => row.frais_id === 'TEST_FEE_STOCK').montant, 5);
+
+  h.database.prepare(`INSERT INTO utilisateurs
+    (user_id, role, actif, _source_row_number, _source_values_json, _source_import_id)
+    VALUES ('TEST_USER_OUTSIDER', 'vendeur', 'true', 0, '{}', 'worker-expense-test')`).run();
+  const otherToken = await signedToken('worker-test-secret', {
+    aud: 'lugdurum-v3', sub: 'TEST_USER_OUTSIDER', role: 'vendeur', exp: Math.floor(Date.now() / 1000) + 3600
+  });
+  const forbidden = await handleRequest(new Request(url, {
+    headers: { authorization: `Bearer ${otherToken}` }
+  }), h.env);
+  assert.equal(forbidden.status, 404);
+  assert.equal((await forbidden.json()).error, 'expense_context_not_found');
+});
+
+test('fee writes stay disabled unless the isolated business-write gate is explicitly enabled', async () => {
+  const h = await saleHarness();
+  const response = await handleRequest(h.request({ operation_id: 'op:worker-fee-disabled', frais: {
+    frais_id: 'TEST_FEE_DISABLED', journee_id: 'TEST_DAY_20261205', montant_ttc: '3.50'
+  } }, '/api/v3/sync/fees'), h.env);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'business_write_disabled');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM frais WHERE frais_id=?').get('TEST_FEE_DISABLED').n, 0);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='fee.upsert'").get().n, 0);
+});
+
+test('fee upsert is atomic, revision-checked and idempotent across retries', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  const body = {
+    operation_id: 'op:worker-fee-0001', expected_revision: 0,
+    frais: {
+      frais_id: 'TEST_FEE_V3_001', date: '2026-12-05', mission_id: 'TEST_EVENT_20261205',
+      stock_mission_id: 'TEST_STOCK_20261205', journee_id: 'TEST_DAY_20261205',
+      categorie: 'transport', libelle: 'Parking test', montant: '3,50', mode_paiement: 'CB'
+    }
+  };
+  const post = (payload) => handleRequest(h.request(payload, '/api/v3/sync/fees'), h.env);
+  const created = await post(body);
+  assert.equal(created.status, 200, await created.clone().text());
+  const first = await created.json();
+  assert.equal(first.ok, true);
+  assert.equal(first.idempotent, false);
+  assert.equal(first.revision, 1);
+  assert.ok(first.created_at);
+  assert.ok(first.updated_at);
+  assert.equal(h.database.prepare('SELECT montant_ttc, user_id, _revision FROM frais WHERE frais_id=?')
+    .get('TEST_FEE_V3_001').montant_ttc, '3.50');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?')
+    .get('op:worker-fee-0001').n, 1);
+
+  const replay = await post(body);
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).idempotent, true);
+  assert.equal(h.database.prepare('SELECT _revision FROM frais WHERE frais_id=?').get('TEST_FEE_V3_001')._revision, 1);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE record_id=?').get('TEST_FEE_V3_001').n, 1);
+
+  const updated = await post({
+    operation_id: 'op:worker-fee-0002', expected_revision: 1,
+    frais: { ...body.frais, montant: '4,50', created_at: h.database.prepare('SELECT created_at FROM frais WHERE frais_id=?')
+      .get('TEST_FEE_V3_001').created_at }
+  });
+  assert.equal(updated.status, 200);
+  assert.equal((await updated.json()).revision, 2);
+  assert.equal(h.database.prepare('SELECT montant_ttc FROM frais WHERE frais_id=?').get('TEST_FEE_V3_001').montant_ttc, '4.50');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE record_id=?').get('TEST_FEE_V3_001').n, 2);
+
+  const legacyStockFee = await post({
+    operation_id: 'op:worker-fee-legacy-stock', expected_revision: 0,
+    frais: { frais_id: 'TEST_FEE_LEGACY_STOCK_WRITE', mission_id: 'TEST_STOCK_20261205',
+      stock_mission_id: 'TEST_STOCK_20261205', montant: '1.25' }
+  });
+  assert.equal(legacyStockFee.status, 200);
+  assert.equal(h.database.prepare('SELECT mission_id, montant_ttc FROM frais WHERE frais_id=?')
+    .get('TEST_FEE_LEGACY_STOCK_WRITE').mission_id, 'TEST_STOCK_20261205');
+  assert.equal(h.database.prepare('SELECT montant_ttc FROM frais WHERE frais_id=?')
+    .get('TEST_FEE_LEGACY_STOCK_WRITE').montant_ttc, '1.25');
+
+  const stale = await post({
+    operation_id: 'op:worker-fee-0003', expected_revision: 1,
+    frais: { ...body.frais, montant: '5.00' }
+  });
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json()).error, 'fee_revision_conflict');
+  assert.equal(h.database.prepare('SELECT montant_ttc, _revision FROM frais WHERE frais_id=?')
+    .get('TEST_FEE_V3_001').montant_ttc, '4.50');
+});
+
+test('fee write refuses another seller day and malformed amounts without creating operations', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  h.database.prepare(`INSERT INTO utilisateurs
+    (user_id, role, actif, _source_row_number, _source_values_json, _source_import_id)
+    VALUES ('TEST_USER_OTHER', 'vendeur', 'true', 0, '{}', 'worker-fee-test')`).run();
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES ('TEST_DAY_OTHER', 'TEST_EVENT_20261205', 'TEST_STOCK_20261205', '2026-12-06', 'EN_COURS', ?, 0, '{}', 'worker-fee-test')`)
+    .run(JSON.stringify([{ user_id: 'TEST_USER_OTHER' }]));
+  const foreignFee = {
+    operation_id: 'op:worker-fee-foreign', expected_revision: 0,
+    frais: { frais_id: 'TEST_FEE_FOREIGN', journee_id: 'TEST_DAY_OTHER', mission_id: 'TEST_EVENT_20261205',
+      stock_mission_id: 'TEST_STOCK_20261205', montant_ttc: '1.00' }
+  };
+  const denied = await handleRequest(h.request(foreignFee, '/api/v3/sync/fees'), h.env);
+  assert.equal(denied.status, 404);
+  assert.equal((await denied.json()).error, 'fee_context_not_found');
+
+  const malformed = await handleRequest(h.request({
+    operation_id: 'op:worker-fee-invalid', expected_revision: 0,
+    frais: { frais_id: 'TEST_FEE_INVALID', journee_id: 'TEST_DAY_20261205', montant: '1.234' }
+  }, '/api/v3/sync/fees'), h.env);
+  assert.equal(malformed.status, 400);
+  assert.equal((await malformed.json()).error, 'invalid_money');
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='fee.upsert'").get().n, 0);
+
+  const inconsistent = await handleRequest(h.request({
+    operation_id: 'op:worker-fee-mismatch', expected_revision: 0,
+    frais: { frais_id: 'TEST_FEE_MISMATCH', journee_id: 'TEST_DAY_20261205', montant: '1.00', montant_ttc: '2.00' }
+  }, '/api/v3/sync/fees'), h.env);
+  assert.equal(inconsistent.status, 400);
+  assert.equal((await inconsistent.json()).error, 'fee_amount_mismatch');
+});
+
+test('fee bundle rolls back the fee and idempotency row when its change log fails', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  h.database.exec(`CREATE TRIGGER fail_fee_change_log BEFORE INSERT ON change_log
+    WHEN NEW.entity_type = 'frais' BEGIN SELECT RAISE(ABORT, 'simulated log failure'); END`);
+  const response = await handleRequest(h.request({
+    operation_id: 'op:worker-fee-atomic', expected_revision: 0,
+    frais: { frais_id: 'TEST_FEE_ATOMIC', journee_id: 'TEST_DAY_20261205',
+      mission_id: 'TEST_EVENT_20261205', stock_mission_id: 'TEST_STOCK_20261205', montant_ttc: '2.00' }
+  }, '/api/v3/sync/fees'), h.env);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'fee_write_failed');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM frais WHERE frais_id=?').get('TEST_FEE_ATOMIC').n, 0);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_id='op:worker-fee-atomic'").get().n, 0);
+});
+
+function closureBundle(h, operationId = 'op:worker-closure-0001') {
+  return {
+    operation_id: operationId,
+    expected_revisions: { closure: 0, journee: 1, mission_stock: 1,
+      movements: { TEST_CLOSURE_MOVE_001: 0 } },
+    cloture: {
+      salon_id: 'TEST_DAY_20261205', cloture_id: 'TEST_CLOSURE_20261205',
+      journee_id: 'TEST_DAY_20261205', mission_id: 'TEST_EVENT_20261205',
+      stock_mission_id: 'TEST_STOCK_20261205', date: '2026-12-05',
+      date_cloture: '2026-12-05T20:00:00.000Z', statut: 'cloturee',
+      especes_comptees: '18.00', cb_sumup: '0.00', autre_paiement: '0.00',
+      total_reel: '18.00', total_tickets_calcule: '18.00', ecart: '0.00',
+      ca_total_ttc: '18.00', total_frais_ttc: '0.00', note: 'Clôture synthétique',
+      created_at: '2026-12-05T20:00:00.000Z'
+    },
+    movements: [{
+      mouvement_stock_id: 'TEST_CLOSURE_MOVE_001', type_mouvement: 'CLOTURE_COMPTE',
+      mission_id: 'TEST_EVENT_20261205', stock_mission_id: 'TEST_STOCK_20261205',
+      journee_id: 'TEST_DAY_20261205', source_id: 'TEST_CLOSURE_20261205', source_type: 'CLOTURE',
+      sku_id: 'TEST_SKU_OC_50', parfum_code: 'TEST_OC', format_cl: 50,
+      quantite: 19, quantite_theorique: 19, ecart: 0, statut: 'valide',
+      created_at: '2026-12-05T20:00:00.000Z'
+    }],
+    journee: {
+      journee_id: 'TEST_DAY_20261205', mission_id: 'TEST_EVENT_20261205',
+      stock_mission_id: 'TEST_STOCK_20261205', date: '2026-12-05', statut: 'cloture',
+      cloture_id: 'TEST_CLOSURE_20261205', closed_at: '2026-12-05T20:00:00.000Z',
+      vendeurs_autorises: JSON.stringify([{ user_id: 'TEST_USER_JEROME' }])
+    },
+    mission_stock: {
+      mission_id: 'TEST_STOCK_20261205', statut: 'cloture', stock_prepare: true,
+      ca_total_ttc: '18.00', total_frais_ttc: '0.00', closed_at: '2026-12-05T20:00:00.000Z'
+    }
+  };
+}
+
+test('closure bundle stays disabled until the isolated business-write gate is explicitly enabled', async () => {
+  const h = await saleHarness();
+  const response = await handleRequest(h.request(closureBundle(h), '/api/v3/sync/closures'), h.env);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'business_write_disabled');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM clotures_journees WHERE cloture_id=?')
+    .get('TEST_CLOSURE_20261205').n, 0);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='closure.save'").get().n, 0);
+});
+
+test('closure bundle atomically writes snapshot, stock counts, day and mission with idempotent revisions', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  const payload = closureBundle(h);
+  const post = (body) => handleRequest(h.request(body, '/api/v3/sync/closures'), h.env);
+  const created = await post(payload);
+  assert.equal(created.status, 200, await created.clone().text());
+  const first = await created.json();
+  assert.equal(first.status, 'confirmed');
+  assert.equal(first.idempotent, false);
+  assert.equal(first.cloture_id, 'TEST_CLOSURE_20261205');
+  assert.equal(first.movement_count, 1);
+  assert.deepEqual(first.revision, {
+    'clotures_journees:TEST_DAY_20261205': 1,
+    'mouvements_stock:TEST_CLOSURE_MOVE_001': 1,
+    'journees_vente:TEST_DAY_20261205': 2,
+    'missions_stock:TEST_STOCK_20261205': 2
+  });
+  assert.equal(h.database.prepare('SELECT statut, total_reel, _revision FROM clotures_journees WHERE salon_id=?')
+    .get('TEST_DAY_20261205').total_reel, '18.00');
+  assert.equal(h.database.prepare('SELECT statut, cloture_id, _revision FROM journees_vente WHERE journee_id=?')
+    .get('TEST_DAY_20261205').statut, 'cloture');
+  assert.equal(h.database.prepare('SELECT type_mouvement, quantite, _revision FROM mouvements_stock WHERE mouvement_stock_id=?')
+    .get('TEST_CLOSURE_MOVE_001').quantite, '19');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?')
+    .get(payload.operation_id).n, 4);
+
+  const replay = await post(payload);
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).idempotent, true);
+  assert.equal(h.database.prepare('SELECT _revision FROM clotures_journees WHERE salon_id=?')
+    .get('TEST_DAY_20261205')._revision, 1);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?')
+    .get(payload.operation_id).n, 4);
+
+  const secondOperation = structuredClone(payload);
+  secondOperation.operation_id = 'op:worker-closure-after-close';
+  secondOperation.expected_revisions = { closure: 1, journee: 2, mission_stock: 2,
+    movements: { TEST_CLOSURE_MOVE_001: 1 } };
+  const blocked = await post(secondOperation);
+  assert.equal(blocked.status, 404);
+  assert.equal((await blocked.json()).error, 'closure_context_not_found');
+  assert.equal(h.database.prepare('SELECT _revision FROM clotures_journees WHERE salon_id=?')
+    .get('TEST_DAY_20261205')._revision, 1);
+});
+
+test('closure bundle rejects unauthorized context, stale day revision and inconsistent cash totals', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  const valid = closureBundle(h);
+  const invalidAmounts = structuredClone(valid);
+  invalidAmounts.operation_id = 'op:worker-closure-money';
+  invalidAmounts.cloture.total_reel = '17.99';
+  const amountResponse = await handleRequest(h.request(invalidAmounts, '/api/v3/sync/closures'), h.env);
+  assert.equal(amountResponse.status, 400);
+  assert.equal((await amountResponse.json()).error, 'closure_amount_mismatch');
+
+  const stale = structuredClone(valid);
+  stale.operation_id = 'op:worker-closure-stale';
+  stale.expected_revisions.journee = 99;
+  const staleResponse = await handleRequest(h.request(stale, '/api/v3/sync/closures'), h.env);
+  assert.equal(staleResponse.status, 409);
+  assert.equal((await staleResponse.json()).error, 'closure_revision_conflict');
+
+  h.database.prepare(`INSERT INTO utilisateurs
+    (user_id, role, actif, _source_row_number, _source_values_json, _source_import_id)
+    VALUES ('TEST_USER_OTHER', 'vendeur', 'true', 0, '{}', 'worker-closure-test')`).run();
+  h.database.prepare(`UPDATE journees_vente SET vendeurs_autorises='[]' WHERE journee_id='TEST_DAY_20261205'`).run();
+  const denied = await handleRequest(h.request({ ...valid, operation_id: 'op:worker-closure-denied' }, '/api/v3/sync/closures'), h.env);
+  assert.equal(denied.status, 404);
+  assert.equal((await denied.json()).error, 'closure_context_not_found');
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='closure.save'").get().n, 0);
+});
+
+test('closure batch rolls back every record if any change-log write fails', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  h.database.exec(`CREATE TRIGGER fail_closure_change_log BEFORE INSERT ON change_log
+    WHEN NEW.entity_type = 'clotures_journees' BEGIN SELECT RAISE(ABORT, 'simulated closure log failure'); END`);
+  const payload = closureBundle(h);
+  const response = await handleRequest(h.request(payload, '/api/v3/sync/closures'), h.env);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'closure_write_failed');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM clotures_journees WHERE salon_id=?')
+    .get('TEST_DAY_20261205').n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM mouvements_stock WHERE mouvement_stock_id=?')
+    .get('TEST_CLOSURE_MOVE_001').n, 0);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='closure.save'").get().n, 0);
+});
+
+function stockPreparationBundle(h, suffix = '001') {
+  const stockId = 'TEST_STOCK_20261205';
+  const dayId = 'TEST_DAY_20261205';
+  const missionRevision = Number(h.database.prepare('SELECT _revision FROM missions_stock WHERE mission_id=?').get(stockId)._revision);
+  const dayRevision = Number(h.database.prepare('SELECT _revision FROM journees_vente WHERE journee_id=?').get(dayId)._revision);
+  const movementId = `TEST_PREPARATION_V3_${suffix}`;
+  return {
+    operation_id: `op:worker-preparation-${suffix}`,
+    mission_stock: { mission_id: stockId, statut: 'pret', stock_prepare: true,
+      total_bouteilles_preparees: 22, total_50cl_prepare: 11, total_20cl_prepare: 11,
+      _server_revision: missionRevision },
+    journees: [{ journee_id: dayId, mission_id: 'TEST_EVENT_20261205', stock_mission_id: stockId,
+      statut: 'pret', _server_revision: dayRevision }],
+    mouvements: [{ mouvement_stock_id: movementId, date_heure: '2026-12-05T09:00:00.000Z',
+      mission_id: stockId, stock_mission_id: stockId, journee_id: dayId,
+      type_mouvement: 'PREPARATION', sens: 'ENTREE', sku_id: 'TEST_SKU_OC_50',
+      parfum_code: 'TEST_OC', parfum_nom: 'Orange cannelle — fixture', format_cl: 50,
+      quantite: 2, source: 'PREPARATION_STOCK', statut: 'valide', user_id: 'TEST_USER_JEROME',
+      _server_revision: 0 }],
+    expected_revisions: { mission_stock: missionRevision, days: { [dayId]: dayRevision },
+      movements: { [movementId]: 0 } }
+  };
+}
+
+test('stock preparation saves movements, mission and linked days atomically and replays idempotently', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  const payload = stockPreparationBundle(h);
+  const post = (body) => handleRequest(h.request(body, '/api/v3/sync/stock-preparation'), h.env);
+  const response = await post(payload);
+  assert.equal(response.status, 200, await response.clone().text());
+  const result = await response.json();
+  assert.equal(result.status, 'confirmed');
+  assert.equal(result.idempotent, false);
+  assert.equal(result.stock_mission_id, 'TEST_STOCK_20261205');
+  assert.equal(result.movement_count, 1);
+  assert.equal(result.revision['missions_stock:TEST_STOCK_20261205'], 2);
+  assert.equal(result.revision['journees_vente:TEST_DAY_20261205'], 2);
+  assert.equal(result.revision['mouvements_stock:TEST_PREPARATION_V3_001'], 1);
+  assert.equal(h.database.prepare('SELECT statut, total_bouteilles_preparees, _revision FROM missions_stock WHERE mission_id=?')
+    .get('TEST_STOCK_20261205').total_bouteilles_preparees, '22');
+  assert.equal(h.database.prepare('SELECT statut, _revision FROM journees_vente WHERE journee_id=?')
+    .get('TEST_DAY_20261205').statut, 'pret');
+  assert.equal(h.database.prepare('SELECT type_mouvement, quantite, user_id, _revision FROM mouvements_stock WHERE mouvement_stock_id=?')
+    .get('TEST_PREPARATION_V3_001').user_id, 'TEST_USER_JEROME');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?').get(payload.operation_id).n, 3);
+
+  const replay = await post(payload);
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).idempotent, true);
+  assert.equal(h.database.prepare('SELECT _revision FROM missions_stock WHERE mission_id=?').get('TEST_STOCK_20261205')._revision, 2);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?').get(payload.operation_id).n, 3);
+});
+
+test('stock preparation rejects invalid relationships, stale revisions and unauthorized seller assignments', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  const post = (body) => handleRequest(h.request(body, '/api/v3/sync/stock-preparation'), h.env);
+  const invalid = stockPreparationBundle(h, 'INVALID');
+  invalid.mouvements[0].stock_mission_id = 'TEST_EVENT_20261205';
+  const invalidResponse = await post(invalid);
+  assert.equal(invalidResponse.status, 400);
+  assert.equal((await invalidResponse.json()).error, 'preparation_movement_context_mismatch');
+
+  const stale = stockPreparationBundle(h, 'STALE');
+  stale.expected_revisions.mission_stock = 99;
+  const staleResponse = await post(stale);
+  assert.equal(staleResponse.status, 409);
+  assert.equal((await staleResponse.json()).error, 'stock_preparation_revision_conflict');
+
+  const denied = stockPreparationBundle(h, 'DENIED');
+  h.database.prepare("UPDATE journees_vente SET vendeurs_autorises='[]' WHERE journee_id='TEST_DAY_20261205'").run();
+  const deniedResponse = await post(denied);
+  assert.equal(deniedResponse.status, 404);
+  assert.equal((await deniedResponse.json()).error, 'stock_preparation_context_not_found');
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='stock-preparation.save'").get().n, 0);
+});
+
+test('stock preparation batch rolls back all rows if a change-log insert fails', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  h.database.exec(`CREATE TRIGGER fail_preparation_change_log BEFORE INSERT ON change_log
+    WHEN NEW.entity_type = 'mouvements_stock' BEGIN SELECT RAISE(ABORT, 'simulated preparation log failure'); END`);
+  const payload = stockPreparationBundle(h, 'ROLLBACK');
+  const response = await handleRequest(h.request(payload, '/api/v3/sync/stock-preparation'), h.env);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'stock_preparation_write_failed');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM mouvements_stock WHERE mouvement_stock_id=?')
+    .get('TEST_PREPARATION_V3_ROLLBACK').n, 0);
+  assert.equal(h.database.prepare('SELECT _revision FROM missions_stock WHERE mission_id=?').get('TEST_STOCK_20261205')._revision, 1);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='stock-preparation.save'").get().n, 0);
+});
+
+test('seller change feed returns only visible records and advances over hidden changes', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_DAY_FOREIGN', 'TEST_EVENT_FOREIGN', 'TEST_STOCK_FOREIGN', '2026-12-07', 'EN_COURS',
+      JSON.stringify([{ user_id: 'TEST_USER_OTHER' }]));
+  h.database.prepare(`INSERT INTO transactions
+    (transaction_id, mission_id, stock_mission_id, journee_id, user_id,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_TX_FOREIGN', 'TEST_EVENT_FOREIGN', 'TEST_STOCK_FOREIGN', 'TEST_DAY_FOREIGN', 'TEST_USER_JEROME');
+  h.database.prepare(`INSERT INTO clients
+    (client_id, nom_commercial, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, 0, '{}', 'worker-test')`).run('TEST_CLIENT_PRIVATE', 'Client confidentiel fixture');
+  const log = h.database.prepare(`INSERT INTO change_log
+    (entity_type, record_id, change_type, revision, changed_at) VALUES (?, ?, 'upsert', 1, ?)`);
+  log.run('catalogue', 'TEST_SKU_OC_50', '2026-12-06T00:00:01Z');
+  log.run('transactions', 'TEST_TX_20261205_001', '2026-12-06T00:00:02Z');
+  log.run('transactions', 'TEST_TX_FOREIGN', '2026-12-06T00:00:03Z');
+  log.run('clients', 'TEST_CLIENT_PRIVATE', '2026-12-06T00:00:04Z');
+
+  const getChanges = (token) => handleRequest(new Request('https://dev.example/api/v3/changes?cursor=0&limit=10', {
+    headers: { authorization: `Bearer ${token}` }
+  }), h.env);
+  const sellerResponse = await getChanges(h.token);
+  assert.equal(sellerResponse.status, 200);
+  const seller = await sellerResponse.json();
+  assert.deepEqual(seller.changes.map((change) => change.record_id), ['TEST_SKU_OC_50', 'TEST_TX_20261205_001']);
+  assert.equal(seller.scanned_count, 4);
+  assert.equal(seller.next_cursor, 4);
+  assert.equal(seller.has_more, false);
+
+  h.database.prepare('UPDATE utilisateurs SET role=? WHERE user_id=?').run('admin', 'TEST_USER_JEROME');
+  const adminToken = await signedToken('worker-test-secret', {
+    aud: 'lugdurum-v3', sub: 'TEST_USER_JEROME', role: 'admin', exp: Math.floor(Date.now() / 1000) + 3600
+  });
+  const adminResponse = await getChanges(adminToken);
+  assert.equal(adminResponse.status, 200);
+  const admin = await adminResponse.json();
+  assert.equal(admin.changes.length, 4);
+  assert.equal(admin.next_cursor, 4);
+});
+
+test('seller core-data reads preserve V2 table keys and use bounded keyset pagination', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO catalogue
+    (sku_id, parfum_code, parfum_nom, format_cl, gamme_tarif, actif, ordre_affichage,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_SKU_ZZ_20', 'TEST_ZZ', 'Fixture deuxième produit', '20', 'standard', 'true', '2');
+
+  const get = (search) => handleRequest(new Request(`https://dev.example/api/v3/core-data?${search}`, {
+    headers: { authorization: `Bearer ${h.token}` }
+  }), h.env);
+  const firstResponse = await get(new URLSearchParams({ tables: 'catalogue', limit: '1' }));
+  assert.equal(firstResponse.status, 200);
+  const first = await firstResponse.json();
+  assert.equal(first.api_mode, 'getCoreData');
+  assert.equal(first.catalogue.length, 1);
+  assert.equal(first.catalogue[0].sku_id, 'TEST_SKU_OC_50');
+  assert.equal(first.catalogue[0].format_cl, 50);
+  assert.equal(first.catalogue[0].actif, true);
+  assert.equal(first.catalogue[0]._source_values_json, undefined);
+  assert.equal(first.pagination.catalogue.has_more, true);
+
+  const nextCursor = JSON.stringify({ catalogue: first.pagination.catalogue.next_cursor });
+  const secondResponse = await get(new URLSearchParams({ tables: 'catalogue', limit: '1', cursor: nextCursor }));
+  const second = await secondResponse.json();
+  assert.equal(second.catalogue[0].sku_id, 'TEST_SKU_ZZ_20');
+  assert.equal(second.pagination.catalogue.has_more, false);
+});
+
+test('seller core-data is restricted to their authorized days and blocks private tables', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_DAY_OTHER', 'TEST_EVENT_OTHER', 'TEST_STOCK_OTHER', '2026-12-06', 'EN_COURS', '[]');
+  const get = (search) => handleRequest(new Request(`https://dev.example/api/v3/core-data?${search}`, {
+    headers: { authorization: `Bearer ${h.token}` }
+  }), h.env);
+
+  const days = await get(new URLSearchParams({ tables: 'journees' }));
+  assert.equal(days.status, 200);
+  assert.deepEqual((await days.json()).journees.map((day) => day.journee_id), ['TEST_DAY_20261205']);
+
+  const clients = await get(new URLSearchParams({ tables: 'clients' }));
+  assert.equal(clients.status, 403);
+  assert.equal((await clients.json()).error, 'table_not_authorized');
+});
+
+test('quick-sale read returns catalog, selected shared-stock context and paid day totals without stock history', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`UPDATE transactions SET statut=?, paiement_statut=?, mode_paiement=?,
+    montant_esp=?, montant_cb=?, montant_chq=? WHERE transaction_id=?`)
+    .run('validee', 'PAYE', 'MIXTE', '10.00', '5.00', '3.00', 'TEST_TX_20261205_001');
+  h.database.prepare(`INSERT INTO transactions
+    (transaction_id, mission_id, stock_mission_id, journee_id, user_id, statut, paiement_statut,
+     total_encaisse_ttc, mode_paiement, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_TX_PENDING', 'TEST_EVENT_20261205', 'TEST_STOCK_20261205', 'TEST_DAY_20261205',
+      'TEST_USER_JEROME', 'paiement_en_attente', 'en_attente', '27.00', 'CB');
+
+  const response = await handleRequest(new Request(
+    'https://dev.example/api/v3/vente-rapide-data?stock_mission_id=TEST_STOCK_20261205&journee_id=TEST_DAY_20261205',
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.api_mode, 'getVenteRapideData');
+  assert.equal(result.context_missing, false);
+  assert.equal(result.stock_mission_id, 'TEST_STOCK_20261205');
+  assert.equal(result.journee_id, 'TEST_DAY_20261205');
+  assert.equal(result.stockMission.mission_id, 'TEST_STOCK_20261205');
+  assert.equal(result.catalogue[0].format_cl, 50);
+  assert.equal(result.catalogue[0].actif, true);
+  assert.equal(result.offresVente.length, 0);
+  assert.deepEqual(result.transactions.map((transaction) => transaction.transaction_id), ['TEST_TX_20261205_001']);
+  assert.equal(result.resume.ca_jour_ttc, 18);
+  assert.deepEqual(result.resume.by_payment, { ESP: 10, CB: 5, CHQ: 3 });
+  assert.equal(result.tables.mouvementsStock.length, 0);
+  assert.equal(result.mouvements_stock_loaded, false);
+});
+
+test('quick-sale read does not reveal or select a day outside the seller assignment', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO missions_stock
+    (mission_id, nom, statut, stock_prepare, closed_at, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, '', 0, '{}', 'worker-test')`)
+    .run('TEST_STOCK_PRIVATE', 'Private fixture mission', 'EN_COURS', 'true');
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_DAY_PRIVATE', 'TEST_EVENT_PRIVATE', 'TEST_STOCK_PRIVATE', '2026-12-05', 'EN_COURS', '[]');
+
+  const response = await handleRequest(new Request(
+    'https://dev.example/api/v3/vente-rapide-data?stock_mission_id=TEST_STOCK_PRIVATE&journee_id=TEST_DAY_PRIVATE',
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.context_missing, true);
+  assert.equal(result.stockMission, null);
+  assert.equal(result.journee, null);
+  assert.equal(result.transactions.length, 0);
+  assert.equal(result.catalogue.length, 1);
+});
+
+test('quick-sale totals stay complete when the transaction preview is capped at 500 rows', async () => {
+  const h = await saleHarness();
+  const insert = h.database.prepare(`INSERT INTO transactions
+    (transaction_id, mission_id, stock_mission_id, journee_id, user_id, statut, paiement_statut,
+     total_encaisse_ttc, mode_paiement, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, 'validee', 'PAYE', '1.00', 'ESP', 0, '{}', 'worker-test')`);
+  for (let index = 0; index < 500; index += 1) {
+    insert.run(`TEST_TX_VOLUME_${String(index).padStart(3, '0')}`, 'TEST_EVENT_20261205',
+      'TEST_STOCK_20261205', 'TEST_DAY_20261205', 'TEST_USER_JEROME');
+  }
+  h.database.prepare(`UPDATE transactions SET statut='validee', paiement_statut='PAYE'
+    WHERE transaction_id='TEST_TX_20261205_001'`).run();
+
+  const response = await handleRequest(new Request(
+    'https://dev.example/api/v3/vente-rapide-data?journee_id=TEST_DAY_20261205',
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.transactions.length, 500);
+  assert.equal(result.transactions_count, 501);
+  assert.equal(result.transactions_truncated, true);
+  assert.equal(result.resume.nb_transactions, 501);
+  assert.equal(result.resume.ca_jour_ttc, 518);
+  assert.equal(result.resume.by_payment.ESP, 500);
+  assert.equal(result.resume.by_payment.ESPECES, 18);
+  assert.equal(result.transactions_pagination.has_more, true);
+  assert.ok(result.transactions_pagination.next_cursor);
+
+  const nextResponse = await handleRequest(new Request(
+    `https://dev.example/api/v3/vente-rapide-data?journee_id=TEST_DAY_20261205&transactions_cursor=${encodeURIComponent(result.transactions_pagination.next_cursor)}`,
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  const next = await nextResponse.json();
+  assert.equal(next.transactions.length, 1);
+  assert.equal(next.transactions_pagination.has_more, false);
+  assert.equal(next.transactions_pagination.next_cursor, null);
+  assert.equal(next.resume.nb_transactions, 501);
+});
+
+test('collective-goal summary uses D1 configuration, exact cents, eligible sales and Paris-day contributions', async () => {
+  const h = await saleHarness();
+  const { today } = seedCollectiveGoalSales(h.database);
+  const response = await handleRequest(new Request(
+    'https://dev.example/api/v3/collective-goal?goal_id=noel-2026',
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.available, true);
+  assert.equal(result.goal_id, 'noel-2026');
+  assert.equal(result.amount, 27.67);
+  assert.equal(result.target_index, 3);
+  assert.equal(result.target, 30);
+  assert.equal(result.percent, 92);
+  assert.equal(result.remaining, 2.33);
+  assert.equal(result.complete, false);
+  assert.equal(result.transaction_count, 2);
+  assert.equal(result.daily_date, today);
+  assert.deepEqual(result.contributions, { U_ANTHONY: 12, U_JEROME: 15.67, U_WILL: 0 });
+  assert.deepEqual(result.daily_contributions, { U_ANTHONY: 12, U_JEROME: 15.67, U_WILL: 0 });
+});
+
+test('collective-goal seller detail preserves mixed-payment legacy totals and counts box contents', async () => {
+  const h = await saleHarness();
+  seedCollectiveGoalSales(h.database);
+  const response = await handleRequest(new Request(
+    'https://dev.example/api/v3/collective-goal/seller-details?goal_id=noel-2026&seller_id=U_JEROME',
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.available, true);
+  assert.equal(result.seller_id, 'U_JEROME');
+  assert.equal(result.periods.total.revenue, 15.67);
+  assert.equal(result.periods.total.cash, 5.67);
+  assert.equal(result.periods.total.card, 10);
+  assert.equal(result.periods.total.other, 0);
+  assert.deepEqual(result.periods.total.bottles, { '20': 2, '50': 1 });
+  assert.equal(result.periods.total.products.length, 3);
+  assert.equal(result.periods.daily.revenue, 15.67);
+
+  const denied = await handleRequest(new Request(
+    'https://dev.example/api/v3/collective-goal/seller-details?goal_id=noel-2026&seller_id=U_OTHER',
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  assert.equal(denied.status, 400);
+  assert.equal((await denied.json()).error, 'seller_not_available');
+});
+
+test('seller user listing omits email and exposes active profiles only', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO utilisateurs
+    (user_id, nom, email, role, actif, note, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_USER_INACTIVE', 'Vendeur inactif', 'private@example.invalid', 'vendeur', 'false', 'fixture');
+  const response = await handleRequest(new Request('https://dev.example/api/v3/core-data?tables=utilisateurs', {
+    headers: { authorization: `Bearer ${h.token}` }
+  }), h.env);
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual(result.utilisateurs, [{
+    user_id: 'TEST_USER_JEROME', nom: 'Vendeur synthétique', role: 'vendeur', actif: true
+  }]);
+});
+
+test('core-data requires an active D1 user whose role matches the signed identity', async () => {
+  const h = await saleHarness();
+  h.database.prepare('UPDATE utilisateurs SET actif = ? WHERE user_id = ?').run('false', 'TEST_USER_JEROME');
+  const response = await handleRequest(new Request('https://dev.example/api/v3/core-data?tables=catalogue', {
+    headers: { authorization: `Bearer ${h.token}` }
+  }), h.env);
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error, 'user_not_authorized');
+});
+
+test('CORS only reflects an explicitly configured origin', async () => {
+  const accepted = await handleRequest(new Request('https://dev.example/api/v3/health', {
+    headers: { Origin: 'https://lugdurum-test.example' }
+  }), {
+    DB: { prepare: (sql) => ({ first: async () => sql.includes('schema_versions')
+      ? { version: '0001' } : { ready: 1 } }) },
+    CORS_ORIGINS: 'https://lugdurum-test.example'
+  });
+  assert.equal(accepted.headers.get('access-control-allow-origin'), 'https://lugdurum-test.example');
+
+  const rejected = await handleRequest(new Request('https://dev.example/api/v3/health', {
+    headers: { Origin: 'https://unrelated.example' }
+  }), {
+    DB: { prepare: () => ({ first: async () => ({ version: '0001' }) }) },
+    CORS_ORIGINS: 'https://lugdurum-test.example'
+  });
+  assert.equal(rejected.status, 403);
+  assert.equal((await rejected.json()).error, 'origin_not_allowed');
+});
+
+test('sale write route stays disabled unless the isolated development gate is enabled', async () => {
+  const h = await saleHarness({ enabled: false });
+  const response = await h.post(h.body());
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'sale_write_disabled');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?').get('TEST_TX_V3_002').n, 0);
+});
+
+test('sale bundle writes transaction, lines, movements, idempotency and change cursor atomically', async () => {
+  const h = await saleHarness();
+  const first = await h.post(h.body());
+  assert.equal(first.status, 201, h.env.DB.lastBatchError || 'batch did not return a diagnostic');
+  const created = await first.json();
+  assert.equal(created.status, 'confirmed');
+  assert.equal(created.idempotent, false);
+  assert.equal(created.line_count, 1);
+  assert.equal(created.movement_count, 1);
+  assert.ok(created.server_cursor > 0);
+
+  const duplicate = await h.post(h.body());
+  assert.equal(duplicate.status, 200);
+  assert.equal((await duplicate.json()).idempotent, true);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?').get('TEST_TX_V3_002').n, 1);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM ventes_lignes WHERE transaction_id=?').get('TEST_TX_V3_002').n, 1);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM mouvements_stock WHERE transaction_id=?').get('TEST_TX_V3_002').n, 1);
+  assert.equal(h.database.prepare('SELECT note FROM mouvements_stock WHERE transaction_id=?').get('TEST_TX_V3_002').note, 'Ligne test fixture');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?').get('op:worker-sale-0002').n, 3);
+  assert.equal(h.database.prepare('SELECT server_cursor FROM sync_operations WHERE operation_id=?').get('op:worker-sale-0002').server_cursor, created.server_cursor);
+});
+
+test('sale route refuses a quantity above the remaining SKU stock without partial writes', async () => {
+  const h = await saleHarness();
+  h.database.prepare('UPDATE mouvements_stock SET quantite=? WHERE mouvement_stock_id=?')
+    .run('1', 'TEST_PREPARATION_20261205_001');
+  const response = await h.post(h.body());
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, 'stock_conflict');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM sync_operations WHERE operation_id=?')
+    .get('op:worker-sale-0002').n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?')
+    .get('TEST_TX_V3_002').n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM ventes_lignes WHERE transaction_id=?')
+    .get('TEST_TX_V3_002').n, 0);
+});
+
+test('two simultaneous sellers cannot consume the same last bottle', async () => {
+  const h = await saleHarness();
+  h.database.prepare('UPDATE mouvements_stock SET quantite=? WHERE mouvement_stock_id=?')
+    .run('2', 'TEST_PREPARATION_20261205_001');
+
+  const responses = await Promise.all([h.post(h.body('A1')), h.post(h.body('B1'))]);
+  const statuses = responses.map((response) => response.status).sort((a, b) => a - b);
+  assert.deepEqual(statuses, [201, 409]);
+  const rejected = responses.find((response) => response.status === 409);
+  assert.equal((await rejected.json()).error, 'stock_conflict');
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM transactions WHERE transaction_id LIKE 'TEST_TX_V3_%'").get().n, 1);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM mouvements_stock WHERE type_mouvement='vente' AND transaction_id LIKE 'TEST_TX_V3_%'").get().n, 1);
+});
+
+test('day two stock comes only from its closure report, never from day one preparation', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_DAY_20261206', 'TEST_EVENT_20261205', 'TEST_STOCK_20261205', '2026-12-06', 'EN_COURS',
+      JSON.stringify([{ user_id: 'TEST_USER_JEROME' }]));
+  h.database.prepare(`INSERT INTO mouvements_stock
+    (mouvement_stock_id, stock_mission_id, journee_id, to_journee_id, type_mouvement,
+     sku_id, quantite, statut, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_REPORT_DAY_2', 'TEST_STOCK_20261205', 'TEST_DAY_20261206', 'TEST_DAY_20261206',
+      'REPORT_CLOTURE', 'TEST_SKU_OC_50', '1', 'valide');
+
+  const response = await h.post(h.body('DAY2', 'TEST_DAY_20261206'));
+  assert.equal(response.status, 201);
+  assert.equal((await response.json()).status, 'confirmed');
+});
+
+test('day two sale is held for reconciliation when the closure report is missing', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_DAY_20261206', 'TEST_EVENT_20261205', 'TEST_STOCK_20261205', '2026-12-06', 'EN_COURS',
+      JSON.stringify([{ user_id: 'TEST_USER_JEROME' }]));
+  const response = await h.post(h.body('DAY2_NO_REPORT', 'TEST_DAY_20261206'));
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, 'stock_conflict');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?')
+    .get('TEST_TX_V3_DAY2_NO_REPORT').n, 0);
+});
+
+test('sale writes reject unverified SumUp returns and invalid mixed-payment splits', async () => {
+  const h = await saleHarness();
+  const sumup = h.body();
+  sumup.transaction.mode_paiement = 'CB';
+  sumup.transaction.paiement_provider = 'SUMUP';
+  sumup.transaction.sumup_foreign_tx_id = 'SUMUP_UNVERIFIED';
+  const sumupResponse = await h.post(sumup);
+  assert.equal(sumupResponse.status, 409);
+  assert.equal((await sumupResponse.json()).error, 'payment_verification_required');
+
+  const mixed = h.body();
+  mixed.transaction.mode_paiement = 'MIXTE';
+  mixed.transaction.source = 'WEBAPP_MIXTE';
+  mixed.transaction.montant_esp = 10;
+  mixed.transaction.montant_cb = 5;
+  mixed.transaction.montant_chq = 0;
+  const mixedResponse = await h.post(mixed);
+  assert.equal(mixedResponse.status, 400);
+  assert.equal((await mixedResponse.json()).error, 'invalid_mixed_payment');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?').get('TEST_TX_V3_002').n, 0);
+});
+
+test('sale route accepts explicit external CB and a fully matched mixed payment', async () => {
+  const cardHarness = await saleHarness();
+  const card = cardHarness.body();
+  card.transaction.mode_paiement = 'CB';
+  card.transaction.paiement_provider = 'EXTERNE';
+  card.transaction.source = 'WEBAPP_CB_MANUEL';
+  card.transaction.note = 'CB encaissée sur un autre appareil, confirmée manuellement.';
+  const cardResponse = await cardHarness.post(card);
+  assert.equal(cardResponse.status, 201);
+
+  const mixedHarness = await saleHarness();
+  const mixed = mixedHarness.body();
+  mixed.transaction.mode_paiement = 'MIXTE';
+  mixed.transaction.paiement_provider = 'EXTERNE';
+  mixed.transaction.source = 'WEBAPP_MIXTE';
+  mixed.transaction.note = 'Part CB encaissée sur un autre appareil.';
+  mixed.transaction.montant_esp = 10;
+  mixed.transaction.montant_cb = 8;
+  mixed.transaction.montant_chq = 0;
+  const mixedResponse = await mixedHarness.post(mixed);
+  assert.equal(mixedResponse.status, 201);
+});
+
+test('sale context guard blocks a non-authorized seller and leaves no partial writes', async () => {
+  const h = await saleHarness();
+  h.database.prepare('UPDATE journees_vente SET vendeurs_autorises=? WHERE journee_id=?')
+    .run(JSON.stringify([{ user_id: 'OTHER_USER' }]), 'TEST_DAY_20261205');
+  const response = await h.post(h.body());
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, 'sale_context_not_valid');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM sync_operations WHERE operation_id=?').get('op:worker-sale-0002').n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?').get('TEST_TX_V3_002').n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM ventes_lignes WHERE transaction_id=?').get('TEST_TX_V3_002').n, 0);
+});
+
+test('sale batch rolls back all rows if any movement id collides', async () => {
+  const h = await saleHarness();
+  h.database.prepare(`INSERT INTO mouvements_stock
+    (mouvement_stock_id, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?,0,'{}','test')`).run('MVT_TEST_TX_V3_002_L01_VENTE');
+  const response = await h.post(h.body());
+  assert.equal(response.status, 503);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM sync_operations WHERE operation_id=?').get('op:worker-sale-0002').n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?').get('TEST_TX_V3_002').n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM ventes_lignes WHERE transaction_id=?').get('TEST_TX_V3_002').n, 0);
+});

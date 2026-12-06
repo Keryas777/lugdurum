@@ -1,0 +1,520 @@
+:root {
+  --facturation-bg: #f6f1e8;
+  --facturation-paper: #fffaf1;
+  --facturation-kraft: #a88f68;
+  --facturation-text: #1f1b16;
+  --facturation-rum: #8a5a2b;
+  --facturation-green: #3f6f4f;
+  --facturation-alert: #b35c3a;
+  --facturation-line: rgba(31, 27, 22, 0.12);
+  --facturation-soft: rgba(168, 143, 104, 0.14);
+  --facturation-shadow: 0 14px 34px rgba(31, 27, 22, 0.1);
+}
+
+html {
+  min-height: 100%;
+  background:
+    radial-gradient(circle at 8% 0%, rgba(168, 143, 104, 0.18), transparent 30%),
+    linear-gradient(180deg, #fffaf1 0%, #f6f1e8 58%, #efe4d2 100%);
+  background-color: #f6f1e8;
+}
+
+body {
+  min-height: 100%;
+  background:
+    radial-gradient(circle at 8% 0%, rgba(168, 143, 104, 0.18), transparent 30%),
+    linear-gradient(180deg, #fffaf1 0%, #f6f1e8 58%, #efe4d2 100%);
+  background-color: #f6f1e8;
+}
+
+.facturationProPage {
+  min-height: 100dvh;
+  color: var(--facturation-text);
+  background:
+    radial-gradient(circle at 8% 0%, rgba(168, 143, 104, 0.18), transparent 30%),
+    linear-gradient(180deg, #fffaf1 0%, var(--facturation-bg) 58%, #efe4d2 100%);
+  background-color: var(--facturation-bg);
+}
+
+.facturationProShell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 820px);
+  margin: 0 auto;
+}
+
+/* Header : le style global vient de style.css, ici on corrige juste l’alignement */
+.facturationProTopbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+.facturationProTopbar .backBtn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  flex: 0 0 44px;
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  border: 1px solid var(--border, var(--facturation-line));
+  border-radius: 999px;
+  color: var(--text, var(--facturation-text));
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(255, 250, 241, 0.72));
+  box-shadow: var(--shadow-soft, 0 10px 24px rgba(75, 48, 22, 0.11));
+
+  font-size: 1.55rem;
+  font-weight: 900;
+  line-height: 1;
+  text-decoration: none;
+}
+
+.facturationProTopbar .backBtn:active {
+  transform: scale(0.96);
+}
+
+.facturationProTopbar .brandBlock {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.facturationProTopbar .brandHeader {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.facturationProTopbar .brandLogo {
+  flex: 0 0 52px;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+}
+
+.facturationProTopbar .brandText {
+  min-width: 0;
+}
+
+.facturationProTopbar .brandName {
+  margin-bottom: 5px;
+}
+
+.facturationProTopbar .brandBlock h1 {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.facturationProMain {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 10px;
+  padding: 10px 16px max(14px, env(safe-area-inset-bottom));
+}
+
+.facturationHero,
+.facturationNote,
+.flowTile {
+  border: 1px solid var(--facturation-line);
+  background:
+    linear-gradient(135deg, rgba(255, 250, 241, 0.98), rgba(255, 250, 241, 0.86)),
+    radial-gradient(circle at 100% 0%, rgba(138, 90, 43, 0.12), transparent 44%);
+  box-shadow: var(--facturation-shadow);
+}
+
+.facturationHero {
+  position: relative;
+  display: block;
+  padding: 13px 16px;
+  border-radius: 26px;
+}
+
+.facturationHero h2 {
+  margin: 2px 0 4px;
+  font-size: clamp(1.36rem, 6vw, 1.85rem);
+  line-height: 1;
+  letter-spacing: -0.045em;
+}
+
+.facturationHero p {
+  margin: 0;
+  color: rgba(31, 27, 22, 0.68);
+  font-size: clamp(0.82rem, 3.2vw, 0.94rem);
+  line-height: 1.22;
+}
+
+.flowGrid {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: repeat(4, minmax(112px, 1fr));
+  gap: 10px;
+}
+
+.flowTile {
+  position: relative;
+  min-height: 112px;
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 14px 12px;
+  overflow: hidden;
+  color: var(--facturation-text);
+  text-decoration: none;
+  border-radius: 24px;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.flowTile::after {
+  content: "";
+  position: absolute;
+  right: -34px;
+  bottom: -58px;
+  width: 154px;
+  height: 112px;
+  border-radius: 999px;
+  background: rgba(138, 90, 43, 0.075);
+  transform: rotate(-10deg);
+  pointer-events: none;
+}
+
+.flowTile:active {
+  transform: scale(0.985);
+}
+
+.flowTile:focus-visible {
+  outline: 3px solid rgba(138, 90, 43, 0.25);
+  outline-offset: 3px;
+}
+
+.flowTileCommande {
+  border-color: rgba(63, 111, 79, 0.2);
+}
+
+.flowTileReappro {
+  border-color: rgba(179, 92, 58, 0.2);
+}
+
+.flowTileHistorique {
+  border-color: rgba(138, 90, 43, 0.2);
+}
+
+.flowTileFactures {
+  border-color: rgba(63, 111, 79, 0.22);
+}
+
+.flowIcon {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border-radius: 17px;
+  color: #fffaf1;
+  background: var(--facturation-rum);
+  box-shadow: 0 10px 22px rgba(138, 90, 43, 0.2);
+  font-size: 1.34rem;
+  font-weight: 900;
+}
+
+.flowTileCommande .flowIcon {
+  background: var(--facturation-green);
+}
+
+.flowTileReappro .flowIcon {
+  background: var(--facturation-alert);
+}
+
+.flowTileHistorique .flowIcon {
+  background: var(--facturation-rum);
+}
+
+.flowTileFactures .flowIcon {
+  background: var(--facturation-green);
+}
+
+.flowContent {
+  position: relative;
+  z-index: 2;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.flowBadge {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  min-height: 21px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  color: var(--facturation-rum);
+  background: var(--facturation-soft);
+  border: 1px solid rgba(168, 143, 104, 0.22);
+  font-size: 0.64rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1;
+}
+
+.flowTitle {
+  display: block;
+  max-width: 100%;
+  color: var(--facturation-text);
+  font-size: clamp(1rem, 4.05vw, 1.18rem);
+  font-weight: 950;
+  line-height: 1.04;
+  letter-spacing: -0.035em;
+}
+
+.flowText {
+  display: block;
+  max-width: 42ch;
+  color: rgba(31, 27, 22, 0.66);
+  font-size: clamp(0.72rem, 2.75vw, 0.84rem);
+  font-weight: 760;
+  line-height: 1.16;
+}
+
+.facturationNote {
+  padding: 10px 13px;
+  border-radius: 22px;
+}
+
+.facturationNote p {
+  margin: 0;
+  color: rgba(31, 27, 22, 0.64);
+  font-size: clamp(0.74rem, 2.85vw, 0.84rem);
+  font-weight: 720;
+  line-height: 1.2;
+}
+
+@media (max-height: 760px) {
+  .facturationProMain {
+    gap: 8px;
+    padding-top: 8px;
+  }
+
+  .facturationHero {
+    padding: 12px 14px;
+  }
+
+  .facturationHero p {
+    display: none;
+  }
+
+  .flowGrid {
+    grid-template-rows: repeat(4, minmax(104px, 1fr));
+    gap: 8px;
+  }
+
+  .flowTile {
+    min-height: 104px;
+    grid-template-columns: 44px minmax(0, 1fr);
+    gap: 10px;
+    padding: 11px;
+    border-radius: 22px;
+  }
+
+  .flowIcon {
+    width: 44px;
+    height: 44px;
+    border-radius: 16px;
+    font-size: 1.26rem;
+  }
+
+  .flowBadge {
+    min-height: 20px;
+    padding: 3px 7px;
+    font-size: 0.6rem;
+  }
+
+  .flowTitle {
+    font-size: clamp(0.96rem, 4vw, 1.12rem);
+  }
+
+  .flowText {
+    display: block;
+    font-size: 0.72rem;
+    line-height: 1.12;
+  }
+
+  .facturationNote {
+    padding: 8px 11px;
+  }
+}
+
+@media (max-height: 670px) {
+  .facturationProMain {
+    gap: 7px;
+    padding: 7px 14px max(7px, env(safe-area-inset-bottom));
+  }
+
+  .facturationHero {
+    padding: 10px 13px;
+    border-radius: 22px;
+  }
+
+  .facturationHero h2 {
+    margin: 0;
+    font-size: clamp(1.22rem, 5.4vw, 1.55rem);
+  }
+
+  .flowGrid {
+    grid-template-rows: repeat(4, minmax(98px, 1fr));
+    gap: 7px;
+  }
+
+  .flowTile {
+    min-height: 98px;
+    grid-template-columns: 40px minmax(0, 1fr);
+    padding: 9px;
+  }
+
+  .flowIcon {
+    width: 40px;
+    height: 40px;
+    border-radius: 15px;
+    font-size: 1.12rem;
+  }
+
+  .flowTitle {
+    font-size: clamp(0.9rem, 3.9vw, 1.05rem);
+  }
+
+  .flowText {
+    display: block;
+    font-size: 0.68rem;
+    line-height: 1.1;
+  }
+
+  .facturationNote p {
+    font-size: 0.7rem;
+  }
+}
+
+@media (max-width: 430px) {
+  .facturationProTopbar {
+    gap: 10px;
+  }
+
+  .facturationProTopbar .backBtn {
+    width: 42px;
+    height: 42px;
+    min-width: 42px;
+    flex-basis: 42px;
+    font-size: 1.5rem;
+  }
+
+  .facturationProTopbar .brandLogo {
+    width: 50px;
+    height: 50px;
+    flex-basis: 50px;
+  }
+
+  .facturationProTopbar .brandBlock h1 {
+    font-size: clamp(1.32rem, 5.6vw, 1.95rem);
+  }
+}
+
+@media (max-width: 370px) {
+  .facturationProTopbar {
+    gap: 8px;
+  }
+
+  .facturationProTopbar .backBtn {
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+    flex-basis: 38px;
+    font-size: 1.35rem;
+  }
+
+  .facturationProTopbar .brandLogo {
+    width: 46px;
+    height: 46px;
+    flex-basis: 46px;
+  }
+
+  .facturationProTopbar .brandBlock h1 {
+    font-size: clamp(1.16rem, 5.4vw, 1.65rem);
+  }
+
+  .flowGrid {
+    grid-template-rows: repeat(4, minmax(94px, 1fr));
+  }
+
+  .flowTile {
+    min-height: 94px;
+    grid-template-columns: 38px minmax(0, 1fr);
+    gap: 9px;
+  }
+
+  .flowIcon {
+    width: 38px;
+    height: 38px;
+    border-radius: 14px;
+    font-size: 1.05rem;
+  }
+
+  .flowTitle {
+    font-size: clamp(0.86rem, 3.9vw, 1rem);
+  }
+
+  .flowText {
+    font-size: 0.65rem;
+  }
+}
+
+@media (min-width: 720px) {
+  .facturationProMain {
+    padding: 18px 20px max(18px, env(safe-area-inset-bottom));
+    gap: 14px;
+  }
+
+  .flowGrid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-rows: 1fr;
+  }
+
+  .flowTile {
+    min-height: 210px;
+    grid-template-columns: 1fr;
+    align-content: start;
+    align-items: start;
+    padding: 16px;
+  }
+
+  .flowIcon {
+    width: 54px;
+    height: 54px;
+    border-radius: 18px;
+    font-size: 1.45rem;
+  }
+
+  .flowTitle {
+    font-size: 1.16rem;
+  }
+
+  .flowText {
+    display: block;
+    font-size: 0.84rem;
+  }
+}

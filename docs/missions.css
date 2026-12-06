@@ -1,0 +1,518 @@
+/* ==============================
+   Page Missions / Stock
+   ============================== */
+
+.page-missions .appShell {
+  padding-bottom: calc(34px + env(safe-area-inset-bottom));
+}
+
+.missionsShell {
+  max-width: 860px;
+}
+
+.missionsTopbar {
+  align-items: flex-start;
+}
+
+.backBtn {
+  width: 44px;
+  height: 44px;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(255, 250, 241, 0.68));
+  box-shadow: var(--shadow-soft);
+  font-size: 1.4rem;
+  font-weight: 900;
+}
+
+.page-missions .brandLogo {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+}
+
+.page-missions .brandName {
+  margin-bottom: 5px;
+  font-size: clamp(1rem, 4vw, 1.35rem);
+}
+
+.page-missions .brandBlock h1 {
+  max-width: none;
+  font-size: clamp(1.55rem, 6vw, 2.2rem);
+  white-space: nowrap;
+}
+
+.missionsLayout {
+  display: grid;
+  gap: 14px;
+}
+
+.missionHero,
+.missionPanel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background:
+    linear-gradient(160deg, rgba(255, 250, 241, 0.96), rgba(245, 231, 208, 0.72));
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(18px);
+}
+
+.missionHero {
+  display: grid;
+  gap: 18px;
+  padding: 20px;
+}
+
+.missionHero h2,
+.missionPanel h2 {
+  margin: 0;
+  color: var(--text);
+  line-height: 1.03;
+  letter-spacing: -0.045em;
+}
+
+.missionHero h2 {
+  font-size: clamp(1.75rem, 7vw, 3.2rem);
+}
+
+.missionHero p {
+  max-width: 680px;
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 1rem;
+  font-weight: 720;
+  line-height: 1.38;
+}
+
+.heroAction {
+  min-height: 48px;
+  width: fit-content;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 1px solid rgba(138, 90, 43, 0.28);
+  border-radius: 999px;
+  padding: 0 18px;
+  color: #fffaf1 !important;
+  background:
+    linear-gradient(135deg, var(--rum-2), var(--rum));
+  box-shadow:
+    0 12px 26px rgba(138, 90, 43, 0.2),
+    inset 0 1px 0 rgba(255, 250, 241, 0.22);
+  font: inherit;
+  font-size: 0.96rem;
+  font-weight: 950;
+  line-height: 1;
+  text-align: center;
+  text-decoration: none !important;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.heroActionIcon {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  color: var(--rum);
+  background: rgba(255, 250, 241, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 2px 5px rgba(75, 48, 22, 0.14);
+  font-size: 1.05rem;
+  font-weight: 950;
+  line-height: 1;
+  transform: translateY(-1px);
+}
+
+.heroAction:active {
+  transform: scale(0.98);
+  box-shadow:
+    0 8px 18px rgba(138, 90, 43, 0.18),
+    inset 0 1px 0 rgba(255, 250, 241, 0.18);
+}
+
+.missionPanel {
+  padding: 16px;
+}
+
+.missionForm {
+  display: grid;
+  gap: 16px;
+}
+
+.missionHelp {
+  margin: 0;
+  border: 1px solid rgba(86, 65, 42, 0.14);
+  border-radius: var(--radius-md);
+  padding: 13px 14px;
+  color: var(--muted);
+  background: rgba(255, 250, 241, 0.48);
+  font-size: 0.9rem;
+  font-weight: 750;
+  line-height: 1.36;
+}
+
+.missionFields {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+.missionField {
+  display: grid;
+  gap: 7px;
+}
+
+.missionField span {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 850;
+}
+
+.missionField input,
+.missionField textarea {
+  width: 100%;
+  min-height: var(--tap);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 0 14px;
+  color: var(--text);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(255, 250, 241, 0.62));
+  font: inherit;
+  font-size: 16px;
+  font-weight: 850;
+  outline: none;
+}
+
+.missionField textarea {
+  min-height: 88px;
+  padding-top: 12px;
+  resize: vertical;
+  line-height: 1.35;
+}
+
+.stockDaysBox,
+.stockMissionPreview {
+  border: 1px solid rgba(86, 65, 42, 0.14);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  background: rgba(255, 250, 241, 0.46);
+}
+
+.stockDayList {
+  display: grid;
+  gap: 8px;
+}
+
+.missionEmptyBlock {
+  display: grid;
+  gap: 10px;
+}
+
+.missionEmpty {
+  margin: 0;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  color: var(--muted);
+  text-align: center;
+  background: rgba(255, 250, 241, 0.42);
+}
+
+.missionActions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.missionStatus {
+  min-height: 1.3em;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.missionStatus.isSuccess {
+  color: var(--green);
+  font-weight: 850;
+}
+
+.missionStatus.isError {
+  color: var(--red);
+  font-weight: 850;
+}
+
+.missionsList {
+  display: grid;
+  gap: 10px;
+}
+
+.missionListItem {
+  display: grid;
+  gap: 12px;
+  border: 1px solid rgba(86, 65, 42, 0.14);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.78), rgba(255, 250, 241, 0.56));
+}
+
+.missionListHeader {
+  display: grid;
+  gap: 5px;
+}
+
+.missionListTitle {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.missionListTitle strong {
+  min-width: 0;
+  color: var(--text);
+  font-size: 1.08rem;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+.missionStatusBadge {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  padding: 5px 9px;
+  color: var(--rum);
+  background: var(--amber-soft);
+  font-size: 0.72rem;
+  font-weight: 950;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.missionStatusBadge.isReady {
+  color: var(--green);
+  background: var(--green-soft);
+}
+
+.missionStatusBadge.isActive {
+  color: #fffaf1;
+  background: var(--green);
+}
+
+.missionStatusBadge.isWarning {
+  color: var(--red);
+  background: var(--red-soft);
+}
+
+.missionListMeta {
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 750;
+  line-height: 1.3;
+}
+
+.missionDayChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.missionDayChip {
+  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0 10px;
+  color: var(--text-soft);
+  background: rgba(168, 143, 104, 0.16);
+  font-size: 0.78rem;
+  font-weight: 900;
+}
+
+.missionDayChip.isLinked {
+  color: var(--green);
+  background: var(--green-soft);
+}
+
+.missionListActions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.missionSmallBtn {
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 12px;
+  color: var(--text);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(255, 250, 241, 0.5));
+  font: inherit;
+  font-weight: 900;
+  text-align: center;
+  text-decoration: none;
+}
+
+.missionSmallBtn.primary {
+  border: 0;
+  color: #fffaf1;
+  background:
+    linear-gradient(135deg, var(--rum-2), var(--rum));
+}
+
+.missionSmallBtn:disabled {
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.stockDayOption {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  align-items: center;
+  border: 1px solid rgba(86, 65, 42, 0.16);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.8), rgba(255, 250, 241, 0.56));
+}
+
+.stockDayOption.isSelected {
+  border-color: rgba(63, 111, 79, 0.42);
+  box-shadow: inset 0 0 0 2px rgba(63, 111, 79, 0.12);
+}
+
+.stockDayOption.isLinked {
+  opacity: 0.64;
+}
+
+.stockDayOption input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.stockDayCheck {
+  width: 30px;
+  height: 30px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(255, 250, 241, 0.72);
+}
+
+.stockDayOption.isSelected .stockDayCheck {
+  border-color: rgba(63, 111, 79, 0.42);
+  background: var(--green);
+}
+
+.stockDayOption.isSelected .stockDayCheck::after {
+  content: "✓";
+  color: #fffaf1;
+  font-weight: 950;
+}
+
+.stockDayOption.isLinked .stockDayCheck::after {
+  content: "•";
+  color: var(--muted);
+  font-weight: 950;
+}
+
+.stockDayText {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.stockDayText strong {
+  color: var(--text);
+  font-size: 0.98rem;
+  line-height: 1.15;
+}
+
+.stockDayText small {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 760;
+  line-height: 1.25;
+}
+
+.stockPreviewHeader {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.stockPreviewHeader strong {
+  color: var(--text);
+  font-size: 1rem;
+}
+
+.stockPreviewHeader span {
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 800;
+}
+
+@media (min-width: 620px) {
+  .missionHero {
+    grid-template-columns: 1fr auto;
+    align-items: end;
+  }
+
+  .missionFields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .missionFieldFull {
+    grid-column: 1 / -1;
+  }
+
+  .missionActions {
+    grid-template-columns: 1fr 1fr 1.4fr;
+  }
+
+  .missionListActions {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 430px) {
+  .missionHero {
+    padding: 18px;
+  }
+
+  .missionPanel {
+    padding: 14px;
+  }
+
+  .heroAction {
+    width: 100%;
+  }
+}
+
+@media (max-width: 370px) {
+  .missionListTitle {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
