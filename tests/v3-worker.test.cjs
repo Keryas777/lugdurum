@@ -138,6 +138,18 @@ function seedCollectiveGoalSales(database) {
   return { today, dayId };
 }
 
+test('collective-goal migration 0002 is idempotent and preserves later goal edits', () => {
+  const database = new DatabaseSync(':memory:');
+  database.exec(schemaSql);
+  database.exec(collectiveGoalsSql);
+  database.prepare('UPDATE objectifs_collectifs SET title=? WHERE goal_id=?').run('Fixture éditée', 'noel-2026');
+  database.exec(collectiveGoalsSql);
+  assert.equal(database.prepare('SELECT count(*) AS n FROM objectifs_collectifs').get().n, 1);
+  assert.equal(database.prepare('SELECT title FROM objectifs_collectifs WHERE goal_id=?').get('noel-2026').title, 'Fixture éditée');
+  assert.equal(database.prepare("SELECT count(*) AS n FROM schema_versions WHERE version='0002'").get().n, 1);
+  database.close();
+});
+
 test('health reports the isolated D1 schema without exposing business data', async () => {
   const queries = [];
   const DB = {
