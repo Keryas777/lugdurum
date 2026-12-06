@@ -773,6 +773,9 @@
     if (V3_HOME_PREVIEW && url.pathname.endsWith("/frais.html")) {
       url.searchParams.set("backend", "v3");
     }
+    if (V3_HOME_PREVIEW && url.pathname.endsWith("/vente-rapide-v3.html")) {
+      url.searchParams.set("backend", "v3");
+    }
 
     return `${url.pathname.split("/").pop()}${url.search}${url.hash}`;
   };
@@ -2361,6 +2364,10 @@
     renderDaySelector(homeState);
     renderHero(homeState, uiState);
     renderWorkflow(homeState, uiState);
+    const v3QuickSaleLink = qs("#v3QuickSalePreviewLink");
+    if (V3_HOME_PREVIEW && v3QuickSaleLink) {
+      v3QuickSaleLink.href = appendContextToHref("./vente-rapide-v3.html", homeState);
+    }
     const feesLink = qs("#feesToolLink");
     if (feesLink) {
       feesLink.hidden = !homeState.workContext.journee_id || !homeState.workContext.stock_mission_id;
@@ -2425,6 +2432,8 @@
     if (!detail.authenticated || !detail.session?.user) {
       state.homeRequestId += 1;
       root.classList.remove("v3-home-auth-ready");
+      const logoutButton = qs("#v3HomeLogout");
+      if (logoutButton) logoutButton.hidden = true;
       CURRENT_USER.user_id = "";
       CURRENT_USER.nom = "Connexion requise";
       CURRENT_USER.role = "";
@@ -2445,6 +2454,8 @@
     CURRENT_USER.nom = String(user.nom || CURRENT_USER.user_id || "Utilisateur V3");
     CURRENT_USER.role = String(user.role || "");
     CURRENT_USER.capabilities = [];
+    const logoutButton = qs("#v3HomeLogout");
+    if (logoutButton) logoutButton.hidden = false;
     state.selectedDayId = String(getUrlParams().get("journee_id") || "").trim();
     state.forceSelectedDay = Boolean(state.selectedDayId);
     state.manualSelectionThisSession = false;
@@ -2471,6 +2482,10 @@
           link.href = destination.href;
           return;
         }
+        if (destination.pathname.endsWith("/vente-rapide-v3.html")) {
+          link.href = appendContextToHref(destination.href, buildHomeState());
+          return;
+        }
         event.preventDefault();
         setDataState(state.dataSource === "remote" ? "online" : "local", "Cette action n’est pas encore ouverte en V3.");
       }, true);
@@ -2478,6 +2493,7 @@
       window.addEventListener("lugdurum-v3-auth-change", (event) => {
         void handleV3HomeAuthChange(event.detail || {});
       });
+      qs("#v3HomeLogout")?.addEventListener("click", () => window.LugdurumV3Auth?.logout?.());
       if (window.LugdurumV3Auth?.isAuthenticated?.()) {
         await handleV3HomeAuthChange({ authenticated: true, session: window.LugdurumV3Auth.getSession() });
       } else {

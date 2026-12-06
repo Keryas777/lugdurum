@@ -145,8 +145,37 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 - La façade expose cette lecture avec
   `LugdurumAPI.getVenteRapideData(params, { backend: "v3" })`. Elle utilise le
   Worker de test, omet les cookies, ne transmet pas le `user_id` fourni par le
-  client et ne revient pas vers Apps Script en cas d'erreur. Les pages ne sont
-  pas encore basculées vers cette méthode.
+  client et ne revient pas vers Apps Script en cas d'erreur. L'aperçu dédié
+  décrit ci-dessous utilise cette méthode; `vente-rapide.html` reste sur V2.
+
+### Aperçu local de vente rapide V3 (`.21`)
+
+- `vente-rapide-v3.html?backend=v3` n'est activé que sur `localhost` ou
+  `127.0.0.1` avec `environment: "development"` et
+  `modules.quickSale: "v3"`. L'accueil lui transmet `journee_id`,
+  `mission_id` (évènement) et `stock_mission_id` (mission de stock).
+- La connexion réutilise `LugdurumV3Auth`: le champ de clé est vidé après
+  login, le jeton ne reste qu'en mémoire et aucun cookie/localStorage ne sert
+  d'identité. Le mode normal et la page de vente V2 restent inchangés.
+- Catalogue, offres, journée, mission de stock et résumé de ventes sont lus via
+  `GET /api/v3/vente-rapide-data`. Un instantané borné au contexte et propre à
+  l'utilisateur est conservé dans `sync_meta`; il expire après sept jours et
+  peut être relu hors ligne. Les entrées expirées sont supprimées. Un cache
+  d'une autre journée ou mission ne remplace jamais le contexte demandé.
+- Le panier de l'aperçu ne confirme aucune vente. La simulation ESP/CHQ est
+  stockée sous `quick-sale-test:v1:<user_id>:<transaction_id>` dans
+  `sync_meta`, avec `statut: "test_local"`, `paiement_statut: "SIMULE"` et
+  `sync_status: "test_only"`. Elle est plafonnée à 25 par utilisateur local
+  et supprimée après sept jours. Elle n'est écrite ni dans les stores métier
+  `transactions`, `ventes_lignes`, `mouvements_stock`, ni dans
+  `pending_operations`.
+- La page n'inclut pas le synchroniseur V3, n'appelle pas
+  `POST /api/v3/sync/sales`, ne déclenche pas SumUp et ne fait aucun paiement.
+  Elle ne peut pas vérifier l'inventaire restant; seules les bouteilles à
+  l'unité avec tarifs connus sont proposées. Coffrets, remises, cadeaux, prix
+  manuel 20 cL, annulation et modes CB/mixte ne font pas partie de cette
+  simulation. La vente distante reste verrouillée tant que la migration
+  complète du paiement et son rapprochement serveur ne sont pas validés.
 
 ### Accueil
 
@@ -427,7 +456,7 @@ environnement de développement, l'origine exacte du Worker Lugdurum et
 `window.LugdurumV3Auth.getAccessToken`. Elle n'envoie pas les cookies et ne
 revient pas à Apps Script en cas d'erreur.
 
-Les pages Accueil, Inscriptions et Frais possèdent un mode V3 local opt-in, limité à
+Les pages Accueil, Inscriptions, Frais et l'aperçu Vente rapide possèdent un mode V3 local opt-in, limité à
 `localhost` ou `127.0.0.1` avec `?backend=v3`. Leur client de session transmet la clé opérateur
 uniquement à `POST /api/v3/auth/login`, l'efface du champ après chaque essai,
 conserve le jeton et l'expiration en mémoire, et n'écrit ni clé ni jeton dans
@@ -438,8 +467,9 @@ l'expiration ou à la déconnexion. Tant que l'origine n'est pas autorisée par
 n'existe, aucune lecture distante n'est possible : la page reste sur son cache
 IndexedDB lorsqu'il existe un cache pour cette page, et les écritures restent en
 file locale, sans fallback Apps Script. L'aperçu Accueil ne lit aucun cache et
-reste indisponible hors ligne. La lecture Frais est liée à une mission de stock
-explicite. Les autres pages restent sur V2. La pagination des plans est consommée dans
+reste indisponible hors ligne; Vente rapide peut relire son instantané de sept
+jours et conserver une simulation locale isolée. La lecture Frais est liée à
+une mission de stock explicite. Les autres pages restent sur V2. La pagination des plans est consommée dans
 son intégralité et la borne de cache IndexedDB est de 5 000 lignes par
 collection. Le journal couvre les ventes, frais, clôtures et préparations de
 stock écrits par le Worker ; il ne contient pas encore les imports ni toutes

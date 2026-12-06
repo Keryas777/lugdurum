@@ -1,0 +1,177 @@
+const { test, expect } = require('@playwright/test');
+
+const workerOrigin = 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev';
+const appOrigin = 'http://127.0.0.1:4173';
+const accessToken = 'synthetic.header.signature';
+const accessKey = 'H'.repeat(43);
+const userId = 'TEST_USER_JEROME';
+const eventId = 'TEST_EVENT_PREPROD_01';
+const dayId = 'TEST_DAY_PREPROD_20261206_01';
+const stockId = 'TEST_STOCK_PREPROD_01';
+
+test('vente rapide V3 lit le Worker puis conserve une simulation isolée sans créer de vente ni lancer SumUp', async ({ page }) => {
+  const calls = [];
+  const requestedUrls = [];
+  await page.addInitScript(() => {
+    localStorage.setItem('lugdurum_transactions_cache', 'legacy-sales-cache');
+    localStorage.setItem('lugdurum_mouvements_stock', 'legacy-stock-cache');
+    localStorage.setItem('lugdurum_pending_writes', JSON.stringify([{ action: 'v2-sentinel', payload: { marker: 'must-not-send' } }]));
+    localStorage.setItem('lugdurum_last_sync_state', 'legacy-sync-state');
+  });
+  page.on('request', request => requestedUrls.push(request.url()));
+  await page.route('**/*', async route => {
+    const origin = new URL(route.request().url()).origin;
+    if (origin !== appOrigin && origin !== workerOrigin) {
+      await route.abort('blockedbyclient');
+      return;
+    }
+    await route.fallback();
+  });
+  await page.route(`${workerOrigin}/**`, async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const origin = request.headers().origin || appOrigin;
+    const cors = {
+      'access-control-allow-origin': origin,
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-allow-headers': 'authorization, content-type, x-request-id',
+      'access-control-max-age': '600',
+      vary: 'Origin'
+    };
+    if (request.method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: cors });
+      return;
+    }
+    calls.push({ method: request.method(), pathname: url.pathname, headers: request.headers(), url });
+    if (url.pathname === '/api/v3/auth/login') {
+      expect(JSON.parse(request.postData() || '{}')).toEqual({ user_id: userId, access_key: accessKey });
+      await route.fulfill({
+        status: 200,
+        headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
+        body: JSON.stringify({
+          ok: true,
+          access_token: accessToken,
+          token_type: 'Bearer',
+          expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+          authenticated_user: { user_id: userId, nom: 'Préproduction', role: 'vendeur' }
+        })
+      });
+      return;
+    }
+    if (url.pathname === '/api/v3/vente-rapide-data') {
+      expect(request.headers().authorization).toBe(`Bearer ${accessToken}`);
+      expect(url.searchParams.get('journee_id')).toBe(dayId);
+      expect(url.searchParams.get('stock_mission_id')).toBe(stockId);
+      await route.fulfill({
+        status: 200,
+        headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
+        body: JSON.stringify({
+          ok: true,
+          context_missing: false,
+          journee_id: dayId,
+          stock_mission_id: stockId,
+          journee: {
+            journee_id: dayId,
+            mission_id: eventId,
+            stock_mission_id: stockId,
+            date: '2026-12-06',
+            jour_label: 'J1',
+            statut: 'en_cours'
+          },
+          stockMission: { mission_id: stockId, nom: 'Stock de test', statut: 'pret' },
+          linkedDays: [],
+          catalogue: [{
+            sku_id: 'TEST_VT_50', parfum_code: 'VT', parfum_nom: 'Vanille Tonka',
+            format_cl: 50, gamme_tarif: 'CLASSIQUE', vendable_seul: true,
+            composable_coffret: false, actif: true, visible_webapp: true, ordre_affichage: 1
+          }],
+          offresVente: [{
+            offre_id: 'TEST_BTL_50', libelle: 'Bouteille 50 cL', type_offre: 'bouteille',
+            format_cl: 50, gamme_tarif: 'CLASSIQUE', prix_ttc: 32.99, prix_ht: 32.99,
+            taux_tva: 0, actif: true
+          }],
+          transactions: [],
+          resume: { ca_jour_ttc: 0, nb_transactions: 0, by_payment: {} }
+        })
+      });
+      return;
+    }
+    await route.fulfill({ status: 404, headers: { ...cors, 'content-type': 'application/json' }, body: '{"ok":false,"error":"not_found"}' });
+  });
+
+  await page.goto(`vente-rapide-v3.html?backend=v3&journee_id=${dayId}&stock_mission_id=${stockId}`);
+  await expect(page.locator('#v3AuthPanel')).toBeVisible();
+  await expect(page.locator('#v3QuickSaleApp')).toBeHidden();
+  await page.locator('#v3AuthUserId').fill(userId);
+  await page.locator('#v3AuthAccessKey').fill(accessKey);
+  await page.locator('#v3AuthSubmit').click();
+
+  await expect(page.locator('#v3AuthSession')).toContainText('Préproduction (vendeur)');
+  await expect(page.locator('#v3AuthAccessKey')).toHaveValue('');
+  await expect(page.locator('#v3QuickSaleApp')).toBeVisible();
+  await expect(page.locator('#v3SaleContextMeta')).toContainText('Worker en ligne');
+  await expect(page.locator('[data-add-sku="TEST_VT_50"]')).toBeVisible();
+  await expect(page.locator('#v3CartTotal')).toContainText('0,00');
+
+  await page.locator('[data-add-sku="TEST_VT_50"]').click();
+  await expect(page.locator('#v3CartTotal')).toContainText('32,99');
+  await page.locator('#v3QuickSalePayment').selectOption('CHQ');
+  await page.locator('#v3SaveSale').click();
+  await expect(page.locator('#v3SaleStatus')).toContainText('métadonnées de test IndexedDB');
+  await expect(page.locator('#v3TestTicketCount')).toContainText('1 simulation locale conservée');
+
+  const persisted = await page.evaluate(async () => {
+    const db = window.LugdurumStorageV3.create();
+    const [transactions, lines, movements, operations, metadata] = await Promise.all([
+      db.getAll('transactions'), db.getAll('ventes_lignes'), db.getAll('mouvements_stock'),
+      db.getAll('pending_operations'), db.getAll('sync_meta')
+    ]);
+    return { transactions, lines, movements, operations, testTickets: metadata.filter(entry => entry.key.startsWith('quick-sale-test:v1:')) };
+  });
+  expect(persisted.transactions).toHaveLength(0);
+  expect(persisted.lines).toHaveLength(0);
+  expect(persisted.movements).toHaveLength(0);
+  expect(persisted.operations).toHaveLength(0);
+  expect(persisted.testTickets).toHaveLength(1);
+  const simulation = persisted.testTickets[0].value;
+  expect(simulation).toMatchObject({ kind: 'quick-sale-test-ticket', user_id: userId });
+  expect(simulation.transaction).toMatchObject({
+    mission_id: eventId,
+    stock_mission_id: stockId,
+    journee_id: dayId,
+    user_id: userId,
+    mode_paiement: 'CHQ',
+    source: 'WEBAPP_CHEQUE',
+    paiement_statut: 'SIMULE',
+    statut: 'test_local',
+    total_catalogue_ttc: 32.99,
+    sync_status: 'test_only'
+  });
+  expect(simulation.lines[0]).toMatchObject({ mission_id: eventId, stock_mission_id: stockId, journee_id: dayId, quantite: 1 });
+  expect(simulation.movements[0]).toMatchObject({ mission_id: eventId, stock_mission_id: stockId, journee_id: dayId, sens: 'SORTIE' });
+
+  expect(calls.map(call => `${call.method} ${call.pathname}`)).toEqual([
+    'POST /api/v3/auth/login', 'GET /api/v3/vente-rapide-data'
+  ]);
+  expect(calls.some(call => call.pathname.includes('sync/sales'))).toBe(false);
+  expect(requestedUrls.some(url => url.includes('script.google.com/macros/') || /sumup/i.test(url))).toBe(false);
+  const storedState = await page.evaluate(() => ({
+    sales: localStorage.getItem('lugdurum_transactions_cache'),
+    movements: localStorage.getItem('lugdurum_mouvements_stock'),
+    pending: localStorage.getItem('lugdurum_pending_writes'),
+    sync: localStorage.getItem('lugdurum_last_sync_state'),
+    values: [...Object.values(localStorage), ...Object.values(sessionStorage)]
+  }));
+  expect(storedState).toMatchObject({
+    sales: 'legacy-sales-cache',
+    movements: 'legacy-stock-cache',
+    pending: JSON.stringify([{ action: 'v2-sentinel', payload: { marker: 'must-not-send' } }]),
+    sync: 'legacy-sync-state'
+  });
+  expect(storedState.values.join('\n')).not.toContain(accessKey);
+  expect(storedState.values.join('\n')).not.toContain(accessToken);
+
+  await page.locator('#v3AuthLogout').click();
+  await expect(page.locator('#v3AuthForm')).toBeVisible();
+  await expect(page.locator('#v3QuickSaleApp')).toBeHidden();
+});

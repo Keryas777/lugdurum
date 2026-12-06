@@ -48,6 +48,8 @@ html.v3-home-preview:not(.v3-home-auth-ready) .mainContent { display:none; }
 html.v3-home-preview .userPill { display:none; }
 html.v3-home-preview.v3-home-auth-ready #v3AuthPanel { display:none; }
 html.v3-home-preview .v3PreviewNotice { display:block; margin:0 0 12px; padding:10px 12px; border:1px solid #dfd2bd; border-radius:12px; background:#fffaf1; color:#625b50; font-size:.9rem; }
+html.v3-home-preview .v3PreviewNotice a { display:inline-block; margin-top:6px; color:#70421f; font-weight:800; text-decoration:underline; text-underline-offset:2px; }
+html.v3-home-preview.v3-home-auth-ready .v3PreviewLogout { display:inline-flex; min-height:40px; align-items:center; justify-content:center; margin:0 0 12px; padding:7px 12px; border:1px solid #dfd2bd; border-radius:12px; background:#fffaf1; color:#4c3924; font:inherit; font-weight:750; }
 </style>
 
     <script>
@@ -140,7 +142,8 @@ html.v3-home-preview .v3PreviewNotice { display:block; margin:0 0 12px; padding:
       </section>
 
       <main class="mainContent homeLayout">
-        <p class="v3PreviewNotice" id="v3PreviewNotice" hidden>Préproduction V3 · lecture seule · données conservées en mémoire pendant cette page.</p>
+        <p class="v3PreviewNotice" id="v3PreviewNotice" hidden>Préproduction V3 · données conservées sur l’appareil pendant les essais. <a id="v3QuickSalePreviewLink" href="./vente-rapide-v3.html?backend=v3">Ouvrir l’aperçu de vente V3</a></p>
+        <button id="v3HomeLogout" class="v3PreviewLogout" type="button" hidden>Fermer la session V3</button>
         <section class="collectiveGoal" id="collectiveGoal" aria-labelledby="collectiveGoalTitle">
           <button type="button" class="collectiveGoalToggle" id="collectiveGoalToggle" aria-expanded="false" aria-controls="collectiveGoalDetails">
           <span class="collectiveGoalHeading">

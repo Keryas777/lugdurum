@@ -56,6 +56,23 @@ function saleBundle(suffix = '001') {
   };
 }
 
+test('stores and deletes user-scoped V3 cache metadata in IndexedDB', async () => {
+  const storage = makeStorage();
+  await storage.open();
+  await storage.putMeta('quick-sale:v1:TEST_USER:TEST_DAY', {
+    user_id: 'TEST_USER',
+    journee_id: 'TEST_DAY',
+    catalogue: [{ sku_id: 'TEST_SKU' }]
+  });
+
+  const cached = await storage.get('sync_meta', 'quick-sale:v1:TEST_USER:TEST_DAY');
+  assert.equal(cached.value.user_id, 'TEST_USER');
+  assert.equal(cached.value.catalogue[0].sku_id, 'TEST_SKU');
+  await storage.deleteMeta('quick-sale:v1:TEST_USER:TEST_DAY');
+  assert.equal(await storage.get('sync_meta', 'quick-sale:v1:TEST_USER:TEST_DAY'), undefined);
+  await assert.rejects(storage.putMeta('', {}), /Clé meta IndexedDB invalide/);
+});
+
 test('creates all métier stores and atomically persists an idempotent sale bundle', async () => {
   const storage = makeStorage();
   const db = await storage.open();

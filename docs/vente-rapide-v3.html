@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#a88f68" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Lugdurum" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
+    <title>Lugdurum — Vente rapide V3</title>
+    <link rel="stylesheet" href="./style.css?v=25" />
+    <link rel="stylesheet" href="./vente-rapide-v3.css?v=1" />
+    <script>
+      (() => {
+        const hosts = new Set(["localhost", "127.0.0.1"]);
+        if (hosts.has(location.hostname) && new URLSearchParams(location.search).get("backend") === "v3") {
+          window.LugdurumV3Config = {
+            environment: "development",
+            apiBaseUrl: "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev",
+            modules: { quickSale: "v3" }
+          };
+        }
+      })();
+    </script>
+    <script src="./lugdurum-storage-v3.js?v=2" defer></script>
+    <script src="./lugdurum-v3-auth.js?v=2" defer></script>
+    <script src="./lugdurum-api.js?v=31" defer></script>
+    <script src="./vente-rapide-v3.js?v=1" defer></script>
+    <script src="./pwa.js?v=9" defer></script>
+  </head>
+  <body class="page-v3-quick-sale">
+    <div class="v3SaleShell">
+      <header class="v3SaleHeader">
+        <a class="v3SaleBack" href="./index.html?backend=v3" aria-label="Retour à l’accueil V3">←</a>
+        <div>
+          <p class="sectionKicker">Préproduction locale</p>
+          <h1>Vente rapide V3</h1>
+        </div>
+        <img src="./assets/icons/icon-180.png" alt="" width="44" height="44" />
+      </header>
+
+      <section id="v3AuthPanel" class="v3SalePanel v3AuthPanel" aria-labelledby="v3AuthTitle" hidden>
+        <div class="v3SaleSectionHeading">
+          <p class="sectionKicker">Session temporaire</p>
+          <h2 id="v3AuthTitle">Connexion V3</h2>
+        </div>
+        <p class="v3AuthIntro">Cette page lit le Worker et D1 de développement. La clé est effacée après la connexion; la session reste en mémoire dans cet onglet.</p>
+        <form id="v3AuthForm" class="v3AuthForm">
+          <label class="v3SaleField"><span>Identifiant utilisateur</span><input id="v3AuthUserId" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required /></label>
+          <label class="v3SaleField"><span>Clé d’accès</span><input id="v3AuthAccessKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" pattern="[A-Za-z0-9_-]{43}" required /></label>
+          <button id="v3AuthSubmit" class="v3SaleButton primary" type="submit">Se connecter</button>
+        </form>
+        <p id="v3AuthSession" class="v3AuthSession" hidden></p>
+        <button id="v3AuthLogout" class="v3SaleButton ghost" type="button" hidden>Se déconnecter</button>
+        <p id="v3AuthStatus" class="v3AuthStatus" role="status" aria-live="polite"></p>
+      </section>
+
+      <main id="v3QuickSaleApp" class="v3QuickSaleApp" hidden>
+        <p class="v3SaleNotice"><strong>Mode de test local.</strong> Le ticket est conservé dans IndexedDB sur cet appareil. Cette page ne lance pas SumUp, n’envoie aucune vente à D1 et ne modifie pas la production.</p>
+        <section class="v3SalePanel v3SaleContext" aria-labelledby="v3SaleContextTitle">
+          <div>
+            <p class="sectionKicker">Contexte chargé depuis le Worker</p>
+            <h2 id="v3SaleContextTitle">Journée de vente</h2>
+            <p id="v3SaleContextMeta" class="v3SaleMuted">Connexion requise.</p>
+          </div>
+          <button id="v3SaleRefresh" class="v3SaleButton ghost" type="button">Actualiser</button>
+        </section>
+
+        <section class="v3SalePanel" aria-labelledby="v3CatalogTitle">
+          <div class="v3SaleSectionHeading">
+            <p class="sectionKicker">Catalogue D1</p>
+            <h2 id="v3CatalogTitle">Ajouter des produits</h2>
+          </div>
+          <div class="v3SaleFormatTabs" role="group" aria-label="Format des bouteilles">
+            <button type="button" data-format="50" aria-pressed="true">50 cL</button>
+            <button type="button" data-format="20" aria-pressed="false">20 cL</button>
+          </div>
+          <div id="v3ProductGrid" class="v3ProductGrid" aria-live="polite">
+            <p class="v3SaleMuted">Connecte-toi pour charger le catalogue.</p>
+          </div>
+        </section>
+
+        <section class="v3SalePanel" aria-labelledby="v3CartTitle">
+          <div class="v3SaleSectionHeading">
+            <p class="sectionKicker">Panier local</p>
+            <h2 id="v3CartTitle">Simulation locale</h2>
+          </div>
+          <div id="v3CartLines" class="v3CartLines"><p class="v3SaleMuted">Aucun produit ajouté.</p></div>
+          <div class="v3SaleTotal"><span>Total catalogue</span><strong id="v3CartTotal">0,00 €</strong></div>
+          <label class="v3SaleField v3PaymentField">
+            <span>Mode de paiement simulé</span>
+            <select id="v3QuickSalePayment"><option value="ESP">Espèces</option><option value="CHQ">Chèque</option></select>
+          </label>
+          <p class="v3SaleMuted">CB, paiements mixtes et SumUp restent bloqués jusqu’à la migration complète de leur vérification et de leur reprise.</p>
+          <button id="v3SaveSale" class="v3SaleButton primary v3SaveSale" type="button" disabled>Conserver la simulation</button>
+          <p id="v3SaleStatus" class="v3SaleStatus" role="status" aria-live="polite">Aucune vente de test enregistrée.</p>
+        </section>
+
+        <section class="v3SalePanel v3QueuePanel" aria-labelledby="v3QueueTitle">
+          <div class="v3SaleSectionHeading">
+            <p class="sectionKicker">Stockage local</p>
+            <h2 id="v3QueueTitle">Historique de test local</h2>
+          </div>
+          <p id="v3TestTicketCount" class="v3QueueCount">Aucune simulation conservée.</p>
+          <p class="v3SaleMuted">Ces simulations restent séparées des ventes, des mouvements de stock et de la file de synchronisation.</p>
+        </section>
+
+        <p id="v3LocalOnlyError" class="v3SaleStatus error" hidden>Cette page de préproduction est disponible uniquement sur localhost avec le paramètre backend=v3.</p>
+      </main>
+    </div>
+  </body>
+</html>

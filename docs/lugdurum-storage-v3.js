@@ -161,6 +161,33 @@
       });
     }
 
+    async function putMeta(key, value) {
+      const safeKey = String(key || "").trim();
+      if (!safeKey || safeKey.length > 256) throw new TypeError("Clé meta IndexedDB invalide.");
+      const db = await open();
+      const record = { key: safeKey, value, updated_at: nowIso() };
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction("sync_meta", "readwrite");
+        transaction.objectStore("sync_meta").put(record);
+        transaction.oncomplete = () => resolve(record);
+        transaction.onabort = () => reject(transaction.error || new Error("Écriture meta IndexedDB annulée."));
+        transaction.onerror = () => {};
+      });
+    }
+
+    async function deleteMeta(key) {
+      const safeKey = String(key || "").trim();
+      if (!safeKey) return false;
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction("sync_meta", "readwrite");
+        transaction.objectStore("sync_meta").delete(safeKey);
+        transaction.oncomplete = () => resolve(true);
+        transaction.onabort = () => reject(transaction.error || new Error("Suppression meta IndexedDB annulée."));
+        transaction.onerror = () => {};
+      });
+    }
+
     async function putEntities(recordsByStore, options = {}) {
       const entries = [];
       for (const [storeName, rows] of Object.entries(recordsByStore || {})) {
@@ -1382,6 +1409,8 @@
       close,
       get,
       getAll,
+      putMeta,
+      deleteMeta,
       putEntities,
       putEntity,
       deleteEntity,

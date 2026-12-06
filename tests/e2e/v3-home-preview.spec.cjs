@@ -157,10 +157,12 @@ test('aperçu local accueil V3 authentifié lit Worker et objectif sans toucher 
   await expect(page.locator('#v3AuthSession')).toContainText('Préproduction (vendeur)');
   await expect(page.locator('#v3AuthAccessKey')).toHaveValue('');
   await expect(page.locator('.mainContent')).toBeVisible();
+  await expect(page.locator('#v3HomeLogout')).toBeVisible();
   await expect(page.locator('#missionTitle')).toContainText('Marché V3 de test');
   await expect(page.locator('#todayRevenue')).toContainText(/126\s*€/);
   await expect(page.locator('#collectiveGoalAmount')).toContainText('1\u202f589,54');
   await expect(page.locator('#v3PreviewNotice')).toContainText('lecture seule');
+  await expect(page.locator('#v3QuickSalePreviewLink')).toHaveAttribute('href', /vente-rapide-v3\.html\?.*journee_id=TEST_DAY_PREPROD_20261206_01/);
   await expect.poll(() => calls.filter(call => call.pathname === '/api/v3/home-data').length).toBe(1);
   await expect.poll(() => calls.filter(call => call.pathname === '/api/v3/collective-goal').length).toBeGreaterThan(0);
 
@@ -191,12 +193,13 @@ test('aperçu local accueil V3 authentifié lit Worker et objectif sans toucher 
   expect(calls.filter(call => call.pathname === '/api/v3/home-data')[1].url.searchParams.get('selected_day_id'))
     .toBe('TEST_DAY_PREPROD_20261207_01');
   await expect(page.locator('#homeDayDate')).toContainText('J2');
+  await expect(page.locator('#v3QuickSalePreviewLink')).toHaveAttribute('href', /journee_id=TEST_DAY_PREPROD_20261207_01/);
   await expect(page.locator('#primaryAction')).toHaveAttribute('href', /preparation-stock\.html/);
   await page.locator('#primaryAction').click();
   await expect(page).toHaveURL(/index\.html\?backend=v3/);
   await expect(page.locator('.lugdurumDataStateBadgeText')).toContainText('pas encore ouverte en V3');
 
-  await page.locator('#v3AuthLogout').click();
+  await page.locator('#v3HomeLogout').click();
   await expect(page.locator('#v3AuthForm')).toBeVisible();
   await expect(page.locator('.mainContent')).toBeHidden();
 });

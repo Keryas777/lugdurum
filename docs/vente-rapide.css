@@ -984,6 +984,16 @@
     -webkit-overflow-scrolling: touch;
   }
 
+  #mixedPaymentOverlay .sumupActions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
+    background: linear-gradient(180deg, rgba(255, 250, 241, 0), rgba(255, 250, 241, 0.98) 22%);
+  }
+
+  #mixedPaymentOverlay .sumupBtn { touch-action: manipulation; }
+
   @supports (height: 100dvh) {
     #mixedPaymentOverlay .mixedPaymentDialog {
       max-height: calc(100dvh - 36px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
