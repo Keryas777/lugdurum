@@ -172,7 +172,6 @@ async function health(env) {
     const migration = await env.DB.prepare(
       "SELECT version, applied_at FROM schema_versions ORDER BY version DESC LIMIT 1"
     ).first();
-    await env.DB.prepare("SELECT 1 AS ready").first();
     return json({
       ok: true,
       environment: env.ENVIRONMENT || "development",
