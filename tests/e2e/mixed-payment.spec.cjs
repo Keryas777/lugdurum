@@ -47,6 +47,27 @@ test('Paiement mixte : la modale mobile calcule le complément CB en centimes', 
   await page.goto('vente-rapide.html?journee_id=J_MIXTE&stock_mission_id=MS_MIXTE');
   const product = page.locator('.productBtn[data-sku="VB_50"]');
   await expect(product).toBeVisible();
+  await expect(page.locator('.daySalesHint')).toHaveText('Détail');
+  await expect(page.locator('#eventRevenueStatus')).toHaveText('0 ticket · Détail');
+  await expect(page.locator('.eventRevenueLabel')).toHaveText('CA événement');
+  const summaryLayout = await page.locator('#eventRevenueStrip').evaluate(strip => {
+    const rect = strip.getBoundingClientRect();
+    const label = strip.querySelector('.eventRevenueText').getBoundingClientRect();
+    const amount = strip.querySelector('strong').getBoundingClientRect();
+    return { noOverlap: label.right <= amount.left, amountInside: amount.right <= rect.right,
+      height: rect.height, detailSingleLine: document.querySelector('.daySalesHint').getBoundingClientRect().height <=
+        parseFloat(getComputedStyle(document.querySelector('.daySalesHint')).lineHeight) + 1 };
+  });
+  expect(summaryLayout.noOverlap).toBe(true);
+  expect(summaryLayout.amountInside).toBe(true);
+  expect(summaryLayout.height).toBeLessThan(80);
+  expect(summaryLayout.detailSingleLine).toBe(true);
+  await page.locator('#openDayDetailsBtn').click();
+  await expect(page.locator('#dayDetailsOverlay')).toBeVisible();
+  await page.locator('#closeDayDetailsBtn').click();
+  await page.locator('#eventRevenueStrip').click();
+  await expect(page.locator('#dayDetailsOverlay')).toBeVisible();
+  await page.locator('#closeDayDetailsBtn').click();
   await product.click();
   await expect(page.locator('#ticketPanelTotal')).toContainText('31,99');
 
