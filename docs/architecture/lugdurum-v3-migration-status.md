@@ -1,4 +1,4 @@
-Dernière mise à jour : 6 décembre 2026, lot `.26` de synchronisation opt-in développé sur la branche dédiée. Les contrôles V3, vente rapide et simulation Apps Script réussissent; le premier navigateur a 201 scénarios réussis et 3 échecs identiques dus à une assertion de libellé trop stricte sur le compteur de file. Le test est corrigé et renforcé pour garder une vente d’un autre vendeur intacte; le navigateur doit être relancé. L’aperçu localhost active désormais le synchroniseur uniquement avec `?backend=v3&sync=v3`, filtre les ventes sur l’utilisateur authentifié et `sale.create`, conserve les erreurs dans la file IndexedDB et ne présente la vente comme confirmée qu’après accusé serveur. Les tests E2E simulent d’abord `sale_write_disabled`, puis une confirmation, sans appel SumUp, Apps Script ni écriture de production. Aucune vente D1 n’a été créée pour ce lot et aucun déploiement Cloudflare n’a été effectué. État Cloudflare relu en lecture seule sur le compte Lugdurum : Worker `lugdurum-api-v3-dev` toujours à 100 % sur la version `1eda4fa0-4b9e-40b9-9520-05a0bd3e9c1d` annotée `.24`; D1 `lugdurum-v3-dev`, schéma `0004`, 37 tables applicatives; bindings `DB`, `ENVIRONMENT`, `CORS_ORIGINS`, `AUTH_SECRET`, aucun flag d’écriture ni binding SumUp. La PR #78 reste brouillon, production inchangée.
+Dernière mise à jour : 6 décembre 2026, lot `.26` validé par CI sur le code `2ffdc2e` et le correctif de test `710736c3acf566dfccec54969634ee3daece5234`. Résultats finaux : contrôles V3 366/366, vente rapide 13/13, simulation Apps Script 87/87 et navigateur 204/204 (WebKit iPhone, Chromium Android et desktop). Le navigateur initial avait 201/204, à cause de trois fois la même assertion de libellé; le test a été corrigé et étendu pour prouver qu'une vente locale d'un autre vendeur reste en attente. L’aperçu localhost active le synchroniseur uniquement avec `?backend=v3&sync=v3`, filtre les ventes sur l’utilisateur authentifié et `sale.create`, conserve les erreurs dans la file IndexedDB et ne présente la vente comme confirmée qu’après accusé serveur. Les réponses et écritures Worker de ce parcours sont simulées dans le navigateur; aucune vente n'a été créée dans D1 et aucun déploiement Cloudflare n'a été effectué pour `.26`. État Cloudflare relu en lecture seule sur le compte Lugdurum : Worker `lugdurum-api-v3-dev` toujours à 100 % sur la version `1eda4fa0-4b9e-40b9-9520-05a0bd3e9c1d` annotée `.24`; D1 `lugdurum-v3-dev`, schéma `0004`, 37 tables applicatives; bindings `DB`, `ENVIRONMENT`, `CORS_ORIGINS`, `AUTH_SECRET`, aucun flag d’écriture ni binding SumUp. La PR #78 reste brouillon, production inchangée.
 ## Instructions permanentes de mission
 
 - Terminer la migration complète V2 → V3 vers IndexedDB, Worker et D1, sans perte fonctionnelle, avec un coût mensuel de 0 €.
@@ -158,12 +158,43 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 
 ## Reprise autonome — lot `.26` synchronisation opt-in des ventes
 
-- PR #78 reste ouverte, mergeable et en brouillon. Le lot est ajouté à la branche `work/lugdurum-v3-indexeddb-d1`; vérifier le SHA et compléter les résultats CI dans ce journal dès que les workflows sont terminés.
-- `listPendingOperations()` accepte des filtres d'identifiants et de types avant limite de lot. `syncOnce()` transmet ces filtres au stockage et refiltre la liste reçue avant toute réservation ou requête réseau. Les appels sans filtre conservent leur comportement existant.
-- La page Vente rapide charge le synchroniseur mais ne l'active que sur localhost/127.0.0.1, avec `backend=v3`, `sync=v3` et le module de préproduction explicite. Après authentification, elle ne sélectionne que les opérations `sale.create` du vendeur connecté; le Worker de développement est validé par hostname fixe. La synchronisation automatique au démarrage/reconnexion n'existe que dans cette vue d'essai.
-- `sale_write_disabled` laisse l'opération en intervention avec une action explicite de reprise après ouverture du gate; `stock_conflict` exige une vérification métier; les pannes réseau conservent le rejeu progressif idempotent. Aucun état local n'est montré comme confirmé avant l'accusé Worker. La configuration de développement reste fermée par défaut; le lot n'a modifié ni Worker ni D1 et n'a écrit aucune vente synthétique dans D1.
-- Les tests ajoutés couvrent le filtrage ID/type, la protection des files de frais, le maintien d'une vente d'un autre vendeur en attente, le parcours sans sync par défaut, le rejet simulé du gate fermé puis l'accusé simulé, ainsi que l'absence de requêtes SumUp/Apps Script. Le premier navigateur a échoué sur un libellé attendu trop long; le test a été corrigé et le rerun CI doit être inscrit après achèvement.
-- Suite : corriger tout échec CI avant d'élargir la synchronisation; puis valider le chemin réel en développement avec un vendeur et une journée synthétiques, en ouvrant temporairement le seul gate de vente si nécessaire, vérifier idempotence, stock et absence d'écriture partielle, et le refermer. Ensuite migrer les autres modes de vente sans connecter SumUp/CB/MIXTE tant que leurs preuves de paiement ne sont pas transposées. Garder PR #78 en brouillon et les pages V2 par défaut.
+- PR #78 reste ouverte, mergeable et en brouillon. Code du raccordement :
+  `2ffdc2e0c26a39a0353a078a592d884ff62e8c02`; correctif des assertions et
+  preuve cross-user : `710736c3acf566dfccec54969634ee3daece5234`.
+- `listPendingOperations()` accepte des filtres d'identifiants et de types
+  avant limite de lot. `syncOnce()` transmet ces filtres au stockage et
+  refiltre la liste reçue avant toute réservation ou requête réseau. Les
+  appels sans filtre conservent leur comportement existant.
+- La page Vente rapide charge le synchroniseur mais ne l'active que sur
+  localhost/127.0.0.1, avec `backend=v3`, `sync=v3` et le module de
+  préproduction explicite. Après authentification, elle ne sélectionne que
+  les opérations `sale.create` du vendeur connecté; le Worker de
+  développement est validé par hostname fixe. La synchronisation automatique
+  au démarrage/reconnexion n'existe que dans cette vue d'essai.
+- `sale_write_disabled` laisse l'opération en intervention avec une action
+  explicite de reprise après ouverture du gate; `stock_conflict` exige une
+  vérification métier; les pannes réseau conservent le rejeu progressif
+  idempotent. Aucun état local n'est montré comme confirmé avant l'accusé
+  Worker. La configuration de développement reste fermée par défaut; le lot
+  n'a modifié ni Worker ni D1 et n'a écrit aucune vente synthétique dans D1.
+- Le navigateur final `47710376014` réussit 204/204 sur WebKit iPhone,
+  Chromium Android et desktop. Le premier run `47707493967` avait 201/204
+  réussis et 3 échecs identiques : le test attendait une formulation de
+  compteur plus longue que le texte UI. Le correctif remplace l'assertion par
+  le libellé actuel, puis injecte une vente synthétique d'un autre vendeur;
+  cette opération et sa transaction restent `pending`, tandis que seule la
+  vente de l'utilisateur connecté est envoyée.
+- CI finale sur `710736c` : contrôles V3 `47710375982`, 366/366; vente
+  rapide `47710376002`, 13/13; simulation Apps Script `47710376005`, 87/87;
+  navigateur `47710376014`, 204/204. La simulation Apps Script n'a pas écrit
+  dans Sheets. L'exécuteur local est hors ligne; les validations proviennent
+  de CI.
+- Suite : valider le chemin réel en développement avec un vendeur et une
+  journée synthétiques, en ouvrant temporairement le seul gate de vente si
+  nécessaire; vérifier idempotence, stock et absence d'écriture partielle,
+  puis le refermer. Ensuite migrer les autres modes de vente sans connecter
+  SumUp/CB/MIXTE tant que leurs preuves de paiement ne sont pas transposées.
+  Garder PR #78 en brouillon et les pages V2 par défaut.
 
 ## Reprise autonome — lot `.25` vente locale durable
 
