@@ -788,7 +788,7 @@
             ? "Lecture du cumul partagé…"
             : summary.eventRevenue == null
               ? "Cumul indisponible sans lien d'évènement"
-              : `${summary.eventTickets} ticket${summary.eventTickets > 1 ? "s" : ""} sur toutes les journées · Voir le détail`;
+              : `${summary.eventTickets} ticket${summary.eventTickets > 1 ? "s" : ""} · Détail`;
       }
     }
     // Rien à calculer ni à dessiner tant que la fenêtre est fermée.

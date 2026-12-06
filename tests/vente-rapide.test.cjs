@@ -24,7 +24,7 @@ const code = source.replace(
     "confirmSumupFailure, reopenSumup, launchSumupPayment, buildTransaction, " +
     "showExternalCbConfirm, closeExternalCbConfirm, confirmExternalCbSale, " +
     "cancelMixedPartialAfterRefund, " +
-    "selectSharedSalesContext, compactSaleContextBundle, restoreTodayContextFromCache, loadContext, computeEventSummaryFromTransactions, " +
+    "selectSharedSalesContext, compactSaleContextBundle, restoreTodayContextFromCache, loadContext, computeEventSummaryFromTransactions, renderDaySummary, " +
     "addBottle, offerOneBottle, removeTicketItem, clearTicket, undoLast, renderProducts, buildSumupUrl };\n})();"
 );
 
@@ -904,4 +904,21 @@ test("Catalogue de vente rapide : toujours deux colonnes de parfums", () => {
   assert.equal(rules.length, 1, "Aucune media query ne doit modifier la grille des parfums");
   assert.match(rules[0][1], /grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(css, /\.productBtn\s*\{[^}]*min-width:\s*0;/);
+});
+
+test("récap vente compact : libellés courts, cumul et alertes conservés", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "docs", "vente-rapide.html"), "utf8");
+  assert.match(html, /class="daySalesHint">Détail<\/small>/);
+  assert.match(html, /class="eventRevenueLabel">CA événement<\/span>/);
+  const app = setup(async () => ({ ok: true }));
+  Object.assign(app.api.state.daySummary, {
+    isLoaded: true, isLoading: false, lastError: "", eventRevenue: 830.79, eventTickets: 23
+  });
+  app.api.renderDaySummary();
+  assert.equal(app.api.els.eventRevenueStatus.textContent, "23 tickets · Détail");
+  assert.match(app.api.els.eventRevenueTotal.textContent, /830,79/);
+  app.api.state.daySummary.lastError = "network";
+  app.api.renderDaySummary();
+  assert.equal(app.api.els.eventRevenueStatus.textContent, "Réseau indisponible · total non actualisé");
+  assert.match(app.api.els.eventRevenueTotal.textContent, /830,79/);
 });

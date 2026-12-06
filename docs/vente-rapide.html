@@ -20,7 +20,7 @@
 
     <link rel="stylesheet" href="./style.css?v=26" />
     <link rel="stylesheet" href="./collective-goal.css?v=1" />
-    <link rel="stylesheet" href="./vente-rapide.css?v=33" />
+    <link rel="stylesheet" href="./vente-rapide.css?v=34" />
 
     <script src="./lugdurum-api.js?v=31" defer></script>
     <script src="./lugdurum-payment.js?v=1" defer></script>
@@ -29,7 +29,7 @@
     <script src="./lugdurum-users.js?v=3" defer></script>
     <script src="./lugdurum-day-context.js?v=3" defer></script>
     <script src="./collective-goal.js?v=1" defer></script>
-    <script src="./vente-rapide.js?v=55" defer></script>
+    <script src="./vente-rapide.js?v=56" defer></script>
     <script src="./pwa.js?v=7" defer></script>
   </head>
 
@@ -104,11 +104,11 @@
 
           <div class="saleSummaryStats">
             <button class="ticketTotalBox daySalesBox" type="button" id="openDayDetailsBtn"
-              aria-haspopup="dialog" aria-controls="dayDetailsOverlay">
+              aria-haspopup="dialog" aria-controls="dayDetailsOverlay" aria-label="Voir le détail des ventes de la journée">
               <span>CA jour partagé</span>
               <strong id="dayRevenueTotal">0 €</strong>
               <small id="dayTicketCount">0 ticket</small>
-              <small class="daySalesHint">Voir le détail des ventes →</small>
+              <small class="daySalesHint">Détail</small>
             </button>
             <div class="ticketTotalBox stockTravelBox" aria-live="polite">
               <span id="stockTravelTitle">Stock disponible</span>
@@ -120,8 +120,8 @@
             aria-haspopup="dialog" aria-controls="dayDetailsOverlay"
             aria-label="Voir le détail des ventes de l'événement">
             <span class="eventRevenueText">
-              <span>CA événement cumulé →</span>
-              <small id="eventRevenueStatus">Toutes les journées de cet événement</small>
+              <span class="eventRevenueLabel">CA événement</span>
+              <small id="eventRevenueStatus">Cumul de toutes les journées</small>
             </span>
             <strong id="eventRevenueTotal">—</strong>
           </button>
