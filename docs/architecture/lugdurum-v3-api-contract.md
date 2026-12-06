@@ -128,6 +128,22 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
   de développement sans cookie ni repli vers Apps Script. La page clôture
   n'est pas encore basculée.
 
+### Frais
+
+- `GET /api/v3/frais-data` exige l'identifiant explicite de la mission de
+  stock. Un vendeur ne peut lire que si une journée de cette mission lui est
+  affectée ; la mission est vérifiée avant de lire les jours ou les frais.
+- Le Worker renvoie la mission, ses journées liées et les frais dont
+  `stock_mission_id` correspond exactement. Pour la compatibilité historique,
+  il inclut aussi les lignes sans `stock_mission_id` dont `mission_id` désigne
+  cette mission de stock. Les lignes d'un autre stock ou d'un évènement sans
+  lien de stock ne sont pas incluses.
+- Les collections sont limitées à 2 000 lignes et provoquent
+  `expense_data_too_large` au dépassement. La façade
+  `LugdurumAPI.getFraisData(context, { backend: "v3" })` transmet uniquement
+  l'identifiant de mission au Worker et n'utilise pas Apps Script en cas
+  d'erreur. La page des frais et ses écritures restent sur V2.
+
 ### Flux différentiel `changes`
 
 - `cursor` est un curseur D1 monotone et `limit` est borné à 500 entrées
