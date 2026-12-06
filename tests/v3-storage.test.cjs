@@ -56,6 +56,24 @@ function saleBundle(suffix = '001') {
   };
 }
 
+function paymentAttempt(overrides = {}) {
+  return {
+    attempt_id: 'SUMUP_ATTEMPT_STORAGE_001',
+    transaction_id: 'TEST_TX_SUMUP_STORAGE_001',
+    foreign_tx_id: 'LUG_1764928800000_123E4567-E89B-12D3-A456-426614174000',
+    user_id: 'TEST_VENDOR_001',
+    mission_id: 'TEST_EVENT_001',
+    journee_id: 'TEST_DAY_001',
+    stock_mission_id: 'TEST_STOCK_001',
+    amount_cents: 1899,
+    currency: 'EUR',
+    state: 'pending',
+    created_at: '2026-12-06T10:00:00.000Z',
+    updated_at: '2026-12-06T10:00:00.000Z',
+    ...overrides
+  };
+}
+
 test('stores and deletes user-scoped V3 cache metadata in IndexedDB', async () => {
   const storage = makeStorage();
   await storage.open();
@@ -88,11 +106,42 @@ test('creates all métier stores and atomically persists an idempotent sale bund
       .map(async (store) => [store, (await storage.getAll(store)).length])
   ));
 
-  assert.equal(db.version, 1);
+  assert.equal(db.version, 2);
   assert.ok(expectedStores.every((store) => db.objectStoreNames.contains(store)));
   assert.equal(first.saved, true);
   assert.equal(replay.idempotent, true);
   assert.deepEqual(counts, { transactions: 1, ventes_lignes: 1, mouvements_stock: 1, pending_operations: 1 });
+});
+
+test('persists payment attempts durably, idempotently and with one-way verified state transitions', async () => {
+  const storage = makeStorage();
+  const attempt = paymentAttempt();
+  const created = await storage.persistPaymentAttempt(attempt);
+  const replay = await storage.persistPaymentAttempt(attempt);
+  assert.equal(created.saved, true);
+  assert.equal(replay.idempotent, true);
+  assert.deepEqual(await storage.get('payment_attempts', attempt.attempt_id), attempt);
+
+  await assert.rejects(storage.persistPaymentAttempt({ ...attempt, amount_cents: 1999 }), { name: 'ConflictError' });
+  await assert.rejects(storage.persistPaymentAttempt({ ...attempt, attempt_id: 'SUMUP_ATTEMPT_STORAGE_002' }), { name: 'ConflictError' });
+  await assert.rejects(storage.updatePaymentAttempt(attempt.attempt_id, { amount_cents: 1 }), /identité.*immuables/i);
+
+  const verified = await storage.updatePaymentAttempt(attempt.attempt_id, {
+    state: 'verified', transaction_code: 'TEST123', verified_at: '2026-12-06T10:01:00.000Z'
+  });
+  assert.equal(verified.state, 'verified');
+  assert.equal((await storage.persistPaymentAttempt(attempt)).idempotent, true);
+  assert.equal((await storage.get('payment_attempts', attempt.attempt_id)).state, 'verified');
+  const rejected = await storage.updatePaymentAttempt(attempt.attempt_id, { state: 'rejected', sumup_status: 'REFUNDED' });
+  assert.equal(rejected.state, 'rejected');
+  await assert.rejects(storage.updatePaymentAttempt(attempt.attempt_id, { state: 'verified' }), /Transition de tentative interdite/);
+});
+
+test('rejects invalid payment attempt records before writing them', async () => {
+  const storage = makeStorage();
+  await assert.rejects(storage.persistPaymentAttempt(paymentAttempt({ amount_cents: 0 })), /Montant de tentative invalide/);
+  await assert.rejects(storage.persistPaymentAttempt(paymentAttempt({ currency: 'USD' })), /devise.*EUR/i);
+  assert.equal((await storage.getAll('payment_attempts')).length, 0);
 });
 
 test('rolls back all parts when an IndexedDB constraint rejects a sale line', async () => {

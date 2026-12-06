@@ -54,7 +54,9 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 | `GET /api/v3/collective-goal?goal_id=noel-2026` | Utilisateur authentifié et actif | Agrégats de chiffre d'affaires et contributions calculés sur les journées définies dans D1. |
 | `GET /api/v3/collective-goal/seller-details?goal_id=noel-2026&seller_id=U_JEROME` | Utilisateur authentifié et actif | Agrégats du vendeur, ventilation des paiements et quantités par produit, sans renvoyer les tickets individuels. |
 | `GET /api/v3/changes?cursor=0&limit=100` | Utilisateur authentifié et actif | Flux borné du journal de changements. L'administrateur voit tous les changements ; le vendeur ne reçoit que les lignes encore présentes et visibles dans son périmètre. |
-| `POST /api/v3/sync/sales` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Accepte `operation_id`, `transaction` et `lines`. Le Worker écrit transaction, lignes, mouvements dérivés et curseur de changement dans un batch atomique. SumUp non vérifié est refusé. |
+| `POST /api/v3/payments/attempts` | Utilisateur authentifié ; préproduction seulement avec `PAYMENT_ATTEMPTS_WRITE_ENABLED=true` | Crée une tentative SumUp durable et à usage vendeur, liée à une journée, son évènement d'origine et sa mission de stock. La devise est EUR, le montant est en centimes et la référence externe doit être une UUID aléatoire longue. Expiration après 30 minutes. |
+| `POST /api/v3/payments/verify` | Utilisateur authentifié ; préproduction seulement avec `SUMUP_VERIFICATION_ENABLED=true` et les secrets SumUp configurés dans le Worker | Vérifie la tentative enregistrée auprès de l'API SumUp côté serveur, compare référence, marchand, montant et devise, refuse échec/remboursement/chargeback, limite les vérifications, et ne conserve que l'état minimal. Le jeton et la réponse brute SumUp ne sont jamais renvoyés ni enregistrés. |
+| `POST /api/v3/sync/sales` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Accepte `operation_id`, `transaction` et `lines`. Le Worker écrit transaction, lignes, mouvements dérivés et curseur de changement dans un batch atomique. SumUp non vérifié est refusé. Le branchement de l'accusé de tentative au lot de vente reste à terminer avant activation. |
 | `POST /api/v3/sync/fees` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Upsert idempotent d'un frais attribué à l'utilisateur authentifié, avec `expected_revision`, contrôle du contexte évènement/journée/stock et journal de changement atomique. Accepte l'alias V2 `montant` ou le champ canonique `montant_ttc`, en rejetant deux montants contradictoires. |
 | `POST /api/v3/sync/closures` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit le snapshot de clôture, les mouvements de comptage, la journée et la mission de stock dans un batch D1 idempotent et protégé par révisions. |
 | `POST /api/v3/sync/stock-preparation` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit les mouvements `PREPARATION`, la mission de stock et les journées liées dans un batch D1 idempotent ; vérifie les révisions, la mission active et l'affectation vendeur à chaque journée. |
@@ -176,6 +178,33 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
   manuel 20 cL, annulation et modes CB/mixte ne font pas partie de cette
   simulation. La vente distante reste verrouillée tant que la migration
   complète du paiement et son rapprochement serveur ne sont pas validés.
+
+### Tentatives et vérification SumUp V3 (`.22`)
+
+- La migration `0004_sumup_payment_attempts.sql` ajoute une table technique
+  avec une ligne par tentative, références et liens métier, montant entier en
+  centimes, état minimal, compteur de vérifications et expiration. Les clés
+  étrangères bancaires, numéros de carte et réponses brutes ne sont jamais
+  stockés.
+- `LugdurumStorageV3.persistPaymentAttempt()` écrit la tentative dans
+  IndexedDB. Les identifiants et le montant deviennent immuables après création;
+  les transitions sont limitées à `pending → verified/rejected` et
+  `verified → rejected/consumed`. L'identifiant de transaction et la référence
+  SumUp ne peuvent pas être réutilisés par une deuxième tentative locale.
+- Le Worker vérifie côté serveur via l'API SumUp « Retrieve a transaction »
+  (référence externe, code marchand, montant EUR, statut courant). Les réponses
+  `SUCCESSFUL` exactes sont seules vérifiées; statut de remboursement/échec,
+  référence ou montant discordant, erreur réseau et absence de configuration
+  échouent sans validation.
+- Ces routes sont enfermées derrière des variables de développement absentes
+  par défaut. Les identifiants `SUMUP_API_KEY` et `SUMUP_MERCHANT_CODE` sont
+  lus uniquement côté Worker; aucune clé SumUp n'est présente dans Git ou le
+  frontend. Aucun paiement ne peut être initié par ces routes.
+- Limite de ce lot : la page `.21` n'enregistre pas encore les tentatives et
+  n'appelle pas les routes `.22`; le Worker vente refuse toujours les tickets
+  SumUp au stade de la synchronisation. Les ventes SumUp restent donc
+  désactivées jusqu'au raccordement atomique d'une tentative vérifiée au bundle
+  IndexedDB → Worker/D1 et aux tests de stock/idempotence associés.
 
 ### Accueil
 

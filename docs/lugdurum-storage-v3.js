@@ -2,7 +2,7 @@
   "use strict";
 
   const DEFAULT_DATABASE_NAME = "lugdurum-v3";
-  const DATABASE_VERSION = 1;
+  const DATABASE_VERSION = 2;
 
   const ENTITY_STORES = Object.freeze({
     utilisateurs: { keyPath: "user_id", indexes: [] },
@@ -356,6 +356,127 @@
         idbTransaction.oncomplete = () => resolve(answer);
         idbTransaction.onabort = () => reject(failure || idbTransaction.error || new Error("La sauvegarde locale de la vente a échoué."));
         idbTransaction.onerror = () => { failure = failure || idbTransaction.error; };
+      });
+    }
+
+    function validatePaymentAttempt(value) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        throw new TypeError("Une tentative de paiement doit être un objet.");
+      }
+      const attempt = { ...value };
+      for (const field of ["attempt_id", "transaction_id", "foreign_tx_id", "user_id", "mission_id", "journee_id", "stock_mission_id"]) {
+        attempt[field] = String(attempt[field] || "").trim();
+        if (!attempt[field] || attempt[field].length > 160) throw new TypeError(`Champ ${field} invalide pour la tentative.`);
+      }
+      if (!/^LUG_[0-9]{13}_[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/.test(attempt.foreign_tx_id)) {
+        throw new TypeError("Référence SumUp de tentative invalide.");
+      }
+      attempt.amount_cents = Number(attempt.amount_cents);
+      if (!Number.isSafeInteger(attempt.amount_cents) || attempt.amount_cents < 1 || attempt.amount_cents > 1000000) {
+        throw new TypeError("Montant de tentative invalide.");
+      }
+      attempt.currency = String(attempt.currency || "").toUpperCase();
+      if (attempt.currency !== "EUR") throw new TypeError("La devise de la tentative doit être EUR.");
+      attempt.state = String(attempt.state || "pending");
+      if (!["pending", "verified", "rejected", "consumed"].includes(attempt.state)) {
+        throw new TypeError("État de tentative invalide.");
+      }
+      attempt.created_at = String(attempt.created_at || nowIso());
+      attempt.updated_at = String(attempt.updated_at || attempt.created_at);
+      if (!Number.isFinite(Date.parse(attempt.created_at)) || !Number.isFinite(Date.parse(attempt.updated_at))) {
+        throw new TypeError("Dates de tentative invalides.");
+      }
+      return attempt;
+    }
+
+    async function persistPaymentAttempt(value) {
+      const attempt = validatePaymentAttempt(value);
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction("payment_attempts", "readwrite");
+        const store = transaction.objectStore("payment_attempts");
+        const request = store.getAll();
+        let answer = { saved: true, local: true, attempt_id: attempt.attempt_id };
+        let failure;
+        request.onsuccess = () => {
+          const rows = request.result || [];
+          const sameId = rows.find((row) => row.attempt_id === attempt.attempt_id);
+          if (sameId) {
+            const identityFields = ["attempt_id", "transaction_id", "foreign_tx_id", "user_id", "mission_id",
+              "journee_id", "stock_mission_id", "amount_cents", "currency", "created_at"];
+            if (identityFields.every((field) => sameId[field] === attempt[field])) {
+              answer = { saved: false, idempotent: true, local: true, attempt_id: attempt.attempt_id };
+            } else {
+              failure = makeError("ConflictError", "Cette tentative existe déjà avec des données différentes.");
+              try { transaction.abort(); } catch {}
+            }
+            return;
+          }
+          if (rows.some((row) => row.transaction_id === attempt.transaction_id || row.foreign_tx_id === attempt.foreign_tx_id)) {
+            failure = makeError("ConflictError", "Une autre tentative utilise déjà la transaction ou la référence SumUp.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          try { store.add(attempt); }
+          catch (error) {
+            failure = error;
+            try { transaction.abort(); } catch {}
+          }
+        };
+        request.onerror = () => {
+          failure = request.error || new Error("Lecture des tentatives de paiement impossible.");
+          try { transaction.abort(); } catch {}
+        };
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Enregistrement de la tentative annulé."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    async function updatePaymentAttempt(attemptId, changes = {}) {
+      const safeId = String(attemptId || "").trim();
+      if (!safeId || !changes || typeof changes !== "object" || Array.isArray(changes)) {
+        throw new TypeError("Identifiant et changements de tentative requis.");
+      }
+      const immutable = new Set(["attempt_id", "transaction_id", "foreign_tx_id", "user_id", "mission_id",
+        "journee_id", "stock_mission_id", "amount_cents", "currency", "created_at"]);
+      if (Object.keys(changes).some((key) => immutable.has(key))) throw new TypeError("Les champs d'identité d'une tentative sont immuables.");
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction("payment_attempts", "readwrite");
+        const store = transaction.objectStore("payment_attempts");
+        const request = store.get(safeId);
+        let answer;
+        let failure;
+        request.onsuccess = () => {
+          const current = request.result;
+          if (!current) {
+            failure = new Error(`Tentative inconnue : ${safeId}`);
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          const nextState = String(changes.state ?? current.state);
+          const allowed = {
+            pending: new Set(["pending", "verified", "rejected"]),
+            verified: new Set(["verified", "rejected", "consumed"]),
+            rejected: new Set(["rejected"]),
+            consumed: new Set(["consumed"])
+          };
+          if (!allowed[current.state]?.has(nextState)) {
+            failure = makeError("InvalidStateError", `Transition de tentative interdite : ${current.state} → ${nextState}.`);
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          answer = { ...current, ...changes, state: nextState, updated_at: nowIso() };
+          store.put(answer);
+        };
+        request.onerror = () => {
+          failure = request.error || new Error("Lecture de la tentative impossible.");
+          try { transaction.abort(); } catch {}
+        };
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Mise à jour de la tentative annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
       });
     }
 
@@ -1415,6 +1536,8 @@
       putEntity,
       deleteEntity,
       persistSaleBundle,
+      persistPaymentAttempt,
+      updatePaymentAttempt,
       persistEntityOperation,
       persistClosureBundle,
       persistStockPreparationBundle,

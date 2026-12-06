@@ -1,8 +1,9 @@
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 import { buildHomeDataResponse_ } from "./home-data.mjs";
 import { loginWithAccessKey } from "./auth.mjs";
+import { verifySumupTransaction } from "./sumup.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.17";
+const API_VERSION = "lugdurum-api-v3-dev.22";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -15,6 +16,8 @@ const MAX_PREPARATION_MOVEMENTS = 300;
 const MAX_PREPARATION_DAYS = 100;
 const MAX_EVENT_PLAN_BYTES = 256 * 1024;
 const MAX_EVENT_PLAN_DAYS = 100;
+const MAX_PAYMENT_ATTEMPT_BYTES = 8 * 1024;
+const MAX_SUMUP_VERIFICATIONS = 12;
 const TABLE_NAMES = Object.freeze([
   "utilisateurs", "catalogue", "offres_vente", "inscriptions_evenements",
   "missions_vente", "missions_stock", "journees_vente", "mouvements_stock",
@@ -2431,6 +2434,137 @@ async function saveSaleBundle(request, env, authUser) {
   }
 }
 
+const SUMUP_FOREIGN_TX_ID = /^LUG_[0-9]{13}_[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/;
+
+function validatePaymentAttempt(body, authUser) {
+  const attemptId = String(body?.attempt_id || "").trim();
+  const transactionId = String(body?.transaction_id || "").trim();
+  const foreignTxId = String(body?.foreign_tx_id || "").trim();
+  const missionId = String(body?.mission_id || "").trim();
+  const dayId = String(body?.journee_id || "").trim();
+  const stockId = String(body?.stock_mission_id || "").trim();
+  const amountCents = Number(body?.amount_cents);
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(attemptId)) throw new TypeError("invalid_attempt_id");
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(transactionId)) throw new TypeError("invalid_transaction_id");
+  if (!SUMUP_FOREIGN_TX_ID.test(foreignTxId)) throw new TypeError("invalid_foreign_tx_id");
+  if (!missionId || !dayId || !stockId) throw new TypeError("payment_context_required");
+  if (!Number.isSafeInteger(amountCents) || amountCents < 1 || amountCents > 1000000) {
+    throw new TypeError("invalid_payment_amount");
+  }
+  if (String(body?.currency || "").toUpperCase() !== "EUR") throw new TypeError("invalid_currency");
+  return { attemptId, transactionId, foreignTxId, missionId, dayId, stockId, amountCents,
+    currency: "EUR", userId: authUser.user_id, role: authUser.role };
+}
+
+async function createSumupPaymentAttempt(request, env, authUser) {
+  if (env.ENVIRONMENT !== "development" || env.PAYMENT_ATTEMPTS_WRITE_ENABLED !== "true") {
+    return json({ ok: false, error: "payment_attempt_write_disabled" }, 503);
+  }
+  if (!env.DB || typeof env.DB.prepare !== "function") return json({ ok: false, error: "d1_binding_unavailable" }, 503);
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_PAYMENT_ATTEMPT_BYTES) return json({ ok: false, error: "payload_too_large" }, 413);
+  let body;
+  try { body = JSON.parse(rawBody); }
+  catch { return json({ ok: false, error: "invalid_json" }, 400); }
+
+  let attempt;
+  try { attempt = validatePaymentAttempt(body, authUser); }
+  catch (error) { return json({ ok: false, error: String(error?.message || "invalid_payment_attempt").split(":")[0] }, 400); }
+
+  const now = new Date();
+  const createdAt = now.toISOString();
+  const expiresAt = new Date(now.getTime() + 30 * 60 * 1000).toISOString();
+  const guard = saleContextGuardSql();
+  const bindings = [attempt.userId, attempt.role, attempt.dayId, attempt.missionId, attempt.stockId,
+    attempt.userId, attempt.stockId];
+  try {
+    const existing = await env.DB.prepare(`SELECT attempt_id, transaction_id, foreign_tx_id, user_id,
+      mission_id, journee_id, stock_mission_id, amount_cents, currency, state, expires_at
+      FROM sumup_payment_attempts WHERE attempt_id = ? OR transaction_id = ? OR foreign_tx_id = ? LIMIT 1`)
+      .bind(attempt.attemptId, attempt.transactionId, attempt.foreignTxId).first();
+    if (existing) {
+      const same = existing.attempt_id === attempt.attemptId && existing.transaction_id === attempt.transactionId &&
+        existing.foreign_tx_id === attempt.foreignTxId && existing.user_id === attempt.userId &&
+        existing.mission_id === attempt.missionId && existing.journee_id === attempt.dayId &&
+        existing.stock_mission_id === attempt.stockId && Number(existing.amount_cents) === attempt.amountCents &&
+        existing.currency === attempt.currency;
+      if (!same) return json({ ok: false, error: "payment_attempt_conflict" }, 409);
+      if (Date.parse(existing.expires_at) <= now.getTime()) return json({ ok: false, error: "payment_attempt_expired" }, 410);
+      return json({ ok: true, status: existing.state, idempotent: true,
+        attempt_id: attempt.attemptId, expires_at: existing.expires_at });
+    }
+    const result = await env.DB.prepare(`INSERT INTO sumup_payment_attempts
+      (attempt_id, transaction_id, foreign_tx_id, user_id, mission_id, journee_id, stock_mission_id,
+       amount_cents, currency, state, expires_at, created_at, updated_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?
+      WHERE ${guard} AND NOT EXISTS (SELECT 1 FROM transactions WHERE transaction_id = ?)`)
+      .bind(attempt.attemptId, attempt.transactionId, attempt.foreignTxId, attempt.userId,
+        attempt.missionId, attempt.dayId, attempt.stockId, attempt.amountCents, attempt.currency,
+        expiresAt, createdAt, createdAt, ...bindings, attempt.transactionId).run();
+    if (Number(result?.meta?.changes || 0) !== 1) return json({ ok: false, error: "payment_context_not_valid" }, 409);
+    return json({ ok: true, status: "pending", idempotent: false, attempt_id: attempt.attemptId, expires_at: expiresAt }, 201);
+  } catch {
+    return json({ ok: false, error: "payment_attempt_write_failed" }, 503);
+  }
+}
+
+async function verifySumupPaymentAttempt(request, env, authUser) {
+  if (env.ENVIRONMENT !== "development" || env.SUMUP_VERIFICATION_ENABLED !== "true") {
+    return json({ ok: false, error: "sumup_verification_disabled" }, 503);
+  }
+  if (!env.DB || typeof env.DB.prepare !== "function") return json({ ok: false, error: "d1_binding_unavailable" }, 503);
+  if (!env.SUMUP_API_KEY || !env.SUMUP_MERCHANT_CODE) return json({ ok: false, error: "NOT_CONFIGURED" }, 503);
+
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_PAYMENT_ATTEMPT_BYTES) return json({ ok: false, error: "payload_too_large" }, 413);
+  let body;
+  try { body = JSON.parse(rawBody); }
+  catch { return json({ ok: false, error: "invalid_json" }, 400); }
+  const attemptId = String(body?.attempt_id || "").trim();
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(attemptId)) return json({ ok: false, error: "invalid_attempt_id" }, 400);
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+  let attempt;
+  try {
+    attempt = await env.DB.prepare(`SELECT attempt_id, transaction_id, foreign_tx_id, user_id, mission_id,
+      journee_id, stock_mission_id, amount_cents, currency, state, verify_count, expires_at
+      FROM sumup_payment_attempts WHERE attempt_id = ? AND user_id = ?`)
+      .bind(attemptId, authUser.user_id).first();
+  } catch { return json({ ok: false, error: "payment_attempt_read_failed" }, 503); }
+  if (!attempt) return json({ ok: false, error: "payment_attempt_not_found" }, 404);
+  if (Date.parse(attempt.expires_at) <= now.getTime()) return json({ ok: false, error: "payment_attempt_expired" }, 410);
+  if (attempt.state === "rejected" || attempt.state === "consumed") {
+    return json({ ok: false, error: `payment_attempt_${attempt.state}` }, 409);
+  }
+  if (Number(attempt.verify_count) >= MAX_SUMUP_VERIFICATIONS) return json({ ok: false, error: "verification_limit_reached" }, 429);
+
+  let claim;
+  try {
+    claim = await env.DB.prepare(`UPDATE sumup_payment_attempts SET verify_count = verify_count + 1,
+      last_checked_at = ?, updated_at = ? WHERE attempt_id = ? AND user_id = ? AND state IN ('pending','verified')
+      AND expires_at > ? AND verify_count < ? AND
+      (last_checked_at IS NULL OR julianday(?) - julianday(last_checked_at) >= (1.0 / 86400.0))`)
+      .bind(nowIso, nowIso, attemptId, authUser.user_id, nowIso, MAX_SUMUP_VERIFICATIONS, nowIso).run();
+  } catch { return json({ ok: false, error: "payment_attempt_update_failed" }, 503); }
+  if (Number(claim?.meta?.changes || 0) !== 1) return json({ ok: false, error: "verification_already_running_or_limited" }, 429);
+
+  const check = await verifySumupTransaction(attempt, env,
+    typeof env.SUMUP_FETCH === "function" ? env.SUMUP_FETCH : globalThis.fetch);
+  const terminal = ["MISMATCH", "REFUNDED", "CHARGEBACK", "CHARGE_BACK", "CANCELLED", "FAILED", "NON_COLLECTION"]
+    .includes(check.status);
+  const state = check.verified ? "verified" : terminal ? "rejected" : "pending";
+  const verifiedAt = check.verified ? nowIso : null;
+  const transactionCode = check.verified ? String(check.transaction_code || "").slice(0, 32) : "";
+  try {
+    await env.DB.prepare(`UPDATE sumup_payment_attempts SET state = ?, sumup_status = ?,
+      transaction_code = ?, verified_at = ?, updated_at = ? WHERE attempt_id = ? AND user_id = ?
+      AND state IN ('pending','verified')`)
+      .bind(state, check.status, transactionCode, verifiedAt, nowIso, attemptId, authUser.user_id).run();
+  } catch { return json({ ok: false, error: "payment_attempt_update_failed" }, 503); }
+  return json({ ok: true, ...check, attempt_id: attemptId, state });
+}
+
 function eventPlanRevision(value, field) {
   const revision = Number(value ?? 0);
   if (!Number.isSafeInteger(revision) || revision < 0 || revision > 1000000000) {
@@ -2687,6 +2821,10 @@ export async function handleRequest(request, env = {}) {
     response = await saveEventPlanBundle(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/sales") {
     response = await saveSaleBundle(request, env, databaseUser.user);
+  } else if (request.method === "POST" && url.pathname === "/api/v3/payments/attempts") {
+    response = await createSumupPaymentAttempt(request, env, databaseUser.user);
+  } else if (request.method === "POST" && url.pathname === "/api/v3/payments/verify") {
+    response = await verifySumupPaymentAttempt(request, env, databaseUser.user);
   } else {
     response = json({ ok: false, error: "route_not_migrated" }, 501);
   }

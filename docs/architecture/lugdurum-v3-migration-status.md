@@ -1,6 +1,6 @@
 # Lugdurum V3 — suivi de migration
 
-Dernière mise à jour : 6 décembre 2026, stabilisation du lot `.21` vente rapide V3. Le checkpoint `1a0e7b5fdcaf66f9bfa154eea3de1aaf2c7dd2ea` passe les 204 tests navigateur (WebKit iPhone, Chromium mobile et desktop), les contrôles V3, la vérification vente rapide et la simulation Apps Script. Le test E2E confirme qu'un article uniquement composable en coffret n'est pas proposé comme bouteille. Suite Node après le filtre : 348/348 réussis; syntaxes et `git diff --check` propres. La PR #78 reste ouverte en brouillon; production inchangée.
+Dernière mise à jour : 6 décembre 2026, lot `.22` fondation de vérification SumUp en cours. Après le jalon `.21` (`1a0e7b5fdcaf66f9bfa154eea3de1aaf2c7dd2ea`, 204/204 tests navigateur CI), le lot `.22` ajoute la migration D1 `0004`, une persistance locale des tentatives et deux routes Worker de développement. La suite Node locale passe 357/357; syntaxes et `git diff --check` passent. Le lot n'est pas encore poussé ni déployé : la page `.21` ne l'appelle pas et les ventes SumUp restent bloquées. PR #78 en brouillon; production inchangée.
 
 ## Instructions permanentes de mission
 
@@ -64,8 +64,8 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 | Inscriptions évènements | `inscriptions-evenements.*`, `saveInscriptionEventBundle`, `cancelInscriptionEvenement` | file d'écritures V2 et alias d'onglets | façade et écriture atomique `event-plan.save`, lecture paginée avec révisions admin, cache IndexedDB et seed depuis localStorage | Aperçu localhost `.18` avec session en mémoire; authentification et origine préproduction configurées; lecture `event-plan` live et écriture V3 restent à valider; aucun basculement par défaut |
 | Évènements et journées | `missions.*`, `saisie-ancienne-journee.*`, `journees-cloturees.*`, `saveJournee` | reprises d'historiques, statuts et contexte journée | mêmes transitions et liens mission/journée | Création d'un plan lié `.15/.16`; édition générale, saisie historique, clôture/réouverture et pages associées restent à migrer |
 | Missions et préparation stock | `missions.*`, `preparation-stock.*`, `saveMissionStockBundle`, `saveStockPreparation` | file locale ; stock partagé et reports | `stock-preparation.save` atomique dans IndexedDB et batch D1 avec révisions, affectations et idempotence | Sauvegarde V3 opt-in testée et incluse dans le Worker `.15`; pages V2, création de mission et lecture V3 ciblée restent à migrer |
-| Vente rapide | `vente-rapide.*`, `getVenteRapideData`, `saveVenteRapideBundle`, `saveTransaction` | panier, queue, protections quota et idempotence V2 | IndexedDB pour le cache et le panier ; Worker contrôle les bundles et le stock ; lectures ciblées du catalogue, contexte et CA journée | `.21` aperçu localhost authentifié en lecture Worker, cache IndexedDB lié au vendeur/journée avec rétention de 7 jours, panier et simulations isolées dans `sync_meta`. Aucun ticket métier, mouvement ou envoi Worker n'est créé. Coffrets, remises, cadeaux, validation du stock disponible, vrais paiements et synchronisation restent à migrer; aucun basculement par défaut |
-| SumUp et paiements mixtes | `vente-rapide.js`, `lugdurum-payment.js`, `getSumupPaymentStatus`, vérification Apps Script | tentative persistée, retour non autoritaire, reprise et rapprochement | état de paiement séparé de la vente locale et idempotence serveur | À migrer — critique |
+| Vente rapide | `vente-rapide.*`, `getVenteRapideData`, `saveVenteRapideBundle`, `saveTransaction` | panier, queue, protections quota et idempotence V2 | IndexedDB pour le cache et le panier ; Worker contrôle les bundles et le stock ; lectures ciblées du catalogue, contexte et CA journée | `.21` aperçu localhost authentifié en lecture Worker, cache IndexedDB lié au vendeur/journée avec rétention de 7 jours, panier et simulations isolées dans `sync_meta`. Aucun ticket métier, mouvement ou envoi Worker n'est créé. Coffrets, remises, cadeaux, validation du stock disponible et synchronisation restent à migrer; aucun basculement par défaut |
+| SumUp et paiements mixtes | `vente-rapide.js`, `lugdurum-payment.js`, `getSumupPaymentStatus`, vérification Apps Script | tentative persistée, retour non autoritaire, reprise et rapprochement | état de paiement séparé de la vente locale et idempotence serveur | `.22` socle local/Worker développé : tentative locale immuable dans IndexedDB, tentative serveur liée au vendeur/journée/évènement/stock et vérification via secret Worker. Non poussé/déployé à cette mise à jour; pages et file de vente pas encore raccordées; aucun vrai paiement ni vente SumUp permis |
 | Frais et clôtures | `frais.*`, `cloture.*`, `getClotureData`, `saveFrais`, `saveCloture` | queue, snapshots et rapports de clôture | opérations de frais et clôture idempotentes avec révisions ; lot de clôture comprend mouvements, journée et mission | `.19` branche Frais en aperçu localhost : lecture Worker + cache IDB, opérations locales atomiques et file `fee.upsert`, sans fallback Sheets. Préproduction réelle : lecture 200, création/réexécution idempotente/annulation testées sur un frais synthétique de 0 €; flag métier retiré ensuite. Clôture encore V2 |
 | Objectifs collectifs | `dashboard.*`, `getCollectiveGoal`, `getCollectiveGoalSellerDetails` | caches et filtre d'accès | configuration D1 dynamique, agrégations SQL en centimes et détail vendeur compact | `.20` panneau d'accueil et détail reliés au Worker dans l'aperçu local authentifié; pas de cache V2 lu/écrit en mode aperçu. Autres écrans dashboard et mode hors ligne à migrer |
 | Dashboard, revenus et statistiques | `dashboard.*`, `revenus.*`, `stats-annee.*`, `stats-evenements.*`, `stats-produits.*` | caches reconstructibles | agrégations SQL et pagination historique | À migrer |
@@ -112,6 +112,48 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 - Aucun benchmark V2/V3, import de données de production, rapport complet de réconciliation ni test iPhone physique à ce jalon.
 - Point bloquant avant exposition des données réelles : le profil vendeur V2 n'est pas une identité serveur. Il faut définir une distribution d'identifiants d'authentification sans secret dans l'application statique. Le contrôle atomique du stock est testé et déployé en développement. Le contrôle vendeur du flux différentiel est testé et déployé en développement. Garder les routes métier fermées tant qu'une identité serveur n'est pas configurée.
 - Le synchroniseur conserve les opérations dans la file quand aucun jeton n'est fourni. Le Worker ne possède toujours aucun `AUTH_SECRET` et `SALES_WRITE_ENABLED` reste désactivé ; les tests du synchroniseur utilisent uniquement un faux fournisseur de jeton et un faux serveur.
+
+## Reprise autonome — lot `.22` vérification SumUp
+
+- Code actuellement en préparation sur le checkout de travail, à sauvegarder
+  sur la branche avant fin de session : migration D1
+  `db/migrations/0004_sumup_payment_attempts.sql`, `worker/sumup.mjs`, deux
+  routes Worker et la version de stockage IndexedDB `2` avec transitions
+  immuables pour `payment_attempts`.
+- `POST /api/v3/payments/attempts` est derrière
+  `PAYMENT_ATTEMPTS_WRITE_ENABLED=true`, seulement en développement. Il valide
+  l'authentification, la journée affectée, l'évènement (`mission_id`), le stock
+  (`stock_mission_id`), le montant EUR en centimes et une référence
+  `LUG_<timestamp>_<UUID>`; identifiants de tentative, transaction et référence
+  sont uniques. La tentative expire après 30 minutes.
+- `POST /api/v3/payments/verify` est derrière
+  `SUMUP_VERIFICATION_ENABLED=true`, seulement en développement. Il ne prend
+  qu'un `attempt_id`, vérifie l'appartenance vendeur et l'expiration, applique
+  un plafond de 12 appels avec espacement minimal, puis vérifie côté serveur
+  l'identifiant externe, le marchand, le montant, la devise et les statuts de
+  succès/remboursement/échec. Il ne conserve ni clé ni réponse SumUp brute.
+  Les deux secrets attendus sont des bindings serveur `SUMUP_API_KEY` et
+  `SUMUP_MERCHANT_CODE`; ils ne sont pas présents dans le code. L'absence de
+  secrets répond `NOT_CONFIGURED` sans appel réseau.
+- Limite de sécurité conservée : `/api/v3/sync/sales` refuse encore tous les
+  tickets SumUp. La page `.21` n'enregistre ni n'envoie encore les tentatives
+  `.22`. Il faut d'abord relier l'accusé serveur à l'opération de vente et
+  consommer une référence une seule fois dans le même batch atomique que vente,
+  lignes, mouvements et stock. Ne pas ouvrir les drapeaux tant que ce raccord
+  et ses tests ne sont pas terminés.
+- Vérifications locales sur ce lot : suite Node `357/357`, dont les cas de
+  création idempotente, lien au contexte vendeur, réponse SumUp simulée,
+  discordance et credential absent; `node --check` des modules Worker/IDB et
+  `git diff --check` réussis. CI distante non lancée avant checkpoint. Aucun
+  appel réel SumUp, écriture D1, déploiement Worker ou modification production
+  n'a eu lieu pendant l'implémentation.
+- Prochaines actions : faire une dernière revue du diff; pousser le code et ce
+  journal par commit GitHub non-force sur la branche actuelle; attendre CI;
+  appliquer uniquement la migration `0004` à `lugdurum-v3-dev`; déployer
+  `.22` sur `lugdurum-api-v3-dev` en laissant les flags d'écriture/verif
+  désactivés et sans config SumUp; relire santé, schéma et bindings. Ensuite,
+  raccorder la page locale à la persistance/aux routes, puis à la file et au
+  lot de vente atomique avant toute ouverture préproduction.
 
 ## Reprise autonome — lot `.20`
 
