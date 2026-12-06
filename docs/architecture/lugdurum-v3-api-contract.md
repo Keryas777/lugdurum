@@ -109,6 +109,11 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
   dans IndexedDB et dans une seule opération `event-plan.save`. L'échec ou
   l'absence du synchroniseur ne provoque aucun retour vers Apps Script. Le mode
   V3 reste opt-in et la page revient au parcours V2 par défaut.
+- Le formulaire d'aperçu charge le client `LugdurumV3Auth` uniquement dans ce
+  mode local. La clé sert à ouvrir une session, puis le champ est vidé; le JWT
+  est conservé dans la fermeture JavaScript, avec expiration automatique, et
+  n'est pas écrit en stockage navigateur. Aucune clé de préproduction n'est
+  incluse dans le dépôt.
 - Le Worker `.16` permet à l'administrateur de récupérer `_server_revision` via
   `core-data`. La route d'écriture `.15` reste verrouillée sans `AUTH_SECRET` et
   `BUSINESS_WRITE_ENABLED`; les opérations de prévisualisation restent donc en
@@ -378,11 +383,21 @@ Ces routes sont des lectures initiales ciblées, pas encore l'implémentation
 complète de `getHomeData`, de toutes les lectures de vente, des statistiques ou
 des lectures de facturation/production. La façade `LugdurumAPI` exige un
 environnement de développement, l'origine exacte du Worker Lugdurum et
-`window.LugdurumV3Auth.getAccessToken`.
-Elle n'envoie pas les cookies et ne revient pas à Apps Script en cas d'erreur.
-La page Inscriptions possède un mode V3 local opt-in, sans authentification ni
-lecture Worker utilisable à ce stade ; les autres pages restent sur V2. La
-pagination des plans est consommée dans son intégralité et la borne de cache
-IndexedDB est de 5 000 lignes par collection. Le journal couvre les ventes,
-frais, clôtures et préparations de stock écrits par le Worker ; il ne contient pas encore les imports
-ni toutes les autres mutations métier.
+`window.LugdurumV3Auth.getAccessToken`. Elle n'envoie pas les cookies et ne
+revient pas à Apps Script en cas d'erreur.
+
+La page Inscriptions possède un mode V3 local opt-in, limité à `localhost` ou
+`127.0.0.1` avec `?backend=v3`. Son client de session transmet la clé opérateur
+uniquement à `POST /api/v3/auth/login`, l'efface du champ après chaque essai,
+conserve le jeton et l'expiration en mémoire, et n'écrit ni clé ni jeton dans
+localStorage/sessionStorage. Les requêtes métier utilisent `Authorization`
+Bearer, `credentials: omit` et `cache: no-store`; la session s'efface à
+l'expiration ou à la déconnexion. Tant que l'origine n'est pas autorisée par
+`CORS_ORIGINS`, que `AUTH_SECRET` est absent ou qu'aucun credential actif
+n'existe, aucune lecture distante n'est possible : la page reste sur son cache
+IndexedDB et les écritures restent en file locale, sans fallback Apps Script.
+Les autres pages restent sur V2. La pagination des plans est consommée dans
+son intégralité et la borne de cache IndexedDB est de 5 000 lignes par
+collection. Le journal couvre les ventes, frais, clôtures et préparations de
+stock écrits par le Worker ; il ne contient pas encore les imports ni toutes
+les autres mutations métier.

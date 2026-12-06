@@ -1979,6 +1979,10 @@
   }
 
   setSelectedVendorIds([CURRENT_USER.user_id]);
+  window.addEventListener('lugdurum-v3-auth-change', (event) => {
+    if (!isV3EventTrackingEnabled()) return;
+    if (event.detail?.authenticated) loadData();
+  });
 
   loadFromCache();
   renderAll();
