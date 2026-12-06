@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 25368)
-Total output lines: 3423
-
 (() => {
   "use strict";
 
@@ -1354,7 +1351,642 @@ Total output lines: 3423
 
     try {
       while (getPendingWritesCount() > 0) {
-        const currentWrites = getPendingWrit…5368 tokens truncated…ut(feedbackToastTimer);
+        const currentWrites = getPendingWrites();
+        const batch = currentWrites.slice(0, FLUSH_BATCH_SIZE);
+
+        if (batch.length === 0) break;
+
+        try {
+          const containsMixedBundle = batch.some((item) =>
+            item.action === "saveVenteRapideBundle" &&
+            String(item.payload?.transaction?.mode_paiement || "").toUpperCase() === "MIXTE"
+          );
+          if (containsMixedBundle) {
+            const capability = await requestGet("ping", {}, {
+              flushBeforeRead: false,
+              schedulePendingFlush: false,
+              maintenance: true
+            });
+            if (capability?.version !== "V18_MIXED_PAYMENT_CAPABILITY") {
+              try { localStorage.removeItem("lugdurum_mixed_backend_capability_v1"); } catch {}
+              const error = new Error("Écriture mixte conservée en attente : le backend ne confirme plus la capacité Mixte.");
+              error.queueable = false;
+              throw error;
+            }
+          }
+          const batchPayload = {
+            actions: batch.map((item) => ({
+              queue_id: item.id,
+              action: item.action,
+              payload: item.payload
+            }))
+          };
+
+          const batchResult = await rawPost("batchActions", batchPayload);
+          const results = extractBatchResults(batchResult);
+
+          if (results.length === 0) {
+            throw makeQueueableError("Réponse batchActions vide ou invalide.");
+          }
+
+          const okIds = [];
+          const errorsById = {};
+          batch.forEach((queuedItem) => {
+            const result = findBatchResultForItem(results, queuedItem);
+
+            if (!result) {
+              failedCount += 1;
+              errorsById[queuedItem.id] =
+                "Résultat absent dans la réponse batchActions.";
+              return;
+            }
+
+            if (result.ok) {
+              okIds.push(queuedItem.id);
+              syncedCount += 1;
+              return;
+            }
+
+            failedCount += 1;
+            errorsById[queuedItem.id] =
+              result.error || `Erreur API sur ${queuedItem.action}`;
+          });
+
+          // Toutes les actions batchActions sont traitées par Apps Script :
+          // conserver les échecs, et acquitter même les succès qui les suivent.
+          if (okIds.length > 0) {
+            removePendingWritesByIds(okIds, {
+              status: "syncing",
+              last_message: `${okIds.length} écriture(s) synchronisée(s).`,
+              last_error: "",
+              synced_count: syncedCount,
+              failed_count: failedCount
+            });
+          }
+
+          if (Object.keys(errorsById).length > 0) {
+            const firstFailedId = Object.keys(errorsById)[0];
+            const failedItem = batch.find((item) => item.id === firstFailedId);
+
+            updatePendingWritesErrors(errorsById, {
+              status: "error",
+              last_message: failedItem
+                ? `Synchronisation bloquée sur : ${failedItem.action}`
+                : "Synchronisation bloquée.",
+              last_error: errorsById[firstFailedId] || "Erreur inconnue",
+              last_failed_action: failedItem?.action || "",
+              synced_count: syncedCount,
+              failed_count: failedCount
+            });
+          }
+
+          if (Object.keys(errorsById).length > 0) break;
+        } catch (error) {
+          const firstItem = batch[0];
+
+          failedCount += 1;
+
+          if (firstItem) {
+            updatePendingWritesErrors(
+              {
+                [firstItem.id]: error.message || "Erreur inconnue"
+              },
+              {
+                status: "error",
+                last_message: `Synchronisation bloquée sur : ${firstItem.action}`,
+                last_error: error.message,
+                last_failed_action: firstItem.action,
+                synced_count: syncedCount,
+                failed_count: failedCount
+              }
+            );
+          }
+
+          break;
+        }
+      }
+
+      const pendingCount = getPendingWritesCount();
+
+      writeSyncState({
+        status: pendingCount === 0 ? "synced" : "partial",
+        is_flushing: true,
+        last_message:
+          pendingCount === 0
+            ? "Toutes les écritures ont été synchronisées."
+            : `${pendingCount} écriture(s) encore en attente.`,
+        last_error: pendingCount === 0 ? "" : getSyncState().last_error || "",
+        synced_count: syncedCount,
+        failed_count: failedCount,
+        pending_count: pendingCount
+      });
+
+      if (pendingCount === 0) {
+        setDataState("online", {
+          message: "sync OK"
+        });
+      } else {
+        setDataState("local", {
+          message: `${pendingCount} écriture(s) en attente`,
+          last_error: getSyncState().last_error || ""
+        });
+      }
+
+      return {
+        ok: pendingCount === 0,
+        synced_count: syncedCount,
+        failed_count: failedCount,
+        pending_count: pendingCount
+      };
+    } finally {
+      isFlushing = false;
+
+      const remaining = getPendingWritesCount();
+      let nextRetryAt = "";
+
+      if (remaining === 0) {
+        consecutiveSyncFailures = 0;
+        retryNotBefore = 0;
+      } else if (isOnline()) {
+        consecutiveSyncFailures = Math.min(consecutiveSyncFailures + 1, 20);
+        const delay = Math.min(
+          SYNC_RETRY_MAX_MS,
+          SYNC_RETRY_BASE_MS * Math.pow(2, consecutiveSyncFailures - 1)
+        );
+
+        retryNotBefore = Date.now() + delay;
+        nextRetryAt = new Date(retryNotBefore).toISOString();
+        scheduleFlush(delay);
+      } else {
+        retryNotBefore = 0;
+        scheduleFlush(SYNC_OFFLINE_CHECK_MS);
+      }
+
+      writeSyncState({
+        is_flushing: false,
+        pending_count: remaining,
+        next_retry_at: nextRetryAt
+      });
+    }
+  };
+
+  const scheduleFlush = (delay = 350) => {
+    if (flushTimer !== null) {
+      window.clearTimeout(flushTimer);
+    }
+
+    const waitMs = Math.max(
+      0,
+      Number(delay) || 0,
+      retryNotBefore - Date.now()
+    );
+
+    flushTimer = window.setTimeout(() => {
+      flushTimer = null;
+      const pending = getPendingWritesCount();
+
+      if (pending === 0) {
+        consecutiveSyncFailures = 0;
+        retryNotBefore = 0;
+
+        writeSyncState({
+          status: "idle",
+          last_message: "Aucune écriture en attente.",
+          next_retry_at: ""
+        });
+        return;
+      }
+
+      if (!isOnline()) {
+        writeSyncState({
+          status: "offline",
+          last_message: `${pending} écriture(s) en attente : appareil hors ligne.`
+        });
+        // La reconnexion est également captée via 'online', mais iOS peut
+        // ne pas émettre cet événement : revérifier périodiquement.
+        scheduleFlush(SYNC_OFFLINE_CHECK_MS);
+        return;
+      }
+
+      if (!isFlushing) {
+        flushPendingWrites().catch((error) => {
+          console.warn("Synchronisation Lugdurum impossible.", error);
+        });
+      }
+      // Si une synchronisation est déjà en cours, son 'finally' assurera
+      // lui-même la programmation de la tentative suivante.
+    }, waitMs);
+  };
+
+  const requestGetJsonp = (action, params = {}, timeoutMs = 15000) =>
+    new Promise((resolve, reject) => {
+      if (!API_URL) {
+        reject(new Error("API_URL manquante dans lugdurum-api.js"));
+        return;
+      }
+
+      const callbackName = `__lugdurum_jsonp_${Date.now()}_${Math.random()
+        .toString(36)
+        .slice(2)}`;
+
+      const url = new URL(API_URL);
+      url.searchParams.set("action", action);
+      url.searchParams.set("callback", callbackName);
+      url.searchParams.set("_", String(Date.now()));
+
+      Object.entries(params || {}).forEach(([key, value]) => {
+        if (value === undefined || value === null || value === "") return;
+
+        if (Array.isArray(value)) {
+          url.searchParams.set(key, value.join(","));
+        } else {
+          url.searchParams.set(key, String(value));
+        }
+      });
+
+      let script = null;
+      let timer = null;
+      let settled = false;
+
+      const cleanup = () => {
+        if (timer) {
+          window.clearTimeout(timer);
+          timer = null;
+        }
+
+        try {
+          delete window[callbackName];
+        } catch {
+          window[callbackName] = undefined;
+        }
+
+        if (script && script.parentNode) {
+          script.parentNode.removeChild(script);
+        }
+      };
+
+      const settleResolve = (value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      };
+
+      const settleReject = (error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      };
+
+      timer = window.setTimeout(() => {
+        settleReject(new Error(`Timeout JSONP sur ${action}`));
+      }, timeoutMs);
+
+      window[callbackName] = (result) => {
+        try {
+          settleResolve(normaliseResponse(result, action));
+        } catch (error) {
+          settleReject(error);
+        }
+      };
+
+      script = document.createElement("script");
+      script.async = true;
+      script.src = url.toString();
+
+      script.onerror = () => {
+        settleReject(new Error(`Lecture JSONP impossible sur ${action}`));
+      };
+
+      document.head.appendChild(script);
+    });
+
+  const requestGet = async (action, params = {}, options = {}) => {
+    const startedAt = Date.now();
+    const flushBeforeRead = options.flushBeforeRead !== false;
+    const maintenance = options.maintenance === true;
+
+    if (!maintenance) markDataRefreshing(action);
+
+    try {
+      if (flushBeforeRead && getPendingWritesCount() > 0 && isOnline() && !isFlushing) {
+        try {
+          await flushPendingWrites();
+        } catch (error) {
+          console.warn("Lecture avant synchronisation complète.", error);
+        }
+      }
+
+      if (
+        !maintenance &&
+        !flushBeforeRead &&
+        options.schedulePendingFlush !== false &&
+        getPendingWritesCount() > 0 &&
+        isOnline() &&
+        !isFlushing
+      ) {
+        scheduleFlush(250);
+      }
+
+      const data = await requestGetJsonp(
+        action,
+        params,
+        options.timeoutMs || 15000
+      );
+
+      if (!maintenance) markDataOnline(action, Date.now() - startedAt);
+
+      return data;
+    } catch (error) {
+      if (!maintenance) markDataLocalAfterReadError(action, error);
+      throw error;
+    }
+  };
+
+  // Transport V3 explicitement opt-in. Il reste inactif tant qu'une page de
+  // préproduction ne fournit pas sa configuration et un fournisseur d'identité.
+  // Aucun repli vers Apps Script n'est effectué après une erreur V3.
+  const requestCoreDataV3 = async (tables = [], options = {}) => {
+    const config = window.LugdurumV3Config || {};
+    if (config.environment !== "development") {
+      throw new Error("La configuration API V3 de développement est absente ou invalide.");
+    }
+
+    let endpoint;
+    try {
+      endpoint = new URL(String(config.apiBaseUrl || ""));
+    } catch {
+      throw new Error("URL de l'API V3 de développement invalide.");
+    }
+    if (endpoint.protocol !== "https:" ||
+        endpoint.hostname !== "lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev" ||
+        !["", "/"].includes(endpoint.pathname) ||
+        endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+      throw new Error("L'API V3 doit utiliser une origine Workers HTTPS de développement.");
+    }
+
+    const auth = window.LugdurumV3Auth;
+    if (!auth || typeof auth.getAccessToken !== "function") {
+      throw new Error("Authentification V3 indisponible : aucun fournisseur de jeton.");
+    }
+    let accessToken = "";
+    try {
+      accessToken = String(await auth.getAccessToken() || "").trim();
+    } catch {
+      accessToken = "";
+    }
+    if (!accessToken) throw new Error("Authentification V3 requise.");
+
+    const startedAt = Date.now();
+    const url = new URL("/api/v3/core-data", endpoint.origin);
+    const normalizedTables = normalizeCoreTablesParam(tables);
+    url.searchParams.set("tables", normalizedTables.join(","));
+    const limit = Number(options.limit);
+    if (Number.isInteger(limit) && limit > 0) url.searchParams.set("limit", String(limit));
+    if (options.cursor !== undefined && options.cursor !== null && options.cursor !== "") {
+      url.searchParams.set("cursor", typeof options.cursor === "string"
+        ? options.cursor
+        : JSON.stringify(options.cursor));
+    }
+
+    try {
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timeout = controller
+        ? window.setTimeout(() => controller.abort(), Math.max(1000, Number(options.timeoutMs) || 15000))
+        : null;
+      let response;
+      try {
+        response = await fetch(url.toString(), {
+          method: "GET",
+          cache: "no-store",
+          credentials: "omit",
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${accessToken}`
+          },
+          ...(controller ? { signal: controller.signal } : {})
+        });
+      } finally {
+        if (timeout !== null) window.clearTimeout(timeout);
+      }
+      let result;
+      try {
+        result = await response.json();
+      } catch {
+        throw new Error("Réponse JSON V3 invalide.");
+      }
+      if (!response.ok || result?.ok !== true) {
+        const error = new Error(String(result?.error || `Erreur API V3 HTTP ${response.status}`));
+        error.status = response.status;
+        error.api_result = result;
+        error.action = "getCoreData";
+        throw error;
+      }
+      markDataOnline("getCoreData V3", Date.now() - startedAt);
+      return result;
+    } catch (error) {
+      markDataLocalAfterReadError("getCoreData V3", error);
+      throw error;
+    }
+  };
+
+  const requestQuickSaleDataV3 = async (params = {}, options = {}) => {
+    const config = window.LugdurumV3Config || {};
+    if (config.environment !== "development") {
+      throw new Error("La configuration API V3 de développement est absente ou invalide.");
+    }
+
+    let endpoint;
+    try {
+      endpoint = new URL(String(config.apiBaseUrl || ""));
+    } catch {
+      throw new Error("URL de l'API V3 de développement invalide.");
+    }
+    if (endpoint.protocol !== "https:" ||
+        endpoint.hostname !== "lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev" ||
+        !["", "/"].includes(endpoint.pathname) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+      throw new Error("L'API V3 doit utiliser une origine Workers HTTPS de développement.");
+    }
+
+    const auth = window.LugdurumV3Auth;
+    if (!auth || typeof auth.getAccessToken !== "function") {
+      throw new Error("Authentification V3 indisponible : aucun fournisseur de jeton.");
+    }
+    let accessToken = "";
+    try { accessToken = String(await auth.getAccessToken() || "").trim(); } catch { accessToken = ""; }
+    if (!accessToken) throw new Error("Authentification V3 requise.");
+
+    const url = new URL("/api/v3/vente-rapide-data", endpoint.origin);
+    const contextParams = {
+      stock_mission_id: params.stock_mission_id || params.stockMissionId || params.mission_stock_id || params.mission_id,
+      journee_id: params.journee_id || params.journeeId || params.active_journee_id,
+      transactions_cursor: params.transactions_cursor || params.transactionsCursor
+    };
+    Object.entries(contextParams).forEach(([key, value]) => {
+      const normalized = String(value || "").trim();
+      if (normalized) url.searchParams.set(key, normalized);
+    });
+
+    const startedAt = Date.now();
+    try {
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timeout = controller
+        ? window.setTimeout(() => controller.abort(), Math.max(1000, Number(options.timeoutMs || params.timeoutMs) || 15000))
+        : null;
+      let response;
+      try {
+        response = await fetch(url.toString(), {
+          method: "GET",
+          cache: "no-store",
+          credentials: "omit",
+          headers: { Accept: "application/json", Authorization: `Bearer ${accessToken}` },
+          ...(controller ? { signal: controller.signal } : {})
+        });
+      } finally {
+        if (timeout !== null) window.clearTimeout(timeout);
+      }
+      let result;
+      try { result = await response.json(); }
+      catch { throw new Error("Réponse JSON V3 invalide."); }
+      if (!response.ok || result?.ok !== true) {
+        const error = new Error(String(result?.error || `Erreur API V3 HTTP ${response.status}`));
+        error.status = response.status;
+        error.api_result = result;
+        error.action = "getVenteRapideData";
+        throw error;
+      }
+      markDataOnline("getVenteRapideData V3", Date.now() - startedAt);
+      return result;
+    } catch (error) {
+      markDataLocalAfterReadError("getVenteRapideData V3", error);
+      throw error;
+    }
+  };
+
+  const afterSuccessfulDirectWrite = (action) => {
+    // Un POST direct a réussi : la connexion est probablement rétablie.
+    // Ne pas conserver le délai de repli d'une précédente erreur réseau.
+    consecutiveSyncFailures = 0;
+    retryNotBefore = 0;
+    const pendingCount = getPendingWritesCount();
+
+    writeSyncState({
+      status: pendingCount > 0 ? "pending" : "synced",
+      last_message:
+        pendingCount > 0
+          ? `${pendingCount} écriture(s) encore en attente.`
+          : `Écriture synchronisée : ${action}`,
+      last_synced_action: action,
+      last_error: "",
+      pending_count: pendingCount
+    });
+
+    setDataState("online", {
+      message:
+        pendingCount > 0
+          ? `${pendingCount} écriture(s) en attente`
+          : `écriture OK · ${action}`,
+      last_action: action
+    });
+
+    if (pendingCount > 0) {
+      scheduleFlush(250);
+    }
+  };
+
+  const requestPost = async (action, payload = {}, options = {}) => {
+    const queueIfUnavailable = options.queueIfUnavailable === true;
+
+    if (queueIfUnavailable && !isOnline()) {
+      return enqueueWriteWithRecovery(action, payload, "Appareil hors ligne.");
+    }
+
+    try {
+      const result = await rawPost(action, payload);
+
+      afterSuccessfulDirectWrite(action);
+
+      return result;
+    } catch (error) {
+      if (queueIfUnavailable && error.queueable !== false) {
+        const queued = await enqueueWriteWithRecovery(action, payload, error.message);
+        return {
+          ...queued,
+          server_uncertain: error.queueable === true
+        };
+      }
+
+      throw error;
+    }
+  };
+
+  const WRITE_FEEDBACK_COPY = {
+    progressTitle: "Écriture en cours…",
+    progressDetail: "Merci de patienter.",
+    successTitle: "Enregistrement effectué",
+    localTitle: "Enregistré sur cet appareil",
+    localDetail: "Les données seront synchronisées au retour de la connexion.",
+    uncertainTitle: "Enregistrement non confirmé"
+  };
+
+  let writeFeedbackUi = null;
+  let activeFeedbackWrites = 0;
+  let feedbackFinishFrame = null;
+  let feedbackToastTimer = null;
+  let feedbackPreviousFocus = null;
+  let feedbackShellState = null;
+  let feedbackGroupOutcome = null;
+
+  const requestWriteFeedbackFrame = (callback) =>
+    typeof window.requestAnimationFrame === "function"
+      ? window.requestAnimationFrame(callback)
+      : window.setTimeout(() => callback(Date.now()), 0);
+
+  const cancelWriteFeedbackFrame = (frameId) => {
+    if (typeof window.cancelAnimationFrame === "function") {
+      window.cancelAnimationFrame(frameId);
+    } else {
+      window.clearTimeout(frameId);
+    }
+  };
+
+  const ensureWriteFeedbackUi = () => {
+    if (writeFeedbackUi || !document.body) return writeFeedbackUi;
+
+    const overlay = document.createElement("div");
+    overlay.className = "lugdurumWriteOverlay";
+    overlay.hidden = true;
+    overlay.setAttribute("aria-hidden", "true");
+    overlay.innerHTML = `
+      <section class="lugdurumWritePanel" role="dialog" aria-modal="true" aria-labelledby="lugdurumWriteTitle" tabindex="-1">
+        <img class="lugdurumWriteLogo" src="./assets/icons/icon-180.png" alt="Logo Lugdurum" />
+        <span class="lugdurumWriteSpinner" aria-hidden="true"></span>
+        <strong id="lugdurumWriteTitle">${WRITE_FEEDBACK_COPY.progressTitle}</strong>
+        <span class="lugdurumWriteDetail">${WRITE_FEEDBACK_COPY.progressDetail}</span>
+      </section>
+    `;
+
+    const toast = document.createElement("section");
+    toast.className = "lugdurumWriteToast";
+    toast.hidden = true;
+    toast.setAttribute("role", "status");
+    toast.setAttribute("aria-live", "polite");
+    toast.innerHTML = `
+      <span class="lugdurumWriteToastIcon" aria-hidden="true"></span>
+      <span class="lugdurumWriteToastCopy">
+        <strong class="lugdurumWriteToastTitle"></strong>
+        <span class="lugdurumWriteToastDetail"></span>
+        <a class="lugdurumWriteDiagnostic" href="./diagnostic-sync.html" hidden>Vérifier les opérations en attente</a>
+      </span>
+      <button class="lugdurumWriteToastClose" type="button" aria-label="Fermer le message">×</button>
+    `;
+
+    document.body.append(overlay, toast);
+    overlay.querySelector(".lugdurumWritePanel")?.addEventListener("click", (event) => event.stopPropagation());
+    toast.querySelector(".lugdurumWriteToastClose")?.addEventListener("click", () => {
+      toast.hidden = true;
+      if (feedbackToastTimer) window.clearTimeout(feedbackToastTimer);
       feedbackToastTimer = null;
     });
 
