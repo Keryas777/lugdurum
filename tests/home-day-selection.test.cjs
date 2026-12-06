@@ -138,3 +138,10 @@ test("l’accueil essaie le réseau avant d’utiliser le cache hors ligne", () 
   assert.match(home, /window\.addEventListener\("offline"[\s\S]*?"Mode hors ligne"/);
   assert.match(home, /window\.addEventListener\("online"[\s\S]*?state\.dataSource === "local" \|\| state\.dataSource === "cache"[\s\S]*?refreshHomeFromRemote\(\)/);
 });
+
+test("l'accueil ne rappelle pas les fonctions privées déplacées dans le module objectif collectif", () => {
+  const home = read("docs/home.js");
+  assert.doesNotMatch(home, /\b(?:readCollectiveGoalCache|renderCollectiveGoal)\s*\(/);
+  assert.match(home, /const renderHome = \(\) => \{[\s\S]*?const homeState = buildHomeState\(\)/);
+  assert.match(read("docs/index.html"), /collective-goal\.js\?v=\d+[\s\S]*?home\.js\?v=\d+/);
+});

@@ -2312,8 +2312,7 @@
 
   const renderHome = () => {
     refreshPendingCounts();
-    const goalCached = readCollectiveGoalCache();
-    if (goalCached) renderCollectiveGoal(goalCached, { cached: !navigator.onLine });
+    // Le module collectif gère son propre cache et son rendu ; ne pas le relire ici.
     const homeState = buildHomeState();
     const uiState = getUiState(homeState);
     renderDaySelector(homeState);
