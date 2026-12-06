@@ -24,6 +24,7 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 | `GET /api/v3/health` | Public, sans contenu métier | Version Worker, environnement et état du schéma D1. |
 | `GET /api/v3/bootstrap` | Utilisateur authentifié et actif | Identité vérifiée par D1 et noms des entités connues. |
 | `GET /api/v3/core-data?tables=catalogue,offresVente` | Utilisateur authentifié et actif | Lecture de tables autorisées, sous forme de tableaux indexés par les clés V2 demandées. |
+| `GET /api/v3/home-data` | Utilisateur authentifié et actif | Projection d'accueil V2 calculée depuis les évènements à venir et le contexte de journées autorisé ; données bornées, sans index complet des transactions. |
 | `GET /api/v3/vente-rapide-data` | Utilisateur authentifié et actif | Catalogue, offres, contexte de stock/journée autorisé et résumé des ventes payées de la journée ; aucune lecture des mouvements historiques. |
 | `GET /api/v3/cloture-data?journee_id=…&stock_mission_id=…` | Utilisateur authentifié ; journée explicitement affectée au vendeur | Données bornées à la mission de stock et à la journée : évènements liés, journées, tickets, lignes manquantes dans les détails de ticket, frais, mouvements et clôtures. |
 | `GET /api/v3/frais-data?stock_mission_id=…` | Utilisateur authentifié ; vendeur affecté à une journée de la mission | Mission de stock, journées associées et frais de cette mission, avec compatibilité ciblée des anciens frais. |
@@ -86,6 +87,26 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
   Worker de test, omet les cookies, ne transmet pas le `user_id` fourni par le
   client et ne revient pas vers Apps Script en cas d'erreur. Les pages ne sont
   pas encore basculées vers cette méthode.
+
+### Accueil
+
+- `GET /api/v3/home-data` reprend la projection métier de `04_home_data.js` :
+  évènements à venir (avec priorité aux éléments reliés au vendeur), inscriptions,
+  sélection courante, progression, action suivante, contexte de journée, résumé
+  et éléments de diagnostic. Le calcul de la date du jour reste côté Worker en
+  `Europe/Paris` ; `user_id` vient du jeton et n'est jamais accepté en paramètre.
+- Les requêtes D1 ne récupèrent pas l'historique complet des ventes : journées
+  futures/assignées et journées liées au contexte sont bornées, transactions et
+  mouvements ne sont chargés que pour le contexte actif, et le cumul d'un
+  évènement est calculé en SQL. Un résultat dépassant les limites explicites
+  renvoie `home_data_too_large` au lieu d'être tronqué.
+- La compatibilité conserve les clés de projection V2 et les marqueurs de
+  source ; `transaction_ids_complete` et `remote_transaction_index_complete`
+  restent `false`. En V3, l'IndexedDB et les identifiants idempotents remplacent
+  le téléchargement de tous les identifiants historiques. La façade
+  `LugdurumAPI.getHomeData(params, { backend: "v3" })` transmet seulement les
+  indices de sélection et n'utilise jamais Apps Script en repli. L'accueil
+  n'est pas encore basculé.
 
 ### Objectifs collectifs
 
