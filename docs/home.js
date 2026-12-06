@@ -2435,9 +2435,6 @@
     if (state.dataSource !== "loading") {
       renderHome();
     }
-    if (detail.status === "synced" && (detail.synced_count > 0 || detail.last_synced_action)) {
-      refreshCollectiveGoal({ force: true });
-    }
   });
 
   document.addEventListener("visibilitychange", () => {
