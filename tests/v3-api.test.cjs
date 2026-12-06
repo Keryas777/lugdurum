@@ -104,6 +104,61 @@ test('V3 home facade sends selection hints but never a client identity', async (
   assert.equal(call.options.headers.Authorization, 'Bearer synthetic-access-token');
 });
 
+test('V3 event-plan reader paginates all three tables with server revisions and caches them atomically', async () => {
+  const calls = [];
+  const cached = { inscriptions_evenements: [], missions_vente: [], journees_vente: [] };
+  const storage = {
+    async putEntities(rows, options) {
+      calls.push({ cache: rows, cacheOptions: options });
+      for (const [store, items] of Object.entries(rows)) cached[store] = [...cached[store], ...items];
+      return { written: Object.values(rows).reduce((n, rowsForStore) => n + rowsForStore.length, 0), skipped: 0 };
+    },
+    async getAll(store) { return cached[store]; }
+  };
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    storageApi: { create: () => storage },
+    fetchImpl: async (url, options) => {
+      const requestUrl = new URL(url);
+      calls.push({ url: requestUrl, options });
+      const table = requestUrl.searchParams.get('tables');
+      const cursor = requestUrl.searchParams.get('cursor');
+      let payload;
+      if (table === 'inscriptions' && !cursor) payload = {
+        inscriptions: [{ inscription_id: 'TEST_INS_001', _server_revision: 1 }],
+        pagination: { inscriptions: { has_more: true, next_cursor: 'TEST_INS_001' } }
+      };
+      else if (table === 'inscriptions') payload = {
+        inscriptions: [{ inscription_id: 'TEST_INS_002', _server_revision: 2 }],
+        pagination: { inscriptions: { has_more: false, next_cursor: null } }
+      };
+      else if (table === 'missions') payload = {
+        missions: [{ mission_id: 'TEST_EVT_001', _server_revision: 3 }],
+        pagination: { missions: { has_more: false, next_cursor: null } }
+      };
+      else payload = {
+        journees: [{ journee_id: 'TEST_DAY_001', mission_id: 'TEST_EVT_001', _server_revision: 4 }],
+        pagination: { journees: { has_more: false, next_cursor: null } }
+      };
+      return new Response(JSON.stringify({ ok: true, ...payload }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
+  });
+
+  const result = await api.getEventPlanDataV3({ storage, limit: 1 });
+  const requestCalls = calls.filter((entry) => entry.url);
+  assert.equal(result.api_mode, 'getEventPlanDataV3');
+  assert.deepEqual(result.inscriptions.map((row) => row.inscription_id), ['TEST_INS_001', 'TEST_INS_002']);
+  assert.equal(result.inscriptions[1]._server_revision, 2);
+  assert.equal(result.missions[0]._server_revision, 3);
+  assert.equal(result.journees[0]._server_revision, 4);
+  assert.equal(calls.find((entry) => entry.cache)?.cacheOptions.preservePending, true);
+  assert.equal(requestCalls.length, 4);
+  assert.ok(requestCalls.every(({ url, options }) => url.searchParams.get('include_revisions') === '1' &&
+    options.credentials === 'omit' && options.headers.Authorization === 'Bearer synthetic-access-token'));
+});
+
 test('V3 fee facade persists locally before starting the opt-in Worker sync', async () => {
   const order = [];
   let persisted;

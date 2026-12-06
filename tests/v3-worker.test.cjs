@@ -168,7 +168,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.15');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.16');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 2);
 });
@@ -913,6 +913,34 @@ test('seller core-data is restricted to their authorized days and blocks private
   const clients = await get(new URLSearchParams({ tables: 'clients' }));
   assert.equal(clients.status, 403);
   assert.equal((await clients.json()).error, 'table_not_authorized');
+});
+
+test('core-data exposes server revisions only to administrators when explicitly requested', async () => {
+  const h = await saleHarness();
+  const sellerResponse = await handleRequest(new Request('https://dev.example/api/v3/core-data?tables=catalogue&include_revisions=1', {
+    headers: { authorization: `Bearer ${h.token}` }
+  }), h.env);
+  assert.equal(sellerResponse.status, 403);
+  assert.equal((await sellerResponse.json()).error, 'revisions_admin_only');
+
+  h.database.prepare('UPDATE utilisateurs SET role=? WHERE user_id=?').run('admin', 'TEST_USER_JEROME');
+  const adminToken = await signedToken('worker-test-secret', {
+    aud: 'lugdurum-v3', sub: 'TEST_USER_JEROME', role: 'admin', exp: Math.floor(Date.now() / 1000) + 3600
+  });
+  const adminResponse = await handleRequest(new Request('https://dev.example/api/v3/core-data?tables=missions&include_revisions=true', {
+    headers: { authorization: `Bearer ${adminToken}` }
+  }), h.env);
+  assert.equal(adminResponse.status, 200);
+  const result = await adminResponse.json();
+  assert.ok(result.missions.length > 0);
+  const expected = Number(h.database.prepare('SELECT _revision FROM missions_vente LIMIT 1').get()._revision);
+  assert.equal(result.missions[0]._server_revision, expected);
+
+  const defaultResponse = await handleRequest(new Request('https://dev.example/api/v3/core-data?tables=missions', {
+    headers: { authorization: `Bearer ${adminToken}` }
+  }), h.env);
+  const defaultResult = await defaultResponse.json();
+  assert.equal(defaultResult.missions[0]._server_revision, undefined);
 });
 
 test('quick-sale read returns catalog, selected shared-stock context and paid day totals without stock history', async () => {

@@ -303,6 +303,11 @@
   font-weight: 850;
 }
 
+.trackingStatus.isPending {
+  color: var(--rum, #8a5a2b);
+  font-weight: 750;
+}
+
 .trackingStatus.isError {
   color: var(--red);
   font-weight: 850;

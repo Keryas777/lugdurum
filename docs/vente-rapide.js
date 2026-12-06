@@ -232,7 +232,9 @@
     mixedPaymentConfirmBtn: document.getElementById("mixedPaymentConfirmBtn"),
     mixedPaymentCancelBtn: document.getElementById("mixedPaymentCancelBtn"),
     mixedPaymentCancelPartialBtn: document.getElementById("mixedPaymentCancelPartialBtn"),
-    mixedPartialAlert: document.getElementById("mixedPartialAlert")
+    mixedPartialAlert: document.getElementById("mixedPartialAlert"),
+    mixedResumeBtn: document.getElementById("mixedResumeBtn"),
+    mixedPaymentStatus: document.getElementById("mixedPaymentStatus")
   };
 
   const api = () => window.LugdurumAPI || null;
@@ -471,6 +473,10 @@
 
     els.saveStatus.textContent = message;
     els.saveStatus.className = "saveStatus";
+    if (els.mixedPaymentStatus && !els.mixedPaymentOverlay?.hidden) {
+      els.mixedPaymentStatus.textContent = message;
+      els.mixedPaymentStatus.className = "saveStatus" + (type ? " " + type : "");
+    }
 
     if (type) {
       els.saveStatus.classList.add(type);
@@ -1769,6 +1775,13 @@
 
   const renderPayment = () => {
     const partial = getStoredMixedPartial();
+    const pending = getPendingSumup();
+    if (els.mixedResumeBtn) {
+      const waitingMixed = pending?.transaction?.mode_paiement === "MIXTE";
+      els.mixedResumeBtn.hidden = !partial && !waitingMixed;
+      els.mixedResumeBtn.disabled = state.saveInProgress;
+      els.mixedResumeBtn.textContent = waitingMixed ? "Résoudre la CB SumUp en attente" : "Reprendre le paiement mixte / modifier la CB";
+    }
     if (els.mixedPartialAlert) {
       els.mixedPartialAlert.hidden = !partial;
       if (partial) {
@@ -1841,13 +1854,27 @@
 
   const openMixedPayment = () => {
     if (!els.mixedPaymentOverlay) return;
+    const pending = getPendingSumup();
+    if (pending) {
+      checkPendingSumup();
+      return;
+    }
+    if (mixedHasUncertainSale()) {
+      setStatus("Un enregistrement de vente reste à confirmer. Réessaie sans modifier le montant pour conserver le même ticket.", "isError");
+      return;
+    }
+    const partial = getStoredMixedPartial();
+    if (partial && state.mixedPayment?.transactionId !== partial.transaction_id) restoreTicketFromTransaction(partial);
+    if (partial) state.paymentMode = "MIXTE";
     const previous = state.mixedPayment;
+    if (els.mixedPaymentStatus) els.mixedPaymentStatus.textContent = "";
     els.mixedPaymentTotal.textContent = formatCurrency(getTicketTotal());
     els.mixedCashInput.value = previous ? formatAmountInput(centsToAmount(previous.cashCents)) : "";
     els.mixedChequeInput.value = previous ? formatAmountInput(centsToAmount(previous.chequeCents)) : "";
     els.mixedCashInput.readOnly = Boolean(previous?.transactionId);
     els.mixedChequeInput.readOnly = Boolean(previous?.transactionId);
     els.mixedExternalCb.checked = Boolean(previous?.externalCb);
+    if (els.mixedPaymentCancelBtn) els.mixedPaymentCancelBtn.textContent = previous?.transactionId ? "Fermer sans annuler le paiement" : "Annuler";
     if (els.mixedPaymentCancelPartialBtn) {
       els.mixedPaymentCancelPartialBtn.hidden = !previous?.transactionId || !(previous.cashCents > 0 || previous.chequeCents > 0);
     }
@@ -3283,7 +3310,9 @@
           saved_at: new Date().toISOString()
         });
       } catch (error) {
-        setStatus("La tentative CB reste conservée : impossible de sécuriser la reprise locale. Ne ferme pas cette page et réessaie.", "isError");
+        const message = "La tentative CB reste conservée : impossible de sécuriser la reprise locale. Ne ferme pas cette page et réessaie.";
+        setStatus(message, "isError");
+        showSumupConfirm(pending, message);
         return;
       }
     }
@@ -3298,6 +3327,7 @@
     if (state.deferredLoadForSumup) schedulePostSumupDataLoad();
 
     renderAll({ refreshProducts: true });
+    if (pending?.transaction?.mode_paiement === "MIXTE" && !getPendingSumup()) openMixedPayment();
   };
 
   const cancelMixedPartialAfterRefund = () => {
@@ -4225,8 +4255,8 @@
     input?.addEventListener("input", updateMixedPaymentPreview);
   });
   els.mixedPaymentCancelBtn?.addEventListener("click", () => {
-    if (state.mixedPayment?.transactionId && (state.mixedPayment.cashCents > 0 || state.mixedPayment.chequeCents > 0)) {
-      setStatus("Des espèces ou un chèque ont déjà été encaissés. Utilise l’annulation explicite du paiement fractionné.", "isError");
+    if (hasReceivedMixedTender()) {
+      els.mixedPaymentOverlay.hidden = true;
       return;
     }
     els.mixedPaymentOverlay.hidden = true;
@@ -4235,7 +4265,14 @@
     renderPayment();
   });
   els.mixedPaymentCancelPartialBtn?.addEventListener("click", cancelMixedPartialAfterRefund);
+  els.mixedResumeBtn?.addEventListener("click", () => {
+    if (!state.saveInProgress) openMixedPayment();
+  });
   els.mixedPaymentConfirmBtn?.addEventListener("click", async () => {
+    if (!state.contextLoaded || !hasActiveSalesContext() || !hasSelectedSeller() || state.journeeActive?.can_sell !== true) {
+      setStatus("La journée de vente doit être vérifiée avant de reprendre l’encaissement. Le paiement partiel est conservé.", "isError");
+      return;
+    }
     try { await ensureMixedBackendCapability(); }
     catch (error) { setStatus(error.message, "isError"); return; }
     const split = updateMixedPaymentPreview();
@@ -4272,7 +4309,23 @@
     if (state.saveInProgress || getPendingSumup()) return;
     undoLast();
   });
-  els.saveTicketBtn.addEventListener("click", () => saveTicket());
+  els.saveTicketBtn.addEventListener("click", () => {
+    if (state.paymentMode === "MIXTE" && !getPendingSumup()) {
+      if (state.mixedPayment?.externalCb && mixedHasUncertainSale()) {
+        showExternalCbConfirm();
+        return;
+      }
+      if (getStoredMixedPartial() && !mixedHasUncertainSale()) {
+        openMixedPayment();
+        return;
+      }
+      if (state.mixedPayment?.externalCb) {
+        showExternalCbConfirm();
+        return;
+      }
+    }
+    saveTicket();
+  });
   els.openDayDetailsBtn?.addEventListener("click", () => openDetails("day"));
   els.eventRevenueStrip?.addEventListener("click", () => openDetails("event"));
   els.closeDayDetailsBtn?.addEventListener("click", closeDayDetails);
@@ -4453,6 +4506,7 @@
     // Aucun chargement des transactions Sheets avant vérification.
     state.deferredLoadForSumup = true;
     const transaction = waitingSumup.transaction;
+    if (transaction.mode_paiement === "MIXTE") restoreTicketFromTransaction(transaction);
     state.journeeActive = {
       ...state.journeeActive,
       mission_id: transaction.stock_mission_id || transaction.mission_id || "",

@@ -1,7 +1,7 @@
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 import { buildHomeDataResponse_ } from "./home-data.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.15";
+const API_VERSION = "lugdurum-api-v3-dev.16";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -338,6 +338,10 @@ async function readCoreData(url, env, authUser) {
   const limitValue = rawLimit === null ? 500 : Number(rawLimit);
   if (!Number.isInteger(limitValue) || limitValue < 1) return json({ ok: false, error: "invalid_limit" }, 400);
   const limit = Math.min(500, limitValue);
+  const includeRevisions = ["1", "true"].includes(String(url.searchParams.get("include_revisions") || "").toLowerCase());
+  if (includeRevisions && authUser.role !== "admin") {
+    return json({ ok: false, error: "revisions_admin_only" }, 403);
+  }
   let cursors;
   try { cursors = parsePageCursors(url, requestedNames); }
   catch { return json({ ok: false, error: "invalid_cursor" }, 400); }
@@ -377,7 +381,8 @@ async function readCoreData(url, env, authUser) {
       }
     }
     const orderBy = table.keyField ? quoteIdentifier(table.keyField) : '"_source_row_number"';
-    const sql = `SELECT ${columns}, "_source_row_number" FROM ${quoteIdentifier(tableName)}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY ${orderBy} LIMIT ?`;
+    const revisionColumn = includeRevisions ? ', "_revision"' : "";
+    const sql = `SELECT ${columns}, "_source_row_number"${revisionColumn} FROM ${quoteIdentifier(tableName)}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY ${orderBy} LIMIT ?`;
     bindings.push(limit + 1);
     try {
       const result = await env.DB.prepare(sql).bind(...bindings).all();
@@ -387,9 +392,13 @@ async function readCoreData(url, env, authUser) {
       const outputColumns = authUser.role === "vendeur" && tableName === "utilisateurs"
         ? ["user_id", "nom", "role", "actif"]
         : table.columns;
-      response[requestedName] = page.map((row) => Object.fromEntries(outputColumns
-        .filter((column) => row[column] !== undefined)
-        .map((column) => [column, normalizedDatabaseValue(column, row[column])])));
+      response[requestedName] = page.map((row) => {
+        const output = Object.fromEntries(outputColumns
+          .filter((column) => row[column] !== undefined)
+          .map((column) => [column, normalizedDatabaseValue(column, row[column])]));
+        if (includeRevisions) output._server_revision = Number(row._revision) || 0;
+        return output;
+      });
       const last = page[page.length - 1];
       response.pagination[requestedName] = {
         limit,

@@ -1749,6 +1749,7 @@
         ? options.cursor
         : JSON.stringify(options.cursor));
     }
+    if (options.includeRevisions === true) url.searchParams.set("include_revisions", "1");
 
     try {
       const controller = typeof AbortController === "function" ? new AbortController() : null;
@@ -1789,6 +1790,53 @@
       markDataLocalAfterReadError("getCoreData V3", error);
       throw error;
     }
+  };
+
+  const getEventPlanDataV3 = async (options = {}) => {
+    const startedAt = Date.now();
+    const storageApi = window.LugdurumStorageV3;
+    if (!storageApi || typeof storageApi.create !== "function") {
+      throw new Error("IndexedDB V3 indisponible : LugdurumStorageV3 doit être chargé.");
+    }
+    const storage = options.storage || storageApi.create(options.storageOptions || {});
+    if (typeof storage.putEntities !== "function" || typeof storage.getAll !== "function") {
+      throw new Error("Le stockage V3 ne sait pas mettre à jour le cache des plans évènement.");
+    }
+
+    const tables = [
+      { key: "inscriptions", store: "inscriptions_evenements" },
+      { key: "missions", store: "missions_vente" },
+      { key: "journees", store: "journees_vente" }
+    ];
+    const rowsByStore = {};
+    await Promise.all(tables.map(async ({ key, store }) => {
+      const rows = [];
+      let cursor = "";
+      let hasMore = true;
+      let pages = 0;
+      while (hasMore) {
+        if (++pages > 10000) throw new Error(`Pagination V3 sans fin pour ${key}.`);
+        const page = await requestCoreDataV3([key], {
+          ...options,
+          cursor,
+          includeRevisions: true
+        });
+        rows.push(...getCoreArrayFromResult(page, key));
+        const metadata = page.pagination?.[key] || {};
+        hasMore = metadata.has_more === true;
+        cursor = hasMore ? String(metadata.next_cursor || "") : "";
+        if (hasMore && !cursor) throw new Error(`Curseur V3 absent pour poursuivre ${key}.`);
+      }
+      if (rows.length > 5000) throw new Error(`La collection ${key} dépasse la limite locale V3 de 5 000 lignes.`);
+      rowsByStore[store] = rows;
+    }));
+
+    const cache = await storage.putEntities(rowsByStore, { preservePending: true });
+    const [inscriptions, missions, journees] = await Promise.all(tables.map(({ store }) =>
+      storage.getAll(store, { limit: 5000 })
+    ));
+    markDataOnline("event plans V3", Date.now() - startedAt);
+    return { ok: true, api_mode: "getEventPlanDataV3", cache, inscriptions, missions, journees };
   };
 
   const requestQuickSaleDataV3 = async (params = {}, options = {}) => {
@@ -3554,6 +3602,10 @@
 
     getCoreDataV3(tables = [], options = {}) {
       return requestCoreDataV3(tables, options);
+    },
+
+    getEventPlanDataV3(options = {}) {
+      return getEventPlanDataV3(options);
     },
 
     // Lecture ciblée de la clôture, à utiliser en priorité après déploiement

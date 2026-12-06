@@ -118,6 +118,43 @@ test('copies legacy localStorage values durably, verifies them, and keeps the so
   assert.equal(localStorage.getItem('lugdurum_pending_writes'), raw);
 });
 
+test('upserts event-plan snapshots atomically, preserves pending rows, and refreshes server revisions', async () => {
+  const storage = makeStorage();
+  const legacy = { inscription_id: 'TEST_PLAN_CACHE_001', nom: 'Cache local ancien' };
+  const imported = await storage.putEntities({ inscriptions_evenements: [legacy] }, {
+    preserveExisting: true, syncState: 'legacy'
+  });
+  assert.deepEqual(imported, { written: 1, skipped: 0 });
+  assert.equal((await storage.get('inscriptions_evenements', legacy.inscription_id))._v3_sync_state, 'legacy');
+
+  const server = { ...legacy, nom: 'Donnée serveur', _server_revision: 4 };
+  const refreshed = await storage.putEntities({ inscriptions_evenements: [server] }, { preservePending: true });
+  assert.deepEqual(refreshed, { written: 1, skipped: 0 });
+  assert.equal((await storage.get('inscriptions_evenements', legacy.inscription_id))._server_revision, 4);
+
+  const pending = eventPlanBundle('CACHE_PENDING');
+  await storage.persistEventPlanBundle(pending, {
+    operation_id: 'TEST_OP_EVENT_CACHE_PENDING', type: 'event-plan.save', payload: pending
+  });
+  const pendingRow = pending.inscription;
+  const protectedRefresh = await storage.putEntities({ inscriptions_evenements: [{
+    ...pendingRow, nom: 'Version serveur antérieure', _server_revision: 1
+  }] }, { preservePending: true });
+  assert.deepEqual(protectedRefresh, { written: 0, skipped: 1 });
+  assert.equal((await storage.get('inscriptions_evenements', pendingRow.inscription_id)).nom, pendingRow.nom);
+  assert.equal((await storage.get('inscriptions_evenements', pendingRow.inscription_id))._v3_sync_state, 'pending');
+});
+
+test('rejects invalid bulk cache rows before any IndexedDB write', async () => {
+  const storage = makeStorage();
+  await assert.rejects(storage.putEntities({
+    inscriptions_evenements: [{ inscription_id: 'TEST_BULK_VALID' }],
+    missions_vente: [{ nom: 'Identifiant manquant' }]
+  }), /Identifiant mission_id manquant/);
+  assert.equal((await storage.getAll('inscriptions_evenements')).length, 0);
+  assert.equal((await storage.getAll('missions_vente')).length, 0);
+});
+
 test('concurrent retries of one queued operation are idempotent and reject a changed payload', async () => {
   const storage = makeStorage();
   const operation = {

@@ -23,7 +23,7 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 |---|---|---|
 | `GET /api/v3/health` | Public, sans contenu métier | Version Worker, environnement et état du schéma D1. |
 | `GET /api/v3/bootstrap` | Utilisateur authentifié et actif | Identité vérifiée par D1 et noms des entités connues. |
-| `GET /api/v3/core-data?tables=catalogue,offresVente` | Utilisateur authentifié et actif | Lecture de tables autorisées, sous forme de tableaux indexés par les clés V2 demandées. |
+| `GET /api/v3/core-data?tables=catalogue,offresVente` | Utilisateur authentifié et actif | Lecture paginée de tables autorisées, sous forme de tableaux indexés par les clés V2 demandées ; `include_revisions=1` ajoute les révisions D1 uniquement pour les administrateurs. |
 | `GET /api/v3/home-data` | Utilisateur authentifié et actif | Projection d'accueil V2 calculée depuis les évènements à venir et le contexte de journées autorisé ; données bornées, sans index complet des transactions. |
 | `GET /api/v3/vente-rapide-data` | Utilisateur authentifié et actif | Catalogue, offres, contexte de stock/journée autorisé et résumé des ventes payées de la journée ; aucune lecture des mouvements historiques. |
 | `GET /api/v3/cloture-data?journee_id=…&stock_mission_id=…` | Utilisateur authentifié ; journée explicitement affectée au vendeur | Données bornées à la mission de stock et à la journée : évènements liés, journées, tickets, lignes manquantes dans les détails de ticket, frais, mouvements et clôtures. |
@@ -52,7 +52,10 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
   `next_cursor` propre à chaque table.
 - Les valeurs numériques et booléennes dont les colonnes sont connues sont
   reconverties depuis leur stockage source texte. Les colonnes techniques
-  `_source_*` et `_revision` ne sont pas renvoyées.
+  `_source_*` et `_revision` ne sont pas renvoyées. Si un administrateur fournit
+  `include_revisions=1` (ou `true`), les lignes exposent `_server_revision` pour
+  les écritures V3 protégées par révision. Un vendeur reçoit `revisions_admin_only`
+  s'il demande cette option.
 - Un vendeur peut lire le catalogue, les offres, les listes de référence, les
   profils actifs sans adresse courriel, ainsi que les données métier associées
   aux journées où son `user_id` figure dans `vendeurs_autorises`. Cette portée
@@ -63,6 +66,30 @@ des jetons : sans `AUTH_SECRET`, toute route métier renvoie
 - Les erreurs utilisent un objet sans contenu sensible : `invalid_tables`,
   `invalid_limit`, `invalid_cursor`, `table_not_authorized` ou
   `core_data_unavailable`.
+
+### Plans d'évènements et page Inscriptions
+
+- `LugdurumAPI.getEventPlanDataV3()` lit les tables `inscriptions`, `missions`
+  et `journees` en pages keyset de 500 lignes au maximum, en demandant les
+  révisions administrateur. Elle ne renvoie pas une première page comme si la
+  collection était complète.
+- Après réception complète des trois collections, leur cache est écrit dans une
+  seule transaction IndexedDB. Les lignes ayant une opération locale en attente
+  sont conservées à la place de l'ancienne version serveur. Une erreur de lecture
+  ne remplace aucun cache.
+- La page `inscriptions-evenements.html` offre le mode `backend=v3` uniquement
+  depuis `localhost` ou `127.0.0.1`. En mode V3, elle affiche d'abord IndexedDB,
+  peut recopier les anciens tableaux localStorage vers IndexedDB en les marquant
+  `legacy`, puis tente une lecture Worker. Les entrées historiques sans révision
+  ne sont pas considérées comme modifiables côté serveur.
+- Les nouvelles inscriptions et les plans acceptés sont enregistrés ensemble
+  dans IndexedDB et dans une seule opération `event-plan.save`. L'échec ou
+  l'absence du synchroniseur ne provoque aucun retour vers Apps Script. Le mode
+  V3 reste opt-in et la page revient au parcours V2 par défaut.
+- Le Worker `.16` permet à l'administrateur de récupérer `_server_revision` via
+  `core-data`. La route d'écriture `.15` reste verrouillée sans `AUTH_SECRET` et
+  `BUSINESS_WRITE_ENABLED`; les opérations de prévisualisation restent donc en
+  attente locale tant qu'aucune authentification n'est configurée.
 
 ### Lecture `vente-rapide-data`
 
@@ -330,8 +357,9 @@ des lectures de facturation/production. La façade `LugdurumAPI` exige un
 environnement de développement, l'origine exacte du Worker Lugdurum et
 `window.LugdurumV3Auth.getAccessToken`.
 Elle n'envoie pas les cookies et ne revient pas à Apps Script en cas d'erreur.
-Aucune page métier n'a encore été basculée sur V3. La pagination doit
-être consommée explicitement par la future couche de stockage V3; un premier lot
-seul ne représente pas un historique complet. Le journal couvre les ventes,
+La page Inscriptions possède un mode V3 local opt-in, sans authentification ni
+lecture Worker utilisable à ce stade ; les autres pages restent sur V2. La
+pagination des plans est consommée dans son intégralité et la borne de cache
+IndexedDB est de 5 000 lignes par collection. Le journal couvre les ventes,
 frais, clôtures et préparations de stock écrits par le Worker ; il ne contient pas encore les imports
 ni toutes les autres mutations métier.

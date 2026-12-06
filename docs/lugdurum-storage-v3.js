@@ -161,6 +161,58 @@
       });
     }
 
+    async function putEntities(recordsByStore, options = {}) {
+      const entries = [];
+      for (const [storeName, rows] of Object.entries(recordsByStore || {})) {
+        if (!ENTITY_STORES[storeName]) throw new Error(`Object store métier inconnu : ${storeName}`);
+        if (!Array.isArray(rows)) throw new TypeError(`Les lignes ${storeName} doivent être un tableau.`);
+        const keyPath = ENTITY_STORES[storeName].keyPath;
+        for (const value of rows) {
+          const record = normalizedEntity(storeName, value);
+          const key = String(record[keyPath] || "").trim();
+          if (!key) throw new TypeError(`Identifiant ${keyPath} manquant pour ${storeName}.`);
+          entries.push({ storeName, key, record });
+        }
+      }
+      if (!entries.length) return { written: 0, skipped: 0 };
+
+      const storeNames = [...new Set(entries.map((entry) => entry.storeName))];
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeNames, "readwrite");
+        let written = 0;
+        let skipped = 0;
+        let failure;
+        const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
+
+        for (const entry of entries) {
+          const store = transaction.objectStore(entry.storeName);
+          const request = store.get(entry.key);
+          request.onsuccess = () => {
+            const previous = request.result;
+            if ((options.preserveExisting && previous) ||
+                (options.preservePending && previous?._v3_sync_state === "pending")) {
+              skipped += 1;
+              return;
+            }
+            const record = { ...entry.record };
+            if (options.syncState) record._v3_sync_state = String(options.syncState);
+            else if (!record._v3_sync_state) record._v3_sync_state = "synced";
+            if (options.syncState === "legacy") delete record._server_revision;
+            try {
+              store.put(record);
+              written += 1;
+            } catch (error) { abort(error); }
+          };
+          request.onerror = () => abort(request.error || new Error(`Lecture locale impossible pour ${entry.storeName}:${entry.key}.`));
+        }
+
+        transaction.oncomplete = () => resolve({ written, skipped });
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Écriture groupée IndexedDB annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
     async function putEntity(storeName, value) {
       if (!ENTITY_STORES[storeName]) throw new Error(`Object store métier inconnu : ${storeName}`);
       const record = normalizedEntity(storeName, value);
@@ -1330,6 +1382,7 @@
       close,
       get,
       getAll,
+      putEntities,
       putEntity,
       deleteEntity,
       persistSaleBundle,
