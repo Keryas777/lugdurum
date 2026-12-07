@@ -44,7 +44,9 @@
 .v3PaymentField { margin: 4px 0 12px; }
 .v3MixedPaymentFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; margin: 0 0 12px; }
 .v3MixedPaymentFields > p { grid-column: 1 / -1; margin: 0; }
-.v3ExternalPaymentField { margin: 0 0 12px; }
+.v3ExternalPaymentField { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 12px; color: var(--text-soft); font-size: .92rem; font-weight: 720; line-height: 1.4; }
+.v3ExternalPaymentField[hidden] { display: none; }
+.v3ExternalPaymentField input { flex: 0 0 22px; width: 22px; min-height: 22px; margin: 2px 0 0; accent-color: var(--rum); }
 .v3PaymentSummary { margin: 8px 0; color: var(--text-soft); font-weight: 720; }
 .v3PaymentError { margin: 8px 0; color: var(--red); font-weight: 750; line-height: 1.4; }
 .v3SaveSale { width: 100%; margin-top: 12px; }

@@ -195,7 +195,8 @@
 
   const getPaymentDetails = (totalCents = cartTotalCents()) => {
     const selected = qs("#v3QuickSalePayment")?.value || "ESP";
-    const note = String(qs("#v3ExternalPaymentNote")?.value || "").trim();
+    const confirmedExternalCard = qs("#v3ExternalPaymentConfirmed")?.checked === true;
+    const note = confirmedExternalCard ? "CB externe déjà encaissée" : "";
     if (!Number.isSafeInteger(totalCents) || totalCents < 0) {
       return { valid: false, error: "Total de vente invalide." };
     }
@@ -612,7 +613,7 @@
       motif_remise: "",
       statut: "valide",
       note: payment.note,
-      detail_ticket: JSON.stringify({ items: state.items.map((item) => ({ ...item })), payment }),
+      detail_ticket: JSON.stringify(state.items.map((item) => ({ ...item }))),
       created_at: createdAt,
       updated_at: createdAt,
       sync_status: "pending"
@@ -691,10 +692,12 @@
       const result = await db.persistSaleBundle(bundle);
       if (!result.saved && !result.idempotent) throw new Error("La vente n’a pas été conservée.");
       state.items = [];
-      ["#v3MixedCash", "#v3MixedCheque", "#v3MixedCard", "#v3ExternalPaymentNote"].forEach((selector) => {
+      ["#v3MixedCash", "#v3MixedCheque", "#v3MixedCard"].forEach((selector) => {
         const input = qs(selector);
         if (input) input.value = "";
       });
+      const externalConfirmation = qs("#v3ExternalPaymentConfirmed");
+      if (externalConfirmation) externalConfirmation.checked = false;
       renderCart();
       await refreshPendingSaleCount();
       setStatus(`Vente enregistrée sur cet appareil · ${formatCurrency(toCents(bundle.transaction.total_catalogue_ttc))} · en attente de synchronisation.`);

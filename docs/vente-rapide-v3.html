@@ -106,9 +106,9 @@
             <label class="v3SaleField"><span>Chèque (€)</span><input id="v3MixedCheque" data-v3-payment-input type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" /></label>
             <label class="v3SaleField"><span>CB externe (€)</span><input id="v3MixedCard" data-v3-payment-input type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" /></label>
           </div>
-          <label id="v3ExternalPaymentField" class="v3SaleField v3ExternalPaymentField" hidden>
-            <span>Confirmation de l’encaissement externe</span>
-            <input id="v3ExternalPaymentNote" data-v3-payment-input type="text" maxlength="160" autocomplete="off" placeholder="Déjà payé sur le terminal externe" />
+          <label id="v3ExternalPaymentField" class="v3ExternalPaymentField" hidden>
+            <input id="v3ExternalPaymentConfirmed" data-v3-payment-input type="checkbox" />
+            <span>Je confirme que la CB est déjà encaissée sur un terminal externe.</span>
           </label>
           <p id="v3PaymentSummary" class="v3PaymentSummary" aria-live="polite">Ajoute des produits pour afficher la répartition.</p>
           <p id="v3PaymentError" class="v3PaymentError" role="alert" hidden></p>

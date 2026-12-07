@@ -182,7 +182,7 @@ et le vendeur doit les resynchroniser après retour du réseau.
 - La page propose actuellement des bouteilles vendables à l'unité avec tarifs
   connus. Elle accepte espèces, chèques, CB externe déjà encaissée et paiement
   mixte sans SumUp. Le mixte valide au centime la somme des espèces, chèques et
-  CB; une part CB exige une confirmation textuelle d'encaissement externe.
+  CB; une part CB exige la confirmation explicite d'encaissement externe.
   Aucun terminal n'est lancé et aucune tentative SumUp n'est créée. Après
   confirmation locale, une transaction, ses lignes, ses mouvements de sortie
   et l'opération `sale.create` sont
