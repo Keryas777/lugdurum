@@ -18,7 +18,7 @@ test('clôture V3 calcule le stock partagé et reste en file IndexedDB sans POST
         missions:[{mission_id:eventId,nom:'Marché de test'}],
         missionsStock:[{mission_id:stockId,nom:'Stock partagé test',statut:'pret',ca_total_ttc:'100.00',total_frais_ttc:'20.00',_server_revision:4}],
         journees:[{journee_id:dayId,mission_id:eventId,stock_mission_id:stockId,date:'2026-12-06',jour_label:'J1',statut:'en_cours',_server_revision:2},{journee_id:nextDayId,mission_id:nextEventId,stock_mission_id:stockId,date:'2026-12-07',jour_label:'J2',statut:'en_cours',_server_revision:3}],
-        transactions:[{transaction_id:'TEST_TX_CLOSURE_1',journee_id:dayId,statut:'valide',paiement_statut:'paye',mode_paiement:'ESP',total_encaisse_ttc:'18.00',detail_ticket:[{type:'bottle',sku_id:skuId,parfum_code:'OC',parfum_nom:'Orange Cannelle',format_cl:50,quantite:2}]}],
+        transactions:[{transaction_id:'TEST_TX_CLOSURE_1',journee_id:dayId,statut:'valide',paiement_statut:'paye',mode_paiement:'ESP',total_encaisse_ttc:'18.00',lignes:[],detail_ticket:[{type:'bottle',sku_id:skuId,parfum_code:'OC',parfum_nom:'Orange Cannelle',format_cl:50,quantite:2}]}],
         ventesLignes:[],frais:[{frais_id:'TEST_FEE_CLOSURE_1',journee_id:dayId,stock_mission_id:stockId,montant_ttc:'3.50',statut:'valide'}],
         mouvementsStock:[{mouvement_stock_id:'TEST_PREP_CLOSURE_1',mission_id:eventId,stock_mission_id:stockId,journee_id:dayId,type_mouvement:'PREPARATION',sku_id:skuId,parfum_code:'OC',parfum_nom:'Orange Cannelle',format_cl:50,quantite:6,statut:'valide'}],clotures:[{salon_id:dayId,journee_id:dayId,cloture_id:'TEST_CLOSURE_OLD',statut:'brouillon',ca_total_ttc:'8.00',total_frais_ttc:'1.00',stock_lignes:[],_server_revision:1}]
       })});return;}

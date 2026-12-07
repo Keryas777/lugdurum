@@ -29,7 +29,7 @@ function soldMap(data,transactions) {
   rows(data.ventesLignes).filter(x=>!canceled(x)).forEach(line=>{const id=String(line.transaction_id||"").trim();if(!id)return;if(!linesById.has(id))linesById.set(id,[]);linesById.get(id).push(line);});
   const map=new Map();
   const add=(line)=>{const id=sku(line);if(!id)return;const item=map.get(id)||{sku_id:id,parfum_code:String(line.parfum_code||line.code||id.split("_")[0]||"").toUpperCase(),parfum_nom:String(line.parfum_nom||line.nom||line.name||line.parfum_code||id.split("_")[0]||"Produit").trim(),format_cl:number(line.format_cl,number(id.split("_")[1],0)),quantite_vendue:0};item.quantite_vendue+=qty(line);map.set(id,item);};
-  for(const tx of transactions){const id=String(tx.transaction_id||tx.id||"").trim(), detailed=linesById.get(id)||[];if(detailed.length){detailed.forEach(add);continue;}let detail=Array.isArray(tx.lignes)?tx.lignes:arr(tx.detail_ticket);for(const item of detail){if(!item||typeof item!=="object"||Array.isArray(item))continue;const type=normalize(item.type);if(type==="bottle"||type==="bouteille"){add(item);continue;}if(type==="box"||type==="coffret"){if(Array.isArray(item.composition))item.composition.forEach(p=>add({...p,quantite:1}));continue;}if(sku(item)&&qty(item))add(item);}}
+  for(const tx of transactions){const id=String(tx.transaction_id||tx.id||"").trim(), detailed=linesById.get(id)||[];if(detailed.length){detailed.forEach(add);continue;}let detail=Array.isArray(tx.lignes)&&tx.lignes.length?tx.lignes:arr(tx.detail_ticket);for(const item of detail){if(!item||typeof item!=="object"||Array.isArray(item))continue;const type=normalize(item.type);if(type==="bottle"||type==="bouteille"){add(item);continue;}if(type==="box"||type==="coffret"){if(Array.isArray(item.composition))item.composition.forEach(p=>add({...p,quantite:1}));continue;}if(sku(item)&&qty(item))add(item);}}
   return map;
 }
 
@@ -46,7 +46,7 @@ function buildStock(data,day,stock,transactions) {
   const sold=soldMap(data,transactions), merged=new Map();
   base.forEach((x,id)=>merged.set(id,{...x,quantite_vendue:sold.get(id)?.quantite_vendue||0}));
   sold.forEach((x,id)=>{if(!merged.has(id))merged.set(id,{...x,ordre_affichage:9999,stock_initial:0,reappro:0});});
-  return {rows:[...merged.values()].map(x=>({...x,stock_theorique:x.stock_initial+x.reappro-x.quantite_vendue})).sort((a,b)=>b.format_cl-a.format_cl||a.ordre_affichage-b.ordre_affichage||String(a.parfum_code).localeCompare(String(b.parfum_code))),hasOpening:opening.length>0};
+  return {rows:[...merged.values()].map(x=>({...x,stock_theorique:x.stock_initial+x.reappro-x.quantite_vendue})).sort((a,b)=>b.format_cl-a.format_cl||a.ordre_affichage-b.ordre_affichage||String(a.parfum_code).localeCompare(String(b.parfum_code))),hasOpening:opening.length>0||reappro.length>0};
 }
 
 function payments(transactions) {
@@ -81,9 +81,9 @@ function render(){
   const feeTotal=state.fees.reduce((a,x)=>a+cents(x.montant_ttc??x.montant??x.prix??0),0);
   text("#v3ClosureRevenue",money(revenue));text("#v3ClosureTickets",String(state.transactions.length));text("#v3ClosureFees",money(feeTotal));
   text("#v3ClosurePayments",state.payments.length?state.payments.map(x=>x.label+" "+money(x.total_cents)).join(" · "):"Aucun paiement");
-  const warning=qs("#v3ClosureStockWarning");warning.hidden=state.hasOpening;warning.textContent=state.hasOpening?"":"Aucun mouvement de préparation ou report n’a été trouvé pour cette journée. Le stock initial n’est pas vérifiable; la clôture locale est bloquée.";
+  const warning=qs("#v3ClosureStockWarning");warning.hidden=state.hasOpening;warning.textContent=state.hasOpening?"":"Aucun mouvement de préparation, report ou réapprovisionnement n’a été trouvé pour cette journée. Le stock initial n’est pas vérifiable; la clôture locale est bloquée.";
   state.isServerClosed=["cloture","cloturee","fermee"].includes(normalize(state.closure?.statut||day.statut));
-  qs("#v3ClosureSave").disabled=Boolean(state.pending||state.isServerClosed||!state.hasOpening||state.busy);
+  qs("#v3ClosureSave").disabled=Boolean(state.pending||state.isServerClosed||!state.hasOpening||state.busy);qs("#v3ClosureNote").disabled=Boolean(state.pending||state.isServerClosed);
   renderRows();
   if(state.pending)setStatus("Clôture conservée dans IndexedDB · en attente du serveur · non confirmée dans D1.");
   else if(state.isServerClosed)setStatus("Cette journée possède déjà une clôture côté Worker. La prévisualisation reste en lecture seule.");
@@ -132,7 +132,7 @@ async function save(){
   const counted=stockLines.filter(x=>x.stock_compte!=="");const countTotal=counted.reduce((a,x)=>a+x.stock_compte,0),gap=counted.reduce((a,x)=>a+x.ecart,0);
   const closure={salon_id:dayId,cloture_id:closureId,mission_id:eid,stock_mission_id:stockId,journee_id:dayId,evenement_id:eid,date:String(day.date||"").slice(0,10),user_id:state.user?.user_id||"",user_nom:state.user?.nom||"",statut:"cloturee",date_cloture:now,especes_comptees:amount(bucket.ESP),cb_sumup:amount(bucket.CB),autre_paiement:amount(bucket.CHQ+bucket.AUTRE),total_reel:amount(paid),total_tickets_calcule:amount(revenue),ecart:amount(paid-revenue),ca_total_ttc:amount(revenue),nb_transactions:state.transactions.length,paiements:state.payments.map(x=>({mode_paiement:x.key,libelle:x.label,total_ttc:amount(x.total_cents),nb_transactions:x.count})),total_frais_ttc:amount(feeTotal),stock_initial_total:stockLines.reduce((a,x)=>a+x.stock_initial,0),stock_vendu_total:stockLines.reduce((a,x)=>a+x.quantite_vendue,0),stock_theorique_total:stockLines.reduce((a,x)=>a+x.stock_theorique,0),stock_compte_total:counted.length?countTotal:"",stock_ecart_total:counted.length?gap:"",stock_lignes:stockLines,note:String(qs("#v3ClosureNote").value||"").trim(),created_at:String(existing?.created_at||now),updated_at:now};
   const movements=counted.map(x=>({mouvement_stock_id:"MVT_CLOT_"+closureId+"_"+x.sku_id,type_mouvement:"CLOTURE_COMPTE",mission_id:eid,stock_mission_id:stockId,journee_id:dayId,source_id:closureId,source_type:"CLOTURE",sku_id:x.sku_id,parfum_code:x.parfum_code,parfum_nom:x.parfum_nom,format_cl:x.format_cl,quantite:x.stock_compte,quantite_theorique:x.stock_theorique,ecart:x.ecart,statut:"valide",note:closure.note,user_id:closure.user_id,created_at:now,updated_at:now}));
-  const nextDay={...day,statut:"cloture",cloture_id:closureId,closed_at:now};
+  const nextDay={...day,statut:"cloture",cloture_id:closureId,closed_at:now,updated_at:now};
   const allDone=rows(data.journees).every(x=>String(x.journee_id||"")===dayId||["cloture","cloturee","annule","annulee","cancelled","canceled"].includes(normalize(x.statut)));
   const previousRevenue=cents(state.closure?.ca_total_ttc??0),previousFees=cents(state.closure?.total_frais_ttc??0);
   const nextStock={...stock,statut:allDone?"cloture":"en_cours",
