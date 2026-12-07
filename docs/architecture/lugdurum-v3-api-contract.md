@@ -286,7 +286,7 @@ et le vendeur doit les resynchroniser après retour du réseau.
   absents par défaut; les secrets SumUp restent absents de la préproduction.
   Aucun paiement réel n’est lancé.
 
-### Paiement mixte partiel : remboursement et annulation (.34 candidat)
+### Paiement mixte partiel : remboursement et annulation (.34 déployé en développement)
 
 - Une tentative SumUp porte le montant de la part CB dans amount_cents et le
   montant total du ticket dans sale_total_cents. Les champs payment_mode,
@@ -322,6 +322,9 @@ et le vendeur doit les resynchroniser après retour du réseau.
   le test navigateur simule le refus puis l'accusé et n'appelle ni D1 distant,
   ni l'API SumUp, ni Apps Script. La préproduction garde la route désactivée;
   aucun paiement ou remboursement réel n'est effectué.
+
+
+État au 7 décembre 2026 : migration D1 0005 et Worker .26 déployés sur la préproduction; santé HTTP 200 et tests V3/navigateur réussis. La table d’audit contient zéro ligne. Le flag PAYMENT_CANCELLATIONS_WRITE_ENABLED est absent; aucun paiement ni remboursement réel n’est déclenché.
 
 ### Accueil
 
