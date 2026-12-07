@@ -239,7 +239,7 @@
       statusLine.setAttribute('role', isError ? 'alert' : 'status');
     };
     const errorMessage = (code) => ({
-      offline_profile_missing: 'Aucun profil local de clôture disponible. Connecte-toi en ligne une première fois.',
+      offline_profile_missing: 'Aucun profil local de préproduction disponible. Connecte-toi en ligne une première fois.',
       invalid_credentials: 'Identifiant ou clé d’accès invalide.',
       auth_not_configured: 'L’authentification de préproduction n’est pas encore configurée.',
       auth_unavailable: 'L’authentification est temporairement indisponible.',
