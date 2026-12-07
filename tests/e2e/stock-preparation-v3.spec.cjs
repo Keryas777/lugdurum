@@ -182,11 +182,15 @@ test('report puis réapprovisionnement reste rattaché au jour choisi sans mouve
   const { calls } = await mockWorker(page, { kind: 'existing' });
   await openStockPrep(page, '&stock_mission_id=TEST_SHARED_STOCK_01&journee_id=TEST_DAY_STOCK_B');
   await page.locator('[data-v3-stock-mode="carry"]').click();
+  await expect(page.locator('[data-v3-stock-day="TEST_DAY_STOCK_A"]')).not.toBeChecked();
+  await expect(page.locator('[data-v3-stock-day="TEST_DAY_STOCK_B"]')).toBeChecked();
   await page.locator('#v3StockPrepCarry').click();
   await expect(page.locator('#v3StockPrepStatus')).toContainText('1 opération(s) en attente');
 
   await page.locator('[data-v3-stock-mode="restock"]').click();
+  await expect(page.locator('[data-v3-stock-day="TEST_DAY_STOCK_B"]')).toBeChecked();
   await page.locator('[data-v3-stock-qty="TEST_STOCK_SKU_50"]').fill('2');
+  await page.locator('[data-v3-stock-day="TEST_DAY_STOCK_A"]').check();
   await page.locator('#v3StockPrepRestock').click();
   await expect(page.locator('#v3StockPrepStatus')).toContainText('une seule journée');
   await page.locator('[data-v3-stock-day="TEST_DAY_STOCK_A"]').uncheck();
@@ -213,6 +217,10 @@ test('report puis réapprovisionnement reste rattaché au jour choisi sans mouve
   });
   expect(saved.operations).toHaveLength(1);
   expect(saved.operations[0]).toMatchObject({ type: 'stock-preparation.save', state: 'pending' });
+  expect(saved.operations[0].payload.journees).toHaveLength(1);
+  expect(saved.operations[0].payload.journees[0]).toMatchObject({
+    journee_id: 'TEST_DAY_STOCK_B', mission_id: events[1].mission_id
+  });
   expect(saved.operations[0].payload.mouvements).toHaveLength(1);
   expect(saved.operations[0].payload.mouvements[0]).toMatchObject({
     type_mouvement: 'REAPPROVISIONNEMENT', journee_id: 'TEST_DAY_STOCK_B'
