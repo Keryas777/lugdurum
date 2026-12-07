@@ -563,7 +563,7 @@
       parfum_nom: String(product.parfum_nom || product.parfum_code || ""),
       format_cl: Number(product.format_cl),
       gamme_tarif: String(product.gamme_tarif || ""),
-      offre_id: state.offers.find((offer) => isTrue(offer.actif, false) &&
+      offre_id: Number(product.format_cl) === 20 ? "" : state.offers.find((offer) => isTrue(offer.actif, false) &&
         normalize(offer.type_offre) === "bouteille" && Number(offer.format_cl) === Number(product.format_cl) &&
         normalize(offer.gamme_tarif) === normalize(product.gamme_tarif))?.offre_id || "",
       unit_price_cents: priceCents,
