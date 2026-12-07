@@ -16,7 +16,7 @@ test('creates the structured stores and persists a sale bundle atomically', asyn
     const db = await storage.open();
     const expectedStores = [
       'transactions', 'ventes_lignes', 'mouvements_stock', 'pending_operations',
-      'payment_attempts', 'legacy_imports', 'migration_state'
+      'payment_attempts', 'payment_cancellations', 'legacy_imports', 'migration_state'
     ];
     const sale = {
       transaction_id: 'TEST_TX_001',
@@ -48,7 +48,7 @@ test('creates the structured stores and persists a sale bundle atomically', asyn
     };
   }, databaseName);
 
-  expect(result.version).toBe(2);
+  expect(result.version).toBe(3);
   expect(result.storesPresent).toBe(true);
   expect(result.first.saved).toBe(true);
   expect(result.replay.idempotent).toBe(true);
