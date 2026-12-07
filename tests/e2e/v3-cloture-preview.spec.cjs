@@ -64,7 +64,9 @@ test('clôture V3 relit son cache IndexedDB hors ligne sans croiser les utilisat
   expect(stored.meta.some(x=>x.key.startsWith('v3:cloture-cache:')&&x.value.user_id===userId&&x.value.journee_id===day&&x.value.stock_mission_id===stock)).toBe(true);expect(stored.closures).toHaveLength(1);expect(stored.operations.some(x=>x.type==='closure.save'&&x.user_id===userId&&x.state==='pending')).toBe(true);expect(stored.localKeys).toEqual([]);
   expect(calls.some(x=>x.method==='POST'&&x.pathname!=='/api/v3/auth/login')).toBe(false);
 });
-test('clôture V3 reprend le cache et la file locale après rechargement hors ligne',async({page})=>{
+test.describe('Clôture V3 — shell PWA hors ligne',()=>{
+  test.use({serviceWorkers:'allow'});
+  test('clôture V3 reprend le cache et la file locale après rechargement hors ligne',async({page})=>{
   let offline=false;const calls=[],offlineCalls=[];
   const cors={'access-control-allow-origin':appOrigin,'access-control-allow-methods':'GET, POST, OPTIONS','access-control-allow-headers':'authorization, content-type','access-control-max-age':'600',vary:'Origin'};
   await page.route('**/*',async route=>{const origin=new URL(route.request().url()).origin;if(origin!==appOrigin&&origin!==workerOrigin){await route.abort('blockedbyclient');return;}await route.fallback();});
@@ -80,8 +82,29 @@ test('clôture V3 reprend le cache et la file locale après rechargement hors li
   await page.locator('#v3AuthUserId').fill(userId);await page.locator('#v3AuthAccessKey').fill(accessKey);await page.locator('#v3AuthSubmit').click();
   await expect(page.locator('#v3ClosureTitle')).toHaveText('Marché hors ligne');
   expect(calls.filter(x=>x.pathname==='/api/v3/cloture-data')).toHaveLength(1);
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
+  const precachedShell = await page.evaluate(async () => {
+    const cache = await caches.open('lugdurum-cache-v3-closure-v1');
+    const urls = await cache.keys();
+    const paths = new Set(urls.map((request) => new URL(request.url).pathname));
+    return [
+      'cloture-v3.html',
+      'style.css',
+      'vente-rapide-v3.css',
+      'cloture-v3.css',
+      'manifest.webmanifest',
+      'assets/icons/icon-180.png',
+      'lugdurum-storage-v3.js',
+      'lugdurum-v3-auth.js',
+      'lugdurum-api.js',
+      'lugdurum-payment.js',
+      'cloture-v3.js'
+    ].every((path) => paths.has(new URL(path, location.href).pathname));
+  });
+  expect(precachedShell).toBe(true);
   await page.addInitScript(()=>Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>false}));
   offline=true;
+  await page.context().setOffline(true);
   await page.reload();
   await expect(page.locator('#v3AuthOffline')).toBeVisible();
   await page.locator('#v3AuthOffline').click();
@@ -96,4 +119,5 @@ test('clôture V3 reprend le cache et la file locale après rechargement hors li
   await page.locator('#v3ClosureSave').click();
   await expect(page.locator('#v3ClosureStatus')).toContainText('non confirmée dans D1');
   const posts=calls.filter(x=>x.method==='POST');expect(posts).toHaveLength(1);expect(posts[0].pathname).toBe('/api/v3/auth/login');
+  });
 });
