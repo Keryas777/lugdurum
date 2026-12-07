@@ -1891,15 +1891,13 @@
     const auth = window.LugdurumV3Auth;
     const session = auth?.getSession?.();
     const userId = String(session?.user?.user_id || "").trim();
-    if (!userId) throw new Error("Authentification V3 requise pour lire la clôture.");
     const storageApi = window.LugdurumStorageV3;
-    if (!storageApi || typeof storageApi.create !== "function") throw new Error("IndexedDB V3 indisponible.");
-    const storage = options.storage || storageApi.create(options.storageOptions || {});
-    if (typeof storage.getAll !== "function" || typeof storage.putEntities !== "function" ||
-        typeof storage.get !== "function" || typeof storage.putMeta !== "function") {
-      throw new Error("IndexedDB V3 ne prend pas en charge le cache de clôture.");
-    }
-    const key = closureCacheKey(userId, dayId, stockId);
+    const storage = userId && storageApi && typeof storageApi.create === "function"
+      ? options.storage || storageApi.create(options.storageOptions || {}) : null;
+    const cacheEnabled = Boolean(userId && storage && typeof storage.getAll === "function" &&
+      typeof storage.putEntities === "function" && typeof storage.get === "function" &&
+      typeof storage.putMeta === "function" && typeof storage.deleteMeta === "function");
+    const key = cacheEnabled ? closureCacheKey(userId, dayId, stockId) : "";
     const fields = ["missions", "missionsStock", "journees", "transactions", "ventesLignes", "frais", "mouvementsStock", "clotures"];
     const getRows = (value) => Array.isArray(value) ? value.filter((row) => row && typeof row === "object" && !Array.isArray(row)) : [];
     const readCache = async () => {
@@ -1936,6 +1934,7 @@
     };
     try {
       const result = await requestV3ReadData("/api/v3/cloture-data", "getClotureData", { journee_id: dayId, stock_mission_id: stockId }, options);
+      if (!cacheEnabled) return result;
       const day = getRows(result?.journees).find((row) => String(row.journee_id || "") === dayId);
       const stock = getRows(result?.missionsStock).find((row) => String(row.mission_id || "") === stockId);
       if (result?.ok !== true || result.api_mode !== "getClotureData" || String(result.journee_id || "") !== dayId ||
@@ -1959,8 +1958,8 @@
       const status = Number(error?.status) || 0;
       const networkFailure = !status && /fetch|network|load failed|timeout|abort|internetdisconnected/i.test(String(error?.name || "") + " " + String(error?.message || ""));
       const serverFailure = status >= 500 && !["auth_not_configured", "authentication_unavailable"].includes(String(error?.message || ""));
-      if (!authenticated || (status && !serverFailure && ![408, 425, 429].includes(status)) ||
-          (!networkFailure && !serverFailure && globalThis.navigator?.onLine !== false)) throw error;
+      const retryable = networkFailure || serverFailure || [408, 425, 429].includes(status) || globalThis.navigator?.onLine === false;
+      if (!authenticated || !cacheEnabled || !retryable) throw error;
       const cached = await readCache();
       markDataLocalAfterReadError("getClotureData V3", error);
       return { ...cached, cache_error: String(error?.message || "Worker indisponible.") };
