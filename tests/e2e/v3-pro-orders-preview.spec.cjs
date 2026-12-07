@@ -14,6 +14,34 @@ const client = {
   client_id: clientId, nom_commercial: 'Cave test pro', raison_sociale: 'SAS Cave test pro',
   type_client: 'caviste', statut: 'client_actif', ville: 'Lyon', _server_revision: 4
 };
+const orders = Array.from({ length: 12 }, (_, index) => {
+  const suffix = String(index + 1).padStart(3, '0');
+  return {
+    commande_id: 'TEST_PO_' + suffix, client_id: clientId,
+    type_operation: index === 0 ? 'depot_initial' : 'commande_ferme',
+    date_commande: '2026-12-' + String(12 - index).padStart(2, '0'),
+    date_livraison_prevue: '2026-12-20',
+    statut: index === 0 ? 'en_cours' : 'facturee',
+    montant_total_ttc: '75.00', montant_total_ht: '75.00', taux_tva: '0', montant_tva: '0',
+    mode_paiement: 'VIR', paiement_statut: index === 0 ? 'partiel' : 'paye',
+    note: '', _server_revision: 2
+  };
+});
+const orderLines = orders.map((order, index) => ({
+  commande_ligne_id: order.commande_id + '_L001', commande_id: order.commande_id,
+  sku_id: 'TEST_SKU_PRO_A', quantite: 5, quantite_deposee: index === 0 ? 5 : 0,
+  quantite_vendue: index === 0 ? 2 : 0, quantite_reprise: index === 0 ? 1 : 0,
+  quantite_facturee: index === 0 ? 2 : 5, prix_unitaire_ttc: '15.00',
+  prix_unitaire_ht: '15.00', taux_tva: '0', total_ligne_ttc: '75.00',
+  total_ligne_ht: '75.00', _server_revision: 2
+}));
+const orderDocuments = [{
+  document_id: 'TEST_DOC_PO_001', type_document: 'facture', client_id: clientId,
+  commande_id: 'TEST_PO_001', numero_document: 'F-2026-0101',
+  date_document: '2026-12-03', statut: 'facture_creee', prestataire: 'historique',
+  montant_ttc: '30.00', montant_ht: '30.00', taux_tva: '0', montant_tva: '0',
+  _server_revision: 1
+}];
 const cors = {
   'access-control-allow-origin': appOrigin,
   'access-control-allow-methods': 'GET, POST, OPTIONS',
@@ -21,7 +49,7 @@ const cors = {
   'access-control-max-age': '600', vary: 'Origin'
 };
 
-const mockPageNetwork = async (page, role = 'admin') => {
+const mockPageNetwork = async (page, role = 'admin', includeOrders = false) => {
   const calls = [];
   await page.route('**/*', async (route) => {
     const origin = new URL(route.request().url()).origin;
@@ -53,8 +81,14 @@ const mockPageNetwork = async (page, role = 'admin') => {
       expect(request.method()).toBe('GET');
       expect(request.headers().authorization).toBe('Bearer ' + accessToken);
       const table = url.searchParams.get('tables');
-      expect(['clients', 'catalogue']).toContain(table);
-      const rows = table === 'clients' ? [client] : products;
+      const rowsByTable = {
+        clients: [client], catalogue: products,
+        commandes_pro: includeOrders ? orders : [],
+        commandes_pro_lignes: includeOrders ? orderLines : [],
+        documents: includeOrders ? orderDocuments : []
+      };
+      expect(Object.keys(rowsByTable)).toContain(table);
+      const rows = rowsByTable[table];
       await route.fulfill({
         status: 200, headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'private, no-store' },
         body: JSON.stringify({ ok: true, [table]: rows, pagination: { [table]: { has_more: false, next_cursor: '' } } })
@@ -131,6 +165,41 @@ test('pro-orders V3 enregistre facture existante et lignes atomiquement avant le
   });
   expect(local.localKeys).toEqual([]);
   expect(calls.filter((call) => call.pathname === '/api/v3/sync/pro-orders')).toHaveLength(1);
+});
+
+
+test('pro-orders V3 affiche le cycle et les quantités depuis le cache IDB avec recherche et pagination', async ({ page }) => {
+  const calls = await mockPageNetwork(page, 'admin', true);
+  await signIn(page);
+
+  await expect(page.locator('#proOrderList .v3ProOrderCard')).toHaveCount(10);
+  await expect(page.locator('#proOrderPage')).toContainText('Page 1 sur 2');
+  await expect(page.locator('#proOrderList')).toContainText('F-2026-0101');
+  await expect(page.locator('#proOrderList')).toContainText('Déposées : 5 · vendues : 2 · reprises : 1 · facturées : 2');
+  await page.locator('#proOrderNext').click();
+  await expect(page.locator('#proOrderList')).toContainText('TEST_PO_012');
+
+  await page.locator('#proOrderSearch').fill('TEST_PO_012');
+  await expect(page.locator('#proOrderList .v3ProOrderCard')).toHaveCount(1);
+  await expect(page.locator('#proOrderPage')).toContainText('Page 1 sur 1');
+  await page.locator('#proOrderSearch').fill('');
+  await page.locator('#proOrderStatusFilter').selectOption('active');
+  await expect(page.locator('#proOrderList .v3ProOrderCard')).toHaveCount(1);
+  await expect(page.locator('#proOrderList')).toContainText('TEST_PO_001');
+
+  const local = await page.evaluate(async () => {
+    const storage = window.LugdurumStorageV3.create();
+    const [orders, lines, documents] = await Promise.all([
+      storage.getAll('commandes_pro'), storage.getAll('commandes_pro_lignes'), storage.getAll('documents')
+    ]);
+    return { orders, lines, documents };
+  });
+  expect(local.orders).toHaveLength(12);
+  expect(local.lines).toHaveLength(12);
+  expect(local.documents).toHaveLength(1);
+  for (const table of ['commandes_pro', 'commandes_pro_lignes', 'documents']) {
+    expect(calls.some((call) => call.pathname === '/api/v3/core-data' && call.tables === table)).toBe(true);
+  }
 });
 
 test('pro-orders V3 ne lit aucun client ni catalogue pour un vendeur', async ({ page }) => {
