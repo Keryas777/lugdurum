@@ -65,12 +65,12 @@ test('clôture V3 relit son cache IndexedDB hors ligne sans croiser les utilisat
   expect(calls.some(x=>x.method==='POST'&&x.pathname!=='/api/v3/auth/login')).toBe(false);
 });
 test('clôture V3 reprend le cache et la file locale après rechargement hors ligne',async({page})=>{
-  let offline=false;const calls=[];
+  let offline=false;const calls=[],offlineCalls=[];
   const cors={'access-control-allow-origin':appOrigin,'access-control-allow-methods':'GET, POST, OPTIONS','access-control-allow-headers':'authorization, content-type','access-control-max-age':'600',vary:'Origin'};
   await page.route('**/*',async route=>{const origin=new URL(route.request().url()).origin;if(origin!==appOrigin&&origin!==workerOrigin){await route.abort('blockedbyclient');return;}await route.fallback();});
   await page.route(workerOrigin+'/**',async route=>{
     const req=route.request(),url=new URL(req.url());if(req.method()==='OPTIONS'){await route.fulfill({status:204,headers:cors});return;}
-    if(offline){await route.abort('internetdisconnected');return;}
+    if(offline){offlineCalls.push({method:req.method(),pathname:url.pathname});await route.abort('internetdisconnected');return;}
     calls.push({method:req.method(),pathname:url.pathname});
     if(url.pathname==='/api/v3/auth/login'){await route.fulfill({status:200,headers:{...cors,'content-type':'application/json','cache-control':'no-store'},body:JSON.stringify({ok:true,access_token:accessToken,token_type:'Bearer',expires_at:new Date(Date.now()+3600000).toISOString(),authenticated_user:{user_id:userId,nom:'Clôture test',role:'vendeur'}})});return;}
     if(url.pathname==='/api/v3/cloture-data'){expect(req.method()).toBe('GET');await route.fulfill({status:200,headers:{...cors,'content-type':'application/json','cache-control':'private, no-store'},body:JSON.stringify({ok:true,api_mode:'getClotureData',journee_id:dayId,stock_mission_id:stockId,missions:[{mission_id:eventId,nom:'Marché hors ligne'}],missionsStock:[{mission_id:stockId,nom:'Stock partagé',statut:'pret',ca_total_ttc:'0.00',total_frais_ttc:'0.00',_server_revision:1}],journees:[{journee_id:dayId,mission_id:eventId,stock_mission_id:stockId,date:'2026-12-06',statut:'en_cours',_server_revision:1}],transactions:[],ventesLignes:[],frais:[],mouvementsStock:[{mouvement_stock_id:'TEST_PREP_OFFLINE',mission_id:eventId,stock_mission_id:stockId,journee_id:dayId,type_mouvement:'PREPARATION',sku_id:skuId,parfum_code:'OC',parfum_nom:'Orange Cannelle',format_cl:50,quantite:4,statut:'valide'}],clotures:[]})});return;}
@@ -89,6 +89,7 @@ test('clôture V3 reprend le cache et la file locale après rechargement hors li
   await expect(page.locator('#v3ClosureTitle')).toHaveText('Marché hors ligne');
   await expect(page.locator('#v3ClosureRows tr[data-sku="'+skuId+'"]')).toContainText('4');
   expect(calls.filter(x=>x.pathname==='/api/v3/cloture-data')).toHaveLength(1);
+  expect(offlineCalls).toHaveLength(0);
   const persisted=await page.evaluate(async()=>{const db=window.LugdurumStorageV3.create();const entries=await db.getAll('sync_meta');return JSON.stringify(entries);});
   expect(persisted).not.toContain(accessToken);expect(persisted).not.toContain(accessKey);
   await page.locator('#v3ClosureRows input[data-count-sku="'+skuId+'"]').fill('3');
