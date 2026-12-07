@@ -112,12 +112,13 @@
           </label>
           <div class="v3SaleTotal"><span>À encaisser</span><strong id="v3CartTotal">0,00 €</strong></div>
           <label class="v3SaleField v3PaymentField">
-            <span>Mode de paiement déjà encaissé</span>
+            <span>Mode de paiement</span>
             <select id="v3QuickSalePayment">
               <option value="ESP">Espèces</option>
               <option value="CHQ">Chèque</option>
               <option value="CB_EXT">CB externe déjà encaissée</option>
               <option value="MIXTE">Paiement mixte</option>
+              <option value="SUMUP">SumUp (préproduction simulée)</option>
             </select>
           </label>
           <div id="v3MixedPaymentFields" class="v3MixedPaymentFields" hidden>
@@ -132,7 +133,13 @@
           </label>
           <p id="v3PaymentSummary" class="v3PaymentSummary" aria-live="polite">Ajoute des produits pour afficher la répartition.</p>
           <p id="v3PaymentError" class="v3PaymentError" role="alert" hidden></p>
-          <p class="v3SaleMuted">Une bouteille 20 cL peut être offerte depuis le panier; elle reste décomptée du stock. La remise globale est saisie avant encaissement. La CB externe et les paiements mixtes consignent seulement un moyen déjà encaissé; SumUp reste désactivé.</p>
+          <div id="v3SumupPanel" class="v3SumupPanel" hidden aria-label="Paiement SumUp simulé">
+            <p class="v3SaleMuted">Préproduction uniquement : les appels Worker sont simulés dans les tests. Aucun terminal ne s’ouvre et aucun paiement réel n’est lancé.</p>
+            <p id="v3SumupStatus" class="v3SumupStatus" role="status" aria-live="polite">La tentative SumUp sera conservée dans IndexedDB avant son enregistrement Worker.</p>
+            <button id="v3SumupStart" class="v3SaleButton ghost" type="button">Créer la tentative V3 (sans terminal)</button>
+            <button id="v3SumupReturn" class="v3SaleButton ghost" type="button" hidden>Simuler le retour et vérifier</button>
+          </div>
+          <p class="v3SaleMuted">Une bouteille 20 cL peut être offerte depuis le panier; elle reste décomptée du stock. La remise globale est saisie avant encaissement. La CB externe et les paiements mixtes consignent seulement un moyen déjà encaissé; SumUp suit un parcours de préproduction simulé, sans ouverture de terminal.</p>
           <button id="v3SaveSale" class="v3SaleButton primary v3SaveSale" type="button" disabled>Enregistrer la vente localement</button>
           <p id="v3SaleStatus" class="v3SaleStatus" role="status" aria-live="polite">Aucune vente locale enregistrée.</p>
         </section>

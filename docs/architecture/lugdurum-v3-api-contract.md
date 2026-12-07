@@ -268,10 +268,21 @@ et le vendeur doit les resynchroniser après retour du réseau.
   Une autre opération ne peut réutiliser une tentative consommée. Les tests
   couvrent CB intégral, portion CB de `MIXTE`, mismatch, rejeu, réutilisation
   et rollback complet si le batch D1 échoue.
-- L'interface `.21` reste un aperçu de simulation locale et n'appelle pas ces
-  routes. `SALES_WRITE_ENABLED`, `PAYMENT_ATTEMPTS_WRITE_ENABLED` et
-  `SUMUP_VERIFICATION_ENABLED` restent fermés par défaut; les secrets SumUp
-  restent absents de la préproduction. Aucun paiement réel n'est lancé.
+- Le lot `.33` raccorde la page de vente rapide opt-in à ces routes : la tentative
+  et un instantané du panier sont d’abord conservés dans IndexedDB, puis le
+  Worker enregistre la tentative. Après rechargement, le panier et l’étape à
+  reprendre sont restaurés depuis IndexedDB. Un retour simulé demande la
+  vérification Worker; le panier ne devient une vente payée qu’après une réponse
+  `SUCCESSFUL` vérifiée qui correspond à la tentative et à sa référence.
+- Le contrôle Playwright intercepte entièrement `POST /payments/attempts` et
+  `POST /payments/verify`, recharge la page avant le retour, puis vérifie la
+  consommation atomique de la tentative, du ticket, des lignes, des mouvements
+  et de l’opération dans IndexedDB. Aucun appel ne lance SumUp et aucune écriture
+  D1 n’est exercée par ce scénario.
+- L’interface ne lance pas de terminal. `SALES_WRITE_ENABLED`,
+  `PAYMENT_ATTEMPTS_WRITE_ENABLED` et `SUMUP_VERIFICATION_ENABLED` restent
+  absents par défaut; les secrets SumUp restent absents de la préproduction.
+  Aucun paiement réel n’est lancé.
 
 ### Accueil
 

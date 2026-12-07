@@ -26,7 +26,9 @@
     syncingSales: false,
     syncRetryTimer: 0,
     offline: false,
-    hasContext: false
+    hasContext: false,
+    paymentAttempt: null,
+    paymentRequestBusy: false
   };
   const qs = (selector) => document.querySelector(selector);
   const text = (selector, value) => { const element = qs(selector); if (element) element.textContent = String(value ?? ""); };
@@ -238,6 +240,12 @@
         cashCents: 0, chequeCents: 0, cardCents: 0, note: "" };
     }
 
+    if (selected === "SUMUP") {
+      return { valid: true, mode: "CB", source: "SUMUP", provider: "SUMUP",
+        cashCents: 0, chequeCents: 0, cardCents: totalCents,
+        note: state.paymentAttempt?.state === "verified" ? "Paiement SumUp vérifié" : "Tentative SumUp en attente" };
+    }
+
     if (selected === "MIXTE") {
       const cash = parsePaymentCents(qs("#v3MixedCash")?.value);
       const cheque = parsePaymentCents(qs("#v3MixedCheque")?.value);
@@ -435,7 +443,11 @@
             " · CB " + formatCurrency(mixedCard.cents || 0)
           : selectedPayment === "CB_EXT"
             ? discountText + "CB externe : " + formatCurrency(total)
-            : discountText + "À encaisser : " + formatCurrency(total);
+            : selectedPayment === "SUMUP"
+              ? discountText + (state.paymentAttempt?.state === "verified"
+                ? "SumUp vérifié : " + formatCurrency(total)
+                : "SumUp à vérifier : " + formatCurrency(total))
+              : discountText + "À encaisser : " + formatCurrency(total);
     }
     const paymentError = qs("#v3PaymentError");
     if (paymentError) {
@@ -443,8 +455,9 @@
       paymentError.textContent = paymentValid ? "" : paymentErrorMessage;
     }
     const saveButton = qs("#v3SaveSale");
-    if (saveButton) saveButton.disabled = state.busy || !state.hasContext ||
-      !state.items.length || total <= 0 || !paymentValid;
+    if (saveButton) saveButton.disabled = state.busy || state.paymentRequestBusy || !state.hasContext ||
+      !state.items.length || total <= 0 || !paymentValid ||
+      (selectedPayment === "SUMUP" && state.paymentAttempt?.state !== "verified");
     const mixedFields = qs("#v3MixedPaymentFields");
     if (mixedFields) mixedFields.hidden = qs("#v3QuickSalePayment")?.value !== "MIXTE";
     const externalField = qs("#v3ExternalPaymentField");
@@ -452,6 +465,7 @@
       (selectedPayment === "MIXTE" && mixedCard.valid && mixedCard.cents > 0);
     if (externalField) externalField.hidden = !hasExternalCard;
     renderCatalog();
+    renderSumupControls();
   };
 
   const renderData = () => {
@@ -663,6 +677,7 @@
     try {
       state.data = await loadData();
       renderData();
+      await restorePendingSumupAttempt();
       setStatus(state.offline
         ? "Worker indisponible · données restaurées depuis le cache IndexedDB propre à ce vendeur et à cette journée."
         : "Données V3 chargées. Le panier reste en mémoire jusqu’à sa sauvegarde locale.");
@@ -799,7 +814,7 @@
     renderCart();
   };
 
-  const createSaleBundle = () => {
+  const createSaleBundle = (sumup = {}) => {
     const data = state.data;
     const day = data?.journee || {};
     const stock = data?.stockMission || {};
@@ -827,6 +842,7 @@
       user_id: state.userId,
       mode_paiement: paymentMode,
       paiement_provider: payment.provider,
+      ...(payment.provider === "SUMUP" ? { sumup_foreign_tx_id: String(sumup.foreignTxId || "") } : {}),
       paiement_statut: "PAYE",
       montant_esp: fromCents(payment.cashCents),
       montant_chq: fromCents(payment.chequeCents),
@@ -950,7 +966,319 @@
       created_at: createdAt,
       next_attempt_at: createdAt
     };
-    return { transaction, lines, movements, operation };
+    const bundle = { transaction, lines, movements, operation };
+    if (payment.provider === "SUMUP") bundle.payment_attempt_id = String(sumup.paymentAttemptId || "");
+    return bundle;
+  };
+
+  const activeSumupAttempt = () => {
+    const attempt = state.paymentAttempt;
+    return attempt && ["pending", "verified"].includes(String(attempt.state || "")) ? attempt : null;
+  };
+
+  const setSumupStatus = (message, isError = false) => {
+    const element = qs("#v3SumupStatus");
+    if (!element) return;
+    element.textContent = String(message || "");
+    element.classList.toggle("isError", Boolean(isError));
+  };
+
+  const renderSumupControls = () => {
+    const selected = qs("#v3QuickSalePayment")?.value || "ESP";
+    const attempt = activeSumupAttempt();
+    const panel = qs("#v3SumupPanel");
+    const start = qs("#v3SumupStart");
+    const resume = qs("#v3SumupReturn");
+    if (panel) panel.hidden = selected !== "SUMUP" && !attempt;
+    if (start) {
+      start.hidden = (selected !== "SUMUP" && !attempt) || attempt?.state === "verified" ||
+        Boolean(attempt?.server_registered);
+      start.disabled = state.paymentRequestBusy || state.busy || !state.hasContext ||
+        !state.items.length || cartTotalCents() <= 0;
+      start.textContent = attempt
+        ? "Reprendre l’enregistrement de la tentative"
+        : "Créer la tentative V3 (sans terminal)";
+    }
+    if (resume) {
+      resume.hidden = !(attempt?.state === "pending" && attempt.server_registered);
+      resume.disabled = state.paymentRequestBusy || state.busy;
+    }
+    const locked = Boolean(attempt);
+    const selectors = "#v3SaleDiscount, #v3QuickSalePayment, #v3MixedCash, #v3MixedCheque, " +
+      "#v3MixedCard, #v3ExternalPaymentConfirmed, [data-product-mode], [data-box-size], [data-format], " +
+      "#v3ProductGrid [data-add-sku], #v3ProductGrid [data-add-box-sku], " +
+      "#v3CartLines [data-quantity], #v3CartLines [data-gift-sku], #v3CartLines [data-unit-price-sku]";
+    document.querySelectorAll(selectors).forEach((element) => {
+      if (locked) element.disabled = true;
+      else if (element.matches("#v3SaleDiscount, #v3QuickSalePayment, #v3MixedCash, #v3MixedCheque, " +
+        "#v3MixedCard, #v3ExternalPaymentConfirmed, [data-product-mode], [data-box-size], [data-format]")) {
+        element.disabled = false;
+      }
+    });
+  };
+
+  const paymentApiUrl = (route) => {
+    let parsed;
+    try { parsed = new URL(String(config.apiBaseUrl || "")); }
+    catch { throw new Error("URL du Worker de développement invalide."); }
+    if (parsed.protocol !== "https:" ||
+        parsed.origin !== "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev" ||
+        (parsed.pathname && parsed.pathname !== "/") || parsed.search || parsed.hash) {
+      throw new Error("Le parcours de paiement doit utiliser le Worker Lugdurum de développement.");
+    }
+    return parsed.origin + "/api/v3/payments/" + route;
+  };
+
+  const postPaymentApi = async (route, payload) => {
+    const token = await window.LugdurumV3Auth?.getAccessToken?.();
+    if (!token) throw new Error("Session expirée. Reconnecte-toi avant de reprendre le paiement.");
+    const response = await window.fetch(paymentApiUrl(route), {
+      method: "POST",
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify(payload)
+    });
+    let body = {};
+    try { body = await response.json(); } catch {}
+    if (!response.ok || body?.ok !== true) {
+      const code = String(body?.error || "payment_worker_unavailable");
+      const messages = {
+        payment_attempt_write_disabled: "Le Worker garde la création de tentative verrouillée. Aucun paiement n’a été initié.",
+        sumup_verification_disabled: "La vérification SumUp reste verrouillée côté Worker. Aucune vente n’est enregistrée.",
+        payment_context_not_valid: "Le Worker refuse le contexte de cette tentative. Vérifie la journée et la mission de stock.",
+        payment_attempt_expired: "La tentative a expiré. Recommence avec un nouveau panier.",
+        payment_attempt_conflict: "Le Worker signale un conflit sur cette tentative. Aucune vente n’est enregistrée."
+      };
+      const error = new Error(messages[code] || "Le Worker n’a pas confirmé l’opération (" + code + ").");
+      error.code = code;
+      throw error;
+    }
+    return body;
+  };
+
+  const paymentAttemptPayload = (attempt) => ({
+    attempt_id: attempt.attempt_id,
+    transaction_id: attempt.transaction_id,
+    foreign_tx_id: attempt.foreign_tx_id,
+    user_id: attempt.user_id,
+    mission_id: attempt.mission_id,
+    journee_id: attempt.journee_id,
+    stock_mission_id: attempt.stock_mission_id,
+    amount_cents: attempt.amount_cents,
+    currency: attempt.currency
+  });
+
+  const registerSumupAttempt = async () => {
+    const attempt = activeSumupAttempt();
+    if (!attempt || state.paymentRequestBusy) return;
+    if (attempt.server_registered) {
+      setSumupStatus("Tentative déjà enregistrée côté Worker. La reprise reste disponible sur cet appareil.");
+      renderSumupControls();
+      return;
+    }
+    state.paymentRequestBusy = true;
+    renderCart();
+    setSumupStatus("Enregistrement de la tentative auprès du Worker de développement… aucun terminal ne s’ouvre.");
+    try {
+      const response = await postPaymentApi("attempts", paymentAttemptPayload(attempt));
+      if (String(response.attempt_id || "") !== attempt.attempt_id) {
+        throw new Error("Le Worker a renvoyé une tentative différente. La vente reste bloquée.");
+      }
+      const db = storage();
+      state.paymentAttempt = await db.updatePaymentAttempt(attempt.attempt_id, {
+        server_registered: true,
+        registration_state: "registered",
+        server_state: String(response.status || "pending"),
+        expires_at: String(response.expires_at || ""),
+        registration_error: ""
+      });
+      setSumupStatus("Tentative conservée dans IndexedDB et enregistrée auprès du Worker. Tu peux maintenant simuler le retour.");
+    } catch (error) {
+      const db = storage();
+      await db.updatePaymentAttempt(attempt.attempt_id, {
+        registration_state: "retry",
+        registration_error: String(error.code || "worker_unavailable")
+      }).catch(() => {});
+      const refreshed = await db.getAll("payment_attempts").catch(() => []);
+      state.paymentAttempt = refreshed.find((row) => row.attempt_id === attempt.attempt_id) || attempt;
+      setSumupStatus(error.message || "Enregistrement impossible. La tentative locale reste récupérable.", true);
+    } finally {
+      state.paymentRequestBusy = false;
+      renderCart();
+    }
+  };
+
+  const startSumupAttempt = async () => {
+    if (state.busy || state.paymentRequestBusy) return;
+    const existing = activeSumupAttempt();
+    if (existing) {
+      await registerSumupAttempt();
+      return;
+    }
+    if (qs("#v3QuickSalePayment")?.value !== "SUMUP") {
+      setSumupStatus("Sélectionne SumUp avant de préparer une tentative.", true);
+      return;
+    }
+    const payment = getPaymentDetails(cartTotalCents());
+    if (!state.hasContext || !state.items.length || !payment.valid || payment.provider !== "SUMUP") {
+      setSumupStatus(payment.error || "Ajoute un panier valide et charge une journée avant de préparer le paiement.", true);
+      return;
+    }
+    if (payment.cardCents > 1000000) {
+      setSumupStatus("Le montant SumUp dépasse le plafond technique de 10 000 €. Aucun paiement n’a été préparé.", true);
+      return;
+    }
+    const db = storage();
+    if (!db?.persistPaymentAttempt || !db?.updatePaymentAttempt || !db?.getAll) {
+      setSumupStatus("Le stockage des tentatives IndexedDB est indisponible.", true);
+      return;
+    }
+    const uuid = window.crypto?.randomUUID?.();
+    if (!uuid) {
+      setSumupStatus("La génération sécurisée d’identifiants est indisponible sur cet appareil.", true);
+      return;
+    }
+    state.paymentRequestBusy = true;
+    renderCart();
+    try {
+      const attemptId = "PAY_" + uuid;
+      const foreignTxId = "LUG_" + String(Date.now()).padStart(13, "0") + "_" + uuid.toUpperCase();
+      const saleDraft = createSaleBundle({ paymentAttemptId: attemptId, foreignTxId });
+      saleDraft.transaction.paiement_statut = "EN_ATTENTE";
+      saleDraft.transaction.note = "Tentative SumUp en attente de vérification";
+      saleDraft.cart_items = JSON.parse(JSON.stringify(state.items));
+      saleDraft.discount_cents = getDiscountDetails(cartTotalCents()).discountCents;
+      const createdAt = new Date().toISOString();
+      const attempt = {
+        attempt_id: attemptId,
+        transaction_id: saleDraft.transaction.transaction_id,
+        foreign_tx_id: foreignTxId,
+        user_id: state.userId,
+        mission_id: saleDraft.transaction.mission_id,
+        journee_id: saleDraft.transaction.journee_id,
+        stock_mission_id: saleDraft.transaction.stock_mission_id,
+        amount_cents: cartTotalCents() - saleDraft.discount_cents,
+        currency: "EUR",
+        state: "pending",
+        created_at: createdAt,
+        updated_at: createdAt,
+        server_registered: false,
+        registration_state: "local",
+        sale_draft: saleDraft
+      };
+      const result = await db.persistPaymentAttempt(attempt);
+      if (!result.saved && !result.idempotent) throw new Error("La tentative n’a pas été conservée localement.");
+      state.paymentAttempt = attempt;
+      state.paymentRequestBusy = false;
+      setSumupStatus("Tentative protégée dans IndexedDB. Enregistrement auprès du Worker en cours…");
+      await registerSumupAttempt();
+    } catch (error) {
+      setSumupStatus("Tentative non préparée : " + String(error.message || error), true);
+    } finally {
+      state.paymentRequestBusy = false;
+      renderCart();
+    }
+  };
+
+  const resumeSumupAttempt = async () => {
+    const attempt = activeSumupAttempt();
+    if (!attempt || attempt.state !== "pending" || !attempt.server_registered || state.paymentRequestBusy) return;
+    state.paymentRequestBusy = true;
+    renderCart();
+    setSumupStatus("Vérification de la tentative auprès du Worker… le résultat reste simulé dans ce test.");
+    try {
+      const response = await postPaymentApi("verify", { attempt_id: attempt.attempt_id });
+      if (response.verified === true && response.state === "verified" &&
+          response.status === "SUCCESSFUL" && response.foreign_tx_id === attempt.foreign_tx_id &&
+          String(response.attempt_id || "") === attempt.attempt_id) {
+        const draft = JSON.parse(JSON.stringify(attempt.sale_draft || {}));
+        if (!draft.transaction || !Array.isArray(draft.lines) ||
+            draft.transaction.transaction_id !== attempt.transaction_id ||
+            draft.transaction.sumup_foreign_tx_id !== attempt.foreign_tx_id) {
+          throw new Error("Le panier associé à la tentative est incomplet. Aucune vente n’est enregistrée.");
+        }
+        draft.transaction.paiement_statut = "PAYE";
+        draft.transaction.note = "Paiement SumUp vérifié";
+        const db = storage();
+        state.paymentAttempt = await db.updatePaymentAttempt(attempt.attempt_id, {
+          state: "verified",
+          server_state: "verified",
+          sumup_status: "SUCCESSFUL",
+          verified_at: new Date().toISOString(),
+          sale_draft: draft
+        });
+        setSumupStatus("Paiement vérifié par le Worker. Le panier peut être enregistré sur cet appareil.");
+      } else {
+        const status = String(response.status || response.error || "PENDING").toUpperCase();
+        const terminal = new Set(["MISMATCH", "REFUNDED", "CHARGEBACK", "CHARGE_BACK",
+          "CANCELLED", "FAILED", "NON_COLLECTION"]).has(status);
+        const db = storage();
+        state.paymentAttempt = await db.updatePaymentAttempt(attempt.attempt_id, {
+          state: terminal ? "rejected" : "pending",
+          server_state: terminal ? "rejected" : "pending",
+          sumup_status: status,
+          verification_error: terminal ? status : ""
+        });
+        setSumupStatus(terminal
+          ? "Le Worker a refusé le paiement (" + status + "). Aucun ticket n’est enregistré; prépare une nouvelle tentative après vérification."
+          : "Le Worker n’a pas encore confirmé le paiement (" + status + "). La tentative reste disponible pour une nouvelle vérification.", terminal);
+      }
+    } catch (error) {
+      setSumupStatus(error.message || "Vérification indisponible. La tentative reste conservée et pourra être reprise.", true);
+    } finally {
+      state.paymentRequestBusy = false;
+      renderCart();
+    }
+  };
+
+  const restorePendingSumupAttempt = async () => {
+    if (!state.data || !state.userId) return;
+    const db = storage();
+    if (!db?.getAll || !db?.updatePaymentAttempt) return;
+    const day = state.data.journee || {};
+    const stock = state.data.stockMission || {};
+    const dayId = String(day.journee_id || "");
+    const missionId = String(day.mission_id || "");
+    const stockId = String(stock.mission_id || day.stock_mission_id || "");
+    if (!dayId || !missionId || !stockId) return;
+    const rows = await db.getAll("payment_attempts").catch(() => []);
+    const matching = rows.filter((row) => row.user_id === state.userId && row.journee_id === dayId &&
+      row.mission_id === missionId && row.stock_mission_id === stockId &&
+      ["pending", "verified"].includes(String(row.state || "")))
+      .sort((a, b) => Date.parse(b.created_at || "") - Date.parse(a.created_at || ""));
+    let attempt = null;
+    for (const row of matching) {
+      const deadline = Date.parse(row.expires_at || "") ||
+        (Date.parse(row.created_at || "") + 30 * 60 * 1000);
+      if (row.state === "verified" || deadline > Date.now()) {
+        attempt = row;
+        break;
+      }
+      await db.updatePaymentAttempt(row.attempt_id, {
+        state: "rejected",
+        server_state: "expired",
+        verification_error: "payment_attempt_expired"
+      }).catch(() => {});
+    }
+    if (!attempt) return;
+    const draft = attempt.sale_draft;
+    if (!draft || !Array.isArray(draft.cart_items) || !draft.transaction ||
+        draft.transaction.transaction_id !== attempt.transaction_id) {
+      setSumupStatus("Tentative retrouvée, mais son panier est incomplet. Aucune vente n’est enregistrée.", true);
+      return;
+    }
+    state.paymentAttempt = attempt;
+    state.items = JSON.parse(JSON.stringify(draft.cart_items));
+    const discount = qs("#v3SaleDiscount");
+    if (discount) discount.value = formatPriceInput(Number(draft.discount_cents || 0));
+    const paymentMode = qs("#v3QuickSalePayment");
+    if (paymentMode) paymentMode.value = "SUMUP";
+    renderCart();
+    setSumupStatus(attempt.state === "verified"
+      ? "Tentative vérifiée récupérée depuis IndexedDB. Enregistre la vente pour terminer."
+      : attempt.server_registered
+        ? "Tentative SumUp récupérée depuis IndexedDB. Simule le retour pour reprendre la vérification."
+        : "Tentative SumUp récupérée depuis IndexedDB. Reprends son enregistrement Worker.");
   };
 
   const saveSaleLocally = async () => {
@@ -960,10 +1288,23 @@
     try {
       const db = storage();
       if (!db?.persistSaleBundle || !db?.getAll) throw new Error("IndexedDB V3 indisponible.");
-      const bundle = createSaleBundle();
+      let bundle;
+      if (qs("#v3QuickSalePayment")?.value === "SUMUP") {
+        const attempt = state.paymentAttempt;
+        if (!attempt || attempt.state !== "verified" || !attempt.sale_draft) {
+          throw new Error("La tentative SumUp doit être vérifiée avant l’enregistrement de la vente.");
+        }
+        bundle = JSON.parse(JSON.stringify(attempt.sale_draft));
+        bundle.payment_attempt_id = attempt.attempt_id;
+      } else {
+        bundle = createSaleBundle();
+      }
       const result = await db.persistSaleBundle(bundle);
       if (!result.saved && !result.idempotent) throw new Error("La vente n’a pas été conservée.");
       state.items = [];
+      const wasSumup = bundle.transaction.paiement_provider === "SUMUP";
+      state.paymentAttempt = null;
+      if (wasSumup && qs("#v3QuickSalePayment")) qs("#v3QuickSalePayment").value = "ESP";
       const discountInput = qs("#v3SaleDiscount");
       if (discountInput) discountInput.value = "0";
       ["#v3MixedCash", "#v3MixedCheque", "#v3MixedCard"].forEach((selector) => {
@@ -995,6 +1336,8 @@
       state.offers = [];
       state.items = [];
       state.draftBox = [];
+      state.paymentAttempt = null;
+      state.paymentRequestBusy = false;
       state.hasContext = false;
       const app = qs("#v3QuickSaleApp");
       if (app) app.hidden = true;
@@ -1028,6 +1371,8 @@
     window.addEventListener("lugdurum-v3-auth-change", (event) => { void handleAuthChange(event.detail || {}); });
     qs("#v3SaleRefresh")?.addEventListener("click", () => { void loadAndRender(); });
     qs("#v3QuickSalePayment")?.addEventListener("change", () => renderCart());
+    qs("#v3SumupStart")?.addEventListener("click", () => { void startSumupAttempt(); });
+    qs("#v3SumupReturn")?.addEventListener("click", () => { void resumeSumupAttempt(); });
     qs("#v3SaleDiscount")?.addEventListener("input", () => renderCart());
     document.querySelectorAll("[data-v3-payment-input]").forEach((input) =>
       input.addEventListener("input", () => renderCart()));

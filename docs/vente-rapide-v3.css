@@ -82,3 +82,11 @@ body.v3QuickSaleLocalOnly #v3LocalOnlyError { display: block; }
 .v3DiscountField input { max-width: 160px; }
 .v3GiftButton { justify-self: start; min-height: 38px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 11px; background: #fff4dc; color: var(--rum); font: inherit; font-size: .84rem; font-weight: 760; }
 .v3GiftPrice { color: var(--green) !important; font-weight: 800; }
+
+
+.v3SumupPanel { display: grid; gap: 9px; padding: 12px; border: 1px solid rgba(138, 90, 43, .28); border-radius: 14px; background: #fbf7ef; }
+.v3SumupPanel[hidden] { display: none; }
+.v3SumupPanel p { margin: 0; }
+.v3SumupStatus { color: var(--v3-ink, #1f1b16); font-size: .94rem; line-height: 1.45; }
+.v3SumupStatus.isError { color: var(--red, #b35c3a); }
+.v3SumupPanel button { width: 100%; }
