@@ -4210,21 +4210,22 @@ async function rollbackImport(request, env, authUser) {
       return json({ ok: false, error: "import_not_rollbackable" }, 409);
     }
     const sourceTables = Object.keys(SOURCE_TABLES);
-    const countSql = sourceTables.map((tableName) =>
-      "SELECT '" + tableName + "' AS table_name, count(*) AS row_count FROM " +
-      quoteIdentifier(tableName) + " WHERE \"_source_import_id\" = ?"
-    ).join(" UNION ALL ");
-    const counts = await env.DB.prepare(countSql).bind(...sourceTables.map(() => importId)).all();
-    const rowCounts = Object.fromEntries((counts.results || []).map((row) =>
-      [String(row.table_name), Number(row.row_count) || 0]));
+    const rowCountExpressions = sourceTables.map((tableName) =>
+      "'" + tableName.replace(/'/g, "''") + "', (SELECT count(*) FROM " + quoteIdentifier(tableName) +
+      " WHERE \"_source_import_id\" = ?)"
+    ).join(", ");
+    const rowCountsJson = "json_object(" + rowCountExpressions + ")";
     const rolledBackAt = new Date().toISOString();
     const statements = [env.DB.prepare(
+      "UPDATE import_runs SET status = 'rolling_back' WHERE import_id = ? AND status IN ('running', 'complete')"
+    ).bind(importId), env.DB.prepare(
       "INSERT INTO import_rollback_receipts " +
       "(import_id, source_name, source_revision, rolled_back_at, reason, row_counts_json) " +
-      "SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS " +
-      "(SELECT 1 FROM import_runs WHERE import_id = ?) AND NOT EXISTS " +
+      "SELECT ?, ?, ?, ?, ?, " + rowCountsJson + " WHERE EXISTS " +
+      "(SELECT 1 FROM import_runs WHERE import_id = ? AND status = 'rolling_back') AND NOT EXISTS " +
       "(SELECT 1 FROM import_rollback_receipts WHERE import_id = ?)"
-    ).bind(importId, run.source_name, run.source_revision, rolledBackAt, reason, JSON.stringify(rowCounts), importId, importId)];
+    ).bind(importId, run.source_name, run.source_revision, rolledBackAt, reason,
+      ...sourceTables.map(() => importId), importId, importId)];
     for (const tableName of sourceTables) {
       statements.push(env.DB.prepare(
         "DELETE FROM " + quoteIdentifier(tableName) + " WHERE \"_source_import_id\" = ? " +
@@ -4253,10 +4254,13 @@ async function rollbackImport(request, env, authUser) {
   } catch (error) {
     const message = String(error?.message || "");
     if (/unique|constraint/i.test(message)) {
-      const receipt = await env.DB.prepare(
-        "SELECT import_id, source_name, source_revision, rolled_back_at, reason, row_counts_json " +
-        "FROM import_rollback_receipts WHERE import_id = ? LIMIT 1"
-      ).bind(importId).first().catch(() => null);
+      let receipt = null;
+      try {
+        receipt = await env.DB.prepare(
+          "SELECT import_id, source_name, source_revision, rolled_back_at, reason, row_counts_json " +
+          "FROM import_rollback_receipts WHERE import_id = ? LIMIT 1"
+        ).bind(importId).first();
+      } catch { receipt = null; }
       if (receipt) {
         let rowCounts = {};
         try { rowCounts = JSON.parse(receipt.row_counts_json); } catch { rowCounts = {}; }
