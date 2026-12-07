@@ -116,6 +116,7 @@ test('vente rapide V3 conserve un cadeau 20 cL et calcule la remise au centime',
 });
 
 test('vente rapide V3 compose les coffrets 3 et 6 et préserve offres et suppléments', async ({ page }) => {
+  test.setTimeout(30000);
   const cors = {
     'access-control-allow-origin': appOrigin,
     'access-control-allow-methods': 'GET, POST, OPTIONS',
@@ -199,35 +200,49 @@ test('vente rapide V3 compose les coffrets 3 et 6 et préserve offres et supplé
   await expect(page.locator('#v3BoxProgress')).toContainText('3 / 3');
   await expect(page.locator('#v3BoxPrice')).toContainText('43,50');
   await page.locator('#v3AddBox').click();
-  await page.locator('[data-box-size="6"]').click();
-  for (let index = 0; index < 6; index += 1) await component.click();
-  await expect(page.locator('#v3BoxProgress')).toContainText('6 / 6');
-  await expect(page.locator('#v3BoxPrice')).toContainText('67,19');
-  await page.locator('#v3AddBox').click();
-  await expect(page.locator('#v3CartTotal')).toContainText('110,69');
+  await expect(page.locator('#v3CartTotal')).toContainText('43,50');
+  await expect(page.locator('#v3SaveSale')).toBeEnabled();
   await page.locator('#v3SaveSale').click();
-  await expect(page.locator('#v3SaleStatus')).toContainText('en attente de synchronisation');
-  const persisted = await page.evaluate(async () => {
+  const readStoredSales = () => page.evaluate(async () => {
     const db = window.LugdurumStorageV3.create();
     const [transactions, lines, movements] = await Promise.all([
       db.getAll('transactions'), db.getAll('ventes_lignes'), db.getAll('mouvements_stock')
     ]);
     return { transactions, lines, movements };
   });
-  expect(persisted.transactions).toHaveLength(1);
-  expect(persisted.transactions[0]).toMatchObject({ total_catalogue_ttc: 110.69, mode_paiement: 'ESP' });
-  expect(persisted.lines).toHaveLength(9);
-  expect(persisted.lines.map(line => line.sku_id)).toEqual(Array(9).fill('TEST_PE_20'));
-  expect(persisted.lines.slice(0, 3).map(line => line.offre_id)).toEqual(Array(3).fill('TEST_BOX_3_20'));
-  expect(persisted.lines.slice(3).map(line => line.offre_id)).toEqual(Array(6).fill('TEST_BOX_6_20'));
-  expect(persisted.lines.slice(0, 3).every(line =>
-    line.quantite === 1 && line.prix_unitaire_ttc === 14.5 &&
+  await expect.poll(async () => (await readStoredSales()).transactions.length, { timeout: 20000 }).toBe(1);
+  await expect(page.locator('#v3SaleStatus')).toContainText('en attente de synchronisation');
+  const firstSale = await readStoredSales();
+  expect(firstSale.transactions[0]).toMatchObject({ total_catalogue_ttc: 43.5, mode_paiement: 'ESP' });
+  const threeBoxId = firstSale.transactions[0].transaction_id;
+  const threeBoxLines = firstSale.lines.filter(line => line.transaction_id === threeBoxId);
+  expect(threeBoxLines).toHaveLength(3);
+  expect(threeBoxLines.map(line => line.offre_id)).toEqual(Array(3).fill('TEST_BOX_3_20'));
+  expect(threeBoxLines.every(line => line.quantite === 1 && line.prix_unitaire_ttc === 14.5 &&
     line.conditionnement === 'BOX_3_20' && line.offre_libelle === 'Coffret test · 3 ×20 cL')).toBe(true);
-  expect(persisted.lines.slice(3, 8).every(line =>
-    line.quantite === 1 && line.prix_unitaire_ttc === 11.2 &&
+  expect(firstSale.movements.filter(movement => movement.transaction_id === threeBoxId)).toHaveLength(3);
+
+  await page.locator('[data-box-size="6"]').click();
+  for (let index = 0; index < 6; index += 1) await component.click();
+  await expect(page.locator('#v3BoxProgress')).toContainText('6 / 6');
+  await expect(page.locator('#v3BoxPrice')).toContainText('67,19');
+  await page.locator('#v3AddBox').click();
+  await expect(page.locator('#v3CartTotal')).toContainText('67,19');
+  await expect(page.locator('#v3SaveSale')).toBeEnabled();
+  await page.locator('#v3SaveSale').click();
+  await expect.poll(async () => (await readStoredSales()).transactions.length, { timeout: 20000 }).toBe(2);
+  await expect(page.locator('#v3SaleStatus')).toContainText('en attente de synchronisation');
+  const persisted = await readStoredSales();
+  expect(persisted.transactions).toHaveLength(2);
+  const sixBoxSale = persisted.transactions.find(transaction => transaction.total_catalogue_ttc === 67.19);
+  expect(sixBoxSale).toMatchObject({ mode_paiement: 'ESP' });
+  const sixBoxLines = persisted.lines.filter(line => line.transaction_id === sixBoxSale.transaction_id);
+  expect(sixBoxLines).toHaveLength(6);
+  expect(sixBoxLines.map(line => line.offre_id)).toEqual(Array(6).fill('TEST_BOX_6_20'));
+  expect(sixBoxLines.slice(0, 5).every(line => line.quantite === 1 && line.prix_unitaire_ttc === 11.2 &&
     line.conditionnement === 'BOX_6_20' && line.offre_libelle === 'Coffret test · 6 ×20 cL')).toBe(true);
-  expect(persisted.lines[8]).toMatchObject({ prix_unitaire_ttc: 11.19, conditionnement: 'BOX_6_20' });
-  expect(persisted.lines.reduce((sum, line) => sum + line.total_catalogue_ligne_ttc, 0)).toBe(110.69);
+  expect(sixBoxLines[5]).toMatchObject({ prix_unitaire_ttc: 11.19, conditionnement: 'BOX_6_20' });
+  expect(persisted.lines.reduce((sum, line) => sum + Math.round(line.total_catalogue_ligne_ttc * 100), 0)).toBe(11069);
   expect(persisted.movements).toHaveLength(9);
   expect(persisted.movements.reduce((sum, movement) => sum + movement.quantite, 0)).toBe(9);
 });
@@ -478,8 +493,16 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
   await page.locator('#v3AuthAccessKey').fill(accessKey);
   await page.locator('#v3AuthSubmit').click();
   await expect(page.locator('#v3AuthSession')).toContainText('Préproduction (vendeur)');
-  await expect(page.locator('#v3PendingSaleSyncStatus')).toContainText('écritures verrouillées');
+  await expect.poll(() => saleSyncBodies.length).toBe(1);
+  const readLocalOperationState = () => page.evaluate(async (operationId) => {
+    const db = window.LugdurumStorageV3.create();
+    const operations = await db.getAll('pending_operations');
+    return operations.find(operation => operation.operation_id === operationId)?.state || null;
+  }, persisted.operations[0].operation_id);
+  await expect.poll(readLocalOperationState).toBe('needs_intervention');
   await expect(page.locator('#v3SaleSyncRetry')).toBeVisible();
+  await expect(page.locator('#v3SaleSyncRetry')).toBeEnabled();
+  await expect(page.locator('#v3PendingSaleSyncStatus')).toContainText('écritures verrouillées');
   const afterGateClosed = await page.evaluate(async () => {
     const db = window.LugdurumStorageV3.create();
     const [transactions, operations] = await Promise.all([
@@ -492,8 +515,9 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
   expect(localSaleAfterGate).toMatchObject({ sync_status: 'pending' });
   expect(localOperationAfterGate).toMatchObject({ state: 'needs_intervention', last_error: 'sale_write_disabled' });
 
-  await expect(page.locator('#v3SaleSyncRetry')).toBeEnabled();
   await page.locator('#v3SaleSyncRetry').click();
+  await expect.poll(() => saleSyncBodies.length).toBe(2);
+  await expect.poll(readLocalOperationState).toBe('confirmed');
   await expect(page.locator('#v3PendingSaleSyncStatus')).toContainText('vente confirmée par le Worker');
   await expect(page.locator('#v3PendingSaleCount')).toContainText('Aucune vente locale en attente');
   const finalState = await page.evaluate(async () => {

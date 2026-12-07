@@ -1,4 +1,4 @@
-Dernière mise à jour : 7 décembre 2026. Lot .31 validé sur `2b23ed31fa079e698ba4e51b129f830a3db7189d` (CI navigateur 210/210). Lot .32 offres/suppléments et données de ligne V2 est implémenté sur la branche; CI en cours. Aucun Worker/D1 déployé ou écrit; production inchangée.
+Dernière mise à jour : 7 décembre 2026. Lot .31 validé sur `2b23ed31fa079e698ba4e51b129f830a3db7189d`. Lot .32 candidat `4013bc200c11deb15459b31ca731523a32133972` : contrôles V3, vente rapide et Apps Script verts; navigateur échoue (WebKit timeout au retour d'une vente composée de neuf lignes, Chromium a révélé une comparaison flottante `110.69000000000001` au lieu de centimes exacts). Correction en cours : isoler chaque format dans sa vente et vérifier les totaux en centimes. Aucun Worker/D1 déployé ou écrit; production inchangée.
 ## État courant et reprise autonome
 
 - **Lot .28 — paiement externe et mixte** : la page V3 locale enregistre une CB déjà encaissée sur terminal externe, ou répartit un paiement mixte en espèces, chèques et CB. La somme doit égaler exactement le panier en centimes et un paiement mixte doit comprendre au moins deux moyens. Une case explicite confirme l'encaissement externe; aucune donnée libre de carte n'est collectée.
@@ -324,8 +324,9 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 Les seules lectures de production effectuées pour ce jalon sont les métadonnées du classeur, ses lignes d'en-têtes et des compteurs calculés localement à partir des colonnes d'identifiants. Aucun contenu de vente, client, coût ou recette n'a été enregistré dans le dépôt. Le classeur n'a reçu aucune écriture.
 
 
-## Reprise autonome — lot .32 (CI en cours)
+## Reprise autonome — lot .32 (correction E2E en cours)
 
 - Les ventes V3 conservent maintenant dans les lignes `offre_libelle` et `conditionnement`, attributs lus par les rapports V2; les coffrets utilisent `BOX_3_20`/`BOX_6_20` et les bouteilles unitaires `BOTTLE_20`/`BOTTLE_50`.
-- Le test navigateur couvre ensemble les offres 3×20 (39 € + trois suppléments PE de 1,50 €) et 6×20 (59,99 € + six suppléments PE de 1,20 €). Il vérifie 110,69 € au total, la répartition du centime restant, les identifiants/libellés d'offre, les conditionnements et neuf mouvements IndexedDB.
+- La première CI .32 confirme le stockage sur Android et desktop mais le scénario combinant deux coffrets dans un seul ticket expire sur WebKit; elle révèle aussi que les flottants JavaScript ne doivent pas être additionnés avec une égalité binaire. Les E2E séparent désormais les tickets 3×20 et 6×20, attendent la persistance IDB avant de vérifier le statut et comparent les totaux en centimes.
+- Le scénario de synchronisation attend maintenant la réception de la première requête, l'état IDB `needs_intervention` et l'activation du bouton avant l'affichage du texte transitoire. Le statut ne sert plus de signal unique de fin de requête.
 - Le Worker et D1 restent inchangés; aucune écriture centrale ou paiement n'est lancé. Attendre la CI complète avant d'inscrire le commit validé; la suite fonctionnelle reste l'annulation/remboursement et le raccordement d'une vente synthétique à D1.
