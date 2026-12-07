@@ -1,31 +1,31 @@
 # État de la migration Lugdurum V3 — 7 décembre 2026
 
-## Reprise au checkpoint du HEAD actuel
+## Checkpoint actuel — dernier code testé
 
-PR #78 reste ouverte, en brouillon et non fusionnée; branche `work/lugdurum-v3-indexeddb-d1`, base `main`, HEAD `080fcd6ee2bb12a2fa985667dbcb35381a4533f9`. La production, Google Sheets et Apps Script restent inchangés.
+PR #78 reste ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-indexeddb-d1`; base `main`. Dernier code vérifié : `e1b4db7197692a577016ea3eca2746aa1d517fe9`.
 
-- Le contrôle migration du HEAD actuel, run `47880736701`, passe **412/412 tests**. Il couvre maintenant la création atomique, l’idempotence et les conflits de révision des bundles recette/matières/cuvée sur SQLite isolée; les mouvements de consommation doivent correspondre à la cuvée, au lot, à la matière et à la quantité débitée.
-- Vérification santé du même run : HTTP 200, `environment=development`, Worker `.35`, D1 `0005` prête. Le nouveau code Worker de la branche n’est pas encore déployé; la préproduction demeure sur .35.
-- Vente rapide `47880736750` et simulation Apps Script sans écriture `47880736692` réussies.
-- Smoke lecture seule `47880736666` marqué vert mais réellement ignoré faute de secrets synthétiques. Aucun login réel en préproduction n’est démontré.
-- Navigateur du HEAD `080fcd6`, run `47880736742`, encore en cours. Les étapes quota WebKit et cinq répétitions hors ligne/reprise sont vertes. Le run précédent `47877684926` a eu 288/294 réussites; les six échecs provenaient des nouveaux tests (détail d’ingrédient replié et sélection de recette avant chargement). Le test ouvre maintenant le détail et attend les données. Les motifs HTML de clé ont aussi été corrigés pour le mode Unicode regex des navigateurs modernes.
-- Aucun POST de production, vente métier, paiement ou write D1 n’a été effectué par ces tests. Les neuf tables de production de la préproduction restent à zéro ligne; les gates d’écriture restent absents.
-- Prochain déploiement préproduction autorisé : après validation navigateur, versionner le Worker en .36 puis remplacer son seul contenu via le connecteur Lugdurum, sans modifier configuration/bindings. Vérifier ensuite health .36 et l’absence de tout gate.
+- Le Worker .36 est déployé à 100 % uniquement sur `lugdurum-api-v3-dev` : déploiement `ab363368-e025-497d-b06a-114a52fa4fa6`, version `026594bc-6712-4c74-890f-1bc8cadb3ee8`. La CI `47884775246` passe **414/414 tests** et lit health HTTP 200, `environment=development`, API .36 et schéma D1 `0005`.
+- Vente rapide `47884775143`, simulation Apps Script `47884775126` et smoke en lecture seule `47884775099` passent. Le smoke vérifie l'authentification, les lectures et les gates fermés.
+- L'E2E multi-navigateurs `47884775121` est encore en cours sur WebKit iPhone, Chromium mobile et desktop. Un mock de test corrige le passage camelCase/snake_case des noms d'onglets; le test de santé attend maintenant .36.
+- Le lot .47 renforce l'outil de préparation d'import : validation des références internes aux tables exportées, préflight D1 des références externes, et requêtes de conflit/vérification bornées à 250 lignes. Les tests synthétiques couvrent références manquantes et 510 transactions.
+- Relecture Cloudflare strictement en SELECT : les neuf tables recettes/cuvées/matières sont toujours à 0 ligne; réponses `rows_written=0`, `changed_db=false`. Bindings inchangés : `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT`; aucun gate métier d'écriture n'est présent.
+- Pas de POST métier ni d'import appliqué. Production, Google Sheets et Apps Script restent inchangés; aucun paiement ni dépense.
 
 ## Reprise exacte
 
-1. Terminer le run navigateur `47880736742`; corriger les échecs et consigner le total sur WebKit iPhone, Chromium Android et desktop.
-2. Après CI verte, déployer le candidat Worker .36 uniquement sur `lugdurum-api-v3-dev` avec les bindings inchangés; vérifier santé, version, schéma et gates fermés.
-3. Continuer les domaines incomplets de la matrice : clients/commandes/documents, évènements/journées/missions de stock, synchronisation/conflits, import/réconciliation, performance et rollback.
-4. Mettre à jour ces documents à chaque lot; maintenir PR #78 en brouillon et non fusionnée.
+1. Terminer l'E2E `47884775121`, ouvrir les logs en cas d'échec et consigner le résultat réel par navigateur. Ne pas répéter les suites déjà vertes sans changement de code pertinent.
+2. Après le résultat navigateur, actualiser le checkpoint et le corps de PR #78.
+3. Continuer les domaines partiels de la matrice, en priorité parcours évènements/journées/missions de stock, conflits/synchronisation, docs/facturation, puis benchmark comparatif et rollback.
+4. Maintenir PR #78 en brouillon, garder tous les gates fermés et les écritures D1 métier inactives; faire les tests à partir de fixtures/SQLite isolées.
+5. Poursuivre jusqu'à une V3 testée et utilisable en préproduction. La seule validation humaine réservée est la mise en production.
 
 ## Contraintes permanentes
 
-- Pas de fusion dans `main`, publication GitHub Pages ni modification de production.
+- Ne pas fusionner dans `main`, publier GitHub Pages ni modifier la production.
 - Ne pas modifier Google Sheets ni redéployer Apps Script.
 - Aucun paiement réel, aucune dépense, aucun gate de vente/métier/paiement/production ouvert.
-- Utiliser Cloudflare Lugdurum (`lugdurum@gmail.com`), Worker `lugdurum-api-v3-dev`, D1 `lugdurum-v3-dev`; jamais le compte Cloudflare MSF.
-- La seule validation humaine conservée concerne la mise en production.
+- Utiliser uniquement le compte Cloudflare Lugdurum (`lugdurum@gmail.com`), Worker `lugdurum-api-v3-dev`, D1 `lugdurum-v3-dev`; jamais le compte MSF.
+- Les sections qui suivent conservent l'historique des jalons précédents; ce checkpoint et la matrice actuelle priment pour la reprise.
 
 ## Lot .46a — interfaces, créations locales et shell hors ligne
 

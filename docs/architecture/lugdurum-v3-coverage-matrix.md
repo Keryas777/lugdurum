@@ -1,6 +1,6 @@
 ## Dernier checkpoint vérifié — 7 décembre 2026
 
-HEAD `080fcd6ee2bb12a2fa985667dbcb35381a4533f9`. CI migration `47880736701` : **412/412**; Worker de préproduction .35, health 200, D1 `0005`. Contrôles vente rapide et Apps Script simulé réussis. Smoke lecture seule ignoré faute de credentials synthétiques. E2E navigateur `47880736742` en cours; quota et répétitions offline sont verts, le test recette/cuvée a été corrigé après six échecs de fixture/attente au run antérieur. Aucun write métier D1; gates fermés.
+Dernier code testé : `e1b4db7197692a577016ea3eca2746aa1d517fe9`. CI migration `47884775246` : **414/414**; Worker dev .36, health 200, D1 `0005`. Vente rapide, simulation Apps Script et smoke lecture seule verts. E2E multi-navigateurs `47884775121` en cours. Les préflights d'import du lot .47 contrôlent les relations exportées et bornent les requêtes par lots de 250. Aucun import ni write métier D1; gates absents.
 
 ## Légende
 

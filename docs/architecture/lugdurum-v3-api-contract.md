@@ -70,9 +70,9 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 
 ### État préproduction — 7 décembre 2026
 
-Le Worker `lugdurum-api-v3-dev` déployé reste en .35 à 100 %; la santé du run `47880736701` retourne HTTP 200, `environment=development`, schéma D1 `0005` prêt. Ses bindings restent `AUTH_SECRET`, `CORS_ORIGINS`, `DB` et `ENVIRONMENT=development`; `PRODUCTION_WRITE_ENABLED` et les autres flags d’écriture sont absents. Le candidat de code .36 durcit les relations des bundles de production; ses contrôles SQLite sont verts, mais il n’est pas encore déployé.
+Le Worker `lugdurum-api-v3-dev` est en .36 à 100 % sur le compte Cloudflare Lugdurum; la CI `47884775246` confirme HTTP 200, `environment=development`, API .36 et D1 `0005` prête. Les bindings restent `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT`; aucun flag d'écriture métier n'est configuré. Les routes de synchronisation restent donc fermées.
 
-Le HEAD `080fcd6` passe 412/412 tests métier, dont les nouveaux bundles cuvée/matières, l’idempotence et les conflits de révision. Le navigateur `47880736742` est en cours. Smoke `47880736666` vert par saut du script d’auth faute de secrets; il ne prouve pas un login réel. Aucun POST métier ni paiement n’a été effectué; les neuf tables de recettes, ingrédients, cuvées et matières restent à zéro ligne en préproduction.
+Le code/test `e1b4db7` passe 414/414 tests locaux/SQLite, incluant la validation relationnelle des bundles de production. Le smoke en lecture seule `47884775099` est vert. L'E2E `47884775121` est encore en cours. Les neuf tables D1 recette/cuvée/matière restent vides, vérifiées par SELECT (`rows_written=0`, `changed_db=false`). Aucun POST métier, paiement ou import n'a été fait.
 
 ### Synchronisation d'un client — lot .42
 
