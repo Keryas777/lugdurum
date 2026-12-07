@@ -869,6 +869,8 @@ test('professional order activities preserve V2 stock arithmetic, placeholders a
 test('professional order activity rejects mismatched billed totals before writing', async () => {
   const h = await saleHarness({ proOrdersWriteEnabled: true });
   const body = proOrderActivityBody('BAD_TOTAL', { sold: 2, amountCents: 3500 });
+  body.lignes[0].total_ligne_ttc = '36.00';
+  body.lignes[0].total_ligne_ht = '36.00';
   seedProOrderClient(h.database, body.commande.client_id);
   seedProOrderActivitySku(h.database);
   const response = await adminRequest(h, body, '/api/v3/sync/pro-order-activities');
