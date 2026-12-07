@@ -56,6 +56,12 @@ test('prepares exact headers, stable ids, dry-run report and small resumable bat
   assert.ok(plan.batches.flat().every((statement) => statement.includes('INSERT OR IGNORE') || statement.includes('UPDATE import_runs')));
   assert.equal(plan.preflight_queries.length, 8);
   assert.equal(plan.verification_queries.length, 8);
+  assert.equal(plan.record_batches.reduce((sum, batch) => sum + batch.records.length, 0), 9);
+  assert.equal(plan.total_record_batches, plan.record_batches.length);
+  assert.ok(plan.record_batches.every((batch) => batch.records.length <= 4));
+  assert.ok(plan.record_batches.every((batch) => batch.records.every((entry) =>
+    Number.isInteger(entry.source_row_number) && entry.record._source_row_number === entry.source_row_number &&
+    typeof entry.record._source_values_json === 'string')));
 });
 
 test('rejects header drift, missing keys and duplicate ids without producing an applicable batch', () => {
