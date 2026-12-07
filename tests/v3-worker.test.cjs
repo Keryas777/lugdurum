@@ -1352,7 +1352,7 @@ function stockPreparationBundle(h, suffix = '001') {
       statut: 'pret', _server_revision: dayRevision }],
     mouvements: [{ mouvement_stock_id: movementId, date_heure: '2026-12-05T09:00:00.000Z',
       mission_id: stockId, stock_mission_id: stockId, journee_id: dayId,
-      type_mouvement: 'PREPARATION', sens: 'ENTREE', sku_id: 'TEST_SKU_OC_50',
+      type_mouvement: 'PREPARATION', sens: 'ENTREE', sku_id: `TEST_SKU_PREPARATION_${suffix}`,
       parfum_code: 'TEST_OC', parfum_nom: 'Orange cannelle — fixture', format_cl: 50,
       quantite: 2, source: 'PREPARATION_STOCK', statut: 'valide', user_id: 'TEST_USER_JEROME',
       _server_revision: 0 }],
