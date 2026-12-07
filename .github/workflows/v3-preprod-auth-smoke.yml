@@ -6,12 +6,12 @@ on:
     branches:
       - work/lugdurum-v3-indexeddb-d1
     paths:
-      - "ops/run-v3-preprod-auth-smoke"
+      - "ops/smoke-v3-preprod.cjs"
   pull_request:
     branches:
       - main
     paths:
-      - "ops/run-v3-preprod-auth-smoke"
+      - "ops/smoke-v3-preprod.cjs"
 
 permissions:
   contents: read
