@@ -1,4 +1,4 @@
-Dernière mise à jour : 7 décembre 2026. Lot .31 cadeaux/remise validé sur `2b23ed31fa079e698ba4e51b129f830a3db7189d` (code fonctionnel de `089de56bd28e2d1d4bebc4c6119c51e9e323c6c1`, correctif E2E dans `2b23ed31`). CI finale : V3 367/367 + santé Worker HTTP 200 (`lugdurum-api-v3-dev.25`, D1 `0004`, ready; run 47755790484), navigateur 210/210 (47755790486), vente rapide 50/50 (47755790449), Apps Script simulé 87/87 (47755790466). L'échec navigateur initial venait d'un clic de test avant la fin de `syncingSales`; le test attend désormais l'activation réelle. Aucun Worker/D1 déployé, aucune écriture D1, production inchangée.
+Dernière mise à jour : 7 décembre 2026. Lot .31 validé sur `2b23ed31fa079e698ba4e51b129f830a3db7189d` (CI navigateur 210/210). Lot .32 offres/suppléments et données de ligne V2 est implémenté sur la branche; CI en cours. Aucun Worker/D1 déployé ou écrit; production inchangée.
 ## État courant et reprise autonome
 
 - **Lot .28 — paiement externe et mixte** : la page V3 locale enregistre une CB déjà encaissée sur terminal externe, ou répartit un paiement mixte en espèces, chèques et CB. La somme doit égaler exactement le panier en centimes et un paiement mixte doit comprendre au moins deux moyens. Une case explicite confirme l'encaissement externe; aucune donnée libre de carte n'est collectée.
@@ -322,3 +322,10 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
 ## Données de production
 
 Les seules lectures de production effectuées pour ce jalon sont les métadonnées du classeur, ses lignes d'en-têtes et des compteurs calculés localement à partir des colonnes d'identifiants. Aucun contenu de vente, client, coût ou recette n'a été enregistré dans le dépôt. Le classeur n'a reçu aucune écriture.
+
+
+## Reprise autonome — lot .32 (CI en cours)
+
+- Les ventes V3 conservent maintenant dans les lignes `offre_libelle` et `conditionnement`, attributs lus par les rapports V2; les coffrets utilisent `BOX_3_20`/`BOX_6_20` et les bouteilles unitaires `BOTTLE_20`/`BOTTLE_50`.
+- Le test navigateur couvre ensemble les offres 3×20 (39 € + trois suppléments PE de 1,50 €) et 6×20 (59,99 € + six suppléments PE de 1,20 €). Il vérifie 110,69 € au total, la répartition du centime restant, les identifiants/libellés d'offre, les conditionnements et neuf mouvements IndexedDB.
+- Le Worker et D1 restent inchangés; aucune écriture centrale ou paiement n'est lancé. Attendre la CI complète avant d'inscrire le commit validé; la suite fonctionnelle reste l'annulation/remboursement et le raccordement d'une vente synthétique à D1.

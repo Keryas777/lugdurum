@@ -115,7 +115,7 @@ test('vente rapide V3 conserve un cadeau 20 cL et calcule la remise au centime',
   expect(persisted.movements.reduce((sum, movement) => sum + movement.quantite, 0)).toBe(3);
 });
 
-test('vente rapide V3 compose un coffret et écrit une ligne et un mouvement par bouteille', async ({ page }) => {
+test('vente rapide V3 compose les coffrets 3 et 6 et préserve offres et suppléments', async ({ page }) => {
   const cors = {
     'access-control-allow-origin': appOrigin,
     'access-control-allow-methods': 'GET, POST, OPTIONS',
@@ -169,6 +169,11 @@ test('vente rapide V3 compose un coffret et écrit une ligne et un mouvement par
             type_offre: 'coffret', format_cl: 20, quantite_bouteilles: 3,
             prix_ttc: 39, prix_ht: 39, taux_tva: 0, actif: true,
             supplement_parfum_code: 'PE', supplement_unitaire_ttc: 1.5
+          }, {
+            offre_id: 'TEST_BOX_6_20', libelle: 'Coffret test · 6 ×20 cL',
+            type_offre: 'coffret', format_cl: 20, quantite_bouteilles: 6,
+            prix_ttc: 59.99, prix_ht: 59.99, taux_tva: 0, actif: true,
+            supplement_parfum_code: 'PE', supplement_unitaire_ttc: 1.2
           }],
           transactions: [], resume: { ca_jour_ttc: 0, nb_transactions: 0, by_payment: {} }
         })
@@ -194,7 +199,12 @@ test('vente rapide V3 compose un coffret et écrit une ligne et un mouvement par
   await expect(page.locator('#v3BoxProgress')).toContainText('3 / 3');
   await expect(page.locator('#v3BoxPrice')).toContainText('43,50');
   await page.locator('#v3AddBox').click();
-  await expect(page.locator('#v3CartTotal')).toContainText('43,50');
+  await page.locator('[data-box-size="6"]').click();
+  for (let index = 0; index < 6; index += 1) await component.click();
+  await expect(page.locator('#v3BoxProgress')).toContainText('6 / 6');
+  await expect(page.locator('#v3BoxPrice')).toContainText('67,19');
+  await page.locator('#v3AddBox').click();
+  await expect(page.locator('#v3CartTotal')).toContainText('110,69');
   await page.locator('#v3SaveSale').click();
   await expect(page.locator('#v3SaleStatus')).toContainText('en attente de synchronisation');
   const persisted = await page.evaluate(async () => {
@@ -205,14 +215,21 @@ test('vente rapide V3 compose un coffret et écrit une ligne et un mouvement par
     return { transactions, lines, movements };
   });
   expect(persisted.transactions).toHaveLength(1);
-  expect(persisted.transactions[0]).toMatchObject({ total_catalogue_ttc: 43.5, mode_paiement: 'ESP' });
-  expect(persisted.lines).toHaveLength(3);
-  expect(persisted.lines.map(line => line.sku_id)).toEqual(['TEST_PE_20', 'TEST_PE_20', 'TEST_PE_20']);
-  expect(persisted.lines.map(line => line.offre_id)).toEqual(['TEST_BOX_3_20', 'TEST_BOX_3_20', 'TEST_BOX_3_20']);
-  expect(persisted.lines.every(line => line.quantite === 1 && line.prix_unitaire_ttc === 14.5)).toBe(true);
-  expect(persisted.lines.reduce((sum, line) => sum + line.total_catalogue_ligne_ttc, 0)).toBe(43.5);
-  expect(persisted.movements).toHaveLength(3);
-  expect(persisted.movements.reduce((sum, movement) => sum + movement.quantite, 0)).toBe(3);
+  expect(persisted.transactions[0]).toMatchObject({ total_catalogue_ttc: 110.69, mode_paiement: 'ESP' });
+  expect(persisted.lines).toHaveLength(9);
+  expect(persisted.lines.map(line => line.sku_id)).toEqual(Array(9).fill('TEST_PE_20'));
+  expect(persisted.lines.slice(0, 3).map(line => line.offre_id)).toEqual(Array(3).fill('TEST_BOX_3_20'));
+  expect(persisted.lines.slice(3).map(line => line.offre_id)).toEqual(Array(6).fill('TEST_BOX_6_20'));
+  expect(persisted.lines.slice(0, 3).every(line =>
+    line.quantite === 1 && line.prix_unitaire_ttc === 14.5 &&
+    line.conditionnement === 'BOX_3_20' && line.offre_libelle === 'Coffret test · 3 ×20 cL')).toBe(true);
+  expect(persisted.lines.slice(3, 8).every(line =>
+    line.quantite === 1 && line.prix_unitaire_ttc === 11.2 &&
+    line.conditionnement === 'BOX_6_20' && line.offre_libelle === 'Coffret test · 6 ×20 cL')).toBe(true);
+  expect(persisted.lines[8]).toMatchObject({ prix_unitaire_ttc: 11.19, conditionnement: 'BOX_6_20' });
+  expect(persisted.lines.reduce((sum, line) => sum + line.total_catalogue_ligne_ttc, 0)).toBe(110.69);
+  expect(persisted.movements).toHaveLength(9);
+  expect(persisted.movements.reduce((sum, movement) => sum + movement.quantite, 0)).toBe(9);
 });
 
 test('vente rapide V3 lit le Worker puis enregistre une vente durable locale sans synchroniser ni lancer SumUp', async ({ page }) => {

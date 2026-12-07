@@ -596,10 +596,15 @@ supprimé; `SALES_WRITE_ENABLED` n'a jamais été activé.
   ensuite produits pour chaque bouteille et son SKU réel; leur somme en
   centimes correspond exactement au prix du coffret, même si le tarif de base
   se répartit avec un reste d'un centime.
+- Les lignes conservent aussi `offre_id`, `offre_libelle` et le
+  `conditionnement` V2 (`BOX_3_20` ou `BOX_6_20`). Les bouteilles unitaires
+  portent `BOTTLE_20`/`BOTTLE_50`; un cadeau 20 cL conserve le libellé
+  `Bouteille 20 cL offerte`.
 - La route Worker/D1 reste le contrôle final du stock atomique. Un coffret ne
   confirme jamais la vente à lui seul et n'ouvre aucun terminal de paiement.
-  Test navigateur : prix de base + supplément et trois lignes/mouvements par
-  SKU composant; aucune écriture D1 réelle n'est effectuée.
+  Test navigateur : coffrets 3×20 et 6×20, suppléments PE, partage exact des
+  centimes, attributs d'offre et neuf lignes/mouvements; aucune écriture D1
+  réelle n'est effectuée.
 
 
 ### Cadeaux et remise de vente V3

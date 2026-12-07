@@ -685,6 +685,11 @@
       setStatus("Le tarif de ce produit est absent ou invalide dans D1.", true);
       return;
     }
+    const bottleOffer = Number(product.format_cl) === 20 ? null : state.offers.find((offer) =>
+      isTrue(offer.actif, false) && normalize(offer.type_offre) === "bouteille" &&
+      Number(offer.format_cl) === Number(product.format_cl) &&
+      normalize(offer.gamme_tarif) === normalize(product.gamme_tarif)
+    ) || null;
     const existing = state.items.find((item) => itemKey(item) === skuId);
     if (existing) existing.quantity += 1;
     else state.items.push({
@@ -693,9 +698,9 @@
       parfum_nom: String(product.parfum_nom || product.parfum_code || ""),
       format_cl: Number(product.format_cl),
       gamme_tarif: String(product.gamme_tarif || ""),
-      offre_id: Number(product.format_cl) === 20 ? "" : state.offers.find((offer) => isTrue(offer.actif, false) &&
-        normalize(offer.type_offre) === "bouteille" && Number(offer.format_cl) === Number(product.format_cl) &&
-        normalize(offer.gamme_tarif) === normalize(product.gamme_tarif))?.offre_id || "",
+      conditionnement: Number(product.format_cl) === 20 ? "BOTTLE_20" : "BOTTLE_50",
+      offre_id: String(bottleOffer?.offre_id || ""),
+      offre_libelle: Number(product.format_cl) === 20 ? "20 cL à l’unité" : String(bottleOffer?.libelle || ""),
       unit_price_cents: priceCents,
       quantity: 1
     });
@@ -730,6 +735,7 @@
       type: "box",
       offre_id: String(pricing.offer.offre_id),
       offre_libelle: String(pricing.offer.libelle || ("Coffret " + state.boxSize + " ×20 cL")),
+      conditionnement: "BOX_" + state.boxSize + "_20",
       format_cl: 20,
       box_size: state.boxSize,
       composition: state.draftBox.map((product) => ({ ...product })),
@@ -757,6 +763,8 @@
         Date.now() + "_" + Math.random().toString(36).slice(2, 10)),
       type: "bottle",
       is_gift: true,
+      conditionnement: "BOTTLE_20",
+      offre_libelle: "Bouteille 20 cL offerte",
       sku_id: String(paid.sku_id),
       parfum_code: String(paid.parfum_code || ""),
       parfum_nom: String(paid.parfum_nom || paid.parfum_code || ""),
@@ -873,6 +881,8 @@
           quantity: 1,
           unit_price_cents: basePerBottle + (index < baseRemainder ? 1 : 0) + supplement,
           offre_id: String(offer.offre_id),
+          offre_libelle: String(offer.libelle || item.offre_libelle),
+          conditionnement: "BOX_" + item.box_size + "_20",
           note: String(offer.libelle || item.offre_libelle) + " · " + compositionLabel
         });
       });
@@ -892,6 +902,8 @@
         parfum_nom: item.parfum_nom,
         format_cl: item.format_cl,
         gamme_tarif: item.gamme_tarif,
+        conditionnement: String(item.conditionnement || (Number(item.format_cl) === 20 ? "BOTTLE_20" : "BOTTLE_50")),
+        offre_libelle: String(item.offre_libelle || (item.offre_id ? "Offre : " + item.offre_id : "")),
         quantite: item.quantity,
         prix_unitaire_ttc: fromCents(item.unit_price_cents),
         prix_unitaire_ht: fromCents(item.unit_price_cents),
