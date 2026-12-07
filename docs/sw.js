@@ -1,9 +1,9 @@
 /*
-  Lugdurum Service Worker V17_V3_CLOSURE_SHELL
+  Lugdurum Service Worker V18_V3_SHARED_SHELLS
 
-  - Le shell de clôture V3 est versionné, préchargé et servi réseau d’abord,
+  - Les shells de clôture et de clients V3 sont versionnés, préchargés et servis réseau d’abord,
     avec le dernier fichier valide en secours hors ligne.
-  - Les caches du shell précédent sont conservés jusqu’à l’activation réussie
+  - Les caches V3 précédents sont conservés jusqu’à l’activation réussie
     du nouveau service worker.
   - Les portraits gardent leur cache séparé.
   - Les appels API Apps Script et Worker ne sont jamais mis en cache.
