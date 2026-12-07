@@ -9,14 +9,12 @@
   - Les appels API Apps Script et Worker ne sont jamais mis en cache.
 */
 
-const CACHE_PREFIX = "lugdurum-cache-";
 const AVATAR_CACHE_NAME = "lugdurum-avatars-v1";
 const AVATAR_PATHS = [
   "assets/avatars/william.webp",
   "assets/avatars/anthony.webp",
   "assets/avatars/jerome.webp"
 ];
-const SW_VERSION = "v17-v3-closure-shell";
 const V3_CLOSURE_CACHE_PREFIX = "lugdurum-cache-v3-closure-";
 const V3_CLOSURE_CACHE_NAME = "lugdurum-cache-v3-closure-v1";
 const V3_CLOSURE_SHELL_PATHS = [
@@ -32,11 +30,6 @@ const V3_CLOSURE_SHELL_PATHS = [
   "lugdurum-payment.js",
   "cloture-v3.js"
 ];
-
-const isLugdurumPwaCache = (cacheName) =>
-  String(cacheName || "")
-    .toLowerCase()
-    .startsWith(CACHE_PREFIX);
 
 const isApiRequest = (url) => {
   const href = String(url?.href || "");
@@ -137,17 +130,35 @@ self.addEventListener("fetch", (event) => {
   if (isV3ClosureShellRequest(url)) {
     event.respondWith(
       (async () => {
-        const cache = await caches.open(V3_CLOSURE_CACHE_NAME);
+        let cache;
+        try {
+          cache = await caches.open(V3_CLOSURE_CACHE_NAME);
+        } catch {
+          return fetch(request);
+        }
+
         const cacheKey = closureCacheKey(url);
+        const readCached = async () => {
+          try {
+            return await cache.match(cacheKey);
+          } catch {
+            return null;
+          }
+        };
+
         try {
           const response = await fetch(request);
           if (response.ok) {
-            await cache.put(cacheKey, response.clone());
+            try {
+              await cache.put(cacheKey, response.clone());
+            } catch {
+              // Une limite de stockage ne bloque pas le chargement réseau.
+            }
             return response;
           }
-          return (await cache.match(cacheKey)) || response;
+          return (await readCached()) || response;
         } catch {
-          const cached = await cache.match(cacheKey);
+          const cached = await readCached();
           if (cached) return cached;
           throw new Error("Ressource V3 indisponible hors ligne");
         }
