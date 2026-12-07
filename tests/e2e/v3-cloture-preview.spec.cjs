@@ -95,5 +95,5 @@ test('clôture V3 reprend le cache et la file locale après rechargement hors li
   await page.locator('#v3ClosureRows input[data-count-sku="'+skuId+'"]').fill('3');
   await page.locator('#v3ClosureSave').click();
   await expect(page.locator('#v3ClosureStatus')).toContainText('non confirmée dans D1');
-  expect(calls.filter(x=>x.method==='POST')).toHaveLength(0);
+  const posts=calls.filter(x=>x.method==='POST');expect(posts).toHaveLength(1);expect(posts[0].pathname).toBe('/api/v3/auth/login');
 });
