@@ -7,8 +7,14 @@ const accessKey = 'P'.repeat(43);
 const accessToken = 'synthetic.pro-orders.signature';
 const clientId = 'TEST_CLIENT_PRO_001';
 const products = [
-  { sku_id: 'TEST_SKU_PRO_A', parfum_code: 'TEST_A', parfum_nom: 'Orange cannelle', format_cl: 50, actif: true },
-  { sku_id: 'TEST_SKU_PRO_B', parfum_code: 'TEST_B', parfum_nom: 'Vanille Tonka', format_cl: 20, actif: true }
+  { sku_id: 'TEST_SKU_PRO_A', parfum_code: 'TEST_A', parfum_nom: 'Orange cannelle', format_cl: 50, gamme_tarif: 'standard', vendable_seul: true, actif: true },
+  { sku_id: 'TEST_SKU_PRO_B', parfum_code: 'TEST_B', parfum_nom: 'Vanille Tonka', format_cl: 20, gamme_tarif: 'standard', vendable_seul: true, actif: true }
+];
+const offers = [
+  { offre_id: 'TEST_BOTTLE_50', type_offre: 'bouteille', format_cl: 50, gamme_tarif: 'standard', prix_ttc: '18.00', prix_ht: '18.00', actif: true },
+  { offre_id: 'COFFRET_3_20', type_offre: 'coffret', format_cl: 20, quantite_bouteilles: 3, prix_ttc: '30.00', prix_ht: '30.00', actif: true }
+];
+
 ];
 const client = {
   client_id: clientId, nom_commercial: 'Cave test pro', raison_sociale: 'SAS Cave test pro',
@@ -82,7 +88,7 @@ const mockPageNetwork = async (page, role = 'admin', includeOrders = false) => {
       expect(request.headers().authorization).toBe('Bearer ' + accessToken);
       const table = url.searchParams.get('tables');
       const rowsByTable = {
-        clients: [client], catalogue: products,
+        clients: [client], catalogue: products, offresVente: offers,
         commandesPro: includeOrders ? orders : [],
         commandesLignes: includeOrders ? orderLines : [],
         documents: includeOrders ? orderDocuments : []
@@ -99,6 +105,13 @@ const mockPageNetwork = async (page, role = 'admin', includeOrders = false) => {
       await route.fulfill({
         status: 503, headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
         body: JSON.stringify({ ok: false, error: 'pro_order_write_disabled' })
+      });
+      return;
+    }
+    if (url.pathname === '/api/v3/sync/pro-order-activities') {
+      await route.fulfill({
+        status: 503, headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
+        body: JSON.stringify({ ok: false, error: 'pro_order_activity_write_disabled' })
       });
       return;
     }
@@ -205,6 +218,83 @@ test('pro-orders V3 affiche le cycle et les quantités depuis le cache IDB avec 
   }
 });
 
+
+test('pro-orders V3 enregistre ventes, reprises et réassort avec un placeholder de facture local', async ({ page }) => {
+  const calls = await mockPageNetwork(page, 'admin', true);
+  await signIn(page);
+  await expect(page.locator('#proActivityClient')).toContainText('Cave test pro');
+  await page.locator('#proActivityClient').selectOption(clientId);
+  const row = page.locator('#proActivityLines [data-sku="TEST_SKU_PRO_A"]');
+  await expect(row).toContainText('Stock attendu chez le client : 2');
+  await row.locator('input[data-field="sold"]').fill('1');
+  await row.locator('input[data-field="returned"]').fill('1');
+  await row.locator('input[data-field="deposit"]').fill('1');
+  await expect(page.locator('#proActivityInvoiceAmount')).toHaveValue('18.00');
+  await page.locator('#proActivitySave').click();
+  await expect(page.locator('#v3ProActivityStatus')).toContainText('non confirmée dans D1');
+  await expect(page.locator('#v3ProActivityStatus')).toContainText('pro_order_activity_write_disabled');
+
+  const local = await page.evaluate(async () => {
+    const storage = window.LugdurumStorageV3.create();
+    const [orders, lines, documents, operations] = await Promise.all([
+      storage.getAll('commandes_pro'), storage.getAll('commandes_pro_lignes'),
+      storage.getAll('documents'), storage.getAll('pending_operations')
+    ]);
+    return {
+      orders: orders.filter((row) => row.type_operation === 'depot_vente_complet'),
+      lines: lines.filter((row) => row.commande_id.includes('CP_DEPOT_')),
+      documents: documents.filter((row) => row.statut === 'facture_a_creer'),
+      operations: operations.filter((row) => row.type === 'pro-order.activity')
+    };
+  });
+  expect(local.orders).toHaveLength(1);
+  expect(local.orders[0]).toMatchObject({
+    statut: 'a_facturer', montant_total_ttc: '18.00', paiement_statut: 'a_regler',
+    _server_revision: 0, _v3_sync_state: 'needs_intervention'
+  });
+  expect(local.lines).toHaveLength(1);
+  expect(local.lines[0]).toMatchObject({
+    quantite: 3, quantite_deposee: 1, quantite_vendue: 1,
+    quantite_reprise: 1, quantite_facturee: 1, total_ligne_ttc: '18.00'
+  });
+  expect(local.documents).toHaveLength(1);
+  expect(local.documents[0]).toMatchObject({
+    numero_document: '', statut: 'facture_a_creer', prestataire: '', pdf_url: ''
+  });
+  expect(local.operations).toHaveLength(1);
+  expect(local.operations[0].state).toBe('needs_intervention');
+  expect(local.operations[0].payload.document.statut).toBe('facture_a_creer');
+  expect(calls.filter((call) => call.method === 'POST' &&
+    call.pathname === '/api/v3/sync/pro-order-activities')).toHaveLength(1);
+});
+
+test('pro-orders V3 enregistre un réassort seul sans créer de document', async ({ page }) => {
+  const calls = await mockPageNetwork(page);
+  await signIn(page);
+  await expect(page.locator('#proActivityClient')).toContainText('Cave test pro');
+  await page.locator('#proActivityClient').selectOption(clientId);
+  await page.locator('#proActivityType').selectOption('depot_vente_reappro');
+  const row = page.locator('#proActivityLines [data-sku="TEST_SKU_PRO_A"]');
+  await row.locator('input[data-field="deposit"]').fill('4');
+  await page.locator('#proActivitySave').click();
+  await expect(page.locator('#v3ProActivityStatus')).toContainText('non confirmée dans D1');
+  const local = await page.evaluate(async () => {
+    const storage = window.LugdurumStorageV3.create();
+    const [orders, lines, documents, operations] = await Promise.all([
+      storage.getAll('commandes_pro'), storage.getAll('commandes_pro_lignes'),
+      storage.getAll('documents'), storage.getAll('pending_operations')
+    ]);
+    return { orders, lines, documents, operations };
+  });
+  expect(local.orders).toHaveLength(1);
+  expect(local.orders[0]).toMatchObject({ type_operation: 'depot_vente_reappro', statut: 'stock_mis_a_jour', montant_total_ttc: '0.00' });
+  expect(local.lines[0]).toMatchObject({ quantite: 4, quantite_deposee: 4, quantite_vendue: 0, quantite_reprise: 0, quantite_facturee: 0 });
+  expect(local.documents).toHaveLength(0);
+  expect(local.operations.find((row) => row.type === 'pro-order.activity').payload.document).toBeNull();
+  const post = calls.find((call) => call.pathname === '/api/v3/sync/pro-order-activities');
+  expect(JSON.parse(post.body).document).toBeNull();
+});
+
 test('pro-orders V3 ne lit aucun client ni catalogue pour un vendeur', async ({ page }) => {
   const calls = await mockPageNetwork(page, 'vendeur');
   await page.goto('pro-orders-v3.html?backend=v3');
@@ -214,6 +304,7 @@ test('pro-orders V3 ne lit aucun client ni catalogue pour un vendeur', async ({ 
   await expect(page.locator('#v3ProAccessDenied')).toBeVisible();
   expect(calls.some((call) => call.pathname === '/api/v3/core-data')).toBe(false);
   expect(calls.some((call) => call.pathname === '/api/v3/sync/pro-orders')).toBe(false);
+  expect(calls.some((call) => call.pathname === '/api/v3/sync/pro-order-activities')).toBe(false);
 });
 
 test.describe('pro-orders V3 — shell PWA hors ligne', () => {
@@ -224,9 +315,9 @@ test.describe('pro-orders V3 — shell PWA hors ligne', () => {
     await signIn(page);
     await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
     await expect.poll(() => page.evaluate(async () => {
-      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v1');
+      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v2');
       const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
-      return ['pro-orders-v3.html', 'pro-orders-v3.css', 'pro-orders-v3.js',
+      return ['pro-orders-v3.html', 'pro-orders-v3.css', 'pro-orders-v3.js', 'pro-deposit-v3.js',
         'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js', 'lugdurum-sync-v3.js']
         .every((path) => paths.has(new URL(path, location.href).pathname));
     })).toBe(true);
