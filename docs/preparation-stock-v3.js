@@ -276,22 +276,32 @@
     nodes.total20.textContent = String(total20);
   };
   const renderModes = () => {
+    const mission = selectedMission();
+    const started = statusToken(mission?.statut) === "en_cours" ||
+      (mission && getLinkedDays(mission.mission_id).some((day) => statusToken(day.statut) === "en_cours"));
+    const prepared = Boolean(mission) &&
+      (bool(mission.stock_prepare, false) || ["pret", "en_cours"].includes(statusToken(mission.statut)));
     nodes.modeHelp.textContent = state.mode === "prepare"
-      ? "La préparation initiale peut être corrigée sous le même identifiant de mouvement. Une fois la journée démarrée, utilise Réapprovisionner."
+      ? "La préparation initiale peut être corrigée avant le démarrage. Après le démarrage, utilise Réapprovisionner."
       : state.mode === "carry"
         ? "Les journées choisies rejoignent la mission existante; aucun mouvement de stock supplémentaire n’est créé."
-        : "Le réapprovisionnement ajoute des mouvements entrants distincts au stock partagé.";
+        : "Choisis une seule journée ouverte pour rattacher le réapprovisionnement au bon jour.";
     nodes.saveDraft.hidden = state.mode !== "prepare";
     nodes.validate.hidden = state.mode !== "prepare";
     nodes.carry.hidden = state.mode !== "carry";
     nodes.restock.hidden = state.mode !== "restock";
+    nodes.saveDraft.disabled = state.saving || started;
+    nodes.validate.disabled = state.saving || started;
+    nodes.carry.disabled = state.saving || !mission;
+    nodes.restock.disabled = state.saving || !prepared;
     renderProducts();
   };
   const renderMissionState = () => {
     const mission = selectedMission();
     const isNew = !mission;
     nodes.missionNameField.hidden = !isNew;
-    const active = statusToken(mission?.statut) === "en_cours";
+    const active = statusToken(mission?.statut) === "en_cours" ||
+      (mission && getLinkedDays(mission.mission_id).some((day) => statusToken(day.statut) === "en_cours"));
     const prepared = bool(mission?.stock_prepare, false) || ["pret", "en_cours"].includes(statusToken(mission?.statut));
     document.querySelectorAll("[data-v3-stock-mode='prepare']").forEach((button) => {
       button.disabled = active;
@@ -452,8 +462,16 @@
     if (action === "draft" || action === "validate") {
       const selectedSkus = new Set(getProducts().filter((product) => num(state.quantities.get(String(product.sku_id))) > 0)
         .map((product) => String(product.sku_id)));
+      const activeIdBySku = new Map();
+      existingPreparation.filter((row) => !["annule", "annulee"].includes(statusToken(row.statut)))
+        .forEach((row) => {
+          const sku = String(row.sku_id || "");
+          if (sku && !activeIdBySku.has(sku)) activeIdBySku.set(sku, String(row.mouvement_stock_id));
+        });
       const pendingById = new Set(result.map((row) => row.mouvement_stock_id));
-      existingPreparation.filter((row) => !selectedSkus.has(String(row.sku_id)) && !["annule", "annulee"].includes(statusToken(row.statut)))
+      existingPreparation.filter((row) => !["annule", "annulee"].includes(statusToken(row.statut)) &&
+        (!selectedSkus.has(String(row.sku_id)) ||
+          activeIdBySku.get(String(row.sku_id)) !== String(row.mouvement_stock_id)))
         .forEach((row) => {
           if (pendingById.has(row.mouvement_stock_id)) return;
           result.push({ ...row, quantite: 0, statut: "annule", note: String(nodes.note.value || row.note || ""),
@@ -477,12 +495,18 @@
       const isNew = !existing;
       if (isNew && action !== "draft" && action !== "validate") throw new Error("Crée d’abord la mission et sa préparation initiale.");
       if (existing && isClosed(existing)) throw new Error("Cette mission de stock est clôturée ou annulée.");
-      if (action === "prepare" && statusToken(existing?.statut) === "en_cours") {
+      const missionStarted = Boolean(existing) &&
+        (statusToken(existing.statut) === "en_cours" ||
+          allRowsForMission(String(existing.mission_id)).some((day) => statusToken(day.statut) === "en_cours"));
+      if ((action === "draft" || action === "validate") && missionStarted) {
         throw new Error("La préparation initiale ne peut plus être modifiée après le démarrage; utilise Réapprovisionner.");
       }
       const missionId = existing ? String(existing.mission_id) : ("STK_V3_" + newId());
       const dayRows = selectSelectedDayRows(missionId);
       if (action === "carry" && isNew) throw new Error("Choisis une mission existante pour conserver le stock.");
+      if (action === "restock" && dayRows.length !== 1) {
+        throw new Error("Choisis une seule journée pour rattacher le réapprovisionnement au bon jour.");
+      }
       if (action === "restock" && (!existing || !(bool(existing.stock_prepare, false) || ["pret", "en_cours"].includes(statusToken(existing.statut))))) {
         throw new Error("Valide la préparation initiale avant le réapprovisionnement.");
       }
@@ -502,7 +526,9 @@
         updated_at: now,
         _server_revision: getRevision(day, "journée " + day.journee_id)
       }));
-      const targetDay = [...dayRows].sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")))[0];
+      const targetDay = action === "restock"
+        ? dayRows[0]
+        : [...dayRows].sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")))[0];
       const movementRows = buildMovementRows(missionId, String(targetDay?.journee_id || ""), action, now, operationId);
       const expected = {
         mission_stock: existing ? getRevision(existing, "mission stock") : 0,
@@ -543,6 +569,7 @@
       status(error?.name === "ConflictError" ? "Conflit de révision locale : actualise les données avant de réessayer. " + error.message : error.message, "isError");
     } finally {
       setButtonsBusy(false);
+      renderMissionState();
     }
   };
   const loadData = async () => {

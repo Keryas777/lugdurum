@@ -8,7 +8,10 @@ on:
       - "docs/lugdurum-storage-v3.js"
       - "docs/lugdurum-sync-v3.js"
       - "docs/vente-rapide-v3.*"
+      - "docs/preparation-stock-v3.*"
+      - "docs/stock-preparation-v3.css"
       - "tests/e2e/v3-quick-sale-preview.spec.cjs"
+      - "tests/e2e/stock-preparation-v3.spec.cjs"
       - "ops/**"
       - "worker/**"
       - "tests/v3-*.test.cjs"
@@ -36,6 +39,7 @@ jobs:
           node --check docs/lugdurum-api.js
           node --check docs/lugdurum-storage-v3.js
           node --check docs/lugdurum-sync-v3.js
+          node --check docs/preparation-stock-v3.js
           node --check worker/index.mjs
           node --check worker/source-schema.generated.mjs
           node --check ops/generate-v3-schema.cjs
