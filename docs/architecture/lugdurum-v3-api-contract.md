@@ -830,3 +830,24 @@ L'interface crée des bundles locaux `production.save` via `persistProductionBun
 ## Service worker et cache des pages de production — .46a
 
 Le service worker partagé versionné met en cache le shell public des quatre pages production V3, leurs CSS et modules JavaScript. Il ne met en cache aucune donnée métier ni appel Worker: les API préproduction sont cross-origin et restent réseau uniquement. Le module production n'enregistre le shell qu'après une lecture Worker réussie dans une session admin. Au rechargement hors ligne, l'authentification reste soumise au profil local déjà validé; les données proviennent exclusivement d'IndexedDB.
+
+
+## État synchronisé au checkpoint de reprise — 7 décembre 2026
+
+### Bundles recettes, cuvées et matières (.45a/.46b)
+
+- Le Worker .37 expose `POST /api/v3/sync/production`. Le bundle est limité à `recipe`, `cuvee` ou `materials`, aux tables prévues, 40 lignes et 192 Kio maximum. Le Worker vérifie le rôle admin, les colonnes source, les relations internes, le fingerprint idempotent et les révisions optimistes, puis écrit le bundle et `change_log` dans un batch D1.
+- Le gate `PRODUCTION_WRITE_ENABLED` est requis et absent du Worker de développement. Le Worker renvoie donc `production_write_disabled`; aucune donnée métier de production n'a été écrite dans D1 pour ce lot.
+- Les pages .46a persistent le bundle dans une transaction IndexedDB et n'appellent pas le POST. Hors ligne, l'opération reste locale et ne s'affiche pas comme confirmée.
+- Tests SQLite .46b précédemment consignés : atomicité, accès, relations, conflit et rejeu idempotent. Ils n'utilisent que des lignes synthétiques.
+
+### Import/réconciliation Google Sheets → D1 (.47, préflight seulement)
+
+- `ops/prepare-v3-import.cjs` reçoit un export JSON, valide les en-têtes exacts de l'inventaire, les clés et doublons, prépare des lots SQL idempotents, et génère des requêtes de précontrôle des collisions/références puis de vérification des nombres après import.
+- `evaluatePreflight` relève séparément les collisions divergentes et références absentes; `evaluateVerification` compare les comptes attendus et constatés.
+- Aucun endpoint d'application de lots ou de rollback d'import n'existe encore. Le préflight est un plan sec; il n'écrit rien dans D1. Ne pas lancer un import partiel ou ignorer une collision. Toute future application devra être admin-only, développement-only, bornée en taille, sans écrasement, idempotente, auditée et explicitement gated.
+
+### Choix des journées préparation/report/réapprovisionnement
+
+- En mode report, la page retire de la sélection les journées déjà associées à la mission de stock; seules les nouvelles journées ouvertes sont incluses dans le bundle. Le report n'ajoute aucun mouvement.
+- En mode réapprovisionnement, la journée présente dans le contexte d'entrée est présélectionnée. Une seule journée doit rester sélectionnée; le mouvement `REAPPROVISIONNEMENT` est lié à cette journée. Les opérations déjà pending sont coalescées dans IndexedDB uniquement si leur type et leur état autorisent le remplacement.
