@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { prepareImport } = require('../ops/prepare-v3-import.cjs');
+const { createBatchFingerprint } = require('../ops/apply-v3-import.cjs');
 const { handleRequest } = require('../worker/index.mjs');
 
 const root = path.resolve(__dirname, '..');
@@ -2676,6 +2677,16 @@ test('admin import batches write atomically, complete their run and replay idemp
   const statusBody = await statusResponse.json();
   assert.equal(statusBody.import.status, 'complete');
   assert.equal(statusBody.batches.length, 1);
+  assert.equal(statusBody.batches[0].payload_fingerprint, createBatchFingerprint({
+    import_id: payload.import_id,
+    source_name: payload.source_name,
+    source_revision: payload.source_revision,
+    total_record_batches: payload.total_batches
+  }, {
+    table: payload.table,
+    batch_index: payload.batch_index,
+    records: payload.records
+  }));
 });
 
 test('import rollback migration is idempotent and stores audit tombstones', () => {
