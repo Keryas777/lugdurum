@@ -165,3 +165,159 @@ export async function readDashboardSummary(url, env, authUser) {
     return json({ ok: false, error: "dashboard_summary_unavailable" }, 503);
   }
 }
+
+
+export async function readDashboardDetails(url, env, authUser) {
+  if (!env.DB) return json({ ok: false, error: "d1_binding_missing" }, 503);
+  if (authUser?.role !== "admin") return json({ ok: false, error: "admin_required" }, 403);
+
+  const rawYear = String(url.searchParams.get("year") || currentParisYear()).trim();
+  if (!/^\d{4}$/.test(rawYear) || Number(rawYear) < 2000 || Number(rawYear) > 2100) {
+    return json({ ok: false, error: "invalid_year" }, 400);
+  }
+
+  const year = rawYear;
+  const txYear = "COALESCE(NULLIF(substr(d.date, 1, 4), ''), NULLIF(substr(t.date_heure, 1, 4), ''))";
+  const txDate = "COALESCE(NULLIF(d.date, ''), NULLIF(t.date_heure, ''))";
+  const feeYear = "COALESCE(NULLIF(substr(d.date, 1, 4), ''), NULLIF(substr(f.date, 1, 4), ''))";
+  const feeDate = "COALESCE(NULLIF(d.date, ''), NULLIF(f.date, ''))";
+  const revenue = centsSql("COALESCE(NULLIF(t.total_encaisse_ttc, ''), NULLIF(t.total_catalogue_ttc, ''), '0')");
+  const fee = centsSql("f.montant_ttc");
+  const quantity = "CAST(REPLACE(REPLACE(TRIM(COALESCE(NULLIF(l.quantite, ''), '0')), ' ', ''), ',', '.') AS REAL)";
+  const itemQuantity = "CAST(REPLACE(REPLACE(TRIM(COALESCE(NULLIF(CAST(json_extract(item.value, '$.quantity') AS TEXT), ''), NULLIF(CAST(json_extract(item.value, '$.quantite') AS TEXT), ''), '1')), ' ', ''), ',', '.') AS REAL)";
+  const partQuantity = "CAST(REPLACE(REPLACE(TRIM(COALESCE(NULLIF(CAST(json_extract(part.value, '$.quantity') AS TEXT), ''), NULLIF(CAST(json_extract(part.value, '$.quantite') AS TEXT), ''), '1')), ' ', ''), ',', '.') AS REAL)";
+
+  const monthlySalesSql =
+    "SELECT CAST(substr(" + txDate + ", 6, 2) AS INTEGER) AS month, COUNT(*) AS ticket_count, " +
+    "COALESCE(SUM(" + revenue + "), 0) AS revenue_cents " +
+    "FROM transactions AS t LEFT JOIN journees_vente AS d ON d.journee_id = t.journee_id " +
+    "WHERE " + txYear + " = ? AND " + paidTransactionSql("t") +
+    " GROUP BY CAST(substr(" + txDate + ", 6, 2) AS INTEGER)";
+  const monthlyFeesSql =
+    "SELECT CAST(substr(" + feeDate + ", 6, 2) AS INTEGER) AS month, COUNT(*) AS fee_count, " +
+    "COALESCE(SUM(" + fee + "), 0) AS expenses_cents " +
+    "FROM frais AS f LEFT JOIN journees_vente AS d ON d.journee_id = f.journee_id " +
+    "WHERE " + feeYear + " = ? AND " +
+    notCancelledSql("COALESCE(NULLIF(f.statut, ''), 'validee')") +
+    " GROUP BY CAST(substr(" + feeDate + ", 6, 2) AS INTEGER)";
+  const daySql =
+    "WITH day_sales AS (" +
+    " SELECT t.journee_id, COUNT(*) AS ticket_count, COALESCE(SUM(" + revenue + "), 0) AS revenue_cents " +
+    " FROM transactions AS t LEFT JOIN journees_vente AS d ON d.journee_id = t.journee_id " +
+    " WHERE " + txYear + " = ? AND " + paidTransactionSql("t") +
+    " GROUP BY t.journee_id" +
+    "), day_fees AS (" +
+    " SELECT f.journee_id, COUNT(*) AS fee_count, COALESCE(SUM(" + fee + "), 0) AS expenses_cents " +
+    " FROM frais AS f LEFT JOIN journees_vente AS d ON d.journee_id = f.journee_id " +
+    " WHERE " + feeYear + " = ? AND " +
+    notCancelledSql("COALESCE(NULLIF(f.statut, ''), 'validee')") +
+    " GROUP BY f.journee_id" +
+    ") SELECT d.journee_id, COALESCE(d.date, '') AS date, COALESCE(d.jour_label, '') AS jour_label, " +
+    "COALESCE(d.mission_id, '') AS mission_id, COALESCE(NULLIF(e.nom, ''), NULLIF(d.mission_id, ''), 'Sans évènement') AS event_name, " +
+    "COALESCE(s.ticket_count, 0) AS ticket_count, COALESCE(s.revenue_cents, 0) AS revenue_cents, " +
+    "COALESCE(f.fee_count, 0) AS fee_count, COALESCE(f.expenses_cents, 0) AS expenses_cents " +
+    "FROM journees_vente AS d LEFT JOIN missions_vente AS e ON e.mission_id = d.mission_id " +
+    "LEFT JOIN day_sales AS s ON s.journee_id = d.journee_id " +
+    "LEFT JOIN day_fees AS f ON f.journee_id = d.journee_id " +
+    "WHERE substr(COALESCE(d.date, ''), 1, 4) = ? " +
+    "ORDER BY d.date DESC, d.jour_label COLLATE NOCASE LIMIT 400";
+
+  const productSql =
+    "WITH transaction_years AS (" +
+    " SELECT t.transaction_id, " + txYear + " AS business_year " +
+    " FROM transactions AS t LEFT JOIN journees_vente AS d ON d.journee_id = t.journee_id " +
+    " WHERE " + txYear + " = ? AND " + paidTransactionSql("t") +
+    "), line_products AS (" +
+    " SELECT COALESCE(NULLIF(trim(l.sku_id), ''), CASE WHEN trim(COALESCE(l.parfum_code, '')) <> '' " +
+    " AND trim(COALESCE(l.format_cl, '')) <> '' THEN trim(l.parfum_code) || '_' || trim(l.format_cl) ELSE '' END) AS sku_id, " +
+    " COALESCE(NULLIF(trim(l.parfum_nom), ''), NULLIF(trim(l.parfum_code), ''), trim(l.sku_id), '') AS parfum_nom, " +
+    " COALESCE(trim(l.format_cl), '') AS format_cl, " + quantity + " AS quantite " +
+    " FROM transaction_years AS ty JOIN ventes_lignes AS l ON l.transaction_id = ty.transaction_id " +
+    " LEFT JOIN journees_vente AS ld ON ld.journee_id = l.journee_id " +
+    " WHERE COALESCE(NULLIF(substr(ld.date, 1, 4), ''), ty.business_year) = ? AND " +
+    validLineSql("l") + " AND " + quantity + " > 0" +
+    "), legacy_transactions AS (" +
+    " SELECT t.transaction_id, t.detail_ticket FROM transaction_years AS ty " +
+    " JOIN transactions AS t ON t.transaction_id = ty.transaction_id " +
+    " WHERE NOT EXISTS (SELECT 1 FROM ventes_lignes AS l WHERE l.transaction_id = t.transaction_id " +
+    " AND " + validLineSql("l") + ")" +
+    "), legacy_items AS (" +
+    " SELECT item.value AS item_json, json_extract(item.value, '$.type') AS item_type " +
+    " FROM legacy_transactions AS t CROSS JOIN json_each(CASE " +
+    " WHEN json_valid(t.detail_ticket) = 0 THEN '[]' " +
+    " WHEN json_type(t.detail_ticket) = 'array' THEN t.detail_ticket " +
+    " WHEN json_type(t.detail_ticket, '$.items') = 'array' THEN json_extract(t.detail_ticket, '$.items') " +
+    " ELSE '[]' END) AS item" +
+    "), legacy_bottles AS (" +
+    " SELECT COALESCE(NULLIF(trim(json_extract(item_json, '$.sku_id')), ''), " +
+    " NULLIF(trim(json_extract(item_json, '$.parfum_code')), '')) AS sku_id, " +
+    " COALESCE(NULLIF(trim(json_extract(item_json, '$.parfum_nom')), ''), " +
+    " NULLIF(trim(json_extract(item_json, '$.label')), ''), " +
+    " NULLIF(trim(json_extract(item_json, '$.parfum_code')), ''), " +
+    " NULLIF(trim(json_extract(item_json, '$.sku_id')), '')) AS parfum_nom, " +
+    " CAST(json_extract(item_json, '$.format_cl') AS INTEGER) AS format_cl, " + itemQuantity + " AS quantite " +
+    " FROM legacy_items AS item WHERE item_type = 'bottle' OR " +
+    " (item_type IS NULL AND COALESCE(NULLIF(trim(json_extract(item_json, '$.sku_id')), ''), " +
+    " NULLIF(trim(json_extract(item_json, '$.parfum_code')), '')) IS NOT NULL)" +
+    "), legacy_box_parts AS (" +
+    " SELECT COALESCE(NULLIF(trim(json_extract(part.value, '$.sku_id')), ''), " +
+    " NULLIF(trim(json_extract(part.value, '$.parfum_code')), '')) AS sku_id, " +
+    " COALESCE(NULLIF(trim(json_extract(part.value, '$.parfum_nom')), ''), " +
+    " NULLIF(trim(json_extract(part.value, '$.label')), ''), " +
+    " NULLIF(trim(json_extract(part.value, '$.parfum_code')), ''), " +
+    " NULLIF(trim(json_extract(part.value, '$.sku_id')), '')) AS parfum_nom, " +
+    " CAST(json_extract(part.value, '$.format_cl') AS INTEGER) AS format_cl, " +
+    itemQuantity.replaceAll("item.value", "item.item_json") + " * " + partQuantity + " AS quantite " +
+    " FROM legacy_items AS item CROSS JOIN json_each(CASE " +
+    " WHEN json_type(item.item_json, '$.composition') = 'array' THEN json_extract(item.item_json, '$.composition') " +
+    " ELSE '[]' END) AS part WHERE item.item_type = 'box'" +
+    "), all_products AS (" +
+    " SELECT * FROM line_products UNION ALL SELECT * FROM legacy_bottles UNION ALL SELECT * FROM legacy_box_parts" +
+    ") SELECT sku_id, COALESCE(MAX(parfum_nom), sku_id) AS parfum_nom, COALESCE(MAX(format_cl), '') AS format_cl, " +
+    "COALESCE(SUM(quantite), 0) AS quantite FROM all_products " +
+    "WHERE trim(COALESCE(sku_id, '')) <> '' AND CAST(COALESCE(NULLIF(format_cl, ''), '0') AS INTEGER) IN (20, 50) " +
+    "GROUP BY sku_id, format_cl ORDER BY quantite DESC, parfum_nom COLLATE NOCASE LIMIT 100";
+
+  try {
+    const [salesRows, feeRows, dayRows, productRows] = await Promise.all([
+      env.DB.prepare(monthlySalesSql).bind(year).all(),
+      env.DB.prepare(monthlyFeesSql).bind(year).all(),
+      env.DB.prepare(daySql).bind(year, year, year).all(),
+      env.DB.prepare(productSql).bind(year, year).all()
+    ]);
+    const salesByMonth = new Map((salesRows.results || []).map((row) => [Number(row.month), row]));
+    const feesByMonth = new Map((feeRows.results || []).map((row) => [Number(row.month), row]));
+    const monthly = Array.from({ length: 12 }, (_, index) => {
+      const month = index + 1;
+      const sale = salesByMonth.get(month) || {};
+      const expense = feesByMonth.get(month) || {};
+      return {
+        month,
+        revenue_cents: Number(sale.revenue_cents) || 0,
+        ticket_count: Number(sale.ticket_count) || 0,
+        expenses_cents: Number(expense.expenses_cents) || 0,
+        fee_count: Number(expense.fee_count) || 0
+      };
+    });
+    const days = (dayRows.results || []).map((row) => ({
+      journee_id: String(row.journee_id || ""),
+      date: String(row.date || ""),
+      jour_label: String(row.jour_label || ""),
+      mission_id: String(row.mission_id || ""),
+      event_name: String(row.event_name || "Sans évènement"),
+      revenue_cents: Number(row.revenue_cents) || 0,
+      ticket_count: Number(row.ticket_count) || 0,
+      expenses_cents: Number(row.expenses_cents) || 0,
+      fee_count: Number(row.fee_count) || 0
+    }));
+    const products = (productRows.results || []).map((row) => ({
+      sku_id: String(row.sku_id || ""),
+      parfum_nom: String(row.parfum_nom || row.sku_id || ""),
+      format_cl: Number(row.format_cl) || 0,
+      quantite: Number(row.quantite) || 0
+    }));
+    return json({ ok: true, source: "d1_aggregate", year: Number(year), details: { monthly, days, products } });
+  } catch {
+    return json({ ok: false, error: "dashboard_details_unavailable" }, 503);
+  }
+}

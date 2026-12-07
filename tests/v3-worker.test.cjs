@@ -180,7 +180,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.28');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.29');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 1);
 });
@@ -1687,6 +1687,12 @@ test('dashboard summary is admin-only and aggregates current business-year metri
   }), harness.env);
   assert.equal(sellerResponse.status, 403);
   assert.equal((await sellerResponse.json()).error, 'admin_required');
+  const sellerDetailsResponse = await handleRequest(new Request(
+    'https://dev.example/api/v3/dashboard-details?year=2026',
+    { headers: { authorization: 'Bearer ' + harness.token } }
+  ), harness.env);
+  assert.equal(sellerDetailsResponse.status, 403);
+  assert.equal((await sellerDetailsResponse.json()).error, 'admin_required');
 
   harness.database.prepare("UPDATE utilisateurs SET role='admin' WHERE user_id=?")
     .run('TEST_USER_JEROME');
@@ -1707,6 +1713,12 @@ test('dashboard summary is admin-only and aggregates current business-year metri
   const baselineResponse = await request();
   assert.equal(baselineResponse.status, 200);
   const baseline = (await baselineResponse.json()).summary;
+  const baselineDetailsResponse = await handleRequest(new Request(
+    'https://dev.example/api/v3/dashboard-details?year=2026',
+    { headers: { authorization: 'Bearer ' + adminToken } }
+  ), harness.env);
+  assert.equal(baselineDetailsResponse.status, 200);
+  const baselineDetails = (await baselineDetailsResponse.json()).details;
 
   const addTransaction = ({ id, date, total, mode = 'ESP', paymentStatus = 'PAYE',
     status = 'validee', cash = '', card = '', cheque = '', ticket = '[]', dayId = '' }) => {
@@ -1718,13 +1730,24 @@ test('dashboard summary is admin-only and aggregates current business-year metri
     ).run(id, date, dayId, mode, paymentStatus, total, total, status, ticket, cash, card, cheque);
   };
 
+  harness.database.prepare(
+    "INSERT INTO missions_vente (mission_id, nom, _source_row_number, _source_values_json, _source_import_id) " +
+    "VALUES ('TEST_DASH_EVENT', 'Évènement synthétique', 0, '{}', 'dashboard-details-test')"
+  ).run();
+  harness.database.prepare(
+    "INSERT INTO journees_vente (journee_id, mission_id, stock_mission_id, date, jour_label, statut, " +
+    "_source_row_number, _source_values_json, _source_import_id) " +
+    "VALUES ('TEST_DASH_DAY_1', 'TEST_DASH_EVENT', 'TEST_DASH_STOCK', '2026-12-05', 'J1', 'Clôturée', 0, '{}', 'dashboard-details-test'), " +
+    "('TEST_DASH_DAY_2', 'TEST_DASH_EVENT', 'TEST_DASH_STOCK', '2026-12-06', 'J2', 'Clôturée', 0, '{}', 'dashboard-details-test')"
+  ).run();
+
   addTransaction({
     id: 'TEST_DASH_TX_LINKED', date: '2025-12-05T10:00:00+01:00', total: '25.50',
-    dayId: 'TEST_DAY_20261205'
+    dayId: 'TEST_DASH_DAY_1'
   });
   addTransaction({
-    id: 'TEST_DASH_TX_TICKET', date: '2026-12-06T10:00:00+01:00', total: '11.75',
-    ticket: JSON.stringify([{ type: 'bottle', sku_id: 'TEST_DASH_TICKET_SKU' }])
+    id: 'TEST_DASH_TX_TICKET', date: '2026-12-06T10:00:00+01:00', total: '11.75', dayId: 'TEST_DASH_DAY_2',
+    ticket: JSON.stringify([{ type: 'bottle', sku_id: 'TEST_DASH_TICKET_SKU', parfum_code: 'TEST_DASH_TICKET', parfum_nom: 'Produit ancien', format_cl: 20, quantity: 2 }])
   });
   addTransaction({
     id: 'TEST_DASH_TX_PARTIAL', date: '2026-12-06T11:00:00+01:00', total: '100.00',
@@ -1735,7 +1758,7 @@ test('dashboard summary is admin-only and aggregates current business-year metri
     status: 'annulée'
   });
   harness.database.prepare(
-    "INSERT INTO ventes_lignes (ligne_id, transaction_id, journee_id, sku_id, quantite, statut, " +
+    "INSERT INTO ventes_lignes (ligne_id, transaction_id, journee_id, sku_id, parfum_code, parfum_nom, format_cl, quantite, statut, " +
     "_source_row_number, _source_values_json, _source_import_id) " +
     "VALUES ('TEST_DASH_LINE', 'TEST_DASH_TX_LINKED', 'TEST_DAY_20261205', " +
     "'TEST_DASH_LINE_SKU', '1', 'valide', 0, '{}', 'dashboard-summary-test')"
@@ -1743,7 +1766,7 @@ test('dashboard summary is admin-only and aggregates current business-year metri
   harness.database.prepare(
     "INSERT INTO frais (frais_id, date, journee_id, montant_ttc, statut, _source_row_number, " +
     "_source_values_json, _source_import_id) VALUES ('TEST_DASH_FEE', '2025-01-01', " +
-    "'TEST_DAY_20261205', '2.50', 'validee', 0, '{}', 'dashboard-summary-test')"
+    "'TEST_DASH_DAY_1', '2.50', 'validee', 0, '{}', 'dashboard-summary-test')"
   ).run();
   harness.database.prepare(
     "INSERT INTO missions_stock (mission_id, date_debut, date_fin, statut, _source_row_number, " +
@@ -1778,4 +1801,33 @@ test('dashboard summary is admin-only and aggregates current business-year metri
   assert.equal(result.summary.stock_prepare, baseline.stock_prepare + 4);
   assert.equal(result.summary.journees_cloturees, baseline.journees_cloturees + 1);
   assert.equal(Object.hasOwn(result, 'transactions'), false);
+  const detailsResponse = await handleRequest(new Request(
+    'https://dev.example/api/v3/dashboard-details?year=2026',
+    { headers: { authorization: 'Bearer ' + adminToken } }
+  ), harness.env);
+  assert.equal(detailsResponse.status, 200);
+  const detailPayload = await detailsResponse.json();
+  assert.equal(detailPayload.ok, true);
+  assert.equal(detailPayload.source, 'd1_aggregate');
+  assert.equal(detailPayload.year, 2026);
+  assert.equal(detailPayload.details.monthly.length, 12);
+  const december = detailPayload.details.monthly.find((month) => month.month === 12);
+  const baselineDecember = baselineDetails.monthly.find((month) => month.month === 12);
+  assert.equal(december.ticket_count - baselineDecember.ticket_count, 2);
+  assert.equal(december.revenue_cents - baselineDecember.revenue_cents, 3725);
+  assert.equal(december.fee_count - baselineDecember.fee_count, 1);
+  assert.equal(december.expenses_cents - baselineDecember.expenses_cents, 250);
+  const dayOne = detailPayload.details.days.find((day) => day.journee_id === 'TEST_DASH_DAY_1');
+  const dayTwo = detailPayload.details.days.find((day) => day.journee_id === 'TEST_DASH_DAY_2');
+  assert.equal(dayOne.event_name, 'Évènement synthétique');
+  assert.equal(dayOne.revenue_cents, 2550);
+  assert.equal(dayOne.ticket_count, 1);
+  assert.equal(dayOne.expenses_cents, 250);
+  assert.equal(dayTwo.revenue_cents, 1175);
+  assert.equal(dayTwo.ticket_count, 1);
+  const lineProduct = detailPayload.details.products.find((item) => item.sku_id === 'TEST_DASH_LINE_SKU');
+  const legacyProduct = detailPayload.details.products.find((item) => item.sku_id === 'TEST_DASH_TICKET_SKU');
+  assert.equal(lineProduct.quantite, 1);
+  assert.equal(legacyProduct.quantite, 2);
+  assert.equal(Object.hasOwn(detailPayload, 'transactions'), false);
 });

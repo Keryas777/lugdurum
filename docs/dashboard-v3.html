@@ -7,7 +7,7 @@
     <title>Lugdurum — Dashboard V3</title>
     <link rel="stylesheet" href="./style.css?v=25" />
     <link rel="stylesheet" href="./dashboard.css?v=3" />
-    <link rel="stylesheet" href="./dashboard-v3.css?v=1" />
+    <link rel="stylesheet" href="./dashboard-v3.css?v=2" />
     <script>
       (() => {
         const localHosts = new Set(["localhost", "127.0.0.1"]);
@@ -23,7 +23,7 @@
       })();
     </script>
     <script src="./lugdurum-v3-auth.js?v=1" defer></script>
-    <script src="./dashboard-v3.js?v=1" defer></script>
+    <script src="./dashboard-v3.js?v=2" defer></script>
   </head>
   <body class="page-dashboard">
     <div class="appShell dashboardShell">
@@ -84,6 +84,33 @@
             <article class="dashboardStatCard"><span>Bouteilles préparées</span><strong id="v3DashboardPrepared">—</strong></article>
             <article class="dashboardStatCard"><span>Journées clôturées</span><strong id="v3DashboardClosedDays">—</strong></article>
           </div>
+          <section id="v3DashboardMonthlySection" class="v3DashboardDetailSection" hidden>
+            <h3>Évolution mensuelle</h3>
+            <div class="v3DashboardTableWrap">
+              <table class="v3DashboardTable">
+                <thead><tr><th>Mois</th><th>Chiffre d’affaires</th><th>Tickets</th><th>Frais</th></tr></thead>
+                <tbody id="v3DashboardMonths"></tbody>
+              </table>
+            </div>
+          </section>
+          <section id="v3DashboardProductsSection" class="v3DashboardDetailSection" hidden>
+            <h3>Produits vendus</h3>
+            <div class="v3DashboardTableWrap">
+              <table class="v3DashboardTable">
+                <thead><tr><th>Parfum</th><th>Format</th><th>Quantité</th></tr></thead>
+                <tbody id="v3DashboardProductRows"></tbody>
+              </table>
+            </div>
+          </section>
+          <section id="v3DashboardDaysSection" class="v3DashboardDetailSection" hidden>
+            <h3>Évènements et journées</h3>
+            <div class="v3DashboardTableWrap">
+              <table class="v3DashboardTable">
+                <thead><tr><th>Évènement</th><th>Journée</th><th>Chiffre d’affaires</th><th>Tickets</th><th>Frais</th></tr></thead>
+                <tbody id="v3DashboardDayRows"></tbody>
+              </table>
+            </div>
+          </section>
           <p id="v3DashboardStatus" class="dashboardStatus" role="status"></p>
         </section>
       </main>

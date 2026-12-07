@@ -38,6 +38,36 @@ async function installMocks(page, role, calls) {
       });
       return;
     }
+    if (url.pathname === '/api/v3/dashboard-details') {
+      expect(request.headers().authorization).toBe('Bearer ' + accessToken);
+      if (role !== 'admin') {
+        await route.fulfill({
+          status: 403,
+          headers: { ...cors, 'content-type': 'application/json' },
+          body: JSON.stringify({ ok: false, error: 'admin_required' })
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'private, no-store' },
+        body: JSON.stringify({
+          ok: true, source: 'd1_aggregate', year: Number(url.searchParams.get('year')),
+          details: {
+            monthly: Array.from({ length: 12 }, (_, index) => ({
+              month: index + 1, revenue_cents: index === 11 ? 123450 : 0,
+              ticket_count: index === 11 ? 42 : 0, expenses_cents: index === 11 ? 6789 : 0,
+              fee_count: index === 11 ? 7 : 0
+            })),
+            days: [{ journee_id: 'TEST_DAY_DASH', date: '2026-12-06', jour_label: 'J1',
+              event_name: 'Marché synthétique', revenue_cents: 123450, ticket_count: 42,
+              expenses_cents: 6789, fee_count: 7 }],
+            products: [{ sku_id: 'TEST_SKU_DASH', parfum_nom: 'Vanille test', format_cl: 50, quantite: 4 }]
+          }
+        })
+      });
+      return;
+    }
     if (url.pathname === '/api/v3/dashboard-summary') {
       expect(request.headers().authorization).toBe('Bearer ' + accessToken);
       if (role !== 'admin') {
@@ -96,13 +126,19 @@ test('dashboard V3 lit uniquement les agrégats D1 avec une session admin locale
   await expect(page.locator('#v3DashboardTickets')).toHaveText('42');
   await expect(page.locator('#v3DashboardContent')).toBeVisible();
   await expect(page.locator('#v3DashboardStatus')).toContainText('année métier 2026');
+  await expect(page.locator('#v3DashboardMonths tr[data-month="12"]')).toContainText('1\u202f234,50');
+  await expect(page.locator('#v3DashboardProductRows tr[data-sku="TEST_SKU_DASH"]')).toContainText('Vanille test');
+  await expect(page.locator('#v3DashboardDayRows tr[data-journee="TEST_DAY_DASH"]')).toContainText('Marché synthétique');
   await expect.poll(() => calls.filter(call => call.pathname === '/api/v3/dashboard-summary').length).toBe(1);
+  await expect.poll(() => calls.filter(call => call.pathname === '/api/v3/dashboard-details').length).toBe(1);
   expect(calls.filter(call => call.pathname === '/api/v3/dashboard-summary')[0].url.searchParams.get('year')).toBe('2026');
 
   await page.locator('#v3DashboardYear').fill('2025');
   await page.locator('#v3DashboardRefresh').click();
   await expect.poll(() => calls.filter(call => call.pathname === '/api/v3/dashboard-summary').length).toBe(2);
+  await expect.poll(() => calls.filter(call => call.pathname === '/api/v3/dashboard-details').length).toBe(2);
   expect(calls.filter(call => call.pathname === '/api/v3/dashboard-summary')[1].url.searchParams.get('year')).toBe('2025');
+  expect(calls.filter(call => call.pathname === '/api/v3/dashboard-details')[1].url.searchParams.get('year')).toBe('2025');
 
   const storage = await page.evaluate(() => ({
     sales: localStorage.getItem('lugdurum_transactions_cache'),
@@ -131,4 +167,5 @@ test('dashboard V3 refuse de montrer les agrégats à un vendeur', async ({ page
   await expect(page.locator('#v3DashboardStatus')).toContainText('réservée au compte administrateur');
   await expect(page.locator('#v3DashboardContent')).toBeHidden();
   expect(calls.some(call => call.pathname === '/api/v3/dashboard-summary')).toBe(false);
+  expect(calls.some(call => call.pathname === '/api/v3/dashboard-details')).toBe(false);
 });

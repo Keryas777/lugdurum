@@ -133,3 +133,66 @@
     grid-template-columns: 1fr;
   }
 }
+
+
+.v3DashboardDetailSection {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, .72);
+}
+
+.v3DashboardDetailSection[hidden] {
+  display: none !important;
+}
+
+.v3DashboardDetailSection h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 1.05rem;
+}
+
+.v3DashboardTableWrap {
+  width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
+.v3DashboardTable {
+  width: 100%;
+  min-width: 420px;
+  border-collapse: collapse;
+  color: var(--text);
+  font-size: .88rem;
+}
+
+.v3DashboardTable th,
+.v3DashboardTable td {
+  padding: 9px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.v3DashboardTable th {
+  color: var(--muted);
+  font-size: .76rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.v3DashboardTable td:last-child,
+.v3DashboardTable th:last-child {
+  text-align: right;
+}
+
+.v3DashboardTable tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.v3DashboardTable td {
+  overflow-wrap: anywhere;
+}

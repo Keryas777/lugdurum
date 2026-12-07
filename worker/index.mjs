@@ -2,9 +2,9 @@ import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 import { buildHomeDataResponse_ } from "./home-data.mjs";
 import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
-import { readDashboardSummary } from "./dashboard-summary.mjs";
+import { readDashboardSummary, readDashboardDetails } from "./dashboard-summary.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.28";
+const API_VERSION = "lugdurum-api-v3-dev.29";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -3045,6 +3045,8 @@ export async function handleRequest(request, env = {}) {
     response = await readHomeData(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/dashboard-summary") {
     response = await readDashboardSummary(url, env, databaseUser.user);
+  } else if (request.method === "GET" && url.pathname === "/api/v3/dashboard-details") {
+    response = await readDashboardDetails(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/cloture-data") {
     response = await readClosureData(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/frais-data") {

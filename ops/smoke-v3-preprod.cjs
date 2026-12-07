@@ -24,7 +24,7 @@ async function main() {
 
   const health = await request("/api/v3/health");
   assert(health.response.status === 200 && health.payload?.environment === "development" && health.payload?.database === "ready" &&
-    health.payload?.api_version === "lugdurum-api-v3-dev.28" && health.payload?.schema_version === "0005",
+    health.payload?.api_version === "lugdurum-api-v3-dev.29" && health.payload?.schema_version === "0005",
     "Santé Worker/D1 incorrecte");
 
   const allowedPreflight = await request("/api/v3/auth/login", {
