@@ -83,8 +83,8 @@ const mockPageNetwork = async (page, role = 'admin', includeOrders = false) => {
       const table = url.searchParams.get('tables');
       const rowsByTable = {
         clients: [client], catalogue: products,
-        commandes_pro: includeOrders ? orders : [],
-        commandes_pro_lignes: includeOrders ? orderLines : [],
+        commandesPro: includeOrders ? orders : [],
+        commandesLignes: includeOrders ? orderLines : [],
         documents: includeOrders ? orderDocuments : []
       };
       expect(Object.keys(rowsByTable)).toContain(table);
@@ -200,7 +200,7 @@ test('pro-orders V3 affiche le cycle et les quantités depuis le cache IDB avec 
   expect(local.orders).toHaveLength(12);
   expect(local.lines).toHaveLength(12);
   expect(local.documents).toHaveLength(1);
-  for (const table of ['commandes_pro', 'commandes_pro_lignes', 'documents']) {
+  for (const table of ['commandesPro', 'commandesLignes', 'documents']) {
     expect(calls.some((call) => call.pathname === '/api/v3/core-data' && call.tables === table)).toBe(true);
   }
 });
