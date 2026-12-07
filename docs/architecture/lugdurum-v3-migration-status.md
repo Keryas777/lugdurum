@@ -2,40 +2,40 @@
 
 ## Reprise autonome — checkpoint courant
 
-La branche `work/lugdurum-v3-indexeddb-d1` reste liée à la PR #78, ouverte, en brouillon et non fusionnée. HEAD vérifié : `e34dd42636e37c32d189a0a243bfc6347b802bb6`. `main`, la production et GitHub Pages n'ont pas été modifiés.
+PR #78 est ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-indexeddb-d1`. Code candidat vérifié : `34787af0b84afc6482ff8701821b041e5009cca9`. Aucun changement de `main`, production ou GitHub Pages.
 
 ### État réel de préproduction
 
-- Compte explicitement sélectionné : Cloudflare `lugdurum@gmail.com` (ID `e2d01eb15dd9753c10ea381c46421cb6`). Worker `lugdurum-api-v3-dev`, déploiement `03cd787b-fe51-4cdc-8c15-b98679c810c6`, version Worker #37 / API `.38`, 100 % du trafic depuis le 7 décembre à 21:04, heure de Paris.
-- Le déploiement conserve les bindings `AUTH_SECRET`, `CORS_ORIGINS` limité à localhost, D1 `lugdurum-v3-dev` et `ENVIRONMENT=development`. Le flag `IMPORT_WRITE_ENABLED` est absent : l'import reste fermé en préproduction.
-- D1 `lugdurum-v3-dev` (UUID `9d65d0be-1e1b-440a-8c37-fa927956800a`) : migration `0006` appliquée; 35 tables. La base contient 11 lignes métier synthétiques provenant des essais antérieurs, trois `import_runs` synthétiques terminés et zéro reçu dans `import_batch_receipts`. Cette base n'est pas vide. Aucune ligne de Google Sheets ou donnée métier réelle n'a été importée.
-- La route d'import `.38` est admin-only, limitée à `ENVIRONMENT=development` et à un flag absent par défaut. Elle valide des lots typés de 1–50 lignes (corps max. 256 Kio), insère sans écraser, enregistre un reçu fingerprinté et permet de relire l'état et les comptes. Le préflight bloque si une requête D1 échoue, si les résultats sont incomplets, si une clé entre en collision ou si une référence manque. Le CLI exige un rapport réussi, une confirmation exacte et une URL fixe du Worker Lugdurum de développement.
-- La chaîne d'import n'est pas encore complète : aucun export réel Sheets n'a été préparé, aucun lot réel n'a été écrit, la vérification actuelle compare les nombres de lignes et aucun rollback d'import dédié n'existe.
+- Compte Cloudflare explicitement sélectionné : `lugdurum@gmail.com` (ID `e2d01eb15dd9753c10ea381c46421cb6`). Worker `lugdurum-api-v3-dev`, version #38 / API `.39`, déploiement `dd636f80-152e-4873-8a95-ba6130e82d1a`, 100 % du trafic.
+- Le Worker garde `AUTH_SECRET`, `CORS_ORIGINS` limité à localhost, D1 `lugdurum-v3-dev` et `ENVIRONMENT=development`. `IMPORT_WRITE_ENABLED` et les autres gates métier/paiement sont absents.
+- D1 `lugdurum-v3-dev` (UUID `9d65d0be-1e1b-440a-8c37-fa927956800a`) : version `0007`. Le dernier contrôle SQLite compte 41 tables au total, dont les tables techniques et les tables source. Les 11 lignes métier présentes restent synthétiques; `import_runs` contient trois exécutions synthétiques; `import_batch_receipts` et `import_rollback_receipts` contiennent zéro ligne. Aucun export ou import réel Google Sheets n'a été effectué.
+- Le rollback .39 exige un administrateur, le gate de développement, l'identifiant de confirmation exact et un motif. Une transaction D1 marque le run, inscrit un tombstone d'audit avec les nombres par table, supprime uniquement les lignes portant ce `_source_import_id`, puis enlève les reçus et le run. Le tombstone bloque une réapplication et rend le rejeu du rollback idempotent.
+- Le CLI `rollback:v3:import` n'envoie rien si l'identifiant confirmé ne correspond pas. La cible réseau reste strictement le Worker de développement Lugdurum. Aucun endpoint de rollback de données métier ou de production n'a été ouvert.
 
 ### Vérifications et CI
 
-- La CI du HEAD `0bcb67f7...` avait 422/424 tests passants. Les deux défauts étaient isolés : attente de l'API `.37` au lieu de `.38`, puis variable `schema` non définie dans le test de collision d'import. Ils sont corrigés dans `e34dd426...`.
-- Les runs déclenchés sur `e34dd426...` sont en cours : migration `47907336442`, smoke lecture seule `47907336406`, navigateur vendeur `47907336460`; la vérification vente rapide `47907336414` a réussi. Les résultats doivent être relus avant toute affirmation de succès.
-- Le dernier smoke terminé sur le code antérieur a été déclaré vert par GitHub, mais son journal précise qu'il a ignoré l'authentification, faute de secrets synthétiques. Il ne prouve donc pas un login réel. La health directe du nouvel endpoint .38 reste à confirmer par la CI.
-- Le navigateur stock `47906275070` était encore en cours au dernier contrôle après réussite des répétitions offline sur WebKit iPhone; ses assertions multi-navigateur restent à obtenir.
-- Les contrôles syntaxiques du Worker, des scripts d'import et des tests ont réussi. L'exécuteur local de cette session est indisponible; les suites Node/Playwright sont exécutées par les workflows GitHub Actions, pas simulées localement.
+- Suite métier + V3 sur le candidat .39 : **428/428 tests réussis**, génération de schéma déterministe réussie. Le premier passage a ensuite échoué uniquement sur la health, car le Worker .38 / D1 0006 était encore actif; la migration 0007 et le déploiement .39 ont depuis été appliqués. Le rerun du job health est en cours.
+- Vérification vente rapide `47911216415` et Apps Script en lecture de vérification `47911216716` réussies.
+- Smoke `47911216321` terminé comme workflow mais le journal indique que la connexion est ignorée si les secrets synthétiques ne sont pas configurés; ne pas présenter ce résultat comme une authentification réelle.
+- E2E vendeur `47911216308` sur le candidat .39 est encore en cours sur les profils navigateur. L'essai antérieur `47906275070` a échoué dans un seul cas : l'application de préparation restait cachée après rechargement et reconnexion en ligne, avant le passage hors ligne. Cette reprise reste à corriger ou à confirmer non fluctuante.
+- Les suites Node exécutées par GitHub Actions passent; l'exécuteur local de cette session est indisponible, donc aucune exécution locale n'est revendiquée.
 
 ### Prochaine reprise technique
 
-1. Lire les résultats des workflows sur le HEAD `e34dd426...`, corriger les échecs confirmés et attendre une CI verte sur le HEAD final.
-2. Ajouter et tester le rollback/reprise des lots, ainsi qu'une vérification d'intégrité plus forte que les seuls comptes. Garder le gate absent pendant les changements.
-3. Préparer un export Google Sheets en lecture seule, comparer ses en-têtes/relations au schéma et produire un rapport sans exposer de lignes dans les logs. Ne charger aucune donnée réelle tant que le préflight n'est pas complet et sans conflit.
-4. Compléter le flux d'import contrôlé, sa réconciliation et sa preuve de reprise; l'exécution en D1 doit rester limitée au compte dev, avec gate explicite temporaire et contrôle après chaque lot.
-5. Continuer les domaines de la matrice qui ne disposent pas encore du parcours V3 complet, notamment synchronisation/conflits, documents, évènements/journées, clients/commandes et offline intégral.
-6. Établir un benchmark V2/V3 reproductible et documenter le rollback global de préproduction. Actualiser ce checkpoint, la matrice, le contrat et la description de PR après chaque lot.
+1. Vérifier la conclusion du rerun health .39/D1 0007 et du navigateur `47911216308`; corriger la reprise de préparation si elle échoue à nouveau.
+2. Finir l'export Sheets en lecture seule et son préflight complet sans afficher les lignes dans les logs; vérifier les clés, références, collisions, colonnes et totaux.
+3. Tester l'application par petits lots synthétiques dans une base dédiée ou après validation de l'export. En D1 actuelle, le gate demeure absent; aucune donnée réelle ne doit être chargée avant la réconciliation et la preuve de rollback/reprise.
+4. Renforcer la réconciliation post-import au-delà des seuls comptes (empreintes/contenu par lot), tester interruption/reprise/rollback en SQLite puis en développement.
+5. Continuer les modules partiels de la matrice, établir un benchmark reproductible V2/V3 et documenter le retour arrière global.
+6. Actualiser ce journal, la matrice, le contrat API et le corps de PR à chaque jalon.
 
 ### Contraintes permanentes
 
 - Ne pas fusionner dans `main`, publier GitHub Pages ou modifier la production.
 - Ne pas écrire dans Google Sheets ni redéployer Apps Script. Un export Sheets en lecture seule peut servir au préflight.
-- Aucun paiement réel, aucune dépense, aucun gate de vente, métier, paiement ou production ouvert.
+- Aucun paiement réel, aucune dépense, aucun gate vente/métier/paiement/production ouvert.
 - Utiliser uniquement Cloudflare Lugdurum (`lugdurum@gmail.com`), Worker `lugdurum-api-v3-dev`, D1 `lugdurum-v3-dev`; ne jamais utiliser le compte Cloudflare MSF.
-- Les essais D1 restent synthétiques tant que l'export réel n'a pas passé les contrôles de structure, références, doublons et collisions. Ne jamais écraser une ligne existante.
+- Ne jamais écraser une ligne D1 existante. Les essais restent synthétiques tant que les données source n'ont pas passé tous les contrôles.
 - Continuer sans validation intermédiaire. Seule la mise en production attend la validation humaine.
 
 ## Historique antérieur
