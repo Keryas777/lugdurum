@@ -273,7 +273,10 @@ test('un vendeur ne lit aucune table de préparation réservée à l’administr
   expect(calls.filter(call => call.pathname === '/api/v3/core-data')).toHaveLength(0);
 });
 
-test('la page stock reprend son shell et un brouillon IndexedDB après rechargement hors ligne', async ({ page }) => {
+test.describe('reprise du shell V3 hors ligne', () => {
+  test.use({ serviceWorkers: 'allow' });
+
+  test('la page stock reprend son shell et un brouillon IndexedDB après rechargement hors ligne', async ({ page }) => {
   test.setTimeout(60000);
   const mock = await mockWorker(page, { kind: 'create' });
   await openStockPrep(page, '&journee_id=TEST_DAY_STOCK_A');
@@ -313,4 +316,5 @@ test('la page stock reprend son shell et un brouillon IndexedDB après rechargem
   expect(saved.operations[0].payload.mission_stock.stock_prepare).toBe(true);
   expect(saved.localKeys).toEqual([]);
   expect(mock.calls.filter(call => call.method === 'POST').map(call => call.pathname)).toEqual(['/api/v3/auth/login', '/api/v3/auth/login']);
+}  });
 });
