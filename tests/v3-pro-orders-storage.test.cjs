@@ -42,6 +42,92 @@ function orderBundle(suffix = '001') {
 const operation = (suffix) => ({ operation_id: 'op:pro-order:' + suffix, type: 'pro-order.save',
   user_id: 'TEST_ADMIN', created_at: '2026-12-06T10:00:00.000Z' });
 
+
+function activityBundle(suffix, values = {}) {
+  const commandeId = 'CP_ACTIVITY_' + suffix;
+  const clientId = values.clientId || 'TEST_CLIENT_ACTIVITY';
+  const skuId = values.skuId || 'SKU_ACTIVITY';
+  const deposit = Number(values.deposit || 0), sold = Number(values.sold || 0);
+  const returned = Number(values.returned || 0);
+  const amountCents = Number(values.amountCents ?? sold * 1800);
+  const money = (cents) => (cents / 100).toFixed(2);
+  const timestamp = '2026-12-07T10:00:00.000Z';
+  const commande = {
+    commande_id: commandeId, client_id: clientId, type_operation: 'depot_vente_complet',
+    date_commande: '2026-12-07', date_livraison_prevue: '2026-12-08',
+    statut: sold ? 'a_facturer' : 'stock_mis_a_jour',
+    montant_total_ttc: money(amountCents), montant_total_ht: money(amountCents),
+    taux_tva: '0', montant_tva: '0', mode_paiement: 'VIR',
+    paiement_statut: 'a_regler', note: 'DEPOT_VENTE_REAPPRO',
+    created_at: timestamp, updated_at: timestamp
+  };
+  const ligne = {
+    commande_ligne_id: commandeId + '_LINE', commande_id: commandeId, sku_id: skuId,
+    quantite: deposit + sold + returned, quantite_deposee: deposit, quantite_vendue: sold,
+    quantite_reprise: returned, quantite_facturee: sold,
+    prix_unitaire_ttc: sold ? '18.00' : '0.00', prix_unitaire_ht: sold ? '18.00' : '0.00',
+    taux_tva: '0', total_ligne_ttc: money(amountCents), total_ligne_ht: money(amountCents),
+    note: '', created_at: timestamp, updated_at: timestamp
+  };
+  const document = sold ? {
+    document_id: 'DOC_' + commandeId, type_document: 'facture', client_id: clientId,
+    commande_id: commandeId, numero_document: '', date_document: '2026-12-07',
+    date_echeance: '2026-12-08', statut: 'facture_a_creer', prestataire: '',
+    prestataire_document_id: '', pdf_url: '', montant_ttc: money(amountCents),
+    montant_ht: money(amountCents), taux_tva: '0', montant_tva: '0',
+    email_envoye_at: '', prestataire_payload_json: '{"source":"DEPOT_VENTE_REAPPRO"}',
+    note: 'À créer ultérieurement.', created_at: timestamp, updated_at: timestamp
+  } : null;
+  return { expected_revisions: { client: 1 }, commande, lignes: [ligne], document };
+}
+
+const activityOperation = (suffix) => ({
+  operation_id: 'op:pro-order-activity:' + suffix, type: 'pro-order.activity',
+  user_id: 'TEST_ADMIN', created_at: '2026-12-07T10:00:00.000Z'
+});
+
+test('pro-order activity persists a deposit and sales bundle atomically in IndexedDB and confirms optional invoice placeholder', async () => {
+  const storage = makeStorage();
+  const clientId = 'TEST_CLIENT_ACTIVITY';
+  await storage.putEntities({
+    clients: [{ client_id: clientId, _server_revision: 1, _v3_sync_state: 'synced' }],
+    commandes_pro: [{ commande_id: 'CP_ACTIVITY_PRIOR', client_id: clientId,
+      statut: 'stock_mis_a_jour', _server_revision: 1, _v3_sync_state: 'synced' }],
+    commandes_pro_lignes: [{ commande_ligne_id: 'CP_ACTIVITY_PRIOR_LINE',
+      commande_id: 'CP_ACTIVITY_PRIOR', sku_id: 'SKU_ACTIVITY',
+      quantite: 5, quantite_deposee: 5, quantite_vendue: 0, quantite_reprise: 0,
+      quantite_facturee: 0, total_ligne_ttc: 0, total_ligne_ht: 0,
+      prix_unitaire_ttc: 0, prix_unitaire_ht: 0, taux_tva: 0 }]
+  });
+  const bundle = activityBundle('SALE', { clientId, deposit: 2, sold: 2, returned: 1, amountCents: 3600 });
+  const op = activityOperation('SALE');
+  const saved = await storage.persistProOrderActivityBundle(bundle, op);
+  assert.equal(saved.saved, true);
+  assert.equal((await storage.getAll('commandes_pro')).length, 2);
+  assert.equal((await storage.getAll('commandes_pro_lignes')).length, 2);
+  assert.equal((await storage.getAll('documents')).length, 1);
+  assert.equal((await storage.getAll('pending_operations')).find((row) => row.type === 'pro-order.activity').state, 'pending');
+  const receipt = { status: 'confirmed', revisions: { commande: 1, document: 1,
+    lignes: { CP_ACTIVITY_SALE_LINE: 1 } }, server_cursor: 21, updated_at: '2026-12-07T11:00:00.000Z' };
+  const confirmed = await storage.confirmProOrderActivityOperation(op.operation_id, receipt);
+  assert.equal(confirmed.confirmed, true);
+  assert.equal((await storage.getAll('commandes_pro')).find((row) => row.commande_id === 'CP_ACTIVITY_SALE')._v3_sync_state, 'synced');
+  assert.equal((await storage.getAll('documents'))[0].statut, 'facture_a_creer');
+  assert.equal((await storage.getAll('pending_operations')).find((row) => row.operation_id === op.operation_id).state, 'confirmed');
+});
+
+test('pro-order activity refuses sales exceeding cached customer stock before writing', async () => {
+  const storage = makeStorage();
+  const clientId = 'TEST_CLIENT_NO_STOCK';
+  await storage.putEntities({ clients: [{ client_id: clientId, _server_revision: 1, _v3_sync_state: 'synced' }] });
+  const bundle = activityBundle('NO_STOCK', { clientId, sold: 1, amountCents: 1800 });
+  await assert.rejects(storage.persistProOrderActivityBundle(bundle, activityOperation('NO_STOCK')), /stock client insuffisant/i);
+  assert.equal((await storage.getAll('commandes_pro')).length, 0);
+  assert.equal((await storage.getAll('commandes_pro_lignes')).length, 0);
+  assert.equal((await storage.getAll('documents')).length, 0);
+  assert.equal((await storage.getAll('pending_operations')).length, 0);
+});
+
 test('pro-order bundle validates its client revision and persists order, lines and document atomically', async () => {
   const storage = makeStorage();
   const bundle = orderBundle('001');
