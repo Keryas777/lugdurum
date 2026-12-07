@@ -56,7 +56,7 @@ async function signedToken(secret, claims) {
   return `${message}.${Buffer.from(signature).toString('base64url')}`;
 }
 
-async function saleHarness({ enabled = true, businessWritesEnabled = false, clientsWriteEnabled = false, proOrdersWriteEnabled = false, paymentAttemptsEnabled = false,
+async function saleHarness({ enabled = true, businessWritesEnabled = false, clientsWriteEnabled = false, proOrdersWriteEnabled = false, productionWriteEnabled = false, paymentAttemptsEnabled = false,
   paymentCancellationsEnabled = false, sumupVerificationEnabled = false, sumupConfigured = false, sumupFetch } = {}) {
   const database = new DatabaseSync(':memory:');
   database.exec(schemaSql);
@@ -78,6 +78,7 @@ async function saleHarness({ enabled = true, businessWritesEnabled = false, clie
     BUSINESS_WRITE_ENABLED: businessWritesEnabled ? 'true' : 'false',
     CLIENTS_WRITE_ENABLED: clientsWriteEnabled ? 'true' : 'false',
     PRO_ORDERS_WRITE_ENABLED: proOrdersWriteEnabled ? 'true' : 'false',
+    PRODUCTION_WRITE_ENABLED: productionWriteEnabled ? 'true' : 'false',
     PAYMENT_ATTEMPTS_WRITE_ENABLED: paymentAttemptsEnabled ? 'true' : 'false',
     PAYMENT_CANCELLATIONS_WRITE_ENABLED: paymentCancellationsEnabled ? 'true' : 'false',
     SUMUP_VERIFICATION_ENABLED: sumupVerificationEnabled ? 'true' : 'false',
@@ -696,6 +697,83 @@ test('fee writes stay disabled unless the isolated business-write gate is explic
   assert.equal((await response.json()).error, 'business_write_disabled');
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM frais WHERE frais_id=?').get('TEST_FEE_DISABLED').n, 0);
   assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='fee.upsert'").get().n, 0);
+});
+
+function productionRecipeBundle(suffix = '001') {
+  const recipeId = 'TEST_RECIPE_V3_' + suffix;
+  const timestamp = '2026-12-07T10:00:00.000Z';
+  return {
+    operation_id: 'op:production-recipe-' + suffix,
+    bundle_type: 'recipe',
+    rows: [
+      { table: 'recettes', expected_revision: 0, row: {
+        recette_id: recipeId, nom: 'Orange cannelle fixture', parfum_code: 'TEST_OC',
+        parfum_nom: 'Orange cannelle', version: 'V1', annee_reference: '2026',
+        statut: 'brouillon', type_recette: 'arrangement', description: 'Fixture synthétique',
+        volume_reference_l: '1', sucre_cible_g_l: '0', dilution_cible_pct: '0',
+        volume_final_cible_l: '1', temps_maceration_jours: '30',
+        created_at: timestamp, updated_at: timestamp
+      } },
+      { table: 'recettes_ingredients', expected_revision: 0, row: {
+        recette_ingredient_id: 'TEST_RECIPE_ING_V3_' + suffix, recette_id: recipeId,
+        ingredient_id: 'TEST_ING_V3_' + suffix, nom_ingredient: 'Vanille fixture',
+        categorie: 'epice', quantite_par_litre_rhum: '10', unite: 'g',
+        ordre_affichage: '1', obligatoire: 'true', note: '',
+        created_at: timestamp, updated_at: timestamp
+      } }
+    ]
+  };
+}
+
+test('production writes stay disabled by default without changing D1', async () => {
+  const h = await saleHarness();
+  const body = productionRecipeBundle('GATE');
+  const response = await adminRequest(h, body, '/api/v3/sync/production');
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'production_write_disabled');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM recettes').get().n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM recettes_ingredients').get().n, 0);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='production.save'").get().n, 0);
+});
+
+test('recipe bundles are atomic, revision checked and idempotent in isolated D1', async () => {
+  const h = await saleHarness({ productionWriteEnabled: true });
+  const body = productionRecipeBundle('OK');
+  const response = await adminRequest(h, body, '/api/v3/sync/production');
+  assert.equal(response.status, 200, await response.clone().text());
+  const result = await response.json();
+  assert.equal(result.status, 'confirmed');
+  assert.equal(result.bundle_type, 'recipe');
+  assert.equal(Object.keys(result.revisions).length, 2);
+  assert.equal(h.database.prepare('SELECT _revision FROM recettes WHERE recette_id=?')
+    .get('TEST_RECIPE_V3_OK')._revision, 1);
+  assert.equal(h.database.prepare('SELECT _revision FROM recettes_ingredients WHERE recette_ingredient_id=?')
+    .get('TEST_RECIPE_ING_V3_OK')._revision, 1);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM change_log WHERE operation_id=?")
+    .get(body.operation_id).n, 2);
+  const replay = await adminRequest(h, body, '/api/v3/sync/production');
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).idempotent, true);
+  const stale = productionRecipeBundle('STALE');
+  stale.operation_id = 'op:production-recipe-stale';
+  stale.rows[0].row.recette_id = 'TEST_RECIPE_V3_OK';
+  stale.rows[1].row.recette_id = 'TEST_RECIPE_V3_OK';
+  const conflict = await adminRequest(h, stale, '/api/v3/sync/production');
+  assert.equal(conflict.status, 409);
+  assert.equal((await conflict.json()).error, 'production_revision_conflict');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM recettes').get().n, 1);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='production.save'").get().n, 1);
+});
+
+test('recipe bundles reject ingredients that point at another recipe before any write', async () => {
+  const h = await saleHarness({ productionWriteEnabled: true });
+  const body = productionRecipeBundle('BAD');
+  body.rows[1].row.recette_id = 'TEST_RECIPE_V3_OTHER';
+  const response = await adminRequest(h, body, '/api/v3/sync/production');
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, 'production_recipe_ingredient_mismatch');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM recettes').get().n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM recettes_ingredients').get().n, 0);
 });
 
 test('client sync remains disabled by default without changing D1', async () => {
