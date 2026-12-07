@@ -5,7 +5,7 @@ const config = window.LugdurumV3Config || {};
 const enabled = config.environment === "development" && config.modules?.closure === "v3" &&
   params.get("backend") === "v3" && ["localhost","127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase());
 const state = { data:null, day:null, stock:null, transactions:[], fees:[], rows:[], payments:[],
-  closure:null, pending:null, isServerClosed:false, hasOpening:false, busy:false, user:null };
+  closure:null, pending:null, blockingOperations:[], isServerClosed:false, hasOpening:false, busy:false, user:null };
 const qs = (s) => document.querySelector(s);
 const text = (s,v) => { const e=qs(s); if(e)e.textContent=String(v ?? ""); };
 const normalize = (v) => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase();
@@ -88,10 +88,27 @@ function render(){
   if(state.pending)setStatus("Clôture conservée dans IndexedDB · en attente du serveur · non confirmée dans D1.");
   else if(state.isServerClosed)setStatus("Cette journée possède déjà une clôture côté Worker. La prévisualisation reste en lecture seule.");
   else if(!state.hasOpening)setStatus("La préparation ou le report du stock manque; vérifie la mission.",true);
+  else if(state.blockingOperations.length)setStatus(state.blockingOperations.length+" opération(s) locale(s) de vente, frais, stock ou paiement restent à synchroniser; clôture bloquée.",true);
+  else if(state.data?.offline){const d=state.data.cache_fetched_at?new Intl.DateTimeFormat("fr-FR",{dateStyle:"short",timeStyle:"short"}).format(new Date(state.data.cache_fetched_at)):"date inconnue";setStatus("Worker indisponible · données restaurées depuis IndexedDB le "+d+". Toute clôture restera en attente du serveur et non confirmée dans D1.");}
   else setStatus("Données actualisées depuis le Worker. Le prochain enregistrement restera local.");
 }
 
-async function getPending(storage,dayId){return rows(await storage.getAll("pending_operations")).find(x=>x.type==="closure.save"&&String(x.payload?.cloture?.journee_id||"")===dayId&&x.state!=="confirmed")||null;}
+async function getPending(storage,dayId,userId){return rows(await storage.getAll("pending_operations",{limit:5000})).find(x=>x.type==="closure.save"&&String(x.payload?.cloture?.journee_id||"")===dayId&&String(x.user_id||"")===userId&&String(x.payload?.cloture?.user_id||"")===userId&&x.state!=="confirmed")||null;}
+async function getBlockingOperations(storage,dayId,stockId,userId){
+  const operations=rows(await storage.getAll("pending_operations",{limit:5000}));
+  return operations.filter(operation=>{
+    if(operation.state==="confirmed"||operation.type==="closure.save"||String(operation.user_id||"")&&String(operation.user_id)!==userId)return false;
+    const p=operation.payload||{},tx=p.transaction||{},fee=p.frais||{},closure=p.cloture||{},mission=p.mission_stock||p.missionStock||{};
+    const days=[p.journee,tx,fee,closure,...(Array.isArray(p.journees)?p.journees:[])].filter(Boolean).map(x=>String(x.journee_id||"").trim()).filter(Boolean);
+    const stocks=[tx,fee,closure,mission].map(x=>String(x.stock_mission_id||x.mission_id||"").trim()).filter(Boolean);
+    if(operation.type==="payment.cancel")return true;
+    if(operation.type==="stock-preparation.save")return stocks.includes(stockId)||days.includes(dayId);
+    if(operation.type==="event-plan.save")return days.includes(dayId);
+    if(operation.type==="fee.upsert"||operation.type==="sale.create")return days.includes(dayId)||(!days.length&&stocks.includes(stockId));
+    if(operation.type==="closure.save")return stocks.includes(stockId)||days.includes(dayId);
+    return false;
+  });
+}
 async function load(){
   if(!enabled)return;
   const dayId=String(params.get("journee_id")||"").trim(),stockId=String(params.get("stock_mission_id")||"").trim();
@@ -101,14 +118,14 @@ async function load(){
   state.user=session.user;state.busy=true;qs("#v3ClosureApp").hidden=false;qs("#v3ClosureSave").disabled=true;setStatus("Lecture de la journée et du stock…");
   try{
     const result=await window.LugdurumAPI.getClotureData({journee_id:dayId,stock_mission_id:stockId,backend:"v3"},{backend:"v3"});
-    if(result?.ok!==true||result.api_mode!=="getClotureData")throw new Error("Réponse de clôture Worker invalide.");
+    if(result?.ok!==true||!["getClotureData","getClotureDataV3-cache"].includes(result.api_mode))throw new Error("Réponse de clôture Worker ou cache invalide.");
     const day=rows(result.journees).find(x=>String(x.journee_id||"")===dayId),stock=rows(result.missionsStock).find(x=>String(x.mission_id||"")===stockId);
     if(!day||!stock||String(day.stock_mission_id||day.mission_stock_id||"")!==stockId)throw new Error("Le Worker n’a pas confirmé la relation journée / mission de stock.");
     const eventParam=String(params.get("mission_id")||params.get("event_id")||"").trim();if(eventParam&&eventParam!==eventId(day))throw new Error("L’évènement du lien ne correspond pas à la journée confirmée.");
     state.data=result;state.day=day;state.stock=stock;state.closure=rows(result.clotures).find(x=>String(x.salon_id||x.journee_id||"")===dayId)||null;
-    state.pending=await getPending(getStorage(),dayId);render();
+    const storage=getStorage(),userId=String(state.user?.user_id||"");state.pending=await getPending(storage,dayId,userId);state.blockingOperations=await getBlockingOperations(storage,dayId,stockId,userId);render();
   }catch(e){qs("#v3ClosureApp").hidden=true;setStatus(String(e?.message||"Lecture de la clôture impossible."),true);}
-  finally{state.busy=false;if(qs("#v3ClosureSave"))qs("#v3ClosureSave").disabled=Boolean(state.pending||state.isServerClosed||!state.hasOpening);}
+  finally{state.busy=false;if(qs("#v3ClosureSave"))qs("#v3ClosureSave").disabled=Boolean(state.pending||state.isServerClosed||!state.hasOpening||state.blockingOperations.length);}
 }
 
 async function seed(storage,store,key,row){
@@ -120,6 +137,7 @@ async function seed(storage,store,key,row){
 
 async function save(){
   if(state.busy||!state.data||state.pending||state.isServerClosed)return;
+  if(state.blockingOperations.length){setStatus("Synchronise ou réconcilie les opérations locales avant la clôture.",true);return;}
   if(!state.hasOpening){setStatus("Stock initial absent; la clôture n’est pas préparée.",true);return;}
   const counts=countValues();for(const [id,v] of counts){if(!Number.isSafeInteger(v)||v<0){setStatus("Le stock compté doit être un nombre entier positif pour "+id+".",true);return;}}
   if(!state.rows.length){setStatus("Aucun SKU disponible pour construire le décompte.",true);return;}
