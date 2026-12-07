@@ -187,7 +187,7 @@
   const parsePaymentCents = (value) => {
     const raw = String(value ?? "").trim().replace(",", ".");
     if (!raw) return { valid: true, cents: 0 };
-    if (!/^\\d+(?:\\.\\d{1,2})?$/.test(raw)) return { valid: false, cents: 0 };
+    if (!/^\d+(?:\.\d{1,2})?$/.test(raw)) return { valid: false, cents: 0 };
     const [euros, fraction = ""] = raw.split(".");
     const cents = Number(euros) * 100 + Number(fraction.padEnd(2, "0"));
     return { valid: Number.isSafeInteger(cents), cents: Number.isSafeInteger(cents) ? cents : 0 };
@@ -288,27 +288,31 @@
     const total = cartTotalCents();
     text("#v3CartTotal", formatCurrency(total));
     const payment = getPaymentDetails(total);
+    const selectedPayment = qs("#v3QuickSalePayment")?.value || "ESP";
+    const mixedCash = parsePaymentCents(qs("#v3MixedCash")?.value);
+    const mixedCheque = parsePaymentCents(qs("#v3MixedCheque")?.value);
+    const mixedCard = parsePaymentCents(qs("#v3MixedCard")?.value);
     const summary = qs("#v3PaymentSummary");
     if (summary) {
       summary.textContent = total <= 0 ? "Ajoute des produits pour afficher la répartition."
-        : payment.mode === "MIXTE"
-          ? `Répartition : espèces ${formatCurrency(payment.cashCents || 0)} · chèque ${formatCurrency(payment.chequeCents || 0)} · CB ${formatCurrency(payment.cardCents || 0)}`
-          : payment.mode === "CB"
-            ? `CB externe : ${formatCurrency(payment.cardCents || 0)}`
+        : selectedPayment === "MIXTE"
+          ? `Répartition : espèces ${formatCurrency(mixedCash.cents || 0)} · chèque ${formatCurrency(mixedCheque.cents || 0)} · CB ${formatCurrency(mixedCard.cents || 0)}`
+          : selectedPayment === "CB_EXT"
+            ? `CB externe : ${formatCurrency(total)}`
             : `À encaisser : ${formatCurrency(total)}`;
     }
     const paymentError = qs("#v3PaymentError");
     if (paymentError) {
       paymentError.hidden = !state.items.length || payment.valid;
       paymentError.textContent = payment.valid ? "" : payment.error;
-    }
-    const saveButton = qs("#v3SaveSale");
+    }    const saveButton = qs("#v3SaveSale");
     if (saveButton) saveButton.disabled = state.busy || !state.hasContext || !state.items.length || total <= 0 || !payment.valid;
     const mixedFields = qs("#v3MixedPaymentFields");
     if (mixedFields) mixedFields.hidden = qs("#v3QuickSalePayment")?.value !== "MIXTE";
     const externalField = qs("#v3ExternalPaymentField");
-    if (externalField) externalField.hidden = !(qs("#v3QuickSalePayment")?.value === "CB_EXT" ||
-      (qs("#v3QuickSalePayment")?.value === "MIXTE" && Number(payment.cardCents || 0) > 0));
+    const hasExternalCard = selectedPayment === "CB_EXT" ||
+      (selectedPayment === "MIXTE" && mixedCard.valid && mixedCard.cents > 0);
+    if (externalField) externalField.hidden = !hasExternalCard;
     renderCatalog();
   };
 
