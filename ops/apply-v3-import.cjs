@@ -7,6 +7,7 @@ const path = require('node:path');
 const DEFAULT_API_URL = 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev';
 const STATUS_PATH = '/api/v3/admin/import/status';
 const BATCH_PATH = '/api/v3/admin/import/batches';
+const ROLLBACK_PATH = '/api/v3/admin/import/rollback';
 
 function parseArgs(argv) {
   const args = {};
@@ -14,6 +15,9 @@ function parseArgs(argv) {
     const value = argv[index];
     if (value === '--plan') args.planPath = argv[++index];
     else if (value === '--apply') args.apply = true;
+    else if (value === '--rollback') args.rollback = true;
+    else if (value === '--import-id') args.importId = argv[++index];
+    else if (value === '--reason') args.reason = argv[++index];
     else if (value === '--confirm-import') args.confirmImport = argv[++index];
     else if (value === '--help') args.help = true;
     else throw new Error(`Option inconnue : ${value}`);
@@ -87,8 +91,28 @@ function verifyCounts(plan, status) {
 
 async function run(args) {
   if (args.help) {
-    process.stdout.write('Usage: node ops/apply-v3-import.cjs --plan /chemin/plan.json [--apply --confirm-import <import_id>]\n');
-    process.stdout.write('Pour appliquer : fournir aussi LUGDURUM_V3_TOKEN et un plan avec preflight_report.ok=true.\n');
+    process.stdout.write('Usage: node ops/apply-v3-import.cjs --plan /chemin/plan.json [--apply --confirm-import <import_id>]\\n');
+    process.stdout.write('Rollback: node ops/apply-v3-import.cjs --rollback --import-id <import_id> --confirm-import <import_id> --reason <motif>\\n');
+    process.stdout.write('Toute écriture exige LUGDURUM_V3_TOKEN et reste limitée au Worker de développement Lugdurum.\\n');
+    return;
+  }
+  if (args.rollback) {
+    if (args.planPath || args.apply) throw new Error('--rollback ne se combine pas avec --plan ou --apply.');
+    if (!args.importId || args.confirmImport !== args.importId) {
+      throw new Error('--import-id et --confirm-import doivent désigner exactement le même import.');
+    }
+    const token = String(process.env.LUGDURUM_V3_TOKEN || '').trim();
+    if (!token) throw new Error('LUGDURUM_V3_TOKEN est obligatoire pour annuler un import.');
+    const reason = String(args.reason || '').trim();
+    if (!reason || reason.length > 200) throw new Error('--reason est obligatoire (1–200 caractères).');
+    const result = await requestJson(resolveApiUrl(), token, ROLLBACK_PATH, {
+      import_id: args.importId, confirm_import_id: args.confirmImport, reason
+    });
+    process.stdout.write(JSON.stringify({
+      rolled_back: true, replayed: result.replayed === true,
+      import_id: result.rollback.import_id, rolled_back_at: result.rollback.rolled_back_at,
+      rows_deleted: result.rollback.row_counts
+    }, null, 2) + '\\n');
     return;
   }
   if (!args.planPath) throw new Error('--plan est obligatoire.');
@@ -126,6 +150,7 @@ async function run(args) {
     }
     const body = {
       import_id: plan.import_id,
+      confirm_import_id: args.confirmImport,
       source_name: plan.source_name,
       source_revision: plan.source_revision,
       table: batch.table,
