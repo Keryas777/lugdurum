@@ -651,6 +651,13 @@
       commande: order, lignes: lines, document,
       expected_revisions: { client: clientRevision }
     }, operation);
+    const persistedActivity = await state.storage.get('pending_operations', operationId);
+    if (persistedActivity) {
+      const priorIndex = state.operations.findIndex((row) => row.operation_id === operationId);
+      if (priorIndex >= 0) state.operations[priorIndex] = persistedActivity;
+      else state.operations.push(persistedActivity);
+      renderPendingActivity();
+    }
     window.dispatchEvent(new CustomEvent('lugdurum-v3-pro-activity-saved'));
     await loadSnapshot();
     if (clientPending) {

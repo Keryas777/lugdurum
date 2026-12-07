@@ -383,6 +383,7 @@ test('pro-orders V3 crée un client local et attend sa confirmation avant le dé
   expect(calls.filter((call) => call.method === 'POST' &&
     ['/api/v3/sync/clients', '/api/v3/sync/pro-order-activities'].includes(call.pathname))).toHaveLength(0);
 
+  await expect(page.locator('#proActivityPending button[data-retry-activity]')).toHaveCount(1);
   await page.locator('#proActivityPending button[data-retry-activity]').click();
   await expect(page.locator('#v3ProActivityStatus')).toContainText('Le client n’est pas encore confirmé dans D1');
   expect(calls.filter((call) => call.pathname === '/api/v3/sync/clients')).toHaveLength(1);
