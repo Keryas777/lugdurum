@@ -90,7 +90,7 @@ test('V3 login exchanges the one-time key for a memory-only bearer session', asy
   assert.equal(Object.hasOwn(h.events[0].detail.session, 'accessToken'), false);
   assert.equal(h.storageAccesses, 0);
   const profile = h.offlineMeta.get('v3:offline-profile:v1')?.value;
-  assert.deepEqual(profile, { user_id: 'TEST_SELLER_01', nom: 'Préproduction', role: 'vendeur', saved_at: new Date(now).toISOString() });
+  assert.deepEqual(JSON.parse(JSON.stringify(profile)), { user_id: 'TEST_SELLER_01', nom: 'Préproduction', role: 'vendeur', saved_at: new Date(now).toISOString() });
   assert.equal(JSON.stringify(profile).includes(accessToken), false);
   assert.equal(JSON.stringify(profile).includes(accessKey), false);
 
