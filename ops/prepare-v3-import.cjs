@@ -307,6 +307,21 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
   for (let offset = 0; offset < allStatements.length; offset += size) {
     batches.push(allStatements.slice(offset, offset + size));
   }
+  const record_batches = [];
+  for (const report of tableReports) {
+    const records = sourceRecordsByTable.get(report.table) || [];
+    for (let offset = 0; offset < records.length; offset += size) {
+      const batchIndex = Math.floor(offset / size);
+      record_batches.push({
+        table: report.table,
+        batch_index: batchIndex,
+        records: records.slice(offset, offset + size).map(({ row, record }) => ({
+          source_row_number: row,
+          record
+        }))
+      });
+    }
+  }
   const counts = tableReports.reduce((sum, table) => sum + table.prepared_rows, 0);
   return {
     import_id: safeImportId,
@@ -318,6 +333,8 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
     table_reports: tableReports,
     errors,
     batches,
+    record_batches,
+    total_record_batches: record_batches.length,
     preflight_queries: preflightQueries,
     verification_queries: verificationQueries
   };
