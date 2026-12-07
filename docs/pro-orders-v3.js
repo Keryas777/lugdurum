@@ -117,8 +117,8 @@
       const [clients, products, orders, orderLines, documents] = await Promise.all([
         readRemoteTable('clients'),
         readRemoteTable('catalogue'),
-        readRemoteTable('commandes_pro', 5000),
-        readRemoteTable('commandes_pro_lignes', 5000),
+        readRemoteTable('commandesPro', 5000),
+        readRemoteTable('commandesLignes', 5000),
         readRemoteTable('documents', 5000)
       ]);
       await state.storage.putEntities({ clients, catalogue: products, commandes_pro: orders,
