@@ -15,7 +15,6 @@ const offers = [
   { offre_id: 'COFFRET_3_20', type_offre: 'coffret', format_cl: 20, quantite_bouteilles: 3, prix_ttc: '30.00', prix_ht: '30.00', actif: true }
 ];
 
-];
 const client = {
   client_id: clientId, nom_commercial: 'Cave test pro', raison_sociale: 'SAS Cave test pro',
   type_client: 'caviste', statut: 'client_actif', ville: 'Lyon', _server_revision: 4
@@ -250,7 +249,7 @@ test('pro-orders V3 enregistre ventes, reprises et réassort avec un placeholder
   expect(local.orders).toHaveLength(1);
   expect(local.orders[0]).toMatchObject({
     statut: 'a_facturer', montant_total_ttc: '18.00', paiement_statut: 'a_regler',
-    _server_revision: 0, _v3_sync_state: 'needs_intervention'
+    _server_revision: 0, _v3_sync_state: 'pending'
   });
   expect(local.lines).toHaveLength(1);
   expect(local.lines[0]).toMatchObject({
