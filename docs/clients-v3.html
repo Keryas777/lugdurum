@@ -31,7 +31,7 @@
       let registrationPromise = null;
       window.registerLugdurumV3ClientsServiceWorker = () => {
         if (!registrationPromise) {
-          registrationPromise = navigator.serviceWorker.register('./sw.js?v=v3-clients-shell-1', {
+          registrationPromise = navigator.serviceWorker.register('./sw.js?v=v20-v3-shared-shell', {
             updateViaCache: 'none'
           }).catch(() => null);
         }
