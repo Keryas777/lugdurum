@@ -344,10 +344,26 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
 function evaluatePreflight(plan, queryResults) {
   const conflicts = [];
   const missingReferences = [];
-  for (let index = 0; index < plan.preflight_queries.length; index += 1) {
-    const query = plan.preflight_queries[index];
+  const errors = [];
+  const queries = Array.isArray(plan?.preflight_queries) ? plan.preflight_queries : [];
+  if (!Array.isArray(queryResults) || queryResults.length !== queries.length) {
+    return {
+      ok: false, conflicts, missing_references: missingReferences,
+      errors: [{ code: 'preflight_result_count_mismatch' }]
+    };
+  }
+  for (let index = 0; index < queries.length; index += 1) {
+    const query = queries[index];
     const result = queryResults[index];
-    const rows = Array.isArray(result) ? result : result?.results || [];
+    if (result?.success === false || (Array.isArray(result?.errors) && result.errors.length > 0)) {
+      errors.push({ table: query.table, code: 'preflight_query_failed' });
+      continue;
+    }
+    const rows = Array.isArray(result) ? result : Array.isArray(result?.results) ? result.results : null;
+    if (!rows) {
+      errors.push({ table: query.table, code: 'invalid_preflight_result' });
+      continue;
+    }
     if (query.kind === 'reference') {
       const found = new Set(rows.map((row) => String(row.record_key)));
       for (const value of query.expected_values) {
@@ -366,7 +382,7 @@ function evaluatePreflight(plan, queryResults) {
     }
     for (const row of rows) conflicts.push({ table: query.table, record_key: row.record_key });
   }
-  return { ok: conflicts.length === 0 && missingReferences.length === 0, conflicts, missing_references: missingReferences };
+  return { ok: errors.length === 0 && conflicts.length === 0 && missingReferences.length === 0, conflicts, missing_references: missingReferences, errors };
 }
 
 function evaluateVerification(plan, queryResults) {
