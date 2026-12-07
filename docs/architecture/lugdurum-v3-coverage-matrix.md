@@ -1,0 +1,59 @@
+# Matrice de couverture fonctionnelle — Lugdurum V3
+
+Mise à jour : 7 décembre 2026. Branche : `work/lugdurum-v3-indexeddb-d1`, PR #78. Cette matrice suit le passage V2 → IndexedDB, Worker et D1. Elle s'appuie sur l'inventaire d'onglets et colonnes, le contrat API, les migrations SQL, les tests présents sur la branche et l'état de préproduction relu avec le compte Cloudflare Lugdurum.
+
+## Légende
+
+- **Validé — aperçu/local** : comportement migré et couvert par tests, disponible uniquement dans le mode V3 de prévisualisation. Cela ne signifie pas que les écritures sont ouvertes pour les vendeurs.
+- **Partiel — service/test** : contrat ou service Worker/IDB présent et testé, mais le parcours V3 complet ou une preuve D1 bout en bout manque.
+- **À migrer** : le module dépend encore de V2 ou ne possède pas encore de parcours fonctionnel V3.
+- **Verrou intentionnel** : garde-fou conservé; ne pas ouvrir sans tests synthétiques contrôlés en D1 de développement.
+
+## Matrice
+
+| Domaine V2 | Couverture V3 vérifiée | État | Reste nécessaire |
+|---|---|---|---|
+| Modèle Sheets et clés métier | Schéma D1 initial généré à partir des tables/colonnes observées; migrations 0002–0005; tests de génération déterministe. | Partiel — schéma | Vérifier toute la sémantique et les données historiques avant import; contrôler les doublons et les colonnes homonymes. |
+| Authentification et rôle | Clé opérateur échangée contre un JWT; stockage du condensat uniquement dans D1; rôle vendeur/admin contrôlé par le Worker; jeton non persisté dans le navigateur. | Validé — aperçu/local | Préparer le provisionnement et le renouvellement/rotation des credentials pour l'usage réel. |
+| IndexedDB, caches, file et idempotence | Stores métier, cache lié à l'utilisateur/journée, opérations pendantes, baux et reprise; tests d'atomicité, quota et rechargement. Version IDB 3 inclut l'audit d'annulation. | Partiel — modules migrés | Vérifier tous les modules encore V2 et la compatibilité/migration des données des navigateurs existants. |
+| Accueil et contexte vendeur | Lecture authentifiée des données d'accueil, sélection de journée, contexte évènement/stock et objectif collectif. | Validé — aperçu/local, lecture | Raccorder les actions métier et l'offline; l'accueil V2 reste le défaut. |
+| Objectifs collectifs | Configuration D1, projection Worker et affichage V3; paliers et dates de Noël. | Validé — lecture/aperçu | Couvrir l'administration et la mise à jour de configuration dans l'interface V3. |
+| Inscriptions et évènements | Lecture V3, édition de plans évènement et contrat Worker avec contrôle d'accès. | Partiel — aperçu/service | Parcours complet de création/édition, reprise offline, calendrier et rapprochement; l'écriture reste verrouillée. |
+| Évènements confirmés et journées réelles | Relations distinctes conservées : `journees_vente.mission_id` = évènement; `stock_mission_id` = stock partagé. Plans de journées disponibles côté Worker. | Partiel — service/test | Valider la gestion complète des journées multi-évènements et la reprise de conflits en préproduction synthétique. |
+| Missions de stock, préparation et report | Lecture de stock contextualisée; endpoint de préparation avec contrôles de contexte/révision; tests Worker. | Partiel — service/test | Terminer les commandes, reports J1→J2, réapprovisionnements et rapprochement réel avec les mouvements historiques. |
+| Vente rapide — bouteilles | Catalogue, formats 20/50 cL, tarifs, quantité, panier et cache de sept jours en mode V3 local. | Validé — aperçu/local | Finaliser parcours quotidien et accès depuis toutes les journées affectées. |
+| Vente rapide — offres et coffrets | Offres D1, coffrets 3×20 et 6×20, suppléments par parfum, partage des centimes et lignes/mouvements par SKU. | Validé — aperçu/local | Confirmer sur le flux Worker/D1 après test de vente synthétique contrôlé. |
+| Vente rapide — cadeaux et remises | Ligne cadeau 20 cL à 0 €, remise globale en centimes, motif, brut/net et vérification du total. | Validé — aperçu/local | Confirmer les mêmes invariants dans la synchronisation réelle D1. |
+| Vente rapide — paiement espèces/chèque/CB externe/MIXTE | Répartition exacte au centime; confirmation de CB déjà encaissée à l'extérieur; aucune donnée de carte collectée. | Validé — aperçu/local | Vérifier persistance et clôture côté Worker sans marquer une transaction non synchronisée comme confirmée. |
+| Vente et mouvements dans D1 | `POST /api/v3/sync/sales` vérifie l'authentification, le contexte, la révision, le stock atomique et l'idempotence. | Partiel — service/test; verrou intentionnel | Faire une seule vente synthétique préproduction, relire vente/lignes/mouvements/stock et rejouer le même `operation_id`. Supprimer ensuite tout mécanisme temporaire de test. |
+| Tentatives SumUp | Brouillon persistant IDB; routes Worker de création/vérification; l'enregistrement du ticket attend un succès vérifié. Les tests utilisent des réponses simulées. | Partiel — service/test; aucun paiement réel | Tester uniquement avec credentials de test officiels si disponibles et autorisés; ne jamais ouvrir un terminal ou utiliser un compte marchand réel pendant cette mission. |
+| Paiement MIXTE — remboursement après refus SumUp | Lot .34 : confirmation explicite, journal IDB atomique, opération `payment.cancel`, audit D1 append-only; migration 0005 déployée. | Validé — code/tests; verrou intentionnel | Faire un test serveur purement synthétique si nécessaire; flag `PAYMENT_CANCELLATIONS_WRITE_ENABLED` absent, aucune annulation réelle. |
+| Frais | Page V3 opt-in, cache IDB et opération en file; endpoint de synchronisation avec idempotence. Un test antérieur de 0 € sur jour synthétique a été annulé. | Partiel — aperçu/service/test | Terminer les cas offline, édition/annulation et contrôle en clôture; garder `BUSINESS_WRITE_ENABLED` absent après chaque test. |
+| Clôtures de journées | Bundle Worker, révisions, contrôle des totaux espèces et verrouillage/réservation des opérations; tests unitaires. | Partiel — service/test | Parcours complet UI/IDB/D1 et tests de conflit, de report du stock et de rejeu en préproduction synthétique. |
+| Dashboard ventes et statistiques | Accueil et objectif collectif migrés en lecture; pas de projection complète ventes/statistiques. | À migrer | Définir les mêmes périodes, filtres, marges et agrégations que V2, avec pagination/charge testées. |
+| Clients et commandes professionnelles | Tables D1 présentes dans le schéma; aucun parcours V3 complet de gestion. | À migrer | CRUD client, commandes/lignes, dépôt/vente/reprise de stock et synchronisation offline. |
+| Documents et facturation | Tables D1 présentes; émission et suivi de facture V3 non transposés. | À migrer | Migrer les données et contrats; intégrer ultérieurement un prestataire adapté. Ne pas revendiquer une conformité ou un agrément inexistant. |
+| Recettes, cuvées et ingrédients | Schéma D1 défini; onglets historiques observés vides; pages métier V3 non implémentées. | À migrer | Dashboard, versions de recettes, calcul par litre, coûts spécifiques et archivage de cuvées. |
+| Matières premières et lots | Schéma D1 défini; onglets historiques observés vides; aucun parcours V3 complet. | À migrer | Stocks par lot, coûts, consommation par cuvée, mouvements, réapprovisionnement et cohérence des unités. |
+| Référentiels/listes | Tables de schéma disponibles. | Partiel — schéma | Migrer administration et validation des valeurs sans perdre l'ordre ni fusionner les doublons historiques. |
+| Offline/PWA | File IndexedDB et reprise; scénarios WebKit iPhone simulé répétés; navigateur testé sur WebKit mobile, Chromium mobile et desktop. | Partiel — parcours migrés | Couvrir chaque page et les erreurs de quota; installer et vérifier une build complète de préproduction hors ligne. |
+| Import, historique et rapprochement V2→D1 | Outil de préparation et fixture synthétique existent; schéma de destination présent. | Partiel — fondations | Contrôle exhaustif, import idempotent par lots, rapport d'écarts, reprise et rapprochement avant tout import métier. |
+| Sécurité, CORS et séparation prod/dev | Origines localhost seules; secrets côté Worker; aucun fallback Apps Script depuis les pages V3; V2 reste par défaut. Routes métier protégées par flags. | Validé — configuration relue | Maintenir séparation stricte jusqu'à validation de production; auditer chaque nouvelle route et éviter d'exposer des données sensibles. |
+| Performance et retour arrière | Le health Worker ne fait qu'une lecture D1 et CI mesure la santé; aucun benchmark comparable V2/V3 n'est établi. | À mesurer/documenter | Mesurer les parcours représentatifs sur données synthétiques; définir seuils, réversibilité du schéma et procédure de rollback. |
+
+## Preuves observées au 7 décembre 2026
+
+- HEAD de code testé : `3651804571663f11e640980aed2b9a21b3a27df8` — 371/371 tests Node V3, 216/216 tests Playwright, workflows vente rapide et Apps Script simulé réussis.
+- Workflow de santé après déploiement : run `47771942730` réussi; health HTTP 200, `environment=development`, API `lugdurum-api-v3-dev.26`, schéma `0005`, D1 prête.
+- Commit `e445ef2db3e4f5d2fe2b8965377e1fd718b02aae` contient le contrôle de santé qui suit automatiquement la dernière migration versionnée. Le navigateur sur ce commit est en cours au moment de la rédaction.
+- Préproduction D1 : 38 tables applicatives, schema 0005, 0 tentative SumUp, 0 annulation; fixture synthétique existante intacte. Dernière lecture : `rows_written=0`.
+- Worker `lugdurum-api-v3-dev` .26 à 100 %; bindings uniquement `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT=development`; aucun gate de vente/métier/paiement ni secret SumUp ajouté.
+- La matrice ne déclare pas la migration complète. Les états « validé » des pages V3 désignent l'aperçu local et les tests qui y sont explicitement associés; ils ne signifient pas une bascule de production ni l'autorisation d'écritures réelles.
+
+## Fichiers de référence
+
+- Contrat API : [`lugdurum-v3-api-contract.md`](lugdurum-v3-api-contract.md)
+- État de migration et instructions de reprise : [`lugdurum-v3-migration-status.md`](lugdurum-v3-migration-status.md)
+- Inventaire exact des onglets observés : [`lugdurum-v3-sheets-inventory.md`](lugdurum-v3-sheets-inventory.md)
+- Tests : `tests/v3-*.test.cjs`, `tests/e2e/*v3*.spec.cjs`
+- Schéma : `db/migrations/*.sql`
