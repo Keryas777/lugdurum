@@ -12,6 +12,7 @@ const collectiveGoalsSql = fs.readFileSync(path.join(root, 'db/migrations/0002_c
 const authCredentialsSql = fs.readFileSync(path.join(root, 'db/migrations/0003_auth_credentials.sql'), 'utf8');
 const sumupPaymentAttemptsSql = fs.readFileSync(path.join(root, 'db/migrations/0004_sumup_payment_attempts.sql'), 'utf8');
 const sumupPaymentCancellationsSql = fs.readFileSync(path.join(root, 'db/migrations/0005_sumup_partial_cancellations.sql'), 'utf8');
+const importBatchSql = fs.readFileSync(path.join(root, 'db/migrations/0006_v3_import_batch_receipts.sql'), 'utf8');
 
 function d1For(database) {
   const prepared = (sql, args = []) => ({
@@ -2531,4 +2532,162 @@ test("production bundles reject mismatched material, lot and cuvee movement rela
   assert.equal((await badCuvee.json()).error, "production_cuvee_movement_mismatch");
   assert.equal(h.database.prepare("SELECT count(*) AS n FROM cuvees").get().n, 0);
   assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='production.save'").get().n, 0);
+});
+
+
+function syntheticImportBatch(importId = 'fixture:import-route-test') {
+  const fixture = JSON.parse(require('node:child_process').execFileSync(process.execPath,
+    [path.join(__dirname, 'fixtures/lugdurum-v3-synthetic-export.cjs')], { encoding: 'utf8' }));
+  const source = fixture.tables.catalogue;
+  if (!source || !Array.isArray(source.rows) || !source.rows.length) throw new Error('catalogue fixture row missing');
+  const input = {
+    source_name: 'worker-import-fixture',
+    source_revision: 'fixture-v1',
+    tables: { catalogue: { headers: source.headers, rows: [source.rows[0]] } }
+  };
+  const plan = prepareImport({ input, selectedTables: ['catalogue'], importId, batchSize: 50 });
+  const batch = plan.record_batches[0];
+  if (!batch || plan.record_batches.length !== 1) throw new Error('expected a single catalogue batch');
+  return {
+    plan,
+    payload: {
+      import_id: plan.import_id,
+      source_name: plan.source_name,
+      source_revision: plan.source_revision,
+      table: batch.table,
+      batch_id: batch.table + ':' + batch.batch_index,
+      batch_index: batch.batch_index,
+      total_batches: plan.total_record_batches,
+      records: batch.records
+    }
+  };
+}
+
+async function importHarness({ enabled = false, role = 'admin', environment = 'development' } = {}) {
+  const database = new DatabaseSync(':memory:');
+  database.exec(schemaSql);
+  database.exec(collectiveGoalsSql);
+  database.exec(authCredentialsSql);
+  database.exec(sumupPaymentAttemptsSql);
+  database.exec(sumupPaymentCancellationsSql);
+  database.exec(importBatchSql);
+  const secret = 'worker-import-test-secret';
+  for (const userRole of ['admin', 'vendeur']) {
+    database.prepare(`INSERT INTO utilisateurs
+      (user_id, role, actif, _source_row_number, _source_values_json, _source_import_id, _revision)
+      VALUES (?, ?, 'TRUE', 0, '{}', 'worker-import-test', 1)`)
+      .run(userRole === 'admin' ? 'IMPORT_ADMIN' : 'IMPORT_SELLER', userRole);
+  }
+  const userId = role === 'admin' ? 'IMPORT_ADMIN' : 'IMPORT_SELLER';
+  const token = await signedToken(secret, {
+    aud: 'lugdurum-v3', sub: userId, role,
+    exp: Math.floor(Date.now() / 1000) + 3600
+  });
+  const DB = d1For(database);
+  const env = { DB, AUTH_SECRET: secret, ENVIRONMENT: environment, IMPORT_WRITE_ENABLED: enabled ? 'true' : 'false' };
+  const request = (body, pathname = '/api/v3/admin/import/batches') => new Request(`https://dev.example${pathname}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) })
+  });
+  const post = (body) => handleRequest(request(body), env);
+  const status = (importId) => handleRequest(
+    new Request(`https://dev.example/api/v3/admin/import/status?import_id=${encodeURIComponent(importId)}`,
+      { headers: { authorization: `Bearer ${token}` } }), env
+  );
+  return { database, env, post, status };
+}
+
+
+test('import batch migration is idempotent and enforces deterministic keys for keyless source tabs', () => {
+  const database = new DatabaseSync(':memory:');
+  database.exec(schemaSql);
+  database.exec(importBatchSql);
+  database.exec(importBatchSql);
+  assert.equal(database.prepare("SELECT count(*) AS n FROM schema_versions WHERE version='0006'").get().n, 1);
+  assert.equal(database.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='import_batch_receipts'").get().n, 1);
+  assert.equal(database.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='index' AND name IN ('idx_listes_v3_source_record_key','idx_referentiel_v3_source_record_key')").get().n, 2);
+  database.close();
+});
+
+test('import batches stay closed by default and require an administrator in development', async () => {
+  const closed = await importHarness({ enabled: false });
+  const { payload } = syntheticImportBatch();
+  const closedResponse = await closed.post(payload);
+  assert.equal(closedResponse.status, 503);
+  assert.equal(closed.database.prepare('SELECT count(*) AS n FROM catalogue').get().n, 0);
+
+  const seller = await importHarness({ enabled: true, role: 'vendeur' });
+  const sellerResponse = await seller.post(payload);
+  assert.equal(sellerResponse.status, 403);
+  assert.equal(seller.database.prepare('SELECT count(*) AS n FROM catalogue').get().n, 0);
+
+  const production = await importHarness({ enabled: true, environment: 'production' });
+  const productionResponse = await production.post(payload);
+  assert.equal(productionResponse.status, 503);
+  assert.equal(production.database.prepare('SELECT count(*) AS n FROM catalogue').get().n, 0);
+});
+
+test('admin import batches write atomically, complete their run and replay idempotently', async () => {
+  const harness = await importHarness({ enabled: true });
+  const { payload } = syntheticImportBatch();
+  const response = await harness.post(payload);
+  assert.equal(response.status, 200);
+  const firstBody = await response.json();
+  assert.equal(firstBody.ok, true);
+  assert.equal(firstBody.replayed, false);
+  assert.equal(firstBody.status, 'complete');
+  assert.equal(firstBody.applied_rows, 1);
+  assert.equal(harness.database.prepare('SELECT count(*) AS n FROM catalogue').get().n, 1);
+  assert.equal(harness.database.prepare('SELECT count(*) AS n FROM import_runs').get().n, 1);
+  assert.equal(harness.database.prepare('SELECT count(*) AS n FROM import_batch_receipts').get().n, 1);
+
+  const replay = await harness.post(payload);
+  assert.equal(replay.status, 200);
+  const replayBody = await replay.json();
+  assert.equal(replayBody.replayed, true);
+  assert.equal(replayBody.status, 'complete');
+  assert.equal(harness.database.prepare('SELECT count(*) AS n FROM catalogue').get().n, 1);
+
+  const statusResponse = await harness.status(payload.import_id);
+  assert.equal(statusResponse.status, 200);
+  const statusBody = await statusResponse.json();
+  assert.equal(statusBody.import.status, 'complete');
+  assert.equal(statusBody.batches.length, 1);
+});
+
+test('admin import rejects key collisions and altered batch replays without overwriting rows', async () => {
+  const harness = await importHarness({ enabled: true });
+  const { payload } = syntheticImportBatch('fixture:import-collision-test');
+  const record = payload.records[0].record;
+  const sourceColumns = schema.get('catalogue').columns.map((column) => column.target);
+  const insertColumns = [...sourceColumns, '_source_row_number', '_source_values_json', '_source_import_id', '_revision'];
+  const insertValues = [
+    ...sourceColumns.map((column) => record[column] ?? null),
+    record._source_row_number, JSON.stringify({ headers: ['preexisting'], values: ['kept'] }), 'existing-import', 1
+  ];
+  harness.database.prepare(
+    'INSERT INTO catalogue (' + insertColumns.map((column) => `"${column}"`).join(', ') +
+    ') VALUES (' + insertColumns.map(() => '?').join(', ') + ')'
+  ).run(...insertValues);
+  const before = harness.database.prepare('SELECT _source_values_json FROM catalogue WHERE sku_id=?')
+    .get(record.sku_id)._source_values_json;
+
+  const collisionResponse = await harness.post(payload);
+  assert.equal(collisionResponse.status, 409);
+  assert.equal((await collisionResponse.json()).error, 'import_key_conflict');
+  assert.equal(harness.database.prepare('SELECT count(*) AS n FROM import_runs').get().n, 0);
+  assert.equal(harness.database.prepare('SELECT count(*) AS n FROM catalogue').get().n, 1);
+  assert.equal(harness.database.prepare('SELECT _source_values_json FROM catalogue WHERE sku_id=?')
+    .get(record.sku_id)._source_values_json, before);
+
+  const successHarness = await importHarness({ enabled: true });
+  const initial = await successHarness.post(payload);
+  assert.equal(initial.status, 200);
+  const altered = structuredClone(payload);
+  altered.records[0].record.parfum_nom = 'Modified after preflight';
+  const replay = await successHarness.post(altered);
+  assert.equal(replay.status, 409);
+  assert.equal((await replay.json()).error, 'import_batch_replay_conflict');
+  assert.equal(successHarness.database.prepare('SELECT count(*) AS n FROM catalogue').get().n, 1);
 });
