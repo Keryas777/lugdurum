@@ -326,14 +326,14 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
       for (const { row, record } of childRows) {
         const value = record[childField];
         if (value && !parentKeys.has(value)) {
-          const relationKey = [childTable, childField, parentTable, parentField].join('.');
+          const isLegacyOrphan = LEGACY_ORPHAN_RELATIONS.has(`${childTable}.${childField}`);
           const issue = {
             table: childTable, row,
-            code: LEGACY_ORPHAN_RELATIONS.has(relationKey)
+            code: isLegacyOrphan
               ? 'legacy_orphan_source_reference' : 'missing_source_reference',
             field: childField, referenced_table: parentTable
           };
-          (LEGACY_ORPHAN_RELATIONS.has(relationKey) ? warnings : errors).push(issue);
+          (isLegacyOrphan ? warnings : errors).push(issue);
         }
       }
       continue;
@@ -352,7 +352,7 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
       field: childField,
       referenced_table: parentTable,
       referenced_field: parentField,
-      optional: LEGACY_ORPHAN_RELATIONS.has(relationKey),
+      optional: LEGACY_ORPHAN_RELATIONS.has(`${childTable}.${childField}`),
       rows_by_value: values
     });
   }
