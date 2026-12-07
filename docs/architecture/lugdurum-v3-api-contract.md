@@ -846,7 +846,7 @@ Le service worker partagé versionné met en cache le shell public des quatre pa
 - Les pages .46a persistent le bundle dans une transaction IndexedDB et n'appellent pas le POST. Hors ligne, l'opération reste locale et ne s'affiche pas comme confirmée.
 - Tests SQLite .46b précédemment consignés : atomicité, accès, relations, conflit et rejeu idempotent. Ils n'utilisent que des lignes synthétiques.
 
-### Import/réconciliation Google Sheets → D1 — lot .39
+### Import/réconciliation Google Sheets → D1 — lot .41
 
 `ops/prepare-v3-import.cjs` transforme un export JSON structuré en plan sec, vérifie les colonnes et clés, normalise les valeurs typées, génère des clés déterministes et découpe en lots d’au plus 50 lignes. Le préflight échoue en présence d’une requête D1 manquante/en erreur, d’une collision ou d’une relation manquante. La sortie ne contient que les métadonnées et décomptes du plan, jamais les lignes.
 
@@ -860,7 +860,7 @@ Routes Worker :
 
 Préflight réel du 7 décembre 2026, en lecture seule : 27 onglets, 3 287 lignes préparées et 75 lots; 27/27 en-têtes conformes, aucune clé manquante/doublon, date invalide, colonne hors contrat ou collision D1. Les références inter-table sont valides, à l’exception de sept orphelins historiques signalés : un `inscriptions_evenements.responsable_user_id` et six `commandes_pro_lignes.commande_id`. 599 dates numériques sont normalisées. Le plan est applicable, mais aucune ligne Sheets n’a encore été écrite dans D1.
 
-Défaut de compatibilité trouvé en préproduction : `.39` faisait 27 `SELECT` liés par `UNION ALL` dans le statut d’import, au-delà de la limite D1. Le candidat `.40` utilise des sous-requêtes scalaires JSON et teste les 27 tables localement. Un lot synthétique d’un seul ingrédient a été écrit par Worker pour éprouver le protocole; status et rollback `.39` ont échoué avec un message générique. Le gate a été retiré; le lot synthétique tagué attend le rollback par Worker corrigé. Les tests locaux passent 98/98, mais l’import réel reste suspendu jusqu’à la preuve distante de statut, reprise et rollback. Le diagnostic de rollback candidate est limité à des codes d’erreur assainis en environnement développement. Garder `IMPORT_WRITE_ENABLED` absent jusque-là.
+En préproduction, `.39` dépassait la limite D1 avec 27 `SELECT ... UNION ALL` dans status. `.40` emploie des sous-requêtes scalaires JSON; la route retourne maintenant HTTP 200, un reçu, les 27 tables et une ligne synthétique dans `ingredients`. Le rollback `.40` répond encore `import_rollback_unavailable`; le gate a été retiré et aucune ligne Sheets réelle n’a été importée. Le candidat `.41` ajoute un diagnostic limité à des codes d’erreur assainis en développement, avec un test qui vérifie l’absence du message SQL brut. Les 99 tests ciblés passent localement. Avant l’import réel : vérifier le rollback Worker, son rejeu/tombstone et nettoyer le lot et l’admin synthétiques; garder `IMPORT_WRITE_ENABLED` absent jusque-là.
 ### Choix des journées préparation/report/réapprovisionnement
 
 - En mode report, la page retire de la sélection les journées déjà associées à la mission de stock; seules les nouvelles journées ouvertes sont incluses dans le bundle. Le report n'ajoute aucun mouvement.
