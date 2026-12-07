@@ -465,3 +465,11 @@ Les seules lectures de production effectuées pour ce jalon sont les métadonné
 3. Garder `CLIENTS_WRITE_ENABLED`, `PRO_ORDERS_WRITE_ENABLED` et tous les autres gates métier fermés. Ne pas lancer de mutation métier D1 pour contourner ces garde-fous.
 4. Après .44c, prendre le prochain domaine incomplet de la matrice : recettes/cuvées/ingrédients/matières premières, import/réconciliation V2→D1, événements/journées/missions, frais/clôture/vente et documents. Continuer à couvrir offline, permissions, reprise et cohérence des révisions.
 5. Actualiser régulièrement ce journal, la matrice, le contrat API et le corps de PR #78. La PR reste en brouillon et non fusionnée; ne publier aucune production. Seule la validation humaine de mise en production est conservée.
+
+## Reprise autonome — correction .44c (7 décembre 2026)
+
+- Tête réelle de PR #78 : `0e32de35a659a98a554ff91185a90cf7ed04c719`; PR toujours ouverte et en brouillon.
+- L'exécution navigateur `47852441032` a échoué car `renderPendingActivity()` appelait `currentSession()`, symbole absent du module. L'erreur affectait aussi les scénarios .44b qui rendaient une activité en attente; ce n'était pas un défaut des écritures IndexedDB.
+- Correction poussée : définition d'un helper `currentSession()` qui lit `window.LugdurumV3Auth.getSession()`, puis réutilisation pour l'affichage de l'état hors ligne et les tentatives de reprise. Commit : `0e32de35a659a98a554ff91185a90cf7ed04c719`.
+- Le lot .44c reste en validation jusqu'à réussite de la matrice navigateur sur cette tête. Les validations .44b, la migration D1 et la vérification du Worker .34 restent acquises; aucune nécessité technique ne justifie de les répéter pour ce changement frontend.
+- Reprise suivante : relever les Actions déclenchées par `0e32de3`, corriger les éventuels nouveaux échecs, puis inscrire les résultats réels et le SHA final. Ne pas fusionner ni déployer en production.
