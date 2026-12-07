@@ -36,16 +36,18 @@ Mise à jour : 7 décembre 2026. Branche : `work/lugdurum-v3-indexeddb-d1`, PR #
 | Recettes, cuvées et ingrédients | Schéma D1 défini; onglets historiques observés vides; pages métier V3 non implémentées. | À migrer | Dashboard, versions de recettes, calcul par litre, coûts spécifiques et archivage de cuvées. |
 | Matières premières et lots | Schéma D1 défini; onglets historiques observés vides; aucun parcours V3 complet. | À migrer | Stocks par lot, coûts, consommation par cuvée, mouvements, réapprovisionnement et cohérence des unités. |
 | Référentiels/listes | Tables de schéma disponibles. | Partiel — schéma | Migrer administration et validation des valeurs sans perdre l'ordre ni fusionner les doublons historiques. |
-| Offline/PWA | .41 ajoute le précache versionné du shell de clôture V3, fallback réseau/cache et conservation du shell précédent pendant les mises à jour; E2E de reload réellement hors ligne ajouté. | Partiel — code .41 poussé, CI en attente | Valider le reload hors réseau sur WebKit/Chromium; étendre la couverture aux autres pages et erreurs de quota. |
+| Offline/PWA | .41 ajoute le précache versionné du shell de clôture V3, fallback réseau/cache et conservation du shell précédent pendant les mises à jour; E2E de reload réellement hors ligne ajouté. | Partiel — code .41 poussé, E2E WebKit corrigé, CI en attente | Valider le reload hors réseau sur WebKit/Chromium; étendre la couverture aux autres pages et erreurs de quota. |
 | Import, historique et rapprochement V2→D1 | Outil de préparation et fixture synthétique existent; schéma de destination présent. | Partiel — fondations | Contrôle exhaustif, import idempotent par lots, rapport d'écarts, reprise et rapprochement avant tout import métier. |
 | Sécurité, CORS et séparation prod/dev | Origines localhost seules; secrets côté Worker; aucun fallback Apps Script depuis les pages V3; V2 reste par défaut. Routes métier protégées par flags. | Validé — configuration relue | Maintenir séparation stricte jusqu'à validation de production; auditer chaque nouvelle route et éviter d'exposer des données sensibles. |
 | Performance et retour arrière | Le health Worker ne fait qu'une lecture D1 et CI mesure la santé; aucun benchmark comparable V2/V3 n'est établi. | À mesurer/documenter | Mesurer les parcours représentatifs sur données synthétiques; définir seuils, réversibilité du schéma et procédure de rollback. |
 
-## État du lot .41 — code poussé, CI en attente (7 décembre 2026)
+## État du lot .41 — correctif WebKit poussé, CI en attente (7 décembre 2026)
 
-- HEAD de code : `82d8bc46205f3c567e0ffa3b3343529db0cfe138`. Le cache versionné du shell, l'enregistrement du service worker et l'E2E hors réseau sont inclus. Résultats navigateur et CI à inscrire après validation du HEAD.
-- Aucun déploiement Worker, changement D1, write métier, changement de production, Sheets ou Apps Script, ni paiement n'a été réalisé.
-- Le jalon .40 ci-dessous reste la dernière preuve validée; ne pas assimiler l'implémentation .41 à un test réussi.
+- Première suite navigateur sur `6231421f059243c39148499f32537211315891db` : 230 réussites, un échec WebKit iPhone au premier chargement de la clôture, avant le reload offline. Chromium Android/desktop passent.
+- Commit `41003680965dccb50cb855d31caf9cf6f694ddce` attend maintenant le contrôleur service worker et vérifie login + lecture avant de poursuivre. Résultats de la suite sur ce correctif à inscrire après validation.
+- Les contrôles V3, vente rapide et Apps Script simulé du lot passent. Smoke préproduction ignore le login faute de secrets; pas de preuve de connexion réelle.
+- Aucun changement Worker, D1, métier, production, Sheets ou Apps Script. Aucun paiement.
+
 
 ## Dernière preuve — lots .39 et .40 validés; shell PWA encore à faire (7 décembre 2026)
 
