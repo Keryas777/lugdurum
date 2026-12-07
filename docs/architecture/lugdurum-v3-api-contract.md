@@ -701,9 +701,16 @@ supprimé; `SALES_WRITE_ENABLED` n'a jamais été activé.
 
 ### Saisie d'une commande professionnelle historique — lot .43
 
-- \`pro-orders-v3.html?backend=v3\` est un aperçu réservé à localhost/127.0.0.1 et aux administrateurs. Il lit les clients et le catalogue par pagination depuis le Worker de développement, puis les met en cache dans IndexedDB.
-- Le formulaire enregistre uniquement un historique : client déjà confirmé dans D1, type d'opération, dates, références produit, quantités facturées, prix de facture, état du règlement et numéro/date d'une facture préexistante. Les lignes, la commande, le document de référence et \`pro-order.save\` sont persistés dans une transaction IndexedDB atomique.
-- Le document porte \`prestataire=historique\`; l'URL PDF et l'identifiant prestataire restent vides. La saisie n'émet, ne transmet ni ne prétend valider une facture.
-- L'API \`POST /api/v3/sync/pro-orders\` est admin-only, exige \`ENVIRONMENT=development\` et \`PRO_ORDERS_WRITE_ENABLED=true\`, absent par défaut. Le Worker refuse les identifiants/numéros de facture déjà présents avant d'insérer le bundle, et écrit les lignes et journaux dans un batch atomique.
+- `pro-orders-v3.html?backend=v3` est un aperçu réservé à localhost/127.0.0.1 et aux administrateurs. Il lit les clients et le catalogue par pagination depuis le Worker de développement, puis les met en cache dans IndexedDB.
+- Le formulaire enregistre uniquement un historique : client déjà confirmé dans D1, type d'opération, dates, références produit, quantités facturées, prix de facture, état du règlement et numéro/date d'une facture préexistante. Les lignes, la commande, le document de référence et `pro-order.save` sont persistés dans une transaction IndexedDB atomique.
+- Le document porte `prestataire=historique`; l'URL PDF et l'identifiant prestataire restent vides. La saisie n'émet, ne transmet ni ne prétend valider une facture.
+- L'API `POST /api/v3/sync/pro-orders` est admin-only, exige `ENVIRONMENT=development` et `PRO_ORDERS_WRITE_ENABLED=true`, absent par défaut. Le Worker refuse les identifiants/numéros de facture déjà présents avant d'insérer le bundle, et écrit les lignes et journaux dans un batch atomique.
 - En offline, la page restaure son shell statique et le profil local de sept jours après reload; elle ne demande pas l'API et garde l'opération en file IndexedDB. Ni JWT ni clé d'accès n'est sauvegardé côté navigateur.
-- Tests : \`tests/v3-pro-orders-storage.test.cjs\`, \`tests/v3-pro-orders-sync.test.cjs\`, \`tests/e2e/v3-pro-orders-preview.spec.cjs\` et tests SQLite Worker dans \`tests/v3-worker.test.cjs\`.
+- Tests : `tests/v3-pro-orders-storage.test.cjs`, `tests/v3-pro-orders-sync.test.cjs`, `tests/e2e/v3-pro-orders-preview.spec.cjs` et tests SQLite Worker dans `tests/v3-worker.test.cjs`.
+
+### Validation et déploiement préproduction — lot .43
+
+- Candidat testé : `3f559407a14ac6ffcfd90101d7ccf561151b57dd`; tests métier `47823265283` : 386/386 réussis; navigateur `47823265308` : 249/249 sur WebKit iPhone, Chromium Android et desktop.
+- Worker de développement `lugdurum-api-v3-dev` .33 déployé à 100 %, version `8c3c453d-e462-4111-ac00-9d20dc239d97`. Les seuls bindings sont `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT`; aucun gate de commande/paiement n'est présent.
+- Health CI initial en échec uniquement par désalignement temporel (.31 servi, .33 attendu); job relancé après le déploiement .33. Contrôle D1 en lecture seule : migration 0005, 38 tables, commandes pro, lignes et documents = 0, aucune ligne écrite.
+- L'aperçu ne prétend pas valider ni émettre des factures; le lot ne constitue pas une validation de conformité. La route reste verrouillée et aucun essai d'écriture en D1 réelle n'a été fait.
