@@ -222,9 +222,11 @@ et le vendeur doit les resynchroniser après retour du réseau.
 
 - La migration `0004_sumup_payment_attempts.sql` ajoute une table technique
   avec une ligne par tentative, références et liens métier, montant entier en
-  centimes, état minimal, compteur de vérifications et expiration. Les clés
-  étrangères bancaires, numéros de carte et réponses brutes ne sont jamais
-  stockés.
+  centimes, état minimal, compteur de vérifications et expiration. La migration
+  `0005_sumup_partial_cancellations.sql` ajoute `payment_mode`, la part espèces,
+  la part chèque et le total vendeur à la tentative. Le montant SumUp reste la
+  seule part CB. Les clés étrangères bancaires, numéros de carte et réponses
+  brutes ne sont jamais stockés.
 - `LugdurumStorageV3.persistPaymentAttempt()` écrit la tentative dans
   IndexedDB. Les identifiants et le montant deviennent immuables après création;
   les transitions sont limitées à `pending → verified/rejected` et
@@ -283,6 +285,43 @@ et le vendeur doit les resynchroniser après retour du réseau.
   `PAYMENT_ATTEMPTS_WRITE_ENABLED` et `SUMUP_VERIFICATION_ENABLED` restent
   absents par défaut; les secrets SumUp restent absents de la préproduction.
   Aucun paiement réel n’est lancé.
+
+### Paiement mixte partiel : remboursement et annulation (.34 candidat)
+
+- Une tentative SumUp porte le montant de la part CB dans amount_cents et le
+  montant total du ticket dans sale_total_cents. Les champs payment_mode,
+  cash_cents et cheque_cents permettent au Worker de vérifier, en centimes,
+  cash + chèque + CB = total. Pour CB intégral, cash et chèque sont nuls et le
+  total égale amount_cents.
+- Le vendeur ne peut enregistrer le ticket qu'après un retour SUCCESSFUL vérifié.
+  Un retour terminal FAILED, CANCELLED ou NON_COLLECTION classe la tentative
+  rejected; aucune transaction, ligne ou sortie de stock n'est alors écrite.
+- Après restitution effective des espèces/chèques, l'utilisateur confirme
+  explicitement le remboursement. Dans une transaction IndexedDB atomique,
+  persistPaymentCancellation() crée le journal payment_cancellations et l'opération
+  durable payment.cancel. Le journal contient le vendeur, l'évènement, la journée,
+  la mission de stock, le montant CB et les montants espèces/chèque à rendre.
+  Aucun paiement ni remboursement bancaire n'est déclenché par ce mécanisme.
+- POST /api/v3/payments/cancellations exige un jeton vendeur, un cancellation_id,
+  operation_id, attempt_id et refund_confirmed=true. Le Worker n'accepte que la
+  tentative du même vendeur, enregistrée côté serveur, MIXTE, refusée avec l'un
+  des statuts terminaux attendus et dont la somme des parts est cohérente.
+- La route est limitée à ENVIRONMENT=development et au flag
+  PAYMENT_CANCELLATIONS_WRITE_ENABLED=true, absent par défaut. Elle écrit une
+  seule ligne dans sumup_payment_cancellations avec les montants dérivés de la
+  tentative D1, statut ANNULATION_APRES_ENCAISSEMENT et date de confirmation.
+  L'ID d'annulation, l'opération et la tentative sont uniques; un rejeu identique
+  retourne l'accusé existant. L'écriture ne touche ni transactions, ni ventes_lignes,
+  ni mouvements_stock, ni stock, ni change_log.
+- L'accusé Worker doit confirmer le même cancellation_id et status=confirmed.
+  IndexedDB passe alors ensemble l'opération et le journal à confirmed, et marque
+  la tentative cancellation_state=confirmed. Si le réseau ou le flag est
+  indisponible, l'annulation reste en file locale récupérable et peut être rejouée
+  sans doublon.
+- Les tests unitaires exécutent la migration 0005 dans une base SQLite isolée;
+  le test navigateur simule le refus puis l'accusé et n'appelle ni D1 distant,
+  ni l'API SumUp, ni Apps Script. La préproduction garde la route désactivée;
+  aucun paiement ou remboursement réel n'est effectué.
 
 ### Accueil
 
