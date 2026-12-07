@@ -98,3 +98,8 @@
   .v3ActivityQuantity span { font-size: .7rem; }
   .v3ActivityQuantity input { padding: 8px 5px; }
 }
+
+@media (min-width: 760px) {
+  .v3ProFormPanel { grid-column: 1; grid-row: 5; }
+  .v3ProPendingPanel { grid-column: 2; grid-row: 5; }
+}
