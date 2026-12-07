@@ -2,35 +2,36 @@
 
 ## État actuel vérifié
 
-PR #78 reste ouverte, en brouillon et non fusionnée, base `main`. Branche : `work/lugdurum-v3-indexeddb-d1`. HEAD avant ce checkpoint : `93e8adf2523b3a27694d77ff9cfb87822524e965`. Base main vérifiée : `9a006f95ea1820f4b5811ae0e97d9d7e349d4d3e`.
+PR #78 reste ouverte, en brouillon et non fusionnée, base `main`. Branche : `work/lugdurum-v3-indexeddb-d1`. HEAD : `1135d4f5088280b9caa9549835adf00b7d2f09a3`. Base main vérifiée : `9a006f95ea1820f4b5811ae0e97d9d7e349d4d3e`.
 
-- Le lot .46a ajoute quatre interfaces V3 parallèles (dashboard production, recettes, cuvées et matières), accessibles en aperçu local opt-in. Les lectures sont authentifiées et paginées; les brouillons et la file restent en IndexedDB; aucun bouton n'envoie de POST et aucun fallback Apps Script n'est utilisé.
-- Contrôles du candidat .46a : migration **409/409** au run `47873326758` après déploiement .35; health HTTP 200, `environment=development`, API .35, schéma D1 `0005`, base prête. Vente rapide et simulation Apps Script sans écriture étaient vertes sur le commit .46a précédent.
-- Le navigateur Playwright `47872183196` a terminé l'installation et a démarré les tests WebKit iPhone, Chromium Android et desktop; le job reste en cours. Ne pas revendiquer son résultat avant son achèvement.
-- Worker `lugdurum-api-v3-dev` .35 déployé à 100 % le 7 décembre, déploiement `2039cc2b-8226-4056-a7a0-11a60b322238`, version `d98305d3-236f-436e-803b-aba59f041da1`. Upload du contenu uniquement; settings relus après le déploiement : bindings inchangés `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT=development`. `PRODUCTION_WRITE_ENABLED` reste absent.
-- D1 `lugdurum-v3-dev`, schéma 0005 : les neuf tables recette/ingrédients/cuvée/matières sont à **0 ligne**. Requêtes SELECT seules : `rows_written=0`, `changed_db=false`.
-- L'E2E authentifié réel reste non démontré : le smoke précédent a été sauté faute de secrets synthétiques GitHub. Les interfaces V3 ne sont pas publiées sur GitHub Pages. Production, Sheets et Apps Script n'ont pas été modifiés.
+- Le navigateur du checkpoint .46a `47872183196` est vert : **282/282** tests WebKit iPhone, Chromium Android et desktop. Le test de quota WebKit a passé; les scénarios offline et reprise de file ont passé cinq fois chacun.
+- Worker `lugdurum-api-v3-dev` .35 est déployé à 100 % en préproduction, déploiement `2039cc2b-8226-4056-a7a0-11a60b322238`, version `d98305d3-236f-436e-803b-aba59f041da1`. Health CI `47873326758` : HTTP 200, environnement `development`, API .35, schéma `0005`, base prête; **409/409 tests** réussis.
+- Réglages Worker relus après upload : bindings inchangés `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT=development`; `PRODUCTION_WRITE_ENABLED` absent.
+- Commit `1135d4f` ajoute des E2E pour enregistrer recette + nouvel ingrédient, matière + lot + mouvement d'achat et cuvée + ingrédients réels au format mixte, ainsi que le refus d'un rôle vendeur. Les données métier restent en IndexedDB et les tests exigent zéro POST métier.
+- CI de ce HEAD en cours : migration `47875845458`, navigateur `47875845463`, Apps Script simulé `47875845369`; vérification vente rapide `47875845367` réussie. Lire chaque résultat avant d'actualiser les statuts.
+- D1 `lugdurum-v3-dev`, schema 0005 : neuf tables recette/ingrédients/cuvée/matières à **0 ligne**. Requêtes SELECT seules : `rows_written=0`, `changed_db=false`.
+- Aucun login Worker réel n'est prouvé : le smoke automatisé précédent a sauté faute de secrets synthétiques. Les pages restent non publiées; production, Sheets et Apps Script sont inchangés.
 
-## Lot .46a — interfaces et shell hors ligne, candidat en validation
+## Lot .46a — interfaces, créations locales et shell hors ligne
 
-Le service worker partagé précache les quatre shells et leurs assets statiques après une lecture Worker réussie. Il ne met en cache ni données métier ni réponses API. Un E2E vérifie le shell après coupure réseau; son run navigateur est en cours.
+Quatre pages V3 (dashboard production, recettes, cuvées et matières), opt-in localhost uniquement. Lecture Worker paginée, contrôle du rôle admin avant lecture, cache IndexedDB, aucun fallback Apps Script. Les brouillons recette, cuvée et lot sont atomiques dans IndexedDB, en attente de synchronisation; aucun POST d'écriture n'est actuellement envoyé par l'interface.
 
-Recettes : version par litre, références d'ingrédients, estimation de coûts avec détection d'unités incompatibles. Cuvées : ingrédients réels, bouteilles en formats séparés, lots et sorties de matières regroupés atomiquement. Matières : création locale atomique matière/lot/mouvement d'achat. Les lots non confirmés par le serveur ne peuvent pas être consommés. Toute écriture reste locale et non confirmée côté Worker/D1.
+Le service worker précache seulement les shells/ressources statiques après une lecture Worker réussie. Données métier et réponses API restent hors cache HTTP. La validation navigateur du shell hors ligne est verte au run `47872183196`; les nouveaux tests de création sont en CI sur le HEAD courant.
 
 ## Reprise exacte
 
-1. Lire le résultat du navigateur `47872183196`; corriger toute régression WebKit/Chromium et consigner le nombre réel de tests.
-2. Tester les parcours E2E mobile/desktop des créations recette/cuvée/matières, de la persistance IndexedDB, du rôle admin et de la reprise hors ligne. Tester les bundles Worker sur D1/SQLite isolée avec identifiants `TEST_`; ne pas écrire de données métier dans D1 préproduction pour valider l'UI.
-3. Continuer les domaines restants de la matrice : journées/évènements/missions de stock, clients/commandes/documents, synchro et conflits, import/réconciliation V2→D1, performance et rollback.
-4. Mettre à jour ce journal, la matrice, le contrat si les routes changent, et le corps de PR à chaque jalon. Garder PR #78 en brouillon.
+1. Lire les logs et conclusions des runs `47875845458`, `47875845463`, `47875845369`, `47875845367` et `47875845349`; corriger tous les échecs et consigner les totaux exacts.
+2. Tester les bundles Worker sur D1/SQLite isolée et données `TEST_`, sans écrire les données de l'interface dans D1 de préproduction.
+3. Continuer les domaines de la matrice encore incomplets : journées/évènements/missions de stock, synchronisation et conflits, clients/commandes/documents, import/réconciliation, performance et rollback.
+4. Actualiser journal, matrice, contrat si les routes changent, et corps de PR à chaque lot. Garder la PR #78 en brouillon.
 
 ## Contraintes permanentes
 
-- Ne pas fusionner dans `main`, publier GitHub Pages ou modifier la production.
+- Ne pas fusionner dans `main`, publier GitHub Pages ni modifier la production.
 - Ne pas modifier Google Sheets ni redéployer Apps Script.
 - Aucun paiement réel, aucune dépense, aucun gate de vente/métier/paiement/production ouvert.
 - Utiliser uniquement Cloudflare Lugdurum (`lugdurum@gmail.com`), Worker `lugdurum-api-v3-dev`, D1 `lugdurum-v3-dev`; jamais le compte Cloudflare MSF.
-- Ne pas demander de validations intermédiaires. La validation humaine est réservée à la mise en production.
+- Ne pas solliciter de validation intermédiaire. La validation humaine est réservée à la mise en production.
 - Poursuivre jusqu'à une V3 complète, fonctionnelle, testée, documentée, disponible en préproduction et à coût mensuel nul.
 
 ## Lots .36 à .40 validés — migration encore incomplète (7 décembre 2026)
