@@ -28,7 +28,7 @@ function orderBundle(suffix = '001') {
       date_commande: '2026-12-06', date_livraison_prevue: '2026-12-06', statut: 'facturee',
       montant_total_ttc: 40, montant_total_ht: 40, taux_tva: 0, montant_tva: 0,
       mode_paiement: 'VIR', paiement_statut: 'paye', note: 'SAISIE_HISTORIQUE_PRO' },
-    lignes,
+    lignes: lines,
     document: { document_id: 'DOC_' + commandeId, type_document: 'facture',
       client_id: clientId, commande_id: commandeId, numero_document: 'F-001',
       date_document: '2026-12-06', date_echeance: '2026-12-06', statut: 'payee',
