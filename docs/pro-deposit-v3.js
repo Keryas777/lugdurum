@@ -9,7 +9,7 @@
   const q = (selector) => document.querySelector(selector);
   const state = {
     storage: null, clients: [], products: [], offers: [], orders: [], orderLines: [],
-    inputs: Object.create(null), mode20: 'global', amountTouched: false, busy: false
+    inputs: Object.create(null), global20Deposits: Object.create(null), mode20: 'global', amountTouched: false, busy: false
   };
   const clean = (value) => String(value == null ? '' : value).trim();
   const nowIso = () => new Date().toISOString();
@@ -144,8 +144,9 @@
       product.sku_id && String(product.actif).toLowerCase() !== 'false';
   };
   const modeProducts = () => {
-    const products = state.products.filter(isAvailableProduct).filter((product) =>
-      state.mode20 === 'global' ? Number(product.format_cl) === 50 : Number(product.format_cl) === 50 || Number(product.format_cl) === 20);
+    const products = state.products.filter(isAvailableProduct).map((product) =>
+      state.mode20 === 'global' && Number(product.format_cl) === 20
+        ? { ...product, globalDepositOnly: true } : product);
     if (state.mode20 === 'global') {
       const has20 = state.products.some((product) => isAvailableProduct(product) && Number(product.format_cl) === 20) ||
         state.orders.some((order) => state.orderLines.some((line) => line.commande_id === order.commande_id && Number(line.format_cl) === 20));
@@ -161,7 +162,7 @@
       productName(product).toLocaleLowerCase('fr-FR').includes(search));
   };
 
-  const createNumberInput = (sku, field, label, maxValue) => {
+  const createNumberInput = (sku, field, label, maxValue, defaultValue = '') => {
     const wrapper = document.createElement('label');
     wrapper.className = 'v3ActivityQuantity';
     const caption = document.createElement('span');
@@ -172,10 +173,30 @@
     input.step = '1';
     input.inputMode = 'numeric';
     input.max = String(Math.max(0, maxValue));
-    input.value = String(state.inputs[sku]?.[field] || '');
+    const model = state.inputs[sku] || {};
+    input.value = Object.prototype.hasOwnProperty.call(model, field)
+      ? String(model[field] == null ? '' : model[field]) : String(defaultValue || '');
     input.dataset.sku = sku;
     input.dataset.field = field;
     input.setAttribute('aria-label', label + ' — ' + sku);
+    wrapper.append(caption, input);
+    return wrapper;
+  };
+
+  const createGlobal20DepositInput = (sku) => {
+    const wrapper = document.createElement('label');
+    wrapper.className = 'v3ActivityQuantity';
+    const caption = document.createElement('span');
+    caption.textContent = 'Réassorti';
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = '0';
+    input.step = '1';
+    input.inputMode = 'numeric';
+    input.max = '100000';
+    input.value = String(state.global20Deposits[sku] || '');
+    input.dataset.globalSku = sku;
+    input.setAttribute('aria-label', 'Réassorti — ' + sku);
     wrapper.append(caption, input);
     return wrapper;
   };
@@ -204,22 +225,35 @@
       const sku = String(product.sku_id);
       const card = document.createElement('article');
       card.className = 'v3ActivityRow';
+      if (product.globalDepositOnly) card.classList.add('v3ActivityDepositOnly');
       card.dataset.sku = sku;
       const head = document.createElement('div');
       head.className = 'v3ActivityRowHead';
       const title = document.createElement('strong');
       title.textContent = productName(product);
-      const remaining = document.createElement('span');
+      const stockNote = document.createElement('span');
       const available = availableFor(sku, stock);
-      remaining.textContent = 'Stock attendu chez le client : ' + available;
-      head.append(title, remaining);
+      stockNote.textContent = product.globalDepositOnly
+        ? 'Réassort saisi par parfum · le stock 20 cL reste suivi globalement'
+        : 'Stock actuel estimé : ' + available;
+      const soldPreview = document.createElement('span');
+      soldPreview.dataset.soldPreview = sku;
+      soldPreview.textContent = 'Vendu calculé : 0';
+      head.append(title, stockNote);
+      if (!product.globalDepositOnly) head.append(soldPreview);
       const quantities = document.createElement('div');
       quantities.className = 'v3ActivityQuantities';
-      quantities.append(
-        createNumberInput(sku, 'sold', 'Vendu', available),
-        createNumberInput(sku, 'returned', 'Repris', available),
-        createNumberInput(sku, 'deposit', 'Réassorti', 100000)
-      );
+      if (product.globalDepositOnly) {
+        quantities.append(createGlobal20DepositInput(sku));
+      } else {
+        const defaultStock = available > 0 ? String(available) : '';
+        quantities.append(
+          createNumberInput(sku, 'expected', 'Attendu', 100000, defaultStock),
+          createNumberInput(sku, 'remaining', 'Restant', 100000, defaultStock),
+          createNumberInput(sku, 'returned', 'Repris', 100000),
+          ...(!product.virtual ? [createNumberInput(sku, 'deposit', 'Réassorti', 100000)] : [])
+        );
+      }
       card.append(head, quantities);
       host.append(card);
     });
@@ -249,19 +283,34 @@
 
   const calculate = () => {
     const stock = stockBySku();
-    const products = new Map(modeProducts().map((product) => [String(product.sku_id), product]));
+    const allProducts = modeProducts();
+    const products = new Map(allProducts.filter((product) => !product.globalDepositOnly)
+      .map((product) => [String(product.sku_id), product]));
     const lines = [];
     let soldTotal = 0, depositTotal = 0, returnTotal = 0, estimateCents = 0;
     for (const [sku, model] of Object.entries(state.inputs)) {
       if (!products.has(sku)) continue;
-      const soldRaw = clean(model.sold), depositRaw = clean(model.deposit), returnedRaw = clean(model.returned);
-      if (![soldRaw, depositRaw, returnedRaw].every((value) => value === '' || /^\d+$/.test(value))) {
+      const expectedRaw = clean(model.expected);
+      const remainingRaw = clean(model.remaining);
+      const depositRaw = clean(model.deposit);
+      const returnedRaw = clean(model.returned);
+      const inputs = [expectedRaw, remainingRaw, depositRaw, returnedRaw];
+      if (!inputs.every((value) => value === '' || /^\d+$/.test(value))) {
         return { ok: false, error: 'Saisis des quantités entières positives ou nulles.' };
       }
-      const sold = Number(soldRaw || 0), deposit = Number(depositRaw || 0), returned = Number(returnedRaw || 0);
       const available = availableFor(sku, stock);
+      const expected = Object.prototype.hasOwnProperty.call(model, 'expected')
+        ? Number(expectedRaw || 0) : available;
+      const remaining = Object.prototype.hasOwnProperty.call(model, 'remaining')
+        ? Number(remainingRaw || 0) : available;
+      const sold = Math.max(0, expected - remaining);
+      const deposit = Number(depositRaw || 0);
+      const returned = Number(returnedRaw || 0);
+      if (returned > remaining) {
+        return { ok: false, error: 'La reprise dépasse le stock restant pour ' + sku + '.' };
+      }
       if (sold + returned > available) {
-        return { ok: false, error: 'Ventes et reprises dépassent le stock client attendu pour ' + sku + '.' };
+        return { ok: false, error: 'Ventes et reprises dépassent le stock client connu pour ' + sku + '.' };
       }
       if (sold + deposit + returned <= 0) continue;
       const product = products.get(sku);
@@ -271,6 +320,22 @@
       estimateCents += estimatedLineCents;
       lines.push({ sku, product, sold, deposit, returned, estimatedLineCents });
     }
+
+    if (state.mode20 === 'global') {
+      const products20 = state.products.filter((product) => isAvailableProduct(product) && Number(product.format_cl) === 20);
+      for (const [sku, raw] of Object.entries(state.global20Deposits)) {
+        const value = clean(raw);
+        if (value === '' || value === '0') continue;
+        if (!/^\d+$/.test(value)) return { ok: false, error: 'Saisis des quantités de réassort entières.' };
+        const deposit = Number(value);
+        if (!deposit) continue;
+        const product = products20.find((row) => String(row.sku_id) === sku);
+        if (!product) return { ok: false, error: 'Un parfum 20 cL du réassort n’est plus présent dans le catalogue.' };
+        depositTotal += deposit;
+        lines.push({ sku, product, sold: 0, deposit, returned: 0, estimatedLineCents: 0 });
+      }
+    }
+
     if (soldTotal + depositTotal <= 0) return { ok: false, error: 'Aucune vente ni aucun réassort à enregistrer.' };
     if (q('#proActivityType')?.value === 'depot_vente_reappro' && (soldTotal > 0 || returnTotal > 0)) {
       return { ok: false, error: 'Un réassort seul ne peut contenir ni ventes ni reprises.' };
@@ -292,11 +357,16 @@
     q('#proActivitySoldSummary').textContent = result.ok ? String(result.soldTotal) : '—';
     q('#proActivityDepositSummary').textContent = result.ok ? String(result.depositTotal) : '—';
     q('#proActivityReturnSummary').textContent = result.ok ? String(result.returnTotal) : '—';
+    const soldBySku = new Map(result.ok ? result.lines.map((line) => [String(line.sku), line.sold]) : []);
+    q('#proActivityLines')?.querySelectorAll('[data-sold-preview]').forEach((node) => {
+      node.textContent = 'Vendu calculé : ' + String(soldBySku.get(node.dataset.soldPreview) || 0);
+    });
     const status = q('#v3ProActivityStatus');
     if (status && !state.busy && !status.dataset.kind) {
-      const hasInput = Object.values(state.inputs).some((model) =>
+      const hasModelInput = Object.values(state.inputs).some((model) =>
         Object.values(model || {}).some((value) => clean(value) !== ''));
-      status.textContent = result.ok || !hasInput ? '' : result.error;
+      const hasGlobal20Deposit = Object.values(state.global20Deposits).some((value) => clean(value) !== '');
+      status.textContent = result.ok || (!hasModelInput && !hasGlobal20Deposit) ? '' : result.error;
     }
   };
 
@@ -415,6 +485,7 @@
       }
     }
     state.inputs = Object.create(null);
+    state.global20Deposits = Object.create(null);
     state.amountTouched = false;
     q('#proActivityInvoiceAmount').value = '';
     q('#proActivityNote').value = '';
@@ -428,7 +499,7 @@
     q('#proActivityDate').value = localDate();
     q('#proActivityDeliveryDate').value = localDate();
     q('#proActivityClient').addEventListener('change', () => {
-      state.inputs = Object.create(null); setStatus('', ''); renderLines(); renderTotals();
+      state.inputs = Object.create(null); state.global20Deposits = Object.create(null); setStatus('', ''); renderLines(); renderTotals();
     });
     q('#proActivityType').addEventListener('change', () => { setStatus('', ''); renderTotals(); });
     q('#proActivity20Mode').addEventListener('change', () => {
@@ -439,6 +510,13 @@
     });
     q('#proActivitySearch').addEventListener('input', () => { setStatus('', ''); renderLines(); });
     q('#proActivityLines').addEventListener('input', (event) => {
+      const globalInput = event.target.closest('input[data-global-sku]');
+      if (globalInput) {
+        state.global20Deposits[globalInput.dataset.globalSku] = globalInput.value;
+        setStatus('', '');
+        renderTotals();
+        return;
+      }
       const input = event.target.closest('input[data-sku][data-field]');
       if (!input) return;
       const model = state.inputs[input.dataset.sku] || (state.inputs[input.dataset.sku] = {});
