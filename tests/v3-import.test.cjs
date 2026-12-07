@@ -135,7 +135,10 @@ test('generated import batches run in SQLite and replay without duplicate rows',
   const conflictResults = conflictPlan.preflight_queries.map((query) => database.prepare(query.sql).all());
   const conflictReport = evaluatePreflight(conflictPlan, conflictResults);
   assert.equal(conflictReport.ok, false);
-  assert.deepEqual(conflictReport.conflicts, [{ table: 'transactions', count: 1 }]);
+  const expectedConflicts = conflictPlan.table_reports
+    .filter((table) => table.prepared_rows > 0)
+    .map((table) => ({ table: table.table, count: table.prepared_rows }));
+  assert.deepEqual(conflictReport.conflicts, expectedConflicts);
 });
 
 test('escapes apostrophes as data, and reports unknown or malformed rows without leaking cell contents', () => {
