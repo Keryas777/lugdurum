@@ -28,13 +28,18 @@
 <script>
 (() => {
   if (!window.LugdurumV3Config || !("serviceWorker" in navigator)) return;
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js?v=v3-closure-shell-1", {
-      updateViaCache: "none"
-    }).catch(() => {
-      // Le parcours en ligne reste disponible si le navigateur refuse le service worker.
-    });
-  }, { once: true });
+  let registrationPromise = null;
+  window.registerLugdurumV3ClosureServiceWorker = () => {
+    if (!registrationPromise) {
+      registrationPromise = navigator.serviceWorker.register("./sw.js?v=v3-closure-shell-1", {
+        updateViaCache: "none"
+      }).catch(() => {
+        // Le parcours en ligne reste disponible si le navigateur refuse le service worker.
+        return null;
+      });
+    }
+    return registrationPromise;
+  };
 })();
 </script>
 <script src="./lugdurum-storage-v3.js?v=2" defer></script>
