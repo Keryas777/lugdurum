@@ -4,7 +4,7 @@ import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
 import { readDashboardSummary, readDashboardDetails } from "./dashboard-summary.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.30";
+const API_VERSION = "lugdurum-api-v3-dev.31";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -3003,6 +3003,142 @@ async function saveEventPlanBundle(request, env, authUser) {
   } catch { return json({ ok: false, error: "event_plan_write_unavailable" }, 503); }
 }
 
+
+const MAX_CLIENT_WRITE_BYTES = 32 * 1024;
+
+function validateClientBundle(body, authUser) {
+  if (authUser.role !== "admin") throw new TypeError("client_admin_required");
+  const operationId = String(body?.operation_id || "").trim();
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(operationId)) throw new TypeError("invalid_operation_id");
+  const raw = body?.client;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("invalid_client");
+  const clientId = String(raw.client_id || "").trim();
+  if (!clientId || clientId.length > 128) throw new TypeError("client_id_required");
+  const expectedRevision = Number(body.expected_revision ?? 0);
+  if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || expectedRevision > 1000000000) {
+    throw new TypeError("invalid_client_revision");
+  }
+  const now = new Date().toISOString();
+  const fields = SOURCE_TABLES.clients.columns;
+  const input = {};
+  for (const field of fields) {
+    if (raw[field] !== undefined) input[field] = raw[field];
+  }
+  const client = prepareSourceRow("clients", input, {
+    client_id: clientId,
+    created_at: String(raw.created_at || now),
+    updated_at: now
+  });
+  return { operationId, clientId, client, expectedRevision, now };
+}
+
+function makeClientUpsert(client, operationId, fingerprint, expectedRevision) {
+  const fields = Object.keys(client);
+  const insertFields = [...fields, "_source_row_number", "_source_values_json", "_source_import_id", "_revision"];
+  const values = [...fields.map(() => "?"), "0", "?", "'api-v3'", "1"];
+  const updates = fields.filter((field) => field !== "created_at")
+    .map((field) => `${quoteIdentifier(field)} = excluded.${quoteIdentifier(field)}`);
+  updates.push('"_source_values_json" = excluded."_source_values_json"');
+  updates.push('"_source_import_id" = \'api-v3\'');
+  updates.push('"_revision" = "clients"."_revision" + 1');
+  return {
+    sql: `INSERT INTO "clients" (${insertFields.map(quoteIdentifier).join(", ")})
+      SELECT ${values.join(", ")}
+      WHERE EXISTS (SELECT 1 FROM sync_operations WHERE operation_id = ?
+        AND payload_fingerprint = ? AND status = 'pending')
+      ON CONFLICT("client_id") DO UPDATE SET ${updates.join(", ")}
+      WHERE "clients"."_revision" = ?`,
+    params: [...Object.values(client), JSON.stringify(client), operationId, fingerprint, expectedRevision]
+  };
+}
+
+async function saveClientBundle(request, env, authUser) {
+  if (env.ENVIRONMENT !== "development" || env.CLIENTS_WRITE_ENABLED !== "true") {
+    return json({ ok: false, error: "client_write_disabled" }, 503);
+  }
+  if (authUser.role !== "admin") return json({ ok: false, error: "admin_required" }, 403);
+  if (!env.DB || typeof env.DB.batch !== "function") return json({ ok: false, error: "d1_batch_unavailable" }, 503);
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_CLIENT_WRITE_BYTES) return json({ ok: false, error: "payload_too_large" }, 413);
+  let body;
+  try { body = JSON.parse(rawBody); }
+  catch { return json({ ok: false, error: "invalid_json" }, 400); }
+  let client;
+  try { client = validateClientBundle(body, authUser); }
+  catch (error) {
+    const code = String(error?.message || "invalid_client").split(":")[0];
+    return json({ ok: false, error: code }, code === "client_admin_required" ? 403 : 400);
+  }
+
+  const stableClient = { ...client.client, updated_at: "" };
+  const fingerprintPayload = { client: stableClient, expected_revision: client.expectedRevision };
+  const fingerprint = await sha256(JSON.stringify(canonicalize(fingerprintPayload)));
+  const payloadJson = JSON.stringify(canonicalize(fingerprintPayload));
+  const resultJson = JSON.stringify({
+    client_id: client.clientId, revision: client.expectedRevision + 1,
+    created_at: client.client.created_at, updated_at: client.now
+  });
+  const revisionGuard = client.expectedRevision === 0
+    ? { sql: "NOT EXISTS (SELECT 1 FROM clients WHERE client_id = ?)", params: [client.clientId] }
+    : { sql: "EXISTS (SELECT 1 FROM clients WHERE client_id = ? AND _revision = ?)",
+      params: [client.clientId, client.expectedRevision] };
+  const upsert = makeClientUpsert(client.client, client.operationId, fingerprint, client.expectedRevision);
+  const statements = [
+    env.DB.prepare(`INSERT OR IGNORE INTO sync_operations
+      (operation_id, operation_type, user_id, payload_json, payload_fingerprint, status, result_json, created_at, updated_at, server_cursor)
+      SELECT ?, 'client.upsert', ?, ?, ?, 'pending', ?, ?, ?, NULL
+      WHERE ${revisionGuard.sql}`)
+      .bind(client.operationId, authUser.user_id, payloadJson, fingerprint, resultJson, client.now, client.now,
+        ...revisionGuard.params),
+    env.DB.prepare(upsert.sql).bind(...upsert.params),
+    env.DB.prepare(`INSERT INTO change_log
+      (entity_type, record_id, change_type, revision, changed_at, operation_id)
+      SELECT 'clients', c.client_id, ?, c._revision, ?, ? FROM clients AS c
+      WHERE c.client_id = ? AND c.updated_at = ?
+        AND EXISTS (SELECT 1 FROM sync_operations WHERE operation_id = ?
+          AND payload_fingerprint = ? AND status = 'pending')`)
+      .bind(client.expectedRevision === 0 ? "create" : "upsert", client.now, client.operationId,
+        client.clientId, client.now, client.operationId, fingerprint),
+    env.DB.prepare(`UPDATE sync_operations SET status = 'confirmed', result_json = ?,
+      server_cursor = (SELECT max(cursor) FROM change_log WHERE operation_id = ?), updated_at = ?
+      WHERE operation_id = ? AND payload_fingerprint = ? AND status = 'pending'
+        AND EXISTS (SELECT 1 FROM change_log WHERE operation_id = ?)`)
+      .bind(resultJson, client.operationId, client.now, client.operationId, fingerprint, client.operationId),
+    env.DB.prepare(`DELETE FROM sync_operations WHERE operation_id = ? AND status = 'pending'
+      AND NOT EXISTS (SELECT 1 FROM change_log WHERE operation_id = ?)`)
+      .bind(client.operationId, client.operationId)
+  ];
+
+  let batchResults;
+  try { batchResults = await env.DB.batch(statements); }
+  catch { return json({ ok: false, error: "client_write_failed" }, 503); }
+  try {
+    const existing = await env.DB.prepare(`SELECT operation_type, user_id, payload_fingerprint,
+      status, result_json, server_cursor FROM sync_operations WHERE operation_id = ?`)
+      .bind(client.operationId).first();
+    if (existing) {
+      if (existing.operation_type !== "client.upsert" || existing.user_id !== authUser.user_id ||
+          existing.payload_fingerprint !== fingerprint || existing.status !== "confirmed") {
+        return json({ ok: false, error: "idempotency_conflict" }, 409);
+      }
+      return json({ ok: true, status: "confirmed",
+        idempotent: Number(batchResults?.[0]?.meta?.changes || 0) === 0,
+        ...(existing.result_json ? JSON.parse(existing.result_json) : {}),
+        server_cursor: Number(existing.server_cursor || 0) });
+    }
+    const current = await env.DB.prepare("SELECT _revision FROM clients WHERE client_id = ?")
+      .bind(client.clientId).first();
+    if ((client.expectedRevision === 0 && current) ||
+        (client.expectedRevision > 0 && Number(current?._revision || 0) !== client.expectedRevision)) {
+      return json({ ok: false, error: "client_revision_conflict",
+        current_revision: Number(current?._revision || 0) }, 409);
+    }
+    return json({ ok: false, error: "client_write_failed" }, 503);
+  } catch {
+    return json({ ok: false, error: "client_write_unavailable" }, 503);
+  }
+}
+
 export async function handleRequest(request, env = {}) {
   const url = new URL(request.url);
   if (request.method === "OPTIONS") {
@@ -3058,6 +3194,8 @@ export async function handleRequest(request, env = {}) {
   } else if (request.method === "GET" && url.pathname === "/api/v3/changes") {
     try { response = await getChanges(url, env, databaseUser.user); }
     catch { response = json({ ok: false, error: "change_feed_unavailable" }, 503); }
+  } else if (request.method === "POST" && url.pathname === "/api/v3/sync/clients") {
+    response = await saveClientBundle(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/fees") {
     response = await saveFeeBundle(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/closures") {
