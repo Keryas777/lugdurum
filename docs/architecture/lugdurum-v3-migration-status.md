@@ -24,11 +24,11 @@ PR #78 est ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-in
 
 ## Reprise autonome — ordre de travail
 
-1. Le lot .43 est terminé côté code et tests sur `3f559407a14ac6ffcfd90101d7ccf561151b57dd`. Ne pas relancer ses tests navigateur ou métier sans changement technique.
-2. Health validé après déploiement du Worker .33 : run `47823265283`, job relancé `146651904748`, conclusion réussie. Syntaxe, génération déterministe, 386/386 tests, HTTP 200, `environment=development`, API .33, schéma 0005 et D1 prête.
-3. Si le health confirme HTTP 200, `environment=development`, API .33, schéma 0005 et D1 prête, actualiser la fiche PR puis commencer le lot .44 : cycle de vie des commandes professionnelles (commandes ouvertes/fermées, dépôts/réassorts, quantités déposées/vendues/reprises/facturées), lecture paginée et rapprochement des états. Partir des onglets et colonnes exacts de l’inventaire; ne pas écrire en D1 réel tant que le gate reste fermé.
-4. Étendre ensuite recettes, ingrédients, cuvées et matières premières/lots; achever la migration des parcours, l’import/réconciliation V2→D1, le benchmark comparable, la procédure de retour arrière et les tests PWA/offline.
-5. Actualiser journal, matrice, contrat et PR après chaque lot. Une prochaine session reprend depuis ces fichiers et le SHA courant de la branche. La migration reste incomplète.
+1. .43 est finalisé sur le candidat `3f559407a14ac6ffcfd90101d7ccf561151b57dd`; ses contrôles restent consignés ci-dessous. Ne pas les répéter sans changement technique.
+2. .44a ajoute la lecture des commandes professionnelles à la page V3 : historique paginé par `core-data`, lignes, documents et cache IndexedDB préservant les opérations locales. Candidat courant `7d0310cbaabe10748e8b0889f77aa36a3e4cf31a`. Contrôles V3 `47828181889` verts (386/386 et health .33 / 0005 / D1 prête); le navigateur `47828181536` est en cours, vérifier son résultat avant de conclure le lot.
+3. Après E2E vert, continuer .44b : cycle métier de commandes et dépôts selon les colonnes V2 exactes (états, dépôts/réassorts, quantités déposées/vendues/reprises/facturées), validation Worker/SQLite et file IDB. Garder le gate `PRO_ORDERS_WRITE_ENABLED` fermé; aucune écriture D1 réelle.
+4. Migrer ensuite recettes, ingrédients, cuvées, matières premières/lots; poursuivre import/réconciliation V2→D1, benchmark comparable, rollback et couverture PWA/offline.
+5. Actualiser journal, matrice, contrat et PR après chaque sous-lot. La migration reste incomplète et doit reprendre depuis le SHA courant de cette branche.
 ## Contraintes permanentes
 
 - Ne pas fusionner dans `main`, publier GitHub Pages ou modifier la production.
@@ -416,3 +416,12 @@ Les seules lectures de production effectuées pour ce jalon sont les métadonné
 - D1 `lugdurum-v3-dev`, vérifiée uniquement par SELECT/PRAGMA : 38 tables applicatives, schéma `0005`; commandes pro = 0, lignes = 0, documents = 0. `sync_operations` contient deux anciens `fee.upsert` confirmés, aucun write de commande pro n'est présent. Toutes les requêtes ont `rows_written=0` et `changed_db=false`.
 - Le premier échec de health était uniquement un décalage de déploiement (.31 servie, .33 attendue). La relance `146651904748` est verte : HTTP 200, API `lugdurum-api-v3-dev.33`, `environment=development`, schéma `0005`, D1 `ready`.
 - Aucun changement de `main`, production, Sheets ou Apps Script; aucun paiement ou coût. Gates de vente, commandes, clients et paiement fermés.
+
+
+## Lot .44a — consultation des commandes professionnelles (en cours de validation)
+
+- Candidat `7d0310cbaabe10748e8b0889f77aa36a3e4cf31a`. La page admin V3 lit, via le point d'accès Worker existant `GET /api/v3/core-data`, les collections paginées `commandes_pro`, `commandes_pro_lignes` et `documents`, en plus des clients et du catalogue déjà requis par le formulaire.
+- Les données distantes sont mises en cache dans IndexedDB avec `preservePending`; hors ligne, la liste utilise les entités locales disponibles. Le rendu présente l'état, le client, les montants, les documents liés et les quantités déposées/vendues/reprises/facturées, avec recherche, filtre et pagination d'écran. Le Worker autorise ces tables à l'admin et les refuse explicitement aux vendeurs.
+- La lecture locale des commandes/lignes est bornée à 5 000 lignes, conformément au plafond de `getAll` du store IDB. Les opérations locales ne sont pas marquées confirmées par la lecture.
+- Aucun changement Worker, migration D1 ou déploiement pour .44a; aucun POST de commande, paiement ou gate n'a été effectué.
+- CI V3 `47828181889` : **386/386 tests**, health HTTP 200, API .33, schéma 0005, D1 prête. E2E `47828181536` encore en cours à ce checkpoint; les étapes de quota et répétitions WebKit sont déjà vertes, le parcours Playwright multi-navigateur est en cours.
