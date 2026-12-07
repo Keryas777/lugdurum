@@ -70,6 +70,7 @@
     renderLines();
     renderPending();
     renderOrders();
+    window.dispatchEvent(new CustomEvent('lugdurum-v3-pro-orders-data-ready'));
   };
 
   const readRemoteTable = async (table, rowLimit = 10000) => {
@@ -564,6 +565,7 @@
     q('#proInvoiceDate').value = localDate();
     renderLines();
     q('#v3ProRefresh').addEventListener('click', loadData);
+    window.addEventListener('lugdurum-v3-pro-activity-saved', refreshLocalState);
     q('#proOrderSearch').addEventListener('input', () => { state.orderPage = 0; renderOrders(); });
     q('#proOrderStatusFilter').addEventListener('change', () => { state.orderPage = 0; renderOrders(); });
     q('#proOrderPrev').addEventListener('click', () => { state.orderPage = Math.max(0, state.orderPage - 1); renderOrders(); });
