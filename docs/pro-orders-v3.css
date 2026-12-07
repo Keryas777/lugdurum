@@ -80,7 +80,8 @@
 .v3ActivityRowHead { display: grid; gap: 4px; }
 .v3ActivityRowHead strong { color: #1f1b16; font-size: .92rem; overflow-wrap: anywhere; }
 .v3ActivityRowHead span { color: #655b4f; font-size: .8rem; }
-.v3ActivityQuantities { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.v3ActivityQuantities { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.v3ActivityDepositOnly .v3ActivityQuantities { grid-template-columns: minmax(0, 1fr); }
 .v3ActivityQuantity { display: grid; gap: 5px; min-width: 0; }
 .v3ActivityQuantity span { color: #655b4f; font-size: .77rem; }
 .v3ActivityQuantity input { min-width: 0; width: 100%; box-sizing: border-box; padding: 9px 8px; border: 1px solid rgba(31, 27, 22, .2); border-radius: 9px; background: white; color: #1f1b16; font: inherit; font-variant-numeric: tabular-nums; }
@@ -88,6 +89,10 @@
 .v3ProActivityPanel #v3ProActivityStatus[data-kind="error"] { color: #8a3f2b; }
 .v3ProActivityPanel #v3ProActivityStatus[data-kind="success"] { color: #3f6f4f; }
 .v3ProActivityPanel #v3ProActivityStatus[data-kind="pending"] { color: #76521d; }
+@media (min-width: 560px) {
+  .v3ActivityQuantities { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .v3ActivityDepositOnly .v3ActivityQuantities { grid-template-columns: minmax(0, 1fr); }
+}
 @media (min-width: 760px) {
   .v3ProActivityPanel { grid-column: 1 / -1; grid-row: 4; }
   .v3ProActivityForm { grid-template-columns: repeat(2, minmax(0, 1fr)); }
