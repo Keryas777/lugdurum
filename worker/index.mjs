@@ -3313,7 +3313,7 @@ function validateProOrderActivityBundle(body, authUser) {
     depositTotal += deposit;
     movementTotal += deposit + sold + returned;
   }
-  if (movementTotal <= 0 || soldTotal + depositTotal <= 0 || soldTotal <= 0 && amountCents !== 0 ||
+  if (movementTotal <= 0 || soldTotal <= 0 && amountCents !== 0 ||
       soldTotal > 0 && amountCents <= 0 || lineCents !== amountCents) {
     throw new TypeError("pro_order_line_total_mismatch");
   }
