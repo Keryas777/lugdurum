@@ -278,6 +278,8 @@ test.describe('reprise du shell V3 hors ligne', () => {
 
   test('la page stock reprend son shell et un brouillon IndexedDB après rechargement hors ligne', async ({ page }) => {
   test.setTimeout(60000);
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(String(error?.message || error)));
   const mock = await mockWorker(page, { kind: 'create' });
   await openStockPrep(page, '&journee_id=TEST_DAY_STOCK_A');
   await page.locator('#v3StockMissionName').fill('Brouillon hors ligne');
@@ -287,7 +289,38 @@ test.describe('reprise du shell V3 hors ligne', () => {
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
   await page.reload();
   await signIn(page);
-  await expect(page.locator('#v3StockPrepApp')).toBeVisible();
+  try {
+    await expect(page.locator('#v3StockPrepApp')).toBeVisible({ timeout: 8000 });
+  } catch (error) {
+    const pageState = await page.evaluate(async () => {
+      const getText = id => document.getElementById(id)?.textContent?.trim() || '';
+      const storage = window.LugdurumStorageV3?.create?.();
+      const counts = {};
+      if (storage?.getAll) {
+        for (const store of ['catalogue', 'missions_stock', 'journees_vente', 'missions_vente',
+          'mouvements_stock', 'pending_operations']) {
+          try { counts[store] = (await storage.getAll(store, { limit: 5000 })).length; }
+          catch (failure) { counts[store] = String(failure?.message || failure); }
+        }
+      }
+      return {
+        authPanelHidden: document.getElementById('v3AuthPanel')?.hidden,
+        authFormHidden: document.getElementById('v3AuthForm')?.hidden,
+        authStatus: getText('v3AuthStatus'),
+        appHidden: document.getElementById('v3StockPrepApp')?.hidden,
+        deniedHidden: document.getElementById('v3StockPrepDenied')?.hidden,
+        source: getText('v3StockPrepSource'),
+        appStatus: getText('v3StockPrepStatus'),
+        counts,
+        apiLoaded: Boolean(window.LugdurumAPI),
+        storageLoaded: Boolean(window.LugdurumStorageV3)
+      };
+    });
+    console.log('STOCK_PREPARATION_RELOAD_DIAGNOSTIC=' + JSON.stringify({
+      pageState, pageErrors, requests: mock.calls
+    }));
+    throw error;
+  }
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
   mock.setOffline(true);
   await page.context().setOffline(true);
