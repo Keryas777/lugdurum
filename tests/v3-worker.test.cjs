@@ -186,7 +186,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.43');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.44');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 1);
 });
@@ -2777,6 +2777,8 @@ test('synthetic rollback statement probe finds no failing statement and commits 
   const body = await response.json();
   assert.equal(body.diagnostic_probe.first_failing_statement, null);
   assert.equal(body.diagnostic_probe.successful_prefix_count, body.diagnostic_probe.statement_count);
+  assert.deepEqual(body.diagnostic_probe.sumup_payment_foreign_keys, []);
+  assert.deepEqual(body.diagnostic_probe.missions_stock_primary_key, [{ column: 'mission_id', position: 1 }]);
   assert.equal(harness.database.prepare('SELECT status FROM import_runs WHERE import_id=?').get(payload.import_id).status, 'complete');
   assert.equal(harness.database.prepare('SELECT count(*) AS n FROM import_rollback_receipts WHERE import_id=?').get(payload.import_id).n, 0);
   assert.equal(harness.database.prepare('SELECT count(*) AS n FROM catalogue').get().n, 1);
