@@ -3303,7 +3303,7 @@ function validateProOrderActivityBundle(body, authUser) {
         quantity <= 0 || !Number.isSafeInteger(total) || total < 0 || totalHt !== total ||
         !Number.isSafeInteger(unit) || unit < 0 || unitHt !== unit || tva !== 0 ||
         (sold === 0 && (total !== 0 || unit !== 0)) ||
-        (sold > 0 && total <= 0)) {
+        (sold > 0 && (total <= 0 || Math.abs(unit * sold - total) > Math.floor(sold / 2)))) {
       throw new TypeError("invalid_pro_order_line");
     }
     lineIds.add(lineId);
@@ -3523,16 +3523,21 @@ async function saveProOrderActivityBundle(request, env, authUser) {
   const resultJson = JSON.stringify(resultValue);
   const linePlaceholders = bundle.lineIds.map(() => "?").join(", ");
   const statusExpr = "lower(trim(coalesce(nullif(c.statut, ''), nullif(c.paiement_statut, ''), 'valide')))";
-  const stockChecks = bundle.lignes.map((line) => ({
-    sql: "AND ? <= coalesce((SELECT sum(" +
-      "coalesce(cast(nullif(trim(l.quantite_deposee), '') AS REAL), 0) - " +
-      "coalesce(cast(nullif(trim(l.quantite_vendue), '') AS REAL), 0) - " +
-      "coalesce(cast(nullif(trim(l.quantite_reprise), '') AS REAL), 0)) " +
-      "FROM commandes_pro c JOIN commandes_pro_lignes l ON l.commande_id = c.commande_id " +
-      "WHERE c.client_id = ? AND " + statusExpr + " NOT IN ('annule', 'annulee', 'refuse', 'refusee') " +
-      "AND l.sku_id = ?), 0)",
-    params: [Number(line.quantite_vendue) + Number(line.quantite_reprise), bundle.clientId, String(line.sku_id)]
-  }));
+  const stockChecks = bundle.lignes.map((line) => {
+    const stockSkuSql = String(line.sku_id) === "VIRT_20CL_MIXTE"
+      ? "(l.sku_id = ? OR l.sku_id IN (SELECT sku_id FROM catalogue WHERE CAST(format_cl AS INTEGER) = 20))"
+      : "l.sku_id = ?";
+    return {
+      sql: "AND ? <= coalesce((SELECT sum(" +
+        "coalesce(cast(nullif(trim(l.quantite_deposee), '') AS REAL), 0) - " +
+        "coalesce(cast(nullif(trim(l.quantite_vendue), '') AS REAL), 0) - " +
+        "coalesce(cast(nullif(trim(l.quantite_reprise), '') AS REAL), 0)) " +
+        "FROM commandes_pro c JOIN commandes_pro_lignes l ON l.commande_id = c.commande_id " +
+        "WHERE c.client_id = ? AND " + statusExpr + " NOT IN ('annule', 'annulee', 'annulée', 'refuse', 'refusee', 'refusée') " +
+        "AND " + stockSkuSql + "), 0)",
+      params: [Number(line.quantite_vendue) + Number(line.quantite_reprise), bundle.clientId, String(line.sku_id)]
+    };
+  });
   const catalogueChecks = bundle.lignes.filter((line) => String(line.sku_id) !== "VIRT_20CL_MIXTE")
     .map((line) => ({ sql: "AND EXISTS (SELECT 1 FROM catalogue WHERE sku_id = ?)",
       params: [String(line.sku_id)] }));
@@ -3625,13 +3630,16 @@ async function saveProOrderActivityBundle(request, env, authUser) {
       if (!product) return json({ ok: false, error: "pro_order_unknown_sku", sku_id: skuId }, 409);
     }
     for (const line of bundle.lignes) {
+      const stockSkuSql = String(line.sku_id) === "VIRT_20CL_MIXTE"
+        ? "(l.sku_id = ? OR l.sku_id IN (SELECT sku_id FROM catalogue WHERE CAST(format_cl AS INTEGER) = 20))"
+        : "l.sku_id = ?";
       const remaining = await env.DB.prepare("SELECT coalesce(sum(" +
         "coalesce(cast(nullif(trim(l.quantite_deposee), '') AS REAL), 0) - " +
         "coalesce(cast(nullif(trim(l.quantite_vendue), '') AS REAL), 0) - " +
         "coalesce(cast(nullif(trim(l.quantite_reprise), '') AS REAL), 0)), 0) AS quantity " +
         "FROM commandes_pro c JOIN commandes_pro_lignes l ON l.commande_id = c.commande_id " +
-        "WHERE c.client_id = ? AND " + statusExpr + " NOT IN ('annule', 'annulee', 'refuse', 'refusee') " +
-        "AND l.sku_id = ?").bind(bundle.clientId, String(line.sku_id)).first();
+        "WHERE c.client_id = ? AND " + statusExpr + " NOT IN ('annule', 'annulee', 'annulée', 'refuse', 'refusee', 'refusée') " +
+        "AND " + stockSkuSql).bind(bundle.clientId, String(line.sku_id)).first();
       const requested = Number(line.quantite_vendue) + Number(line.quantite_reprise);
       if (requested > Number(remaining?.quantity || 0)) {
         return json({ ok: false, error: "pro_order_insufficient_stock",
