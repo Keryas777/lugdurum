@@ -29,7 +29,7 @@ const orders = Array.from({ length: 12 }, (_, index) => {
 });
 const orderLines = orders.map((order, index) => ({
   commande_ligne_id: order.commande_id + '_L001', commande_id: order.commande_id,
-  sku_id: 'TEST_SKU_PRO_A', quantite: 5, quantite_deposee: index === 0 ? 5 : 0,
+  sku_id: index === 11 ? 'TEST_SKU_PRO_B' : 'TEST_SKU_PRO_A', quantite: 5, quantite_deposee: index === 0 ? 5 : 0,
   quantite_vendue: index === 0 ? 2 : 0, quantite_reprise: index === 0 ? 1 : 0,
   quantite_facturee: index === 0 ? 2 : 5, prix_unitaire_ttc: '15.00',
   prix_unitaire_ht: '15.00', taux_tva: '0', total_ligne_ttc: '75.00',
@@ -179,6 +179,9 @@ test('pro-orders V3 affiche le cycle et les quantités depuis le cache IDB avec 
   await page.locator('#proOrderNext').click();
   await expect(page.locator('#proOrderList')).toContainText('TEST_PO_012');
 
+  await page.locator('#proOrderSearch').fill('Vanille Tonka');
+  await expect(page.locator('#proOrderList .v3ProOrderCard')).toHaveCount(1);
+  await expect(page.locator('#proOrderList')).toContainText('TEST_PO_012');
   await page.locator('#proOrderSearch').fill('TEST_PO_012');
   await expect(page.locator('#proOrderList .v3ProOrderCard')).toHaveCount(1);
   await expect(page.locator('#proOrderPage')).toContainText('Page 1 sur 1');
