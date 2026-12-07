@@ -1932,6 +1932,10 @@
       }));
       await Promise.all(owned.filter((row) => !recent.has(String(row.key)) && !pendingKeys.has(String(row.key))).map((row) => storage.deleteMeta(String(row.key))));
     };
+    if (session?.offline) {
+      if (!cacheEnabled) throw new Error("Le cache IndexedDB de clôture est indisponible.");
+      return { ...(await readCache()), cache_error: "offline_session" };
+    }
     try {
       const result = await requestV3ReadData("/api/v3/cloture-data", "getClotureData", { journee_id: dayId, stock_mission_id: stockId }, options);
       if (!cacheEnabled) return result;
