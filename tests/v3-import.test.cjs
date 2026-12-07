@@ -204,18 +204,20 @@ test('normalizes linked event and stock identifiers while preserving raw source 
     selectedTables: ['transactions', 'ventes_lignes', 'frais', 'journees_vente'],
     importId: 'normalization:linked-day'
   });
-  const records = Object.fromEntries(plan.record_batches.flatMap((batch) => batch.records.map(({ record }) => [
-    record.transaction_id || record.ligne_id || record.frais_id || record.journee_id, record
-  ])));
-  assert.equal(records.TX_LINK_TEST.mission_id, 'EVENT_LINK_TEST');
-  assert.equal(records.TX_LINK_TEST.stock_mission_id, 'STOCK_LINK_TEST');
-  assert.equal(records.TX_LINK_TEST.date_heure, '2025-12-09T12:00:00.000+01:00');
-  assert.equal(records.LINE_LINK_TEST.mission_id, 'EVENT_LINK_TEST');
-  assert.equal(records.LINE_LINK_TEST.stock_mission_id, 'STOCK_LINK_TEST');
-  assert.equal(records.FEE_LINK_TEST.mission_id, 'EVENT_LINK_TEST');
-  assert.equal(records.FEE_LINK_TEST.stock_mission_id, 'STOCK_LINK_TEST');
-  assert.equal(records.DAY_LINK_TEST.date, '2025-12-09');
-  const original = JSON.parse(records.TX_LINK_TEST._source_values_json);
+  const records = Object.fromEntries(plan.record_batches.flatMap((batch) => {
+    const table = schema.get(batch.table);
+    const keyField = table.keyField || '_source_record_key';
+    return batch.records.map(({ record }) => [`${batch.table}:${record[keyField]}`, record]);
+  }));
+  assert.equal(records['transactions:TX_LINK_TEST'].mission_id, 'EVENT_LINK_TEST');
+  assert.equal(records['transactions:TX_LINK_TEST'].stock_mission_id, 'STOCK_LINK_TEST');
+  assert.equal(records['transactions:TX_LINK_TEST'].date_heure, '2025-12-09T12:00:00.000+01:00');
+  assert.equal(records['ventes_lignes:LINE_LINK_TEST'].mission_id, 'EVENT_LINK_TEST');
+  assert.equal(records['ventes_lignes:LINE_LINK_TEST'].stock_mission_id, 'STOCK_LINK_TEST');
+  assert.equal(records['frais:FEE_LINK_TEST'].mission_id, 'EVENT_LINK_TEST');
+  assert.equal(records['frais:FEE_LINK_TEST'].stock_mission_id, 'STOCK_LINK_TEST');
+  assert.equal(records['journees_vente:DAY_LINK_TEST'].date, '2025-12-09');
+  const original = JSON.parse(records['transactions:TX_LINK_TEST']._source_values_json);
   assert.equal(original.values[input.tables.transactions.headers.indexOf('mission_id')], 'STOCK_LINK_TEST');
   assert.equal(original.values[input.tables.transactions.headers.indexOf('stock_mission_id')], null);
   assert.equal(original.values[input.tables.transactions.headers.indexOf('date_heure')], 46000.5);
