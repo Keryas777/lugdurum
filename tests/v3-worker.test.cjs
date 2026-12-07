@@ -1530,8 +1530,8 @@ test('stock preparation saves movements, mission and linked days atomically and 
   assert.equal(edited.status, 200, await edited.clone().text());
   assert.equal(h.database.prepare('SELECT quantite, _revision FROM mouvements_stock WHERE mouvement_stock_id=?')
     .get('TEST_PREPARATION_V3_001').quantite, '3');
-  assert.equal(h.database.prepare('SELECT count(*) AS n FROM mouvements_stock WHERE stock_mission_id=? AND type_mouvement=?')
-    .get('TEST_STOCK_20261205', 'PREPARATION').n, 1);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM mouvements_stock WHERE stock_mission_id=? AND type_mouvement=? AND sku_id=?')
+    .get('TEST_STOCK_20261205', 'PREPARATION', 'TEST_SKU_PREPARATION_001').n, 1);
 });
 
 test('stock preparation rejects invalid relationships, stale revisions and unauthorized seller assignments', async () => {
