@@ -1,10 +1,10 @@
 ## Dernier checkpoint vérifié — 7 décembre 2026
 
-PR #78 reste ouverte, en brouillon et non fusionnée. Code applicatif vérifié `34787af0b84afc6482ff8701821b041e5009cca9`; commits documentation ultérieurs seulement. Aucun changement de `main`, production ou Pages.
+PR #78 reste ouverte, en brouillon et non fusionnée. Code Worker .39 : 34787af0b84afc6482ff8701821b041e5009cca9; c4b85761279b3c9d51157267538ec3b5469a2c87 ajoute un diagnostic au test de reprise stock. Aucun changement de main, production ou Pages.
 
-Worker `lugdurum-api-v3-dev` du compte Cloudflare Lugdurum : version #38 / API `.39`, déploiement `dd636f80-152e-4873-8a95-ba6130e82d1a`, 100 %. D1 `lugdurum-v3-dev` est à `0007`; `IMPORT_WRITE_ENABLED` est absent. Le compte des tables SQLite donne 41 au total, incluant les tables techniques. Les lignes métier connues restent synthétiques, trois imports synthétiques sont journalisés, aucun reçu de lot ni tombstone de rollback n'existe; aucune donnée réelle Sheets n'a été importée.
+Worker lugdurum-api-v3-dev du compte Cloudflare Lugdurum : version #38 / API .39, déploiement dd636f80-152e-4873-8a95-ba6130e82d1a, 100 %. D1 lugdurum-v3-dev est à 0007; 41 tables SQLite au total, incluant les métadonnées. Les données métier connues restent synthétiques, trois imports synthétiques sont journalisés, zéro reçu de lot et zéro tombstone. IMPORT_WRITE_ENABLED est absent; aucune ligne Google Sheets réelle n'a été importée.
 
-Le lot .39 ajoute le rollback d'import transactionnel, à identifiant confirmé, audité, idempotent et borné aux lignes étiquetées par import. Préflight, lots typés, route Worker, statut et CLI de rollback sont présents. Aucun import réel ni test D1 d'import n'a été exécuté. La suite CI du candidat .39 a réussi **428/428 tests** et la génération déterministe; le health a été relancé après le déploiement .39/0007. Le smoke n'a pas prouvé un login, faute de secrets synthétiques. Le navigateur vendeur `47911216308` est encore en cours; l'ancien échec de reprise stock sur WebKit iPhone n'est pas encore levé.
+La suite CI 47912684649 a réussi 428/428 tests, la génération déterministe et la health HTTP 200 (development, API .39, D1 0007). Le workflow smoke de login ignore l'auth faute de secrets synthétiques. Le navigateur 47912684748 est en cours; l'échec antérieur 47911216308 se répète sur la reprise stock WebKit après reload/login; le run avec diagnostic est 47912873716.
 
 ## Légende
 
