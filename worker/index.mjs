@@ -3930,7 +3930,6 @@ async function saveProOrderActivityBundle(request, env, authUser) {
   }
 }
 
-export 
 function validateImportBatch(body) {
   const importId = String(body?.import_id || "").trim();
   const sourceName = String(body?.source_name || "").trim();
@@ -4141,7 +4140,7 @@ async function applyImportBatch(request, env, authUser) {
   }
 }
 
-async function handleRequest(request, env = {}) {
+export async function handleRequest(request, env = {}) {
   const url = new URL(request.url);
   if (request.method === "OPTIONS") {
     return withCors(request, env, new Response(null, { status: 204 }));
