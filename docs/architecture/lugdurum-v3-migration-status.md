@@ -473,3 +473,8 @@ Les seules lectures de production effectuées pour ce jalon sont les métadonné
 - Correction poussée : définition d'un helper `currentSession()` qui lit `window.LugdurumV3Auth.getSession()`, puis réutilisation pour l'affichage de l'état hors ligne et les tentatives de reprise. Commit : `0e32de35a659a98a554ff91185a90cf7ed04c719`.
 - Le lot .44c reste en validation jusqu'à réussite de la matrice navigateur sur cette tête. Les validations .44b, la migration D1 et la vérification du Worker .34 restent acquises; aucune nécessité technique ne justifie de les répéter pour ce changement frontend.
 - Reprise suivante : relever les Actions déclenchées par `0e32de3`, corriger les éventuels nouveaux échecs, puis inscrire les résultats réels et le SHA final. Ne pas fusionner ni déployer en production.
+
+
+## Relevé D1 avant migration du domaine production (7 décembre 2026)
+
+Lecture seule du compte Cloudflare Lugdurum (`lugdurum@gmail.com`), base `lugdurum-v3-dev` (`9d65d0be-1e1b-440a-8c37-fa927956800a`) : les neuf tables `recettes`, `recettes_ingredients`, `ingredients`, `cuvees`, `cuvees_ingredients_reels`, `matieres_premieres`, `matieres_lots`, `cuvees_matieres_consommees` et `mouvements_matieres` sont actuellement vides. Réponse D1 : `rows_written=0`, `changed_db=false`. Les tables existent, les noms d'alias/API et les stores IndexedDB sont présents; la synchronisation métier et l'import source restent à construire. Ce relevé n'a modifié aucune donnée.
