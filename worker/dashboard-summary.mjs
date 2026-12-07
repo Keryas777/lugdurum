@@ -126,7 +126,7 @@ export async function readDashboardSummary(url, env, authUser) {
         " FROM transaction_years AS ty JOIN transactions AS t ON t.transaction_id = ty.transaction_id " +
         " CROSS JOIN json_each(CASE WHEN json_valid(t.detail_ticket) AND " +
         " json_type(t.detail_ticket) = 'array' THEN t.detail_ticket ELSE '[]' END) AS item " +
-        " WHERE NOT EXISTS (SELECT 1 FROM ventes_lignes AS l WHERE l.transaction_id = t.transaction_id " +
+        " WHERE item.type = 'object' AND NOT EXISTS (SELECT 1 FROM ventes_lignes AS l WHERE l.transaction_id = t.transaction_id " +
         " AND " + validLineSql("l") + ")" +
         "), ticket_refs AS (" +
         " SELECT sku FROM ticket_rows WHERE item_type = 'bottle' AND trim(COALESCE(sku, '')) <> '' " +
@@ -248,7 +248,7 @@ export async function readDashboardDetails(url, env, authUser) {
     " WHEN json_valid(t.detail_ticket) = 0 THEN '[]' " +
     " WHEN json_type(t.detail_ticket) = 'array' THEN t.detail_ticket " +
     " WHEN json_type(t.detail_ticket, '$.items') = 'array' THEN json_extract(t.detail_ticket, '$.items') " +
-    " ELSE '[]' END) AS item" +
+    " ELSE '[]' END) AS item WHERE item.type = 'object'" +
     "), legacy_bottles AS (" +
     " SELECT COALESCE(NULLIF(trim(json_extract(item_json, '$.sku_id')), ''), " +
     " NULLIF(trim(json_extract(item_json, '$.parfum_code')), '')) AS sku_id, " +

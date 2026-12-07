@@ -1709,6 +1709,18 @@ test('dashboard summary is admin-only and aggregates current business-year metri
   ), harness.env);
   assert.equal(invalidYear.status, 400);
   assert.equal((await invalidYear.json()).error, 'invalid_year');
+  const invalidDetailsYear = await handleRequest(new Request(
+    'https://dev.example/api/v3/dashboard-details?year=20x6',
+    { headers: { authorization: 'Bearer ' + adminToken } }
+  ), harness.env);
+  assert.equal(invalidDetailsYear.status, 400);
+
+  harness.database.prepare(
+    "INSERT INTO transactions (transaction_id, date_heure, user_id, mode_paiement, paiement_statut, " +
+    "total_catalogue_ttc, total_encaisse_ttc, statut, detail_ticket, _source_row_number, _source_values_json, _source_import_id) " +
+    "VALUES ('TEST_DASH_TX_STRING', '2026-12-06T09:00:00+01:00', 'TEST_USER_JEROME', 'ESP', 'PAYE', " +
+    "'1.00', '1.00', 'validee', ?, 0, '{}', 'dashboard-details-test')"
+  ).run(JSON.stringify(['legacy text item']));
 
   const baselineResponse = await request();
   assert.equal(baselineResponse.status, 200);
@@ -1747,7 +1759,12 @@ test('dashboard summary is admin-only and aggregates current business-year metri
   });
   addTransaction({
     id: 'TEST_DASH_TX_TICKET', date: '2026-12-06T10:00:00+01:00', total: '11.75', dayId: 'TEST_DASH_DAY_2',
-    ticket: JSON.stringify([{ type: 'bottle', sku_id: 'TEST_DASH_TICKET_SKU', parfum_code: 'TEST_DASH_TICKET', parfum_nom: 'Produit ancien', format_cl: 20, quantity: 2 }])
+    ticket: JSON.stringify([
+      { type: 'bottle', sku_id: 'TEST_DASH_TICKET_SKU', parfum_code: 'TEST_DASH_TICKET', parfum_nom: 'Produit ancien', format_cl: 20, quantity: 2 },
+      { type: 'box', quantity: 1, composition: [
+        { sku_id: 'TEST_DASH_BOX_SKU', parfum_code: 'TEST_DASH_BOX', parfum_nom: 'Produit coffret', format_cl: 20, quantity: 1 }
+      ] }
+    ])
   });
   addTransaction({
     id: 'TEST_DASH_TX_PARTIAL', date: '2026-12-06T11:00:00+01:00', total: '100.00',
@@ -1796,7 +1813,7 @@ test('dashboard summary is admin-only and aggregates current business-year metri
   assert.ok(Math.abs(result.summary.ca_total_ttc - baseline.ca_total_ttc - 37.25) < 0.001);
   assert.equal(result.summary.frais_count, baseline.frais_count + 1);
   assert.ok(Math.abs(result.summary.frais_total_ttc - baseline.frais_total_ttc - 2.5) < 0.001);
-  assert.equal(result.summary.product_references, baseline.product_references + 2);
+  assert.equal(result.summary.product_references, baseline.product_references + 3);
   assert.equal(result.summary.missions_stock_count, baseline.missions_stock_count + 1);
   assert.equal(result.summary.stock_prepare, baseline.stock_prepare + 4);
   assert.equal(result.summary.journees_cloturees, baseline.journees_cloturees + 1);
@@ -1829,9 +1846,13 @@ test('dashboard summary is admin-only and aggregates current business-year metri
   const legacyProduct = detailPayload.details.products.find((item) => item.sku_id === 'TEST_DASH_TICKET_SKU');
   const baselineLineProduct = baselineDetails.products.find((item) => item.sku_id === 'TEST_DASH_LINE_SKU');
   const baselineLegacyProduct = baselineDetails.products.find((item) => item.sku_id === 'TEST_DASH_TICKET_SKU');
+  const boxProduct = detailPayload.details.products.find((item) => item.sku_id === 'TEST_DASH_BOX_SKU');
+  const baselineBoxProduct = baselineDetails.products.find((item) => item.sku_id === 'TEST_DASH_BOX_SKU');
   assert.ok(lineProduct);
   assert.ok(legacyProduct);
+  assert.ok(boxProduct);
   assert.equal(lineProduct.quantite - (baselineLineProduct?.quantite || 0), 1);
   assert.equal(legacyProduct.quantite - (baselineLegacyProduct?.quantite || 0), 2);
+  assert.equal(boxProduct.quantite - (baselineBoxProduct?.quantite || 0), 1);
   assert.equal(Object.hasOwn(detailPayload, 'transactions'), false);
 });
