@@ -1870,6 +1870,103 @@
     return { ok: true, api_mode: "getEventPlanDataV3", cache, inscriptions, missions, journees };
   };
 
+  const closureCacheKey = (userId, dayId, stockId) => {
+    const input = [userId, dayId, stockId].join(String.fromCharCode(31));
+    let first = 2166136261;
+    let second = 0x85ebca6b;
+    for (let index = 0; index < input.length; index += 1) {
+      const code = input.charCodeAt(index);
+      first = Math.imul(first ^ code, 16777619);
+      second = Math.imul(second ^ code, 2246822519);
+    }
+    return "v3:cloture-cache:" + (first >>> 0).toString(16).padStart(8, "0") + (second >>> 0).toString(16).padStart(8, "0");
+  };
+
+  const getClotureDataV3 = async (dayIdValue, stockIdValue, options = {}) => {
+    const dayId = String(dayIdValue || "").trim();
+    const stockId = String(stockIdValue || "").trim();
+    if (!dayId || dayId.length > 128 || !stockId || stockId.length > 128) {
+      throw new TypeError("Identifiants de journée ou de mission de stock invalides.");
+    }
+    const auth = window.LugdurumV3Auth;
+    const session = auth?.getSession?.();
+    const userId = String(session?.user?.user_id || "").trim();
+    if (!userId) throw new Error("Authentification V3 requise pour lire la clôture.");
+    const storageApi = window.LugdurumStorageV3;
+    if (!storageApi || typeof storageApi.create !== "function") throw new Error("IndexedDB V3 indisponible.");
+    const storage = options.storage || storageApi.create(options.storageOptions || {});
+    if (typeof storage.getAll !== "function" || typeof storage.putEntities !== "function" ||
+        typeof storage.get !== "function" || typeof storage.putMeta !== "function") {
+      throw new Error("IndexedDB V3 ne prend pas en charge le cache de clôture.");
+    }
+    const key = closureCacheKey(userId, dayId, stockId);
+    const fields = ["missions", "missionsStock", "journees", "transactions", "ventesLignes", "frais", "mouvementsStock", "clotures"];
+    const getRows = (value) => Array.isArray(value) ? value.filter((row) => row && typeof row === "object" && !Array.isArray(row)) : [];
+    const readCache = async () => {
+      const entry = await storage.get("sync_meta", key);
+      const value = entry?.value;
+      if (!value || String(value.user_id || "") !== userId || String(value.journee_id || "") !== dayId || String(value.stock_mission_id || "") !== stockId) {
+        throw new Error("Aucun cache de clôture disponible pour cet utilisateur et ce contexte.");
+      }
+      const snapshot = value.snapshot;
+      if (!snapshot || snapshot.ok !== true || String(snapshot.journee_id || "") !== dayId || String(snapshot.stock_mission_id || "") !== stockId) {
+        throw new Error("Le cache de clôture local est incomplet.");
+      }
+      const day = getRows(snapshot.journees).find((row) => String(row.journee_id || "") === dayId);
+      const stock = getRows(snapshot.missionsStock).find((row) => String(row.mission_id || "") === stockId);
+      if (!day || !stock || String(day.stock_mission_id || day.mission_stock_id || "") !== stockId) {
+        throw new Error("Le cache local ne confirme pas la relation journée / mission de stock.");
+      }
+      return { ...snapshot, api_mode: "getClotureDataV3-cache", offline: true, cache_fetched_at: String(value.fetched_at || "") };
+    };
+    const pruneCache = async () => {
+      const [entries, pending] = await Promise.all([
+        storage.getAll("sync_meta", { limit: 5000 }),
+        storage.getAll("pending_operations", { limit: 5000 })
+      ]);
+      const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+      const owned = getRows(entries).filter((row) => String(row.key || "").startsWith("v3:cloture-cache:") && String(row.value?.user_id || "") === userId);
+      owned.sort((a, b) => String(b.value?.fetched_at || "").localeCompare(String(a.value?.fetched_at || "")));
+      const recent = new Set(owned.filter((row) => Date.parse(String(row.value?.fetched_at || "")) >= cutoff).slice(0, 20).map((row) => String(row.key)));
+      const pendingKeys = new Set(getRows(pending).filter((operation) => operation.type === "closure.save" && operation.state !== "confirmed" && String(operation.user_id || "") === userId).map((operation) => {
+        const closure = operation.payload?.cloture || {};
+        return closureCacheKey(userId, String(closure.journee_id || ""), String(closure.stock_mission_id || ""));
+      }));
+      await Promise.all(owned.filter((row) => !recent.has(String(row.key)) && !pendingKeys.has(String(row.key))).map((row) => storage.deleteMeta(String(row.key))));
+    };
+    try {
+      const result = await requestV3ReadData("/api/v3/cloture-data", "getClotureData", { journee_id: dayId, stock_mission_id: stockId }, options);
+      const day = getRows(result?.journees).find((row) => String(row.journee_id || "") === dayId);
+      const stock = getRows(result?.missionsStock).find((row) => String(row.mission_id || "") === stockId);
+      if (result?.ok !== true || result.api_mode !== "getClotureData" || String(result.journee_id || "") !== dayId ||
+          String(result.stock_mission_id || "") !== stockId || !day || !stock ||
+          String(day.stock_mission_id || day.mission_stock_id || "") !== stockId) {
+        throw new Error("Réponse Worker de clôture invalide ou hors contexte.");
+      }
+      const snapshot = { ok: true, api_mode: "getClotureData", journee_id: dayId, stock_mission_id: stockId };
+      fields.forEach((field) => { snapshot[field] = getRows(result[field]); });
+      const fetchedAt = new Date().toISOString();
+      try {
+        await storage.putMeta(key, { user_id: userId, journee_id: dayId, stock_mission_id: stockId, fetched_at: fetchedAt, snapshot });
+        await pruneCache();
+      } catch (cacheError) {
+        result.cache_error = String(cacheError?.message || "Cache IndexedDB indisponible.");
+      }
+      markDataOnline("getClotureData V3", Number(result.duration_ms) || 0);
+      return { ...result, cache_fetched_at: fetchedAt };
+    } catch (error) {
+      const authenticated = typeof auth?.isAuthenticated === "function" && auth.isAuthenticated();
+      const status = Number(error?.status) || 0;
+      const networkFailure = !status && /fetch|network|load failed|timeout|abort|internetdisconnected/i.test(String(error?.name || "") + " " + String(error?.message || ""));
+      const serverFailure = status >= 500 && !["auth_not_configured", "authentication_unavailable"].includes(String(error?.message || ""));
+      if (!authenticated || (status && !serverFailure && ![408, 425, 429].includes(status)) ||
+          (!networkFailure && !serverFailure && globalThis.navigator?.onLine !== false)) throw error;
+      const cached = await readCache();
+      markDataLocalAfterReadError("getClotureData V3", error);
+      return { ...cached, cache_error: String(error?.message || "Worker indisponible.") };
+    }
+  };
+
   const getFraisDataV3 = async (stockMissionId, options = {}) => {
     const stockId = String(stockMissionId || "").trim();
     if (!stockId || stockId.length > 128) throw new TypeError("Identifiant de mission de stock invalide.");
@@ -3737,9 +3834,7 @@
       const journee_id = context.journee_id || context.journeeId || "";
       const stock_mission_id = context.stock_mission_id || context.stockMissionId || "";
       if (options.backend === "v3" || context.backend === "v3") {
-        return requestV3ReadData("/api/v3/cloture-data", "getClotureData", {
-          journee_id, stock_mission_id
-        }, { ...options, timeoutMs: options.timeoutMs || 45000 });
+        return getClotureDataV3(journee_id, stock_mission_id, options);
       }
       return requestGet(
         "getClotureData",
