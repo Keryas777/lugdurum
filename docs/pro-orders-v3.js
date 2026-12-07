@@ -7,7 +7,7 @@
     new URLSearchParams(location.search).get('backend') === 'v3' &&
     ['localhost', '127.0.0.1'].includes(location.hostname);
   const q = (selector) => document.querySelector(selector);
-  const state = { storage: null, clients: [], products: [], operations: [], lineModels: [], busy: false };
+  const state = { storage: null, clients: [], products: [], operations: [], documents: [], orders: [], orderLines: [], orderPage: 0, lineModels: [], busy: false };
   const clean = (value) => String(value == null ? '' : value).trim();
   const nowIso = () => new Date().toISOString();
   const randomUuid = () => {
@@ -52,19 +52,24 @@
   const isSyncedClient = (row) => Number(row._server_revision) >= 1 && row._v3_sync_state !== 'pending';
 
   const refreshLocalState = async () => {
-    const [clients, products, operations, documents] = await Promise.all([
+    const [clients, products, operations, documents, orders, orderLines] = await Promise.all([
       state.storage.getAll('clients', { limit: 5000 }),
       state.storage.getAll('catalogue', { limit: 5000 }),
       state.storage.getAll('pending_operations', { limit: 5000 }),
-      state.storage.getAll('documents', { limit: 5000 })
+      state.storage.getAll('documents', { limit: 5000 }),
+      state.storage.getAll('commandes_pro', { limit: 10000 }),
+      state.storage.getAll('commandes_pro_lignes', { limit: 10000 })
     ]);
     state.clients = clients || [];
     state.products = products || [];
     state.operations = operations || [];
     state.documents = documents || [];
+    state.orders = orders || [];
+    state.orderLines = orderLines || [];
     renderClientOptions();
     renderLines();
     renderPending();
+    renderOrders();
   };
 
   const readRemoteTable = async (table) => {
@@ -107,15 +112,21 @@
       await readLocal();
       return;
     }
-    setText('#v3ProSource', 'Lecture des clients et du catalogue depuis D1…');
+    setText('#v3ProSource', 'Lecture des clients, du catalogue et des commandes depuis D1…');
     try {
-      const [clients, products] = await Promise.all([
+      const [clients, products, orders, orderLines, documents] = await Promise.all([
         readRemoteTable('clients'),
-        readRemoteTable('catalogue')
+        readRemoteTable('catalogue'),
+        readRemoteTable('commandes_pro'),
+        readRemoteTable('commandes_pro_lignes'),
+        readRemoteTable('documents')
       ]);
-      await state.storage.putEntities({ clients, catalogue: products }, { preservePending: true });
+      await state.storage.putEntities({ clients, catalogue: products, commandes_pro: orders,
+        commandes_pro_lignes: orderLines, documents }, { preservePending: true });
+      state.orderPage = 0;
       await refreshLocalState();
-      setText('#v3ProSource', clients.length + ' client(s) et ' + products.length + ' référence(s) chargés depuis D1 · cache IndexedDB actualisé.');
+      setText('#v3ProSource', clients.length + ' client(s), ' + products.length + ' référence(s) et ' +
+        orders.length + ' commande(s) chargés depuis D1 · cache IndexedDB actualisé.');
       window.registerLugdurumV3ProOrdersServiceWorker?.();
     } catch (error) {
       if (error?.status === 401 || error?.status === 403) {
@@ -283,6 +294,130 @@
     });
   }
 
+  function renderOrders() {
+    const host = q('#proOrderList');
+    if (!host) return;
+    host.replaceChildren();
+    const pageSize = 10;
+    const query = clean(q('#proOrderSearch')?.value).toLocaleLowerCase('fr-FR');
+    const filter = q('#proOrderStatusFilter')?.value || 'all';
+    const normalStatus = (value) => clean(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase().replace(/\s+/g, '_');
+    const byId = new Map();
+    (state.orders || []).forEach((row) => {
+      const id = clean(row.commande_id);
+      if (id) byId.set(id, row);
+    });
+    let rows = Array.from(byId.values());
+    if (filter === 'active') rows = rows.filter((row) => !['facturee', 'annulee', 'annule', 'terminee', 'termine'].includes(normalStatus(row.statut)));
+    else if (filter !== 'all') rows = rows.filter((row) => normalStatus(row.statut) === filter);
+    if (query) rows = rows.filter((row) => {
+      const client = (state.clients || []).find((item) => String(item.client_id) === String(row.client_id));
+      const lines = (state.orderLines || []).filter((line) => String(line.commande_id) === String(row.commande_id));
+      const documents = (state.documents || []).filter((doc) => String(doc.commande_id) === String(row.commande_id));
+      const haystack = [
+        row.commande_id, row.client_id, row.type_operation, row.date_commande,
+        row.date_livraison_prevue, row.statut, row.paiement_statut, row.mode_paiement,
+        row.note, client ? clientName(client) : '',
+        ...lines.map((line) => [line.sku_id, line.note].join(' ')),
+        ...documents.map((doc) => [doc.numero_document, doc.type_document, doc.statut].join(' '))
+      ].join(' ').toLocaleLowerCase('fr-FR');
+      return haystack.includes(query);
+    });
+    rows.sort((a, b) => String(b.date_commande || '').localeCompare(String(a.date_commande || '')) ||
+      String(b.commande_id || '').localeCompare(String(a.commande_id || '')));
+    const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+    state.orderPage = Math.min(Math.max(0, state.orderPage), pageCount - 1);
+    const pageRows = rows.slice(state.orderPage * pageSize, (state.orderPage + 1) * pageSize);
+    q('#proOrderPage').textContent = 'Page ' + (state.orderPage + 1) + ' sur ' + pageCount + ' · ' + rows.length + ' commande(s)';
+    q('#proOrderPrev').disabled = state.orderPage <= 0;
+    q('#proOrderNext').disabled = state.orderPage >= pageCount - 1;
+    if (!pageRows.length) {
+      const empty = document.createElement('p');
+      empty.className = 'v3ProEmpty';
+      empty.textContent = rows.length ? 'Aucune commande sur cette page.' : (query || filter !== 'all'
+        ? 'Aucun résultat pour ces filtres.' : 'Aucune commande professionnelle dans le cache.');
+      host.append(empty);
+      return;
+    }
+    const quantity = (value) => {
+      const n = Number(value);
+      return Number.isFinite(n) ? new Intl.NumberFormat('fr-FR').format(n) : '0';
+    };
+    const displayStatus = (value) => clean(value).replace(/_/g, ' ') || 'État non renseigné';
+    pageRows.forEach((order) => {
+      const card = document.createElement('article');
+      card.className = 'v3ProOrderCard';
+      const top = document.createElement('div');
+      top.className = 'v3ProOrderTop';
+      const identity = document.createElement('div');
+      const title = document.createElement('strong');
+      const client = (state.clients || []).find((row) => String(row.client_id) === String(order.client_id));
+      title.textContent = client ? clientName(client) : clean(order.client_id || 'Client non renseigné');
+      const meta = document.createElement('span');
+      meta.className = 'v3ProOrderMeta';
+      meta.textContent = [clean(order.commande_id), clean(order.date_commande), displayStatus(order.type_operation)].filter(Boolean).join(' · ');
+      identity.append(title, meta);
+      const badge = document.createElement('span');
+      badge.className = 'v3ProOrderStatus';
+      badge.dataset.status = normalStatus(order.statut);
+      badge.textContent = displayStatus(order.statut);
+      if (order._v3_sync_state === 'pending') {
+        const local = document.createElement('span');
+        local.className = 'v3ProLocalBadge';
+        local.textContent = 'Local · non synchronisée';
+        badge.append(document.createTextNode(' · '), local);
+      }
+      top.append(identity, badge);
+      const total = document.createElement('div');
+      total.className = 'v3ProOrderTotal';
+      const totalLabel = document.createElement('span');
+      totalLabel.textContent = 'Montant commande';
+      const totalValue = moneyCents(order.montant_total_ttc);
+      const amount = document.createElement('strong');
+      amount.textContent = totalValue === null ? 'Montant à vérifier' : formatMoney(totalValue);
+      total.append(totalLabel, amount);
+      const payment = document.createElement('p');
+      payment.className = 'v3ProOrderMeta';
+      payment.textContent = 'Règlement : ' + displayStatus(order.paiement_statut) +
+        (order.mode_paiement ? ' · ' + displayStatus(order.mode_paiement) : '') +
+        (order.date_livraison_prevue ? ' · Livraison prévue : ' + order.date_livraison_prevue : '');
+      const lineHost = document.createElement('div');
+      lineHost.className = 'v3ProOrderLines';
+      const lines = (state.orderLines || []).filter((line) => String(line.commande_id) === String(order.commande_id));
+      if (lines.length) {
+        lines.forEach((line) => {
+          const lineCard = document.createElement('div');
+          lineCard.className = 'v3ProOrderLine';
+          const product = (state.products || []).find((row) => String(row.sku_id) === String(line.sku_id));
+          const lineName = document.createElement('strong');
+          lineName.textContent = (product ? productName(product) : clean(line.sku_id || 'Produit')) +
+            ' · commandée ' + quantity(line.quantite);
+          const counts = document.createElement('span');
+          counts.textContent = 'Déposées : ' + quantity(line.quantite_deposee) +
+            ' · vendues : ' + quantity(line.quantite_vendue) +
+            ' · reprises : ' + quantity(line.quantite_reprise) +
+            ' · facturées : ' + quantity(line.quantite_facturee);
+          lineCard.append(lineName, counts);
+          lineHost.append(lineCard);
+        });
+      } else {
+        const none = document.createElement('span');
+        none.textContent = 'Aucune ligne synchronisée.';
+        lineHost.append(none);
+      }
+      const docHost = document.createElement('p');
+      docHost.className = 'v3ProOrderMeta';
+      const docs = (state.documents || []).filter((doc) => String(doc.commande_id) === String(order.commande_id));
+      docHost.textContent = docs.length
+        ? docs.map((doc) => displayStatus(doc.type_document) + ' ' + clean(doc.numero_document || 'sans numéro') +
+          ' · ' + displayStatus(doc.statut)).join(' · ')
+        : 'Aucun document associé.';
+      card.append(top, total, payment, lineHost, docHost);
+      host.append(card);
+    });
+  }
+
   const checkDuplicateInvoice = (number) => {
     const key = clean(number).toLocaleUpperCase('fr-FR');
     const saved = state.documents.some((row) => clean(row.numero_document).toLocaleUpperCase('fr-FR') === key);
@@ -426,6 +561,10 @@
     q('#proInvoiceDate').value = localDate();
     renderLines();
     q('#v3ProRefresh').addEventListener('click', loadData);
+    q('#proOrderSearch').addEventListener('input', () => { state.orderPage = 0; renderOrders(); });
+    q('#proOrderStatusFilter').addEventListener('change', () => { state.orderPage = 0; renderOrders(); });
+    q('#proOrderPrev').addEventListener('click', () => { state.orderPage = Math.max(0, state.orderPage - 1); renderOrders(); });
+    q('#proOrderNext').addEventListener('click', () => { state.orderPage += 1; renderOrders(); });
     q('#proAddLine').addEventListener('click', () => {
       if (state.lineModels.length >= 100) return;
       state.lineModels.push({ sku: '', quantity: '1', price: '' });
