@@ -2,56 +2,43 @@
 
 ## Reprise autonome — checkpoint courant
 
-PR #78 reste ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-indexeddb-d1`; code candidat courant `bb026a3dcc7b3d1ffffb9ceab03327d3de756b15` (les derniers commits sont uniquement de documentation). Aucun changement de `main`.
+La branche `work/lugdurum-v3-indexeddb-d1` reste liée à la PR #78, ouverte, en brouillon et non fusionnée. HEAD vérifié : `e34dd42636e37c32d189a0a243bfc6347b802bb6`. `main`, la production et GitHub Pages n'ont pas été modifiés.
 
-### État vérifié
+### État réel de préproduction
 
-- Connexion Cloudflare explicitement sélectionnée : compte `lugdurum@gmail.com`, ID `e2d01eb15dd9753c10ea381c46421cb6`. Worker `lugdurum-api-v3-dev`, déploiement `08768c55-f70e-4a38-ab0b-03fcff6e5809`, version #35 `2112b61e-e94d-4f31-ab2f-49daad599012`, 100 % du trafic; version API .37. Le health CI antérieur renvoie HTTP 200 / `environment=development`.
-- Bindings relus : secret `AUTH_SECRET`, `CORS_ORIGINS` limité à localhost, D1 `lugdurum-v3-dev`, `ENVIRONMENT=development`. Aucun gate vente, client, commande pro, production ou paiement n'est lié.
-- D1 `lugdurum-v3-dev` (`9d65d0be-1e1b-440a-8c37-fa927956800a`) : 38 tables applicatives, migrations 0001–0005. Requêtes SELECT actuelles : zéro ligne dans les neuf tables recettes/cuvées/ingrédients/matières; `rows_written=0`, `changed_db=false`. Aucun import ou écrit métier fait pendant cette reprise.
-- Le code Worker de branche .37 expose les routes de synchronisation stock et production. L'endpoint production .45a/.46b est allowlisté, transactionnel, idempotent et protégé par `PRODUCTION_WRITE_ENABLED`; le binding est absent. Les aperçus production .46a n'appellent pas de POST de production. Les tests Worker/SQLite .46b (412/412 notés dans la matrice antérieure) utilisent des données synthétiques.
-- Le préflight d'import .47 est un outil dry-run : validation d'en-têtes/colonnes/identifiants, rapports, relations inter-tables, conflits, et lots bornés; il produit des requêtes SQL de précontrôle/vérification. L'application de lots et la réconciliation post-import complète ne sont pas encore terminées. Aucun import des données d'exploitation n'a été lancé.
-- Suites stock : `47898694751` a échoué sur report/réapprovisionnement et shell offline. Le correctif .7ff cible uniquement les journées nouvelles en mode report et la journée de contexte en mode réapprovisionnement; le test met le service worker en `allow` uniquement pour le cas offline. Run navigateur `47899751487` sur le candidat de test .a9db et migration `47899733340` sur .7ff étaient en attente au dernier contrôle.
-- Les runs .bb `47900033729` (migration), `47900030859` (Apps Script) et `47900034478` (smoke) ont terminé `startup_failure` sans job créé. Ce sont des échecs de démarrage GitHub Actions, pas des résultats de test. La tentative de relance du run migration a été refusée par GitHub (403 : workflow run cannot be retried). Le run vente rapide .bb `47899898733` était en attente.
-- Six scénarios de préparation stock couvrent création multi-évènements, report sans mouvement, sélection de journée pour réapprovisionnement, dédoublonnage SKU, refus vendeur avant lecture et reprise hors ligne.
+- Compte explicitement sélectionné : Cloudflare `lugdurum@gmail.com` (ID `e2d01eb15dd9753c10ea381c46421cb6`). Worker `lugdurum-api-v3-dev`, déploiement `03cd787b-fe51-4cdc-8c15-b98679c810c6`, version Worker #37 / API `.38`, 100 % du trafic depuis le 7 décembre à 21:04, heure de Paris.
+- Le déploiement conserve les bindings `AUTH_SECRET`, `CORS_ORIGINS` limité à localhost, D1 `lugdurum-v3-dev` et `ENVIRONMENT=development`. Le flag `IMPORT_WRITE_ENABLED` est absent : l'import reste fermé en préproduction.
+- D1 `lugdurum-v3-dev` (UUID `9d65d0be-1e1b-440a-8c37-fa927956800a`) : migration `0006` appliquée; 35 tables. La base contient 11 lignes métier synthétiques provenant des essais antérieurs, trois `import_runs` synthétiques terminés et zéro reçu dans `import_batch_receipts`. Cette base n'est pas vide. Aucune ligne de Google Sheets ou donnée métier réelle n'a été importée.
+- La route d'import `.38` est admin-only, limitée à `ENVIRONMENT=development` et à un flag absent par défaut. Elle valide des lots typés de 1–50 lignes (corps max. 256 Kio), insère sans écraser, enregistre un reçu fingerprinté et permet de relire l'état et les comptes. Le préflight bloque si une requête D1 échoue, si les résultats sont incomplets, si une clé entre en collision ou si une référence manque. Le CLI exige un rapport réussi, une confirmation exacte et une URL fixe du Worker Lugdurum de développement.
+- La chaîne d'import n'est pas encore complète : aucun export réel Sheets n'a été préparé, aucun lot réel n'a été écrit, la vérification actuelle compare les nombres de lignes et aucun rollback d'import dédié n'existe.
+
+### Vérifications et CI
+
+- La CI du HEAD `0bcb67f7...` avait 422/424 tests passants. Les deux défauts étaient isolés : attente de l'API `.37` au lieu de `.38`, puis variable `schema` non définie dans le test de collision d'import. Ils sont corrigés dans `e34dd426...`.
+- Les runs déclenchés sur `e34dd426...` sont en cours : migration `47907336442`, smoke lecture seule `47907336406`, navigateur vendeur `47907336460`; la vérification vente rapide `47907336414` a réussi. Les résultats doivent être relus avant toute affirmation de succès.
+- Le dernier smoke terminé sur le code antérieur a été déclaré vert par GitHub, mais son journal précise qu'il a ignoré l'authentification, faute de secrets synthétiques. Il ne prouve donc pas un login réel. La health directe du nouvel endpoint .38 reste à confirmer par la CI.
+- Le navigateur stock `47906275070` était encore en cours au dernier contrôle après réussite des répétitions offline sur WebKit iPhone; ses assertions multi-navigateur restent à obtenir.
+- Les contrôles syntaxiques du Worker, des scripts d'import et des tests ont réussi. L'exécuteur local de cette session est indisponible; les suites Node/Playwright sont exécutées par les workflows GitHub Actions, pas simulées localement.
 
 ### Prochaine reprise technique
 
-1. Relever `47899751487`, `47899733340` et `47899898733`; corriger les défauts confirmés, puis vérifier la version de test sur le HEAD réel. Ne pas considérer `startup_failure` comme une validation.
-2. Terminer la chaîne d'import/préflight .47 : export source en lecture seule, rapport complet, conflits/références, application idempotente par petits lots en D1 de développement, vérification des nombres/empreintes et rollback documenté. Éviter l'import tant que le rapport n'est pas sans conflit.
-3. Vérifier la synchronisation synthétique production .46b avec gate fermé, puis compléter l'interface offline et les conflits sans activer de gate métier. Garder les données de test isolées et aucune écriture de paiement.
-4. Continuer les lignes partielles de la matrice : évènements/journées, vente/frais/clôture, catalogue/référentiels, documents, compatibilité IDB des navigateurs, benchmarks reproductibles et retour arrière.
-5. Après chaque jalon, actualiser ce journal, la matrice, le contrat API et la description de PR #78. Une reprise commence par le HEAD réel, l'état PR, Actions et le compte Cloudflare Lugdurum.
+1. Lire les résultats des workflows sur le HEAD `e34dd426...`, corriger les échecs confirmés et attendre une CI verte sur le HEAD final.
+2. Ajouter et tester le rollback/reprise des lots, ainsi qu'une vérification d'intégrité plus forte que les seuls comptes. Garder le gate absent pendant les changements.
+3. Préparer un export Google Sheets en lecture seule, comparer ses en-têtes/relations au schéma et produire un rapport sans exposer de lignes dans les logs. Ne charger aucune donnée réelle tant que le préflight n'est pas complet et sans conflit.
+4. Compléter le flux d'import contrôlé, sa réconciliation et sa preuve de reprise; l'exécution en D1 doit rester limitée au compte dev, avec gate explicite temporaire et contrôle après chaque lot.
+5. Continuer les domaines de la matrice qui ne disposent pas encore du parcours V3 complet, notamment synchronisation/conflits, documents, évènements/journées, clients/commandes et offline intégral.
+6. Établir un benchmark V2/V3 reproductible et documenter le rollback global de préproduction. Actualiser ce checkpoint, la matrice, le contrat et la description de PR après chaque lot.
+
 ### Contraintes permanentes
 
 - Ne pas fusionner dans `main`, publier GitHub Pages ou modifier la production.
-- Ne pas modifier Google Sheets ni redéployer Apps Script.
-- Aucun paiement réel, aucune dépense, aucun gate métier/paiement/production ouvert.
-- Utiliser uniquement Cloudflare Lugdurum (`lugdurum@gmail.com`), Worker `lugdurum-api-v3-dev`, D1 `lugdurum-v3-dev`; jamais le compte Cloudflare MSF.
-- Utiliser des fixtures/SQLite isolées pour les essais de bundles; ne pas écrire de données métier dans la D1 de préproduction.
+- Ne pas écrire dans Google Sheets ni redéployer Apps Script. Un export Sheets en lecture seule peut servir au préflight.
+- Aucun paiement réel, aucune dépense, aucun gate de vente, métier, paiement ou production ouvert.
+- Utiliser uniquement Cloudflare Lugdurum (`lugdurum@gmail.com`), Worker `lugdurum-api-v3-dev`, D1 `lugdurum-v3-dev`; ne jamais utiliser le compte Cloudflare MSF.
+- Les essais D1 restent synthétiques tant que l'export réel n'a pas passé les contrôles de structure, références, doublons et collisions. Ne jamais écraser une ligne existante.
 - Continuer sans validation intermédiaire. Seule la mise en production attend la validation humaine.
 
-## Jalons précédents
-
-## Lot .46a — interfaces, créations locales et shell hors ligne
-
-Quatre pages V3 opt-in localhost : dashboard production, recettes/versionnage par litre, cuvées/coûts, matières/lots. Lecture Worker paginée, cache IndexedDB, accès admin vérifié avant lecture, aucun fallback Apps Script. Les bundles de recette, cuvée et lot restent atomiques dans IndexedDB; aucun POST d’écriture n’est envoyé. Le service worker précache uniquement les shells statiques et ne met pas les données métier en cache HTTP.
-
-## Reprise exacte
-
-1. Lire les workflows du SHA `93f793d`; corriger les éventuels échecs de fixture avant toute conclusion. Vérifier les quatre parcours sur les trois navigateurs.
-2. Une fois E2E verts, ajouter les cas manquants aux tests isolés SQLite Worker pour les bundles cuvée/matières et conflits de révision, sans écrire de données métier dans D1 de préproduction.
-3. Continuer les domaines incomplets de la matrice : journées/évènements/missions de stock, sync/conflits, documents, import/réconciliation, performance et rollback.
-4. Actualiser le journal, la matrice et le contrat API avec preuves exactes; maintenir PR #78 brouillon.
-
-## Contraintes permanentes
-
-- Pas de fusion dans `main`, publication GitHub Pages ni modification de production.
-- Ne pas modifier Google Sheets ni redéployer Apps Script.
-- Aucun paiement réel, aucune dépense, aucun gate de vente/métier/paiement/production ouvert.
-- Utiliser Cloudflare Lugdurum (`lugdurum@gmail.com`), Worker `lugdurum-api-v3-dev`, D1 `lugdurum-v3-dev`; jamais le compte Cloudflare MSF.
-- Pas de validation intermédiaire; seule la mise en production nécessite la validation humaine.
-- Poursuivre jusqu'à une V3 complète, testée, documentée, disponible en préproduction et sans coût mensuel.
+## Historique antérieur
 
 ## Lots .36 à .40 validés — migration encore incomplète (7 décembre 2026)
 
