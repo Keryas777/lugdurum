@@ -9,6 +9,112 @@ const eventId = 'TEST_EVENT_PREPROD_01';
 const dayId = 'TEST_DAY_PREPROD_20261206_01';
 const stockId = 'TEST_STOCK_PREPROD_01';
 
+test('vente rapide V3 conserve un cadeau 20 cL et calcule la remise au centime', async ({ page }) => {
+  const cors = {
+    'access-control-allow-origin': appOrigin,
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    'access-control-allow-headers': 'authorization, content-type, x-request-id',
+    'access-control-max-age': '600', vary: 'Origin'
+  };
+  await page.route('**/*', async route => {
+    const origin = new URL(route.request().url()).origin;
+    if (origin !== appOrigin && origin !== workerOrigin) {
+      await route.abort('blockedbyclient');
+      return;
+    }
+    await route.fallback();
+  });
+  await page.route(workerOrigin + '/**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: cors });
+      return;
+    }
+    if (url.pathname === '/api/v3/auth/login') {
+      await route.fulfill({
+        status: 200, headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
+        body: JSON.stringify({ ok: true, access_token: accessToken, token_type: 'Bearer',
+          expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+          authenticated_user: { user_id: userId, nom: 'Préproduction', role: 'vendeur' } })
+      });
+      return;
+    }
+    if (url.pathname === '/api/v3/vente-rapide-data') {
+      await route.fulfill({
+        status: 200, headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
+        body: JSON.stringify({
+          ok: true, context_missing: false,
+          journee: { journee_id: dayId, mission_id: eventId, stock_mission_id: stockId, date: '2026-12-06', jour_label: 'J1', statut: 'en_cours' },
+          stockMission: { mission_id: stockId, nom: 'Stock de test', statut: 'pret' },
+          linkedDays: [], stock_by_sku: {},
+          catalogue: [{
+            sku_id: 'TEST_VT_20', parfum_code: 'VT', parfum_nom: 'Vanille Tonka',
+            format_cl: 20, gamme_tarif: 'CLASSIQUE', vendable_seul: true,
+            composable_coffret: false, actif: true, visible_webapp: true, ordre_affichage: 1
+          }, {
+            sku_id: 'TEST_VT_50', parfum_code: 'VT', parfum_nom: 'Vanille Tonka',
+            format_cl: 50, gamme_tarif: 'CLASSIQUE', vendable_seul: true,
+            composable_coffret: false, actif: true, visible_webapp: true, ordre_affichage: 2
+          }],
+          offresVente: [{
+            offre_id: 'TEST_BTL_50', libelle: 'Bouteille 50 cL', type_offre: 'bouteille',
+            format_cl: 50, gamme_tarif: 'CLASSIQUE', prix_ttc: 32.99, prix_ht: 32.99,
+            taux_tva: 0, actif: true
+          }],
+          transactions: [], resume: { ca_jour_ttc: 0, nb_transactions: 0, by_payment: {} }
+        })
+      });
+      return;
+    }
+    await route.fulfill({ status: 404, headers: { ...cors, 'content-type': 'application/json' }, body: '{"ok":false,"error":"not_found"}' });
+  });
+
+  await page.goto('vente-rapide-v3.html?backend=v3&journee_id=' + dayId + '&stock_mission_id=' + stockId);
+  await page.locator('#v3AuthUserId').fill(userId);
+  await page.locator('#v3AuthAccessKey').fill(accessKey);
+  await page.locator('#v3AuthSubmit').click();
+  await expect(page.locator('#v3QuickSaleApp')).toBeVisible();
+  await page.locator('[data-format="20"]').click();
+  await page.locator('[data-add-sku="TEST_VT_20"]').click();
+  await page.locator('[data-add-sku="TEST_VT_20"]').click();
+  await expect(page.locator('#v3GrossTotal')).toContainText('30,00');
+  await page.locator('[data-gift-sku="TEST_VT_20"]').click();
+  await expect(page.locator('#v3GrossTotal')).toContainText('15,00');
+  await expect(page.locator('#v3CartLines')).toContainText('Cadeau · 0 €');
+  await expect(page.locator('#v3CartTotal')).toContainText('15,00');
+  await page.locator('[data-format="50"]').click();
+  await page.locator('[data-add-sku="TEST_VT_50"]').click();
+  await expect(page.locator('#v3GrossTotal')).toContainText('47,99');
+  await page.locator('#v3SaleDiscount').fill('48,00');
+  await expect(page.locator('#v3SaveSale')).toBeDisabled();
+  await page.locator('#v3SaleDiscount').fill('2,99');
+  await expect(page.locator('#v3CartTotal')).toContainText('45,00');
+  await expect(page.locator('#v3SaveSale')).toBeEnabled();
+  await page.locator('#v3SaveSale').click();
+  await expect(page.locator('#v3SaleStatus')).toContainText('en attente de synchronisation');
+  const persisted = await page.evaluate(async () => {
+    const db = window.LugdurumStorageV3.create();
+    const [transactions, lines, movements] = await Promise.all([
+      db.getAll('transactions'), db.getAll('ventes_lignes'), db.getAll('mouvements_stock')
+    ]);
+    return { transactions, lines, movements };
+  });
+  expect(persisted.transactions).toHaveLength(1);
+  expect(persisted.transactions[0]).toMatchObject({
+    total_catalogue_ttc: 47.99, total_encaisse_ttc: 45, remise_totale: 2.99,
+    motif_remise: 'Remise manuelle', montant_esp: 45, mode_paiement: 'ESP'
+  });
+  expect(persisted.lines).toHaveLength(3);
+  expect(persisted.lines.map(line => line.total_catalogue_ligne_ttc)).toEqual([15, 0, 32.99]);
+  expect(persisted.lines.find(line => line.note.includes('Cadeau'))).toMatchObject({
+    sku_id: 'TEST_VT_20', quantite: 1, prix_unitaire_ttc: 0,
+    total_catalogue_ligne_ttc: 0
+  });
+  expect(persisted.movements).toHaveLength(3);
+  expect(persisted.movements.reduce((sum, movement) => sum + movement.quantite, 0)).toBe(3);
+});
+
 test('vente rapide V3 compose un coffret et écrit une ligne et un mouvement par bouteille', async ({ page }) => {
   const cors = {
     'access-control-allow-origin': appOrigin,

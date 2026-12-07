@@ -215,6 +215,17 @@
     return { valid: Number.isSafeInteger(cents), cents: Number.isSafeInteger(cents) ? cents : 0 };
   };
 
+  const getDiscountDetails = (grossCents = cartTotalCents()) => {
+    const parsed = parsePaymentCents(qs("#v3SaleDiscount")?.value);
+    if (!parsed.valid) return { valid: false, discountCents: 0, netCents: grossCents,
+      error: "Saisis une remise en euros avec au plus deux décimales." };
+    if (parsed.cents < 0 || (parsed.cents >= grossCents && parsed.cents > 0)) {
+      return { valid: false, discountCents: parsed.cents, netCents: grossCents,
+        error: "La remise doit être positive et inférieure au sous-total." };
+    }
+    return { valid: true, discountCents: parsed.cents, netCents: grossCents - parsed.cents, error: "" };
+  };
+
   const getPaymentDetails = (totalCents = cartTotalCents()) => {
     const selected = qs("#v3QuickSalePayment")?.value || "ESP";
     const confirmedExternalCard = qs("#v3ExternalPaymentConfirmed")?.checked === true;
@@ -363,57 +374,77 @@
           if (item.type === "box") {
             const composition = item.composition.map((product) =>
               escapeHtml(product.parfum_code || product.parfum_nom || product.sku_id)).join(" · ");
-            return '<article class="v3CartLine">' +
-              '<div class="v3CartLineName"><strong>' + escapeHtml(item.offre_libelle) +
-              '</strong><span>Composition : ' + composition + '</span>' +
-              '<span>20 cL · ' + formatCurrency(item.unit_price_cents) + ' / coffret</span></div>' +
-              '<div class="v3QtyControls" aria-label="Quantité coffret">' +
+            return '<article class="v3CartLine"><div class="v3CartLineName"><strong>' +
+              escapeHtml(item.offre_libelle) + '</strong><span>Composition : ' + composition +
+              '</span><span>20 cL · ' + formatCurrency(item.unit_price_cents) +
+              ' / coffret</span></div><div class="v3QtyControls" aria-label="Quantité coffret">' +
               '<button type="button" data-quantity="-1" data-item-key="' + key +
               '" aria-label="Retirer ce coffret">−</button><strong>1</strong>' +
               '<button type="button" data-quantity="1" data-item-key="' + key +
               '" aria-label="Ajouter un coffret identique">+</button></div></article>';
           }
-          const priceDisplay = Number(item.format_cl) === 20
-            ? '<label class="v3CartEditablePrice"><span>Prix unitaire (€)</span>' +
-              '<input type="text" inputmode="decimal" autocomplete="off" data-unit-price-sku="' +
-              escapeHtml(item.sku_id) + '" aria-label="Prix unitaire ' +
-              escapeHtml(item.parfum_code) + '" value="' + formatPriceInput(item.unit_price_cents) + '" /></label>'
-            : '<span>' + item.format_cl + ' cL · ' + formatCurrency(item.unit_price_cents) + ' / bouteille</span>';
-          return '<article class="v3CartLine"><div class="v3CartLineName"><strong>' +
-            escapeHtml(item.parfum_code) + ' · ' + escapeHtml(item.parfum_nom) + '</strong>' +
-            priceDisplay + '</div><div class="v3QtyControls" aria-label="Quantité ' +
-            escapeHtml(item.parfum_code) + '">' +
-            '<button type="button" data-quantity="-1" data-item-key="' + key +
-            '" data-item-sku="' + escapeHtml(item.sku_id) + '" aria-label="Retirer une bouteille">−</button>' +
-            '<strong>' + item.quantity + '</strong><button type="button" data-quantity="1" data-item-key="' +
+          const isGift = item.is_gift === true;
+          const priceDisplay = isGift
+            ? '<span class="v3GiftPrice">Cadeau · 0 €</span>'
+            : Number(item.format_cl) === 20
+              ? '<label class="v3CartEditablePrice"><span>Prix unitaire (€)</span>' +
+                '<input type="text" inputmode="decimal" autocomplete="off" data-unit-price-sku="' +
+                escapeHtml(item.sku_id) + '" aria-label="Prix unitaire ' +
+                escapeHtml(item.parfum_code) + '" value="' + formatPriceInput(item.unit_price_cents) + '" /></label>'
+              : '<span>' + item.format_cl + ' cL · ' +
+                formatCurrency(item.unit_price_cents) + ' / bouteille</span>';
+          const giftButton = Number(item.format_cl) === 20 && !isGift
+            ? '<button type="button" class="v3GiftButton" data-gift-sku="' +
+              escapeHtml(item.sku_id) + '" aria-label="Offrir une bouteille ' +
+              escapeHtml(item.parfum_code) + ' de 20 cL">Offrir 1 bouteille</button>'
+            : "";
+          const quantityButtons = '<button type="button" data-quantity="-1" data-item-key="' +
             key + '" data-item-sku="' + escapeHtml(item.sku_id) +
-            '" aria-label="Ajouter une bouteille">+</button></div></article>';
+            '" aria-label="Retirer une bouteille">−</button><strong>' + item.quantity +
+            '</strong><button type="button" data-quantity="1" data-item-key="' + key +
+            '" data-item-sku="' + escapeHtml(item.sku_id) +
+            '" aria-label="Ajouter une bouteille"' + (isGift ? " disabled" : "") + '>+</button>';
+          return '<article class="v3CartLine"><div class="v3CartLineName"><strong>' +
+            (isGift ? "🎁 " : "") + escapeHtml(item.parfum_code) + ' · ' +
+            escapeHtml(item.parfum_nom) + '</strong>' + priceDisplay + giftButton +
+            '</div><div class="v3QtyControls" aria-label="Quantité ' +
+            escapeHtml(item.parfum_code) + '">' + quantityButtons + '</div></article>';
         }).join("");
       }
     }
-    const total = cartTotalCents();
+    const grossTotal = cartTotalCents();
+    const discount = getDiscountDetails(grossTotal);
+    const total = discount.netCents;
+    text("#v3GrossTotal", formatCurrency(grossTotal));
     text("#v3CartTotal", formatCurrency(total));
     const payment = getPaymentDetails(total);
+    const paymentValid = discount.valid && payment.valid;
+    const paymentErrorMessage = !discount.valid ? discount.error : !payment.valid ? payment.error : "";
     const selectedPayment = qs("#v3QuickSalePayment")?.value || "ESP";
     const mixedCash = parsePaymentCents(qs("#v3MixedCash")?.value);
     const mixedCheque = parsePaymentCents(qs("#v3MixedCheque")?.value);
     const mixedCard = parsePaymentCents(qs("#v3MixedCard")?.value);
     const summary = qs("#v3PaymentSummary");
     if (summary) {
-      summary.textContent = total <= 0 ? "Ajoute des produits pour afficher la répartition."
+      const discountText = discount.discountCents > 0
+        ? "Remise " + formatCurrency(discount.discountCents) + " · " : "";
+      summary.textContent = total <= 0 ? "Ajoute des produits payants pour afficher la répartition."
         : selectedPayment === "MIXTE"
-          ? `Répartition : espèces ${formatCurrency(mixedCash.cents || 0)} · chèque ${formatCurrency(mixedCheque.cents || 0)} · CB ${formatCurrency(mixedCard.cents || 0)}`
+          ? discountText + "Répartition : espèces " + formatCurrency(mixedCash.cents || 0) +
+            " · chèque " + formatCurrency(mixedCheque.cents || 0) +
+            " · CB " + formatCurrency(mixedCard.cents || 0)
           : selectedPayment === "CB_EXT"
-            ? `CB externe : ${formatCurrency(total)}`
-            : `À encaisser : ${formatCurrency(total)}`;
+            ? discountText + "CB externe : " + formatCurrency(total)
+            : discountText + "À encaisser : " + formatCurrency(total);
     }
     const paymentError = qs("#v3PaymentError");
     if (paymentError) {
-      paymentError.hidden = !state.items.length || payment.valid;
-      paymentError.textContent = payment.valid ? "" : payment.error;
+      paymentError.hidden = !state.items.length || paymentValid;
+      paymentError.textContent = paymentValid ? "" : paymentErrorMessage;
     }
     const saveButton = qs("#v3SaveSale");
-    if (saveButton) saveButton.disabled = state.busy || !state.hasContext || !state.items.length || total <= 0 || !payment.valid;
+    if (saveButton) saveButton.disabled = state.busy || !state.hasContext ||
+      !state.items.length || total <= 0 || !paymentValid;
     const mixedFields = qs("#v3MixedPaymentFields");
     if (mixedFields) mixedFields.hidden = qs("#v3QuickSalePayment")?.value !== "MIXTE";
     const externalField = qs("#v3ExternalPaymentField");
@@ -710,6 +741,36 @@
     renderCart();
   };
 
+  const offerOneBottle = (skuId) => {
+    const paid = state.items.find((item) => item.type !== "box" && !item.is_gift &&
+      String(item.sku_id) === String(skuId) && Number(item.format_cl) === 20 && item.quantity > 0);
+    if (!paid) {
+      setStatus("Ajoute d’abord une bouteille 20 cL payante de ce parfum.", true);
+      return;
+    }
+    paid.quantity -= 1;
+    if (paid.quantity <= 0) state.items = state.items.filter((item) => item !== paid);
+    const gift = state.items.find((item) => item.is_gift === true && String(item.sku_id) === String(skuId));
+    if (gift) gift.quantity += 1;
+    else state.items.push({
+      item_id: "GIFT_" + (window.crypto?.randomUUID?.() ||
+        Date.now() + "_" + Math.random().toString(36).slice(2, 10)),
+      type: "bottle",
+      is_gift: true,
+      sku_id: String(paid.sku_id),
+      parfum_code: String(paid.parfum_code || ""),
+      parfum_nom: String(paid.parfum_nom || paid.parfum_code || ""),
+      format_cl: 20,
+      gamme_tarif: String(paid.gamme_tarif || ""),
+      offre_id: "",
+      unit_price_cents: 0,
+      quantity: 1,
+      note: "Cadeau · bouteille 20 cL offerte (0 €)"
+    });
+    setStatus("Une bouteille de 20 cL offerte; elle reste décomptée du stock.");
+    renderCart();
+  };
+
   const updateQuantity = (itemKeyValue, delta) => {
     const item = state.items.find((entry) => itemKey(entry) === String(itemKeyValue));
     if (!item) return;
@@ -724,6 +785,7 @@
       renderCart();
       return;
     }
+    if (item.is_gift && delta > 0) return;
     item.quantity += delta;
     if (item.quantity <= 0) state.items = state.items.filter((entry) => itemKey(entry) !== String(itemKeyValue));
     renderCart();
@@ -740,7 +802,10 @@
     if (!state.userId || !state.items.length) throw new Error("Utilisateur ou panier manquant.");
     const transactionId = `TX_${window.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`}`;
     const createdAt = new Date().toISOString();
-    const totalCents = cartTotalCents();
+    const catalogueTotalCents = cartTotalCents();
+    const discount = getDiscountDetails(catalogueTotalCents);
+    if (!discount.valid) throw new Error(discount.error);
+    const totalCents = discount.netCents;
     const payment = getPaymentDetails(totalCents);
     if (!payment.valid) throw new Error(payment.error || "Répartition du paiement invalide.");
     const paymentMode = payment.mode;
@@ -760,12 +825,12 @@
       montant_cb: fromCents(payment.cardCents),
       source,
       source_id: "",
-      total_catalogue_ttc: fromCents(totalCents),
-      total_catalogue_ht: fromCents(totalCents),
+      total_catalogue_ttc: fromCents(catalogueTotalCents),
+      total_catalogue_ht: fromCents(catalogueTotalCents),
       total_tva: 0,
       total_encaisse_ttc: fromCents(totalCents),
-      remise_totale: 0,
-      motif_remise: "",
+      remise_totale: fromCents(discount.discountCents),
+      motif_remise: discount.discountCents > 0 ? "Remise manuelle" : "",
       statut: "valide",
       note: payment.note,
       detail_ticket: JSON.stringify(state.items.map((item) => ({ ...item }))),
@@ -837,7 +902,8 @@
         cout_unitaire: 0,
         marge_brute_ligne: 0,
         source,
-        note: item.note || (item.offre_id ? "Offre : " + item.offre_id : "Bouteille à l’unité"),
+        note: item.note || (item.is_gift ? "Cadeau · bouteille 20 cL offerte (0 €)" :
+          item.offre_id ? "Offre : " + item.offre_id : "Bouteille à l’unité"),
         created_at: createdAt,
         updated_at: createdAt
       };
@@ -886,6 +952,8 @@
       const result = await db.persistSaleBundle(bundle);
       if (!result.saved && !result.idempotent) throw new Error("La vente n’a pas été conservée.");
       state.items = [];
+      const discountInput = qs("#v3SaleDiscount");
+      if (discountInput) discountInput.value = "0";
       ["#v3MixedCash", "#v3MixedCheque", "#v3MixedCard"].forEach((selector) => {
         const input = qs(selector);
         if (input) input.value = "";
@@ -948,6 +1016,7 @@
     window.addEventListener("lugdurum-v3-auth-change", (event) => { void handleAuthChange(event.detail || {}); });
     qs("#v3SaleRefresh")?.addEventListener("click", () => { void loadAndRender(); });
     qs("#v3QuickSalePayment")?.addEventListener("change", () => renderCart());
+    qs("#v3SaleDiscount")?.addEventListener("input", () => renderCart());
     document.querySelectorAll("[data-v3-payment-input]").forEach((input) =>
       input.addEventListener("input", () => renderCart()));
     qs("#v3SaleLogout")?.addEventListener("click", () => window.LugdurumV3Auth?.logout?.());
@@ -962,6 +1031,10 @@
     qs("#v3CartLines")?.addEventListener("click", (event) => {
       const button = event.target?.closest?.("[data-quantity][data-item-key]");
       if (button) updateQuantity(button.dataset.itemKey, Number(button.dataset.quantity));
+    });
+    qs("#v3CartLines")?.addEventListener("click", (event) => {
+      const button = event.target?.closest?.("[data-gift-sku]");
+      if (button) offerOneBottle(button.dataset.giftSku);
     });
     qs("#v3ProductGrid")?.addEventListener("click", (event) => {
       const button = event.target?.closest?.("[data-add-box-sku]");
@@ -992,7 +1065,7 @@
       const input = event.target?.closest?.("[data-unit-price-sku]");
       if (!input) return;
       const item = state.items.find((entry) => itemKey(entry) === input.dataset.unitPriceSku);
-      if (!item) return;
+      if (!item || item.is_gift) return;
       const parsed = parsePaymentCents(input.value);
       if (!parsed.valid || parsed.cents <= 0) {
         setStatus("Le prix unitaire doit être supérieur à zéro et comporter au plus deux décimales.", true);

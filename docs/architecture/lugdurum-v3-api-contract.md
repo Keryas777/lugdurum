@@ -600,3 +600,21 @@ supprimé; `SALES_WRITE_ENABLED` n'a jamais été activé.
   confirme jamais la vente à lui seul et n'ouvre aucun terminal de paiement.
   Test navigateur : prix de base + supplément et trois lignes/mouvements par
   SKU composant; aucune écriture D1 réelle n'est effectuée.
+
+
+### Cadeaux et remise de vente V3
+
+- Le vendeur peut convertir une bouteille 20 cL déjà présente comme produit payant
+  en cadeau. La quantité payante diminue, une ligne cadeau à 0 € est ajoutée et
+  un mouvement de sortie conserve le SKU réel. Le total encaissé reste calculé
+  sur les produits payants.
+- Une remise globale positive est saisie en euros, strictement sous le sous-total
+  pour éviter une vente à 0 €. L'opération conserve le sous-total catalogue, le
+  montant net encaissé, `remise_totale` et le motif de remise; chaque ligne garde
+  son montant catalogue brut. Le Worker valide
+  `lineCatalogCents - discountCents = paidTotalCents`.
+- Les répartitions ESP/CHQ/CB externe/MIXTE se font sur le net à encaisser.
+  Aucune donnée de carte n'est collectée et aucun terminal SumUp n'est appelé.
+- Le test navigateur couvre deux bouteilles 20 cL dont une convertie en cadeau,
+  une vente 50 cL et une remise de 2,99 €; il vérifie brut, net, ligne à 0 € et
+  mouvements par SKU dans IndexedDB. Aucun write D1 n'est exécuté par ce test.

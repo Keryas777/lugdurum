@@ -75,3 +75,10 @@ body.v3QuickSaleLocalOnly #v3LocalOnlyError { display: block; }
 .v3BoxDraft { display: flex; flex-wrap: wrap; gap: 7px; }
 .v3BoxDraftChip { min-height: 40px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; background: #fffdf8; color: var(--text); font: inherit; font-weight: 700; }
 .v3BoxDraftChip span { margin-left: 5px; color: var(--rum); font-size: 1.2rem; }
+
+
+/* Remise et cadeaux en vente V3 */
+.v3DiscountField { margin: 0 0 8px; }
+.v3DiscountField input { max-width: 160px; }
+.v3GiftButton { justify-self: start; min-height: 38px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 11px; background: #fff4dc; color: var(--rum); font: inherit; font-size: .84rem; font-weight: 760; }
+.v3GiftPrice { color: var(--green) !important; font-weight: 800; }
