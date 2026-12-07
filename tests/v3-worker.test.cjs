@@ -866,6 +866,30 @@ test('professional order activities preserve V2 stock arithmetic, placeholders a
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM documents').get().n, 1);
 });
 
+test('professional order activity accepts a return-only stock pickup without an invoice', async () => {
+  const h = await saleHarness({ proOrdersWriteEnabled: true });
+  const clientId = 'TEST_CLIENT_RETURN_ONLY';
+  seedProOrderClient(h.database, clientId);
+  seedProOrderActivitySku(h.database);
+  const deposit = proOrderActivityBody('RETURN_SEED', { clientId, deposit: 3 });
+  const seeded = await adminRequest(h, deposit, '/api/v3/sync/pro-order-activities');
+  assert.equal(seeded.status, 200, await seeded.clone().text());
+  const returned = proOrderActivityBody('RETURN_ONLY', { clientId, returned: 2 });
+  const response = await adminRequest(h, returned, '/api/v3/sync/pro-order-activities');
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.equal((await response.json()).document_id, undefined);
+  assert.equal(h.database.prepare('SELECT statut FROM commandes_pro WHERE commande_id=?')
+    .get(returned.commande.commande_id).statut, 'stock_mis_a_jour');
+  assert.equal(h.database.prepare('SELECT quantite_reprise FROM commandes_pro_lignes WHERE commande_id=?')
+    .get(returned.commande.commande_id).quantite_reprise, 2);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM documents').get().n, 0);
+  const remaining = h.database.prepare('SELECT sum(cast(quantite_deposee AS REAL) - cast(quantite_vendue AS REAL) - ' +
+    'cast(quantite_reprise AS REAL)) AS quantity FROM commandes_pro c ' +
+    'JOIN commandes_pro_lignes l ON l.commande_id=c.commande_id WHERE c.client_id=? AND l.sku_id=?')
+    .get(clientId, 'TEST_SKU_ACTIVITY').quantity;
+  assert.equal(remaining, 1);
+});
+
 test('professional order activity rejects mismatched billed totals before writing', async () => {
   const h = await saleHarness({ proOrdersWriteEnabled: true });
   const body = proOrderActivityBody('BAD_TOTAL', { sold: 2, amountCents: 3500 });
