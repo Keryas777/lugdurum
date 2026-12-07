@@ -2,33 +2,43 @@
 
 ## État actuel vérifié
 
-PR #78 reste ouverte, en brouillon, non fusionnée et basée sur `main`. Branche : `work/lugdurum-v3-indexeddb-d1`. HEAD vérifié avant le lot .45b : `c8e977a62ca25623278d1aed740a152282ec7534`. La production n'a pas été touchée.
+PR #78 reste ouverte, en brouillon et non fusionnée, base `main`. Branche : `work/lugdurum-v3-indexeddb-d1`. HEAD de référence avant le lot .46a : `ceb06008f381c3f70b44626eff2ef34f73580dc0`. Aucun changement de production.
 
-- Lots fonctionnels antérieurs validés jusqu'à .44c : parcours clients, commandes professionnelles, consultation, dépôt-vente et création inline; 273/273 E2E sur WebKit iPhone, Chromium Android et desktop pour le dernier parcours .44c.
-- .45a : Worker `POST /api/v3/sync/production` ajouté à la branche et testé sur SQLite synthétique, gates fermés; commit code `b0e7213eb122d2f488adc5d7c2fb31e81319df48`, suite Worker `f9b8d776c176e30dc4131db8e8d2212ed0b3dcab`. CI `47859373981` : 398/398 tests métier. Run navigateur `47859373706` : 273/273 réussis, y compris les répétitions hors ligne WebKit iPhone. Vérifications vente rapide `47859373899` et simulation Apps Script `47859373743` réussies.
-- Le smoke authentifié `47859373726` ne prouve pas de login réel : le workflow a sauté cette étape faute de secrets synthétiques Actions.
-- Vérification Cloudflare via le profil Lugdurum uniquement : Worker `lugdurum-api-v3-dev` .34 à 100 % (déploiement `81e4f9be-6cb6-463c-acd3-63a2b0bbb4df`, 7 décembre 15:34 heure de Paris). D1 `lugdurum-v3-dev` au schéma 0005. Le Worker .45a de la branche n'a pas été déployé.
-- Lecture D1 en préproduction : les neuf tables recette/ingrédients/cuvée/matières comptent chacune 0 ligne; schéma 0005; `rows_written=0`, `changed_db=false`. Les 38 tables applicatives sont présentes. Le catalogue D1 reste vide pour ce domaine et les onglets sources concernés sont en-tête seul selon l'inventaire lu.
-- Vérification navigateur précédente : 273 tests passés en 4 min sur WebKit iPhone, Chromium Android et desktop; le quota localStorage, les répétitions offline et la reprise après fermeture sont couverts.
+- La reprise a confirmé la tête GitHub, l’état de la PR et l’achèvement des validations .45b.
+- .45b — run migration `47863298705` : **403/403 tests** réussis, zéro échec; navigateur `47863298712` : **273/273** réussis sur WebKit iPhone, Chromium Android et ordinateur; vente rapide `47863298666` et simulation Apps Script `47863298715` réussies.
+- Smoke `47863298764` vert mais sauté explicitement : secrets d’authentification synthétique absents. Il ne prouve pas un login Worker réel.
+- Compte Cloudflare relu via le profil Lugdurum `lugdurum@gmail.com`. Worker `lugdurum-api-v3-dev` : .34 à 100 %, déploiement `81e4f9be-6cb6-463c-acd3-63a2b0bbb4df`, créé le 7 décembre à 15:34 heure de Paris.
+- D1 `lugdurum-v3-dev`, schéma 0005 : les neuf tables recette/ingrédients/cuvée/matières sont toujours à **0 ligne**. Requête de lecture seule : `changed_db=false`, `rows_written=0`. Aucun changement métier D1.
+- Production, Google Sheets et Apps Script restent inchangés.
 
-## Lot actif .45b — file IndexedDB de production
+## Lot .45b terminé — file IndexedDB de production
 
-- Code en préparation pour sauvegarder atomiquement un bundle recette/cuvée/matières dans les stores IndexedDB existants et la file `pending_operations`, avec contrôle d'allowlist, d'identifiants, de relations et de révisions.
-- Le synchroniseur prépare `POST /api/v3/sync/production`, n'envoie pas les métadonnées IDB, et ne confirme les stores locaux qu'après l'accusé Worker et les révisions correspondantes. Le gate fermé devient une intervention persistante, sans boucle de retry.
-- Tests de stockage, de sync et de retour Worker ajoutés. La validation du commit candidat sera consignée dès que les workflows auront terminé.
-- Étape suivante après ce lot : pages mobile-first recettes/historique/versionnage/calcul au litre, production/cuvée/coûts et matières/lots/mouvements; puis événements/journées restantes, import/réconciliation V2→D1, tests de performance et procédure de retour arrière.
-- Garder `PRODUCTION_WRITE_ENABLED` absent; aucun POST réel au Worker et aucune mutation D1 Cloudflare.
+Bundles atomiques recette/cuvée/matières conservés dans IndexedDB et `pending_operations`; synchronisation allowlistée avec nettoyage des métadonnées locales, accusé de révisions atomique et intervention persistante si le gate est fermé. Tests stockage, transport, validation Worker et retours serveur inclus dans les 403 tests verts. Le Worker .45a/.45b n’a pas été déployé; le Worker de préproduction reste .34. Aucun POST production réel.
+
+## Lot .46a — interfaces recettes, cuvées et matières
+
+Le candidat ajoute quatre pages V3 parallèles au V2 : vue d’ensemble, recettes/historique/versionnage, création de cuvée/coûts et inventaire des matières/lots. L’accueil préproduction local donne accès à ces pages.
+
+- Lecture Worker/D1 paginée et cache IndexedDB. Le rôle administrateur est contrôlé avant toute lecture du domaine production; aucun fallback Apps Script.
+- Version de recette créée comme nouvel identifiant, avec ingrédients référencés et quantités par litre de rhum. Les nouveaux ingrédients sont inclus atomiquement au bundle recette. Les coûts d’ingrédients restent indicatifs; les unités incompatibles ne sont pas additionnées.
+- Cuvée créée avec ses ingrédients réels, lots consommés, sorties de stock et révisions de lots dans un seul bundle local atomique; format mixte saisi explicitement. Seuls les lots déjà confirmés dans D1 peuvent être débités.
+- Matière, lot d’achat et mouvement positif enregistrés ensemble. Tous les noms de colonnes suivent les sources inventoriées.
+- **Les boutons enregistrent uniquement dans IndexedDB.** L’interface ne déclenche aucun POST d’écriture; la porte Worker production reste fermée. Le lot .46a est en attente de CI sur son commit.
+- Tests ajoutés pour les calculs par litre et les unités, les formats de bouteilles, la limite de 40 lignes, la syntaxe et l’isolation des pages.
+
+## Prochaine reprise
+
+À la fin de la CI .46a, corriger tout échec puis actualiser ce journal, la matrice et le corps de PR avec le SHA et les preuves exactes. Étapes suivantes : E2E de ces parcours sur les trois navigateurs, vérification de l’auth admin avec des comptes synthétiques si disponibles, déploiement du Worker .45 en développement uniquement après audit de ses bindings/gates, tests d’écriture sur une base SQLite isolée, puis restantes de la matrice (évènements/journées, synchronisation, import/réconciliation, performance, fonctionnement hors ligne et rollback). Ne pas écrire de données métier dans D1 pour valider les interfaces.
 
 ## Contraintes permanentes
 
-- Ne pas fusionner dans `main`, publier GitHub Pages ou modifier la production.
+- Garder PR #78 en brouillon; ne pas fusionner dans `main`, publier GitHub Pages ou modifier la production.
 - Ne pas modifier Google Sheets ni redéployer Apps Script.
-- Ne réaliser aucun paiement réel, aucune dépense et aucune activation commerciale.
-- Cloudflare Lugdurum uniquement (`lugdurum@gmail.com`), Worker `lugdurum-api-v3-dev`, D1 `lugdurum-v3-dev`; ne jamais utiliser le compte Cloudflare MSF.
-- Garder fermés les gates de vente, métier et paiement; ne pas contourner le rejet antérieur de `SALES_WRITE_ENABLED`. Le gate client préproduction reste absent.
-- Ne pas solliciter de validation humaine intermédiaire; la seule validation humaine réservée concerne la mise en production.
-- Maintenir les fonctions V2 et colonnes exactes, relations évènement/journée/mission de stock, compatibilité Safari/iOS/PWA, offline, file locale et absence de secrets côté frontend.
-- Continuer jusqu'à une V3 complète, testée, documentée et disponible en préproduction, budget mensuel de 0 €.
+- Aucun paiement réel, aucune dépense, aucune activation d’un gate.
+- Utiliser Cloudflare Lugdurum (`lugdurum@gmail.com`) uniquement, Worker `lugdurum-api-v3-dev`, D1 `lugdurum-v3-dev`; ne jamais utiliser le compte Cloudflare MSF.
+- Garder fermés les gates de vente, métier, paiement et production; ne pas contourner le rejet antérieur de `SALES_WRITE_ENABLED`.
+- Ne pas demander de validations intermédiaires. La validation humaine est réservée à la mise en production.
+- Continuer jusqu’à une V3 complète, testée, documentée et disponible en préproduction, avec budget mensuel de 0 €.
 
 ## Lots .36 à .40 validés — migration encore incomplète (7 décembre 2026)
 

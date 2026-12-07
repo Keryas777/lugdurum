@@ -1,0 +1,81 @@
+.page-v3-production { background:#f6f1e8; }
+.page-v3-production .v3SaleShell { width:min(100% - 20px, 1180px); margin:0 auto; padding:12px 0 32px; }
+.page-v3-production .v3SaleHeader { margin-bottom:14px; }
+.page-v3-production .v3SalePanel { min-width:0; }
+.v3pApp { display:grid; gap:14px; }
+.v3pToolbar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.v3pToolbar .v3SaleButton { flex:0 0 auto; }
+.v3pNav { display:flex; flex:1 1 100%; gap:7px; overflow-x:auto; padding:2px 0 6px; }
+.v3pNav a { display:inline-flex; flex:0 0 auto; min-height:42px; align-items:center; padding:9px 12px; border:1px solid #dfd2bd; border-radius:999px; background:#fffaf1; color:#4b3924; font-size:.88rem; font-weight:800; text-decoration:none; }
+.v3pNav a:focus-visible,.v3pNav a:hover { outline:2px solid #a88f68; outline-offset:2px; }
+.v3pSource { flex:1 1 14rem; margin:0; color:#645746; font-size:.86rem; line-height:1.4; overflow-wrap:anywhere; }
+.v3pStatus { min-height:0; margin:0; color:#4d493f; font-size:.91rem; line-height:1.45; }
+.v3pStatus:empty { display:none; }
+.v3pStatus[data-kind="error"] { padding:10px 12px; border-radius:12px; background:#f4ded6; color:#873d27; }
+.v3pStatus[data-kind="pending"] { padding:10px 12px; border-radius:12px; background:#fff3d9; color:#684718; }
+.v3pStatus[data-kind="info"] { color:#645746; }
+.v3pNotice { padding:12px 14px; border:1px solid #ddc9a8; border-radius:14px; background:#fff6e6; color:#514638; line-height:1.5; }
+.v3pNotice strong { color:#70421f; }
+.v3pStats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin-top:14px; }
+.v3pStat { display:grid; min-width:0; gap:5px; padding:13px; border:1px solid rgba(31,27,22,.1); border-radius:14px; background:#fffdf8; }
+.v3pStat span { color:#756653; font-size:.78rem; line-height:1.3; }
+.v3pStat strong { color:#70421f; font-size:1.05rem; overflow-wrap:anywhere; }
+.v3pMode,.v3SaleMuted { color:#756653; font-size:.88rem; line-height:1.45; }
+.v3pMode { margin:12px 0 0; }
+.v3pTwoCol { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
+.v3pList,.v3pRows { display:grid; gap:9px; margin-top:10px; }
+.v3pCard { display:flex; min-width:0; align-items:flex-start; justify-content:space-between; gap:12px; padding:12px; border:1px solid rgba(31,27,22,.1); border-radius:14px; background:#fffdf8; }
+.v3pCard > span { flex:0 0 auto; color:#70421f; font-weight:800; text-align:right; }
+.v3pCardMain { min-width:0; }
+.v3pCard strong { display:block; overflow-wrap:anywhere; color:#1f1b16; }
+.v3pCard p { margin:3px 0; color:#756653; font-size:.84rem; line-height:1.4; }
+.v3pCard small { display:block; color:#645746; font-size:.78rem; line-height:1.45; }
+.v3pRecipeCard { align-items:center; }
+.v3pRecipeCard button { min-height:40px; padding:8px 10px; font-size:.78rem; }
+.v3pEmpty { margin:0; padding:12px; color:#756653; font-size:.9rem; line-height:1.45; }
+.v3pNextActions { display:flex; flex-wrap:wrap; gap:9px; }
+.v3pForm { display:grid; gap:12px; }
+.v3pFieldGrid { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+.v3pFieldGrid .v3SaleField,.v3pForm > .v3SaleField { min-width:0; }
+.v3pForm .v3SaleField input,.v3pForm .v3SaleField select,.v3pForm .v3SaleField textarea,
+.v3pToolbar .v3SaleButton { box-sizing:border-box; }
+.v3pForm input,.v3pForm select,.v3pForm textarea { max-width:100%; }
+.v3pWide { grid-column:1/-1; }
+.v3pFormHeading,.v3pSubheading { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.v3pFormHeading h2,.v3pSubheading h3 { margin-bottom:0; }
+.v3pSubheading { margin-top:12px; padding-top:10px; border-top:1px solid rgba(31,27,22,.1); }
+.v3pSubheading h3 { color:#1f1b16; font-size:1rem; }
+.v3pIngredientRow,.v3pGlobalRow,.v3pCuveeIngredientRow { display:grid; grid-template-columns:minmax(0,1fr); align-items:end; gap:9px; padding:11px; border:1px solid rgba(31,27,22,.1); border-radius:13px; background:#fffdf8; }
+.v3pIngredientRow label,.v3pGlobalRow label,.v3pCuveeIngredientRow label { display:grid; min-width:0; gap:5px; color:#645746; font-size:.78rem; font-weight:750; }
+.v3pIngredientRow input,.v3pIngredientRow select,.v3pGlobalRow input,.v3pGlobalRow select,.v3pCuveeIngredientRow input { width:100%; min-width:0; min-height:44px; padding:9px 10px; border:1px solid #c7b79e; border-radius:10px; background:#fff; color:#1f1b16; font:inherit; }
+.v3pCheckbox { display:flex!important; align-items:center; gap:8px!important; min-height:40px; }
+.v3pCheckbox input { width:18px!important; min-height:18px!important; accent-color:#70421f; }
+.v3pCuveeIngredientRow > div { min-width:0; }
+.v3pCuveeIngredientRow small { display:block; margin-top:4px; color:#756653; line-height:1.45; }
+.v3pInlineIngredient { padding:12px; border:1px solid #dfd2bd; border-radius:13px; background:#fffaf1; }
+.v3pInlineIngredient summary { color:#70421f; font-weight:800; cursor:pointer; }
+.v3pInlineForm { grid-template-columns:minmax(0,1fr); margin-top:12px; }
+.v3pNotes { padding-top:10px; border-top:1px solid rgba(31,27,22,.1); }
+.v3pFooter { padding:16px 8px 0; color:#756653; font-size:.78rem; line-height:1.45; text-align:center; }
+.page-v3-production .v3AuthIntro { color:#625b50; line-height:1.5; }
+.page-v3-production .v3AuthForm { display:grid; gap:12px; }
+.page-v3-production .v3AuthForm label { display:grid; gap:5px; font-weight:750; }
+.page-v3-production .v3AuthForm input { width:100%; min-height:46px; padding:10px; border:1px solid #c7b79e; border-radius:10px; background:#fff; color:#1f1b16; font:inherit; }
+.v3pApp [hidden] { display:none!important; }
+@media (min-width:700px) {
+  .page-v3-production .v3SaleShell { width:min(100% - 32px, 1180px); padding-top:20px; }
+  .v3pNav { flex:1 1 auto; }
+  .v3pStats { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .v3pTwoCol { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .v3pFieldGrid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .v3pIngredientRow { grid-template-columns:minmax(9rem,1.3fr) minmax(9rem,1fr) minmax(6rem,.7fr) auto auto; }
+  .v3pGlobalRow { grid-template-columns:minmax(12rem,1.3fr) minmax(9rem,1fr) auto; }
+  .v3pCuveeIngredientRow { grid-template-columns:minmax(0,1fr) minmax(11rem,.45fr); }
+  .v3pInlineForm { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media (min-width:980px) {
+  .v3pInlineForm { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .page-v3-production * { scroll-behavior:auto!important; }
+}
