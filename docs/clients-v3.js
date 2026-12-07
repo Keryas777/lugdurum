@@ -44,6 +44,17 @@
   };
   const clean = (value) => String(value == null ? '' : value).trim();
   const nowIso = () => new Date().toISOString();
+  const randomUuid = () => {
+    if (typeof window.crypto?.randomUUID === 'function') return randomUuid();
+    if (typeof window.crypto?.getRandomValues !== 'function') throw new Error('Générateur d’identifiants sécurisé indisponible.');
+    const bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' +
+      hex.slice(16, 20) + '-' + hex.slice(20); 
+  };
   const formatClientName = (client) => clean(client.nom_commercial || client.raison_sociale || client.client_id);
   const setText = (selector, value) => { const node = q(selector); if (node) node.textContent = value; };
 
@@ -275,7 +286,7 @@
     }
     const existing = state.rows.find((row) => String(row.client_id || '') === state.editingId);
     const timestamp = nowIso();
-    client.client_id = state.editingId || 'CLI_' + window.crypto.randomUUID();
+    client.client_id = state.editingId || 'CLI_' + randomUuid();
     client.created_at = existing?.created_at || timestamp;
     client.updated_at = timestamp;
     return { client, existing };
@@ -318,20 +329,25 @@
     if (!session || session.user?.role !== 'admin') throw new Error('Une session administrateur est requise.');
     const pending = existing && getPendingOperation(existing.client_id);
     if (pending) throw new Error('Cette fiche possède déjà une opération non confirmée. Réessaie la synchronisation avant de la modifier.');
-    if (statusOverride) client.statut = statusOverride;
+    const safeClient = {};
+    for (const field of Object.keys(CLIENT_FIELDS)) safeClient[field] = clean(client[field]);
+    safeClient.client_id = clean(client.client_id);
+    safeClient.created_at = clean(client.created_at) || nowIso();
+    safeClient.updated_at = nowIso();
+    if (statusOverride) safeClient.statut = statusOverride;
     const expectedRevision = existing ? Number(existing._server_revision || 0) : 0;
     const timestamp = nowIso();
-    const operationId = 'client:' + client.client_id + ':' + window.crypto.randomUUID();
+    const operationId = 'client:' + safeClient.client_id + ':' + randomUuid();
     const operation = {
       operation_id: operationId,
       type: 'client.upsert',
-      payload: { client, expected_revision: expectedRevision },
+      payload: { client: safeClient, expected_revision: expectedRevision },
       user_id: String(session.user.user_id),
       state: 'pending',
       created_at: timestamp,
       next_attempt_at: timestamp
     };
-    await state.storage.persistEntityOperation('clients', client, operation);
+    await state.storage.persistEntityOperation('clients', safeClient, operation);
     await refreshLocalState();
     fillForm(null);
     await runSync(operationId);
