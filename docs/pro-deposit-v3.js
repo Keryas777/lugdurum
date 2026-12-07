@@ -143,8 +143,7 @@
       (truthy(product.vendable_seul) || truthy(product.composable_coffret)) &&
       product.sku_id && String(product.actif).toLowerCase() !== 'false';
   };
-  const visibleProducts = () => {
-    const search = clean(q('#proActivitySearch')?.value).toLocaleLowerCase('fr-FR');
+  const modeProducts = () => {
     const products = state.products.filter(isAvailableProduct).filter((product) =>
       state.mode20 === 'global' ? Number(product.format_cl) === 50 : Number(product.format_cl) === 50 || Number(product.format_cl) === 20);
     if (state.mode20 === 'global') {
@@ -153,8 +152,13 @@
       if (has20) products.push({ sku_id: 'VIRT_20CL_MIXTE', parfum_code: '20 cL', parfum_nom: 'Mixte · sans détail parfum', format_cl: 20, virtual: true });
     }
     const unique = new Map(products.map((product) => [String(product.sku_id), product]));
-    return Array.from(unique.values()).filter((product) => !search || productName(product).toLocaleLowerCase('fr-FR').includes(search))
+    return Array.from(unique.values())
       .sort((a, b) => Number(a.format_cl) - Number(b.format_cl) || productName(a).localeCompare(productName(b), 'fr'));
+  };
+  const visibleProducts = () => {
+    const search = clean(q('#proActivitySearch')?.value).toLocaleLowerCase('fr-FR');
+    return modeProducts().filter((product) => !search ||
+      productName(product).toLocaleLowerCase('fr-FR').includes(search));
   };
 
   const createNumberInput = (sku, field, label, maxValue) => {
@@ -245,7 +249,7 @@
 
   const calculate = () => {
     const stock = stockBySku();
-    const products = new Map(visibleProducts().map((product) => [String(product.sku_id), product]));
+    const products = new Map(modeProducts().map((product) => [String(product.sku_id), product]));
     const lines = [];
     let soldTotal = 0, depositTotal = 0, returnTotal = 0, estimateCents = 0;
     for (const [sku, model] of Object.entries(state.inputs)) {
@@ -267,7 +271,7 @@
       estimateCents += estimatedLineCents;
       lines.push({ sku, product, sold, deposit, returned, estimatedLineCents });
     }
-    if (soldTotal + depositTotal <= 0) return { ok: false, error: 'Aucune vente ni aucun réassort à enregistrer.' };
+    if (soldTotal + depositTotal + returnTotal <= 0) return { ok: false, error: 'Aucun mouvement à enregistrer.' };
     if (q('#proActivityType')?.value === 'depot_vente_reappro' && (soldTotal > 0 || returnTotal > 0)) {
       return { ok: false, error: 'Un réassort seul ne peut contenir ni ventes ni reprises.' };
     }
