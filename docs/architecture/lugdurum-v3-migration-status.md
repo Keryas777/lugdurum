@@ -1,6 +1,6 @@
-Dernière mise à jour : 7 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée. Branche : `work/lugdurum-v3-indexeddb-d1`. Dernier code applicatif testé : `8549245da3c3563dad6761eca28cb8e9a0196b53`. Worker de développement `lugdurum-api-v3-dev.30`, D1 `0005`. Aucun changement de production, Google Sheets ou Apps Script.
+Dernière mise à jour : 7 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée. Branche : `work/lugdurum-v3-indexeddb-d1`. Dernier code applicatif testé : `.40` (`e8ad831b7851f968dd0631eb31a4fdabae4234df`); dernier commit de test : `3b50c8e6a77a2757465f796be4a87c2717cd148f`. Worker de développement `lugdurum-api-v3-dev.30`, D1 `0005`. Aucun changement de production, Google Sheets ou Apps Script.
 
-## Lots .36 à .39 validés — migration encore incomplète (7 décembre 2026)
+## Lots .36 à .39 validés; .40 en validation — migration encore incomplète (7 décembre 2026)
 
 - **.36 — résumé annuel** et **.37 — agrégats détaillés** sont terminés; dashboard admin en aperçu localhost, sans écriture métier locale en `localStorage`.
 - **.38 — clôture locale** : aperçu connecté en lecture au Worker, calcul de caisse/stock partagé et compatibilité des tickets historiques; sauvegarde groupée atomique dans IndexedDB; aucune requête POST. CI code `cd4d0db0c9796201fbcc4d076ceb5ea4bfd884dd` : 373/373 V3 et 225/225 navigateur.
@@ -11,6 +11,17 @@ Dernière mise à jour : 7 décembre 2026. PR #78 reste ouverte, en brouillon et
 - Le test .39 relit le cache hors ligne dans la session déjà authentifiée. Le jeton reste en mémoire : accès après rechargement/expiration hors ligne toujours non résolu. Ne pas présenter la V3 comme offrant encore un offline complet.
 - La clôture est toujours locale et non confirmée dans D1. Aucun POST métier, changement D1, déploiement Worker ou paiement n’a été réalisé en .39. Les gates d’écriture restent fermés. Ne pas contourner le rejet automatique antérieur de l’ouverture de `SALES_WRITE_ENABLED`.
 - **Prochain jalon** : résoudre le mode hors ligne après rechargement sans stocker une clé secrète côté client; puis poursuivre les modules non migrés de la matrice (clients/commandes/documents, recettes/cuvées/matières), synchronisation synthétique à gates fermés côté préproduction, import/réconciliation, installation PWA, benchmark et retour arrière. Sauvegarder l’avancement après chaque lot. La V3 n’est pas complète.
+
+## Reprise autonome — lot .40 en validation
+
+- Objectif : reprendre localement la page Clôture après rechargement hors réseau, sans enregistrer une clé d’accès ni un JWT. Après un login réussi, IndexedDB conserve seulement `user_id`, nom, rôle et horodatage pendant sept jours; une déconnexion efface ce profil.
+- La reprise est exposée uniquement dans le module local de clôture quand le navigateur se déclare hors ligne. La page relit son instantané de clôture scoped dans IndexedDB, ne contacte pas le Worker avec un jeton absent, et conserve les nouvelles clôtures dans la file locale. Une connexion en ligne reste requise avant toute synchronisation; aucune route d’écriture n’est appelée.
+- Changements applicatifs sur `e8ad831b7851f968dd0631eb31a4fdabae4234df`; tests supplémentaires et contrôle d’absence de toute requête Worker offline sur `3b50c8e6a77a2757465f796be4a87c2717cd148f`.
+- V3 CI run `47798498004` sur le commit précédent de test `215cb2cb7cb38673dee3691993bbc85097e23a50` : **374/374 tests**, schéma déterministe et health HTTP 200 (Worker .30, D1 0005). La seule défaillance précédente était une comparaison d'objets inter-contextes VM dans le test; elle a été corrigée par sérialisation JSON.
+- Navigateur run `47798497930` sur le même code applicatif est encore en cours. Il ne contient pas le dernier renforcement du test qui compte explicitement les appels Worker après reload. La validation finale devra venir d'un run déclenché sur `3b50c8e6a77a2757465f796be4a87c2717cd148f` ou un commit ultérieur.
+- Cette reprise constitue un mode local limité à la clôture, pas une connexion distante. Elle ne prouve pas encore le reload complet sans réseau de l'application installée (assets servis par le service worker), ni un offline complet des autres modules. La migration reste incomplète.
+- Aucun déploiement, changement D1, write métier, paiement, modification de Sheets ou Apps Script. Garder les gates fermés.
+- Après validation CI : actualiser le statut .40 et la matrice; vérifier le cas offline PWA installé; étendre seulement aux pages V3 disposant d’un cache scoped et d’une file locale sûre. Puis poursuivre clients/commandes/documents, recettes/cuvées/matières, import/réconciliation, benchmarks et retour arrière.
 
 ## État historique au lot .34 — supersédé par la reprise en tête
 
