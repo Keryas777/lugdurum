@@ -1737,8 +1737,8 @@ test('dashboard summary is admin-only and aggregates current business-year metri
   harness.database.prepare(
     "INSERT INTO journees_vente (journee_id, mission_id, stock_mission_id, date, jour_label, statut, " +
     "_source_row_number, _source_values_json, _source_import_id) " +
-    "VALUES ('TEST_DASH_DAY_1', 'TEST_DASH_EVENT', 'TEST_DASH_STOCK', '2026-12-05', 'J1', 'Clôturée', 0, '{}', 'dashboard-details-test'), " +
-    "('TEST_DASH_DAY_2', 'TEST_DASH_EVENT', 'TEST_DASH_STOCK', '2026-12-06', 'J2', 'Clôturée', 0, '{}', 'dashboard-details-test')"
+    "VALUES ('TEST_DASH_DAY_1', 'TEST_DASH_EVENT', 'TEST_DASH_STOCK', '2026-12-05', 'J1', 'En cours', 0, '{}', 'dashboard-details-test'), " +
+    "('TEST_DASH_DAY_2', 'TEST_DASH_EVENT', 'TEST_DASH_STOCK', '2026-12-06', 'J2', 'En cours', 0, '{}', 'dashboard-details-test')"
   ).run();
 
   addTransaction({
