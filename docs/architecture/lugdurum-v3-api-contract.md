@@ -67,12 +67,14 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 | `POST /api/v3/sync/clients` | Administrateur authentifié ; développement seulement avec `CLIENTS_WRITE_ENABLED=true` | Upsert idempotent d'une fiche client avec `operation_id`, les colonnes exactes de l'onglet V2 `clients` et `expected_revision`. Le client, le reçu d'idempotence et le journal de changement sont écrits atomiquement. La route est fermée par défaut. |
 | `POST /api/v3/sync/pro-orders` | Administrateur authentifié ; développement seulement avec `PRO_ORDERS_WRITE_ENABLED=true` | Écrit atomiquement une commande déjà facturée, ses lignes et la référence d'une facture déjà émise. Vérifie client/révision, HT=TTC, TVA 0 %, total, numéro de facture unique et idempotence. N'émet ni n'envoie aucun document. Gate absent par défaut. |
 | `POST /api/v3/sync/pro-order-activities` | Administrateur authentifié ; développement seulement avec `PRO_ORDERS_WRITE_ENABLED=true` | Écrit atomiquement une activité dépôt-vente (commande, lignes et document-placeholder facultatif). Contrôle le client/révision, les SKU, le stock net, les quantités et l'idempotence. Gate absent par défaut; le document `facture_a_creer` n'est ni émis ni envoyé. |
+| `GET /api/v3/admin/import/status?import_id=…` | Administrateur authentifié | État de l'import, reçus par lot et nombres de lignes par table pour cet `import_id`; aucun contenu de ligne n'est renvoyé. |
+| `POST /api/v3/admin/import/batches` | Administrateur authentifié; `ENVIRONMENT=development` et `IMPORT_WRITE_ENABLED=true` requis | Insère 1–50 enregistrements typés (corps ≤256 Kio) dans une table allowlistée; refuse les collisions et les replays modifiés; reçoit les replays identiques sans doublon. Le flag est absent par défaut en préproduction.
 
 ### État préproduction — 7 décembre 2026
 
-Le Worker `lugdurum-api-v3-dev` est en .36 à 100 % sur le compte Cloudflare Lugdurum; la CI `47884775246` confirme HTTP 200, `environment=development`, API .36 et D1 `0005` prête. Les bindings restent `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT`; aucun flag d'écriture métier n'est configuré. Les routes de synchronisation restent donc fermées.
+Le Worker `lugdurum-api-v3-dev` du compte Cloudflare Lugdurum est sur la version #37 / API .38 à 100 % (`03cd787b-fe51-4cdc-8c15-b98679c810c6`). La CI `47907336442` a validé 424/424 tests, la génération déterministe du schéma et la health HTTP 200 : `environment=development`, API .38, D1 `0006` prête. Le flag `IMPORT_WRITE_ENABLED` est absent et les autres gates métier restent fermés.
 
-Le code/test `e1b4db7` passe 414/414 tests locaux/SQLite, incluant la validation relationnelle des bundles de production. Le smoke en lecture seule `47884775099` est vert. L'E2E `47884775121` est encore en cours. Les neuf tables D1 recette/cuvée/matière restent vides, vérifiées par SELECT (`rows_written=0`, `changed_db=false`). Aucun POST métier, paiement ou import n'a été fait.
+La base D1 compte 35 tables. Elle porte 11 lignes métier synthétiques héritées des essais, trois imports synthétiques terminés et zéro reçu de lot. Aucune donnée réelle Google Sheets ni paiement n'a été utilisé. Le smoke d'authentification `47907336406` a terminé avec succès comme workflow, mais a ignoré le login car les secrets synthétiques ne sont pas configurés; il ne prouve pas l'accès authentifié. Les tests navigateur stock sur le candidat antérieur ont échoué dans le cas précis de reprise du shell après rechargement; le run vendeur `47907336460` sur le code .38 est en cours à ce checkpoint.
 
 ### Synchronisation d'un client — lot .42
 
@@ -841,12 +843,18 @@ Le service worker partagé versionné met en cache le shell public des quatre pa
 - Les pages .46a persistent le bundle dans une transaction IndexedDB et n'appellent pas le POST. Hors ligne, l'opération reste locale et ne s'affiche pas comme confirmée.
 - Tests SQLite .46b précédemment consignés : atomicité, accès, relations, conflit et rejeu idempotent. Ils n'utilisent que des lignes synthétiques.
 
-### Import/réconciliation Google Sheets → D1 (.47, préflight seulement)
+### Import/réconciliation Google Sheets → D1 — lot .38
 
-- `ops/prepare-v3-import.cjs` reçoit un export JSON, valide les en-têtes exacts de l'inventaire, les clés et doublons, prépare des lots SQL idempotents, et génère des requêtes de précontrôle des collisions/références puis de vérification des nombres après import.
-- `evaluatePreflight` relève séparément les collisions divergentes et références absentes; `evaluateVerification` compare les comptes attendus et constatés.
-- Aucun endpoint d'application de lots ou de rollback d'import n'existe encore. Le préflight est un plan sec; il n'écrit rien dans D1. Ne pas lancer un import partiel ou ignorer une collision. Toute future application devra être admin-only, développement-only, bornée en taille, sans écrasement, idempotente, auditée et explicitement gated.
+`ops/prepare-v3-import.cjs` transforme un export JSON structuré en plan sec avec colonnes vérifiées, clés déterministes, lots typés (50 lignes maximum), requêtes de contrôle de collisions/références et requêtes de vérification. `evaluatePreflight` échoue si un résultat manque, si une requête D1 a échoué, si une clé existe déjà ou si une référence inter-table manque. La sortie standard n'affiche que des métadonnées de plan; les lignes ne sont pas imprimées.
 
+Routes Worker :
+
+- `GET /api/v3/admin/import/status?import_id=…` : administrateur seulement; retourne le run, les reçus fingerprintés et les comptes par table filtrés par import ID.
+- `POST /api/v3/admin/import/batches` : administrateur seulement, préproduction/développement seulement et gate `IMPORT_WRITE_ENABLED=true`. Le corps inclut `import_id`, `source_name`, `source_revision`, `table`, `batch_id` (`<table>:<index>`), `batch_index`, `total_batches` et `records` contenant `source_row_number` et `record`. Le Worker applique la liste de colonnes source de la table, limite le corps à 256 Kio et chaque lot à 50 lignes, écrit les lignes et reçu dans un batch D1 atomique, n'écrase aucune ligne et bloque les replays dont le contenu diffère.
+
+`ops/apply-v3-import.cjs` exige un rapport D1 de préflight `ok=true`, le drapeau `--apply`, `--confirm-import <import_id>` et un bearer fourni par variable d'environnement. L'hôte cible est fixé à `lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev`; après le dernier lot, le CLI exige un état `complete`, le nombre attendu de reçus et les nombres de lignes par table égaux au plan.
+
+Limites restantes : aucune lecture/export réel de Google Sheets ni import réel n'a été effectué; aucune réconciliation complète des valeurs importées ni endpoint rollback n'est disponible. Une panne après plusieurs lots peut laisser un import partiel; le gate demeure donc absent. Avant d'utiliser des données réelles en D1 dev, ajouter et tester le rollback/reprise puis vérifier empreintes et relations sur le plan complet, sans exposer les enregistrements dans les logs.
 ### Choix des journées préparation/report/réapprovisionnement
 
 - En mode report, la page retire de la sélection les journées déjà associées à la mission de stock; seules les nouvelles journées ouvertes sont incluses dans le bundle. Le report n'ajoute aucun mouvement.
