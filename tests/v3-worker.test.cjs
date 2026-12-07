@@ -186,7 +186,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.42');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.43');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 1);
 });
@@ -2760,6 +2760,26 @@ test('admin import rollback returns only a sanitized diagnostic for development 
   assert.equal(body.error, 'import_rollback_unavailable');
   assert.equal(body.diagnostic, 'rollback_atomic_batch:sqlite_compound_select_limit');
   assert.equal(JSON.stringify(body).includes('too many terms'), false);
+});
+
+test('synthetic rollback statement probe finds no failing statement and commits no changes', async () => {
+  const harness = await importHarness({ enabled: true });
+  const { payload } = syntheticImportBatch('TEST_V3_IMPORT_20261207');
+  assert.equal((await harness.post(payload)).status, 200);
+
+  const response = await harness.rollback({
+    import_id: payload.import_id,
+    confirm_import_id: payload.import_id,
+    reason: 'synthetic rollback statement probe',
+    diagnostic_probe: true
+  });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.diagnostic_probe.first_failing_statement, null);
+  assert.equal(body.diagnostic_probe.successful_prefix_count, body.diagnostic_probe.statement_count);
+  assert.equal(harness.database.prepare('SELECT status FROM import_runs WHERE import_id=?').get(payload.import_id).status, 'complete');
+  assert.equal(harness.database.prepare('SELECT count(*) AS n FROM import_rollback_receipts WHERE import_id=?').get(payload.import_id).n, 0);
+  assert.equal(harness.database.prepare('SELECT count(*) AS n FROM catalogue').get().n, 1);
 });
 
 test('admin import rejects key collisions and altered batch replays without overwriting rows', async () => {

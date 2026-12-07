@@ -4,7 +4,7 @@ import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
 import { readDashboardSummary, readDashboardDetails } from "./dashboard-summary.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.42";
+const API_VERSION = "lugdurum-api-v3-dev.43";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -4247,20 +4247,69 @@ async function rollbackImport(request, env, authUser) {
       "(SELECT 1 FROM import_rollback_receipts WHERE import_id = ?)"
     ).bind(importId, run.source_name, run.source_revision, rolledBackAt, reason,
       ...sourceTables.map(() => importId), importId, importId)];
+    const statementStages = ["set_run_rolling_back", "write_rollback_tombstone"];
     for (const tableName of sourceTables) {
       statements.push(env.DB.prepare(
         "DELETE FROM " + quoteIdentifier(tableName) + " WHERE \"_source_import_id\" = ? " +
         "AND EXISTS (SELECT 1 FROM import_rollback_receipts WHERE import_id = ?)"
       ).bind(importId, importId));
+      statementStages.push("delete_source:" + tableName);
     }
     statements.push(env.DB.prepare(
       "DELETE FROM import_batch_receipts WHERE import_id = ? " +
       "AND EXISTS (SELECT 1 FROM import_rollback_receipts WHERE import_id = ?)"
     ).bind(importId, importId));
+    statementStages.push("delete_batch_receipts");
     statements.push(env.DB.prepare(
       "DELETE FROM import_runs WHERE import_id = ? " +
       "AND EXISTS (SELECT 1 FROM import_rollback_receipts WHERE import_id = ?)"
     ).bind(importId, importId));
+    statementStages.push("delete_import_run");
+    if (body?.diagnostic_probe === true) {
+      if (importId !== "TEST_V3_IMPORT_20261207") {
+        return json({ ok: false, error: "rollback_probe_unavailable" }, 404);
+      }
+      const probePrefix = async (count) => {
+        try {
+          const sentinel = env.DB.prepare("SELECT v3_rollback_probe_sentinel");
+          await env.DB.batch([...statements.slice(0, count), sentinel]);
+          return { sentinelReached: false, diagnostic: "probe_unexpected_success" };
+        } catch (error) {
+          const message = String(error?.message || "").toLowerCase();
+          return {
+            sentinelReached: message.includes("v3_rollback_probe_sentinel"),
+            diagnostic: safeImportDiagnostic(error)
+          };
+        }
+      };
+      let low = 0;
+      let high = statements.length;
+      const baseline = await probePrefix(0);
+      if (!baseline.sentinelReached) {
+        return json({ ok: false, error: "rollback_probe_unavailable", diagnostic: baseline.diagnostic }, 503);
+      }
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        const probe = await probePrefix(middle);
+        if (probe.sentinelReached) low = middle;
+        else high = middle - 1;
+      }
+      if (low < statements.length) {
+        const failure = await probePrefix(low + 1);
+        return json({ ok: true, diagnostic_probe: {
+          statement_count: statements.length,
+          successful_prefix_count: low,
+          first_failing_statement: statementStages[low],
+          failure_class: failure.diagnostic
+        } });
+      }
+      return json({ ok: true, diagnostic_probe: {
+        statement_count: statements.length,
+        successful_prefix_count: low,
+        first_failing_statement: null,
+        failure_class: null
+      } });
+    }
     failureStage = "rollback_atomic_batch";
     await env.DB.batch(statements);
     failureStage = "rollback_receipt_verify";
