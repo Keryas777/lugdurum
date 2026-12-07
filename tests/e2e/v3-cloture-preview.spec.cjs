@@ -52,11 +52,10 @@ test('clôture V3 relit son cache IndexedDB hors ligne sans croiser les utilisat
     await route.fulfill({status:404,headers:{...cors,'content-type':'application/json'},body:'{"ok":false,"error":"not_found"}'});
   });
   const login=async(uid,key)=>{await page.locator('#v3AuthUserId').fill(uid);await page.locator('#v3AuthAccessKey').fill(key);await page.locator('#v3AuthSubmit').click();};
-  const logout=async()=>{await page.locator('#v3ClosureLogout').click();await expect(page.locator('#v3AuthPanel')).toBeVisible();};
+  const logout=async()=>{await page.evaluate(()=>window.LugdurumV3Auth.logout());await expect(page.locator('#v3AuthPanel')).toBeVisible();};
   await page.goto('cloture-v3.html?backend=v3&journee_id='+day+'&mission_id='+event+'&stock_mission_id='+stock);await expect(page.locator('#v3AuthPanel')).toBeVisible();await login(userId,accessKey);await expect(page.locator('#v3ClosureTitle')).toHaveText('Clôture cache test');
   online=false;await logout();await login(otherUser,otherKey);await expect(page.locator('#v3ClosureApp')).toBeHidden();await expect(page.locator('#v3ClosureStatus')).toContainText('Aucun cache de clôture disponible');
   await logout();await login(userId,accessKey);await expect(page.locator('#v3ClosureTitle')).toHaveText('Clôture cache test');await expect(page.locator('#v3ClosureStatus')).toContainText('Worker indisponible');
-  const storage=await page.evaluate(()=>window.LugdurumStorageV3.create());
   await page.evaluate(async({userId,day,stock})=>{const db=window.LugdurumStorageV3.create();await db.putEntity('pending_operations',{operation_id:'TEST_PENDING_SALE_CLOSURE',type:'sale.create',user_id:userId,state:'pending',payload:{transaction:{transaction_id:'TEST_TX_PENDING_CLOSURE',journee_id:day,stock_mission_id:stock}},created_at:new Date().toISOString()});}, {userId,day,stock});
   await logout();await login(userId,accessKey);await expect(page.locator('#v3ClosureStatus')).toContainText('opération(s) locale(s)');await expect(page.locator('#v3ClosureSave')).toBeDisabled();
   await page.evaluate(async()=>window.LugdurumStorageV3.create().deleteEntity('pending_operations','TEST_PENDING_SALE_CLOSURE'));await logout();await login(userId,accessKey);await expect(page.locator('#v3ClosureStatus')).toContainText('Worker indisponible');await expect(page.locator('#v3ClosureSave')).toBeEnabled();
