@@ -1,0 +1,186 @@
+const { test, expect } = require('@playwright/test');
+
+const workerOrigin = 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev';
+const appOrigin = 'http://127.0.0.1:4173';
+const adminId = 'TEST_ADMIN_PRO_ORDERS';
+const accessKey = 'P'.repeat(43);
+const accessToken = 'synthetic.pro-orders.signature';
+const clientId = 'TEST_CLIENT_PRO_001';
+const products = [
+  { sku_id: 'TEST_SKU_PRO_A', parfum_code: 'TEST_A', parfum_nom: 'Orange cannelle', format_cl: 50, actif: true },
+  { sku_id: 'TEST_SKU_PRO_B', parfum_code: 'TEST_B', parfum_nom: 'Vanille Tonka', format_cl: 20, actif: true }
+];
+const client = {
+  client_id: clientId, nom_commercial: 'Cave test pro', raison_sociale: 'SAS Cave test pro',
+  type_client: 'caviste', statut: 'client_actif', ville: 'Lyon', _server_revision: 4
+};
+const cors = {
+  'access-control-allow-origin': appOrigin,
+  'access-control-allow-methods': 'GET, POST, OPTIONS',
+  'access-control-allow-headers': 'authorization, content-type',
+  'access-control-max-age': '600', vary: 'Origin'
+};
+
+const mockPageNetwork = async (page, role = 'admin') => {
+  const calls = [];
+  await page.route('**/*', async (route) => {
+    const origin = new URL(route.request().url()).origin;
+    if (origin !== appOrigin && origin !== workerOrigin) {
+      await route.abort('blockedbyclient');
+      return;
+    }
+    await route.fallback();
+  });
+  await page.route(workerOrigin + '/**', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: cors });
+      return;
+    }
+    calls.push({ method: request.method(), pathname: url.pathname, body: request.postData(), tables: url.searchParams.get('tables') });
+    if (url.pathname === '/api/v3/auth/login') {
+      const login = JSON.parse(request.postData() || '{}');
+      await route.fulfill({
+        status: 200, headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
+        body: JSON.stringify({ ok: true, access_token: accessToken, token_type: 'Bearer',
+          expires_at: new Date(Date.now() + 3600000).toISOString(),
+          authenticated_user: { user_id: login.user_id, nom: 'Administration de test', role } })
+      });
+      return;
+    }
+    if (url.pathname === '/api/v3/core-data') {
+      expect(request.method()).toBe('GET');
+      expect(request.headers().authorization).toBe('Bearer ' + accessToken);
+      const table = url.searchParams.get('tables');
+      expect(['clients', 'catalogue']).toContain(table);
+      const rows = table === 'clients' ? [client] : products;
+      await route.fulfill({
+        status: 200, headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'private, no-store' },
+        body: JSON.stringify({ ok: true, [table]: rows, pagination: { [table]: { has_more: false, next_cursor: '' } } })
+      });
+      return;
+    }
+    if (url.pathname === '/api/v3/sync/pro-orders') {
+      await route.fulfill({
+        status: 503, headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
+        body: JSON.stringify({ ok: false, error: 'pro_order_write_disabled' })
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 404, headers: { ...cors, 'content-type': 'application/json' },
+      body: JSON.stringify({ ok: false, error: 'not_found' })
+    });
+  });
+  return calls;
+};
+
+const signIn = async (page, userId = adminId) => {
+  await page.goto('pro-orders-v3.html?backend=v3');
+  await page.locator('#v3AuthUserId').fill(userId);
+  await page.locator('#v3AuthAccessKey').fill(accessKey);
+  await page.locator('#v3AuthSubmit').click();
+  await expect(page.locator('#v3ProOrdersApp')).toBeVisible();
+  await expect(page.locator('#proClient')).toContainText('Cave test pro');
+};
+
+test('pro-orders V3 enregistre facture existante et lignes atomiquement avant le gate Worker', async ({ page }) => {
+  const calls = await mockPageNetwork(page);
+  await signIn(page);
+  await page.locator('#proClient').selectOption(clientId);
+  await page.locator('#proType').selectOption('commande_ferme');
+  await page.locator('#proPaymentMethod').selectOption('VIR');
+  await page.locator('#proPaymentStatus').selectOption('paye');
+  await page.locator('#proInvoiceNumber').fill('F-TEST-2026-001');
+  await page.locator('#proLines .proSku').nth(0).selectOption('TEST_SKU_PRO_A');
+  await page.locator('#proLines .proQuantity').nth(0).fill('1');
+  await page.locator('#proLines .proUnitPrice').nth(0).fill('25.00');
+  await page.locator('#proAddLine').click();
+  await page.locator('#proLines .proSku').nth(1).selectOption('TEST_SKU_PRO_B');
+  await page.locator('#proLines .proQuantity').nth(1).fill('1');
+  await page.locator('#proLines .proUnitPrice').nth(1).fill('15.00');
+  await expect(page.locator('#proTotal')).toContainText('40');
+  await page.locator('#proSave').click();
+  await expect(page.locator('#v3ProFormStatus')).toContainText('pro_order_write_disabled');
+
+  const local = await page.evaluate(async () => {
+    const storage = window.LugdurumStorageV3.create();
+    const [orders, lines, docs, operations] = await Promise.all([
+      storage.getAll('commandes_pro'), storage.getAll('commandes_pro_lignes'),
+      storage.getAll('documents'), storage.getAll('pending_operations')
+    ]);
+    return { orders, lines, docs, operations, localKeys: Object.keys(localStorage) };
+  });
+  expect(local.orders).toHaveLength(1);
+  expect(local.orders[0]).toMatchObject({
+    client_id: clientId, montant_total_ttc: '40.00', montant_total_ht: '40.00',
+    taux_tva: '0', montant_tva: '0', _server_revision: 0, _v3_sync_state: 'pending'
+  });
+  expect(local.lines).toHaveLength(2);
+  expect(local.lines.reduce((sum, line) => sum + Math.round(Number(line.total_ligne_ttc) * 100), 0)).toBe(4000);
+  expect(local.docs).toHaveLength(1);
+  expect(local.docs[0]).toMatchObject({
+    numero_document: 'F-TEST-2026-001', prestataire: 'historique',
+    note: expect.stringContaining('aucune facture')
+  });
+  expect(local.operations.filter((op) => op.type === 'pro-order.save')).toHaveLength(1);
+  expect(local.operations.find((op) => op.type === 'pro-order.save')).toMatchObject({
+    state: 'needs_intervention', user_id: adminId,
+    payload: { expected_revisions: { client: 4 }, document: { numero_document: 'F-TEST-2026-001' } }
+  });
+  expect(local.localKeys).toEqual([]);
+  expect(calls.filter((call) => call.pathname === '/api/v3/sync/pro-orders')).toHaveLength(1);
+});
+
+test('pro-orders V3 ne lit aucun client ni catalogue pour un vendeur', async ({ page }) => {
+  const calls = await mockPageNetwork(page, 'vendeur');
+  await page.goto('pro-orders-v3.html?backend=v3');
+  await page.locator('#v3AuthUserId').fill('TEST_SELLER_PRO_ORDERS');
+  await page.locator('#v3AuthAccessKey').fill(accessKey);
+  await page.locator('#v3AuthSubmit').click();
+  await expect(page.locator('#v3ProAccessDenied')).toBeVisible();
+  expect(calls.some((call) => call.pathname === '/api/v3/core-data')).toBe(false);
+  expect(calls.some((call) => call.pathname === '/api/v3/sync/pro-orders')).toBe(false);
+});
+
+test.describe('pro-orders V3 — shell PWA hors ligne', () => {
+  test.use({ serviceWorkers: 'allow' });
+
+  test('saisit une commande historique après rechargement hors ligne sans envoyer de requête métier', async ({ page }) => {
+    const calls = await mockPageNetwork(page);
+    await signIn(page);
+    await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
+    await expect.poll(() => page.evaluate(async () => {
+      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v1');
+      const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
+      return ['pro-orders-v3.html', 'pro-orders-v3.css', 'pro-orders-v3.js',
+        'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js', 'lugdurum-sync-v3.js']
+        .every((path) => paths.has(new URL(path, location.href).pathname));
+    })).toBe(true);
+
+    await page.addInitScript(() => Object.defineProperty(navigator, 'onLine', {
+      configurable: true, get: () => false
+    }));
+    await page.context().setOffline(true);
+    await page.reload();
+    await expect(page.locator('#v3AuthOffline')).toBeVisible();
+    await page.locator('#v3AuthOffline').click();
+    await expect(page.locator('#v3ProOrdersApp')).toBeVisible();
+    await expect(page.locator('#proClient')).toContainText('Cave test pro');
+    await page.locator('#proClient').selectOption(clientId);
+    await page.locator('#proInvoiceNumber').fill('F-TEST-OFFLINE-001');
+    await page.locator('#proLines .proSku').nth(0).selectOption('TEST_SKU_PRO_A');
+    await page.locator('#proLines .proUnitPrice').nth(0).fill('12.50');
+    await page.locator('#proSave').click();
+    await expect(page.locator('#v3ProFormStatus')).toContainText('Synchronisation en attente');
+    const queued = await page.evaluate(async () => {
+      const storage = window.LugdurumStorageV3.create();
+      const operations = await storage.getAll('pending_operations');
+      return { operations, localKeys: Object.keys(localStorage) };
+    });
+    expect(queued.operations.some((op) => op.type === 'pro-order.save' && op.state === 'pending')).toBe(true);
+    expect(queued.localKeys).toEqual([]);
+    expect(calls.filter((call) => call.method === 'POST' && call.pathname !== '/api/v3/auth/login')).toHaveLength(0);
+  });
+});

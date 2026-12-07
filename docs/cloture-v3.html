@@ -31,7 +31,7 @@
   let registrationPromise = null;
   window.registerLugdurumV3ClosureServiceWorker = () => {
     if (!registrationPromise) {
-      registrationPromise = navigator.serviceWorker.register("./sw.js?v=v20-v3-shared-shell", {
+      registrationPromise = navigator.serviceWorker.register("./sw.js?v=v21-v3-shared-shell", {
         updateViaCache: "none"
       }).catch(() => {
         // Le parcours en ligne reste disponible si le navigateur refuse le service worker.

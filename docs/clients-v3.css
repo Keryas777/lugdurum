@@ -3,8 +3,8 @@
 .page-v3-clients .v3SaleHeader h1 { font-size: clamp(1.2rem, 4vw, 1.65rem); }
 .v3ClientsApp { display: grid; gap: 14px; }
 .v3ClientsNotice { margin: 0; }
-.v3ClientsToolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.v3ClientsSource { margin: 0; color: #5d5344; font-size: .88rem; line-height: 1.4; }
+.v3ClientsToolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.v3ClientsSource { flex: 1 1 13rem; margin: 0; color: #5d5344; font-size: .88rem; line-height: 1.4; }
 .v3ClientsListPanel, .v3ClientEditor { min-width: 0; }
 .v3ClientsListHeading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .v3ClientsListHeading .v3SaleButton { flex: 0 0 auto; }

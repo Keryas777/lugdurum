@@ -182,7 +182,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.32');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.33');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 1);
 });
@@ -800,6 +800,23 @@ test('professional order sync writes command, lines and historical document atom
   assert.equal(duplicate.status, 409);
   assert.equal((await duplicate.json()).error, 'pro_order_duplicate');
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM commandes_pro WHERE commande_id=?').get(body.commande.commande_id).n, 1);
+});
+
+
+test('professional order sync rejects an existing invoice number before writing the bundle', async () => {
+  const h = await saleHarness({ proOrdersWriteEnabled: true });
+  const body = proOrderBody('DUPLICATE_NUMBER');
+  seedProOrderClient(h.database, body.commande.client_id);
+  h.database.prepare('INSERT INTO documents (document_id, numero_document, _source_row_number, _source_values_json, _source_import_id, _revision) VALUES (?, ?, 0, ?, ?, 1)')
+    .run('TEST_DOC_EXISTING', 'F-EXISTANT-2026-001', '{}', 'fixture');
+  body.document.numero_document = 'F-EXISTANT-2026-001';
+  const response = await adminRequest(h, body, '/api/v3/sync/pro-orders');
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, 'pro_order_duplicate');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM commandes_pro').get().n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM commandes_pro_lignes').get().n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM documents').get().n, 1);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='pro-order.save'").get().n, 0);
 });
 
 test('professional order sync rejects amount mismatches before writing any row', async () => {

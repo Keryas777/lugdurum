@@ -64,6 +64,7 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 | `POST /api/v3/sync/stock-preparation` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit les mouvements `PREPARATION`, la mission de stock et les journées liées dans un batch D1 idempotent ; vérifie les révisions, la mission active et l'affectation vendeur à chaque journée. |
 | `POST /api/v3/sync/event-plans` | Administrateur authentifié ; écriture aussi verrouillée par environnement | Écrit une inscription, son évènement confirmé éventuel et les journées prévues/annulées dans un batch D1 idempotent, avec révisions explicites. Une création d'évènement requiert une inscription acceptée ; une journée déjà affectée au stock, commencée ou clôturée ne peut pas être écrasée. |
 | `POST /api/v3/sync/clients` | Administrateur authentifié ; développement seulement avec `CLIENTS_WRITE_ENABLED=true` | Upsert idempotent d'une fiche client avec `operation_id`, les colonnes exactes de l'onglet V2 `clients` et `expected_revision`. Le client, le reçu d'idempotence et le journal de changement sont écrits atomiquement. La route est fermée par défaut. |
+| `POST /api/v3/sync/pro-orders` | Administrateur authentifié ; développement seulement avec `PRO_ORDERS_WRITE_ENABLED=true` | Écrit atomiquement une commande déjà facturée, ses lignes et la référence d'une facture déjà émise. Vérifie client/révision, HT=TTC, TVA 0 %, total, numéro de facture unique et idempotence. N'émet ni n'envoie aucun document. Gate absent par défaut. |
 
 ### Synchronisation d'un client — lot .42
 
@@ -696,3 +697,13 @@ supprimé; `SALES_WRITE_ENABLED` n'a jamais été activé.
 ### Détails statistiques annuels
 
 `GET /api/v3/dashboard-details` applique les mêmes règles d’année métier, de paiement et d’exclusion que le résumé. Il renvoie 12 agrégats mensuels, au plus 400 journées avec leur évènement d’origine (`journees_vente.mission_id`), et au plus 100 références produit agrégées depuis `ventes_lignes` ou, pour les anciens tickets sans lignes valides, depuis les compositions de `detail_ticket`. Les coffrets historiques sont comptés bouteille par bouteille; aucun ticket brut ni nom de vendeur n’est renvoyé. Cette route est réservée aux administrateurs et toute erreur de lecture est ramenée à `dashboard_details_unavailable`.
+
+
+### Saisie d'une commande professionnelle historique — lot .43
+
+- \`pro-orders-v3.html?backend=v3\` est un aperçu réservé à localhost/127.0.0.1 et aux administrateurs. Il lit les clients et le catalogue par pagination depuis le Worker de développement, puis les met en cache dans IndexedDB.
+- Le formulaire enregistre uniquement un historique : client déjà confirmé dans D1, type d'opération, dates, références produit, quantités facturées, prix de facture, état du règlement et numéro/date d'une facture préexistante. Les lignes, la commande, le document de référence et \`pro-order.save\` sont persistés dans une transaction IndexedDB atomique.
+- Le document porte \`prestataire=historique\`; l'URL PDF et l'identifiant prestataire restent vides. La saisie n'émet, ne transmet ni ne prétend valider une facture.
+- L'API \`POST /api/v3/sync/pro-orders\` est admin-only, exige \`ENVIRONMENT=development\` et \`PRO_ORDERS_WRITE_ENABLED=true\`, absent par défaut. Le Worker refuse les identifiants/numéros de facture déjà présents avant d'insérer le bundle, et écrit les lignes et journaux dans un batch atomique.
+- En offline, la page restaure son shell statique et le profil local de sept jours après reload; elle ne demande pas l'API et garde l'opération en file IndexedDB. Ni JWT ni clé d'accès n'est sauvegardé côté navigateur.
+- Tests : \`tests/v3-pro-orders-storage.test.cjs\`, \`tests/v3-pro-orders-sync.test.cjs\`, \`tests/e2e/v3-pro-orders-preview.spec.cjs\` et tests SQLite Worker dans \`tests/v3-worker.test.cjs\`.

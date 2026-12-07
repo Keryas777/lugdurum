@@ -74,3 +74,14 @@ test('pro-order bundle confirmation marks every local record synced with the ser
   assert.equal((await storage.getAll('documents'))[0]._server_revision, 1);
   assert.equal((await storage.getAll('pending_operations'))[0].state, 'confirmed');
 });
+
+test('pro-order bundle requires the number of an already issued invoice', async () => {
+  const storage = makeStorage();
+  const bundle = orderBundle('NO_INVOICE_NUMBER');
+  await storage.putEntities({ clients: [{ client_id: 'TEST_CLIENT_PRO_NO_INVOICE_NUMBER', _server_revision: 1, _v3_sync_state: 'synced' }] });
+  bundle.document.numero_document = '   ';
+  await assert.rejects(storage.persistProOrderBundle(bundle, operation('NO_INVOICE_NUMBER')), /numéro de facture/i);
+  assert.equal((await storage.getAll('commandes_pro')).length, 0);
+  assert.equal((await storage.getAll('documents')).length, 0);
+  assert.equal((await storage.getAll('pending_operations')).length, 0);
+});

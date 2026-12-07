@@ -1225,8 +1225,9 @@
       const commandeId = String(commande.commande_id || "").trim();
       const clientId = String(commande.client_id || "").trim();
       const documentId = String(document.document_id || "").trim();
-      if (!commandeId || !clientId || !documentId || !lignes.length || lignes.length > 100) {
-        throw new TypeError("Commande, client, document et lignes obligatoires.");
+      if (!commandeId || !clientId || !documentId || !String(document.numero_document || "").trim() ||
+          !lignes.length || lignes.length > 100) {
+        throw new TypeError("Commande, client, numéro de facture, document et lignes obligatoires.");
       }
       if (!isIsoCalendarDate(commande.date_commande) ||
           (commande.date_livraison_prevue && !isIsoCalendarDate(commande.date_livraison_prevue))) {

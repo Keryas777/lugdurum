@@ -405,3 +405,12 @@ Les seules lectures de production effectuées pour ce jalon sont les métadonné
 - La synchronisation E2E attend le corps reçu par le Worker simulé, l'état IDB `needs_intervention`, puis le bouton activé avant le texte de refus. Après la reprise, elle confirme l'état IDB `confirmed` et deux requêtes idempotentes.
 - CI finale sur `7cd73a7eba1b72b113d25a87c2e12107f94cb68d` : V3 367/367 + santé 200, navigateur 210/210 sur WebKit iPhone/Chromium Android/desktop, vente rapide 50/50 et Apps Script simulé 87/87. Les premières erreurs (timeout WebKit sur un ticket combiné, comparaison float) sont corrigées par séparation des tickets et somme en centimes.
 - Le Worker et D1 n'ont pas été modifiés. La lecture directe du compte Lugdurum confirme version `.25` à 100 %, schéma `0004`, 37 tables; la requête de contrôle n'a écrit aucune ligne. Aucun paiement réel.
+
+## Lot .43 en cours — saisie des ventes professionnelles historiques (7 décembre 2026)
+
+- La couche IndexedDB et le synchroniseur dédiés du lot .43a/.43b sont déjà présents. L'interface \`docs/pro-orders-v3.html\` enregistre une commande historique, ses lignes et la référence d'une facture préexistante en un bundle local atomique; les prix et totaux restent en centimes, avec HT=TTC et TVA 0 %.
+- La page reste administrateur uniquement, lit les clients confirmés et le catalogue via le Worker de développement, supporte reprise hors ligne après reload et sert un shell statique PWA distinct. Elle ne crée, n'envoie ni ne publie de facture.
+- Le Worker .33 ajoute le refus atomique des numéros de facture en doublon; le gate \`PRO_ORDERS_WRITE_ENABLED\` reste absent. Ne pas activer de gate métier.
+- Tests ajoutés : validation/persistance IDB, synchronisation dédiée, cas SQLite du Worker (porte fermée, succès synthétique, idempotence, montant discordant, numéro de facture doublon) et E2E écran/vendeur/offline.
+- **Statut validation** : CI du nouveau commit en attente; déploiement Worker .33 en préproduction à faire après réussite des tests. Aucun changement D1 métier, production, Sheets, Apps Script ou paiement n'est prévu pour ce lot.
+- Dernier jalon : récupérer les workflows Actions du nouveau HEAD, corriger toute régression liée au lot, déployer .33 seulement sur le Worker de développement après CI verte, puis relire health et D1 en lecture seule et compléter la preuve dans ce journal.

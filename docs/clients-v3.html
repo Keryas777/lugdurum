@@ -31,7 +31,7 @@
       let registrationPromise = null;
       window.registerLugdurumV3ClientsServiceWorker = () => {
         if (!registrationPromise) {
-          registrationPromise = navigator.serviceWorker.register('./sw.js?v=v20-v3-shared-shell', {
+          registrationPromise = navigator.serviceWorker.register('./sw.js?v=v21-v3-shared-shell', {
             updateViaCache: 'none'
           }).catch(() => null);
         }
@@ -77,6 +77,7 @@
     <main id="v3ClientsApp" class="v3ClientsApp" hidden>
       <p class="v3SaleNotice v3ClientsNotice"><strong>Aperçu préproduction.</strong> Les données en ligne sont lues depuis D1 et mises en cache dans IndexedDB. Les modifications sont d’abord conservées localement. La porte d’écriture serveur Clients est fermée : une opération en attente n’est pas confirmée dans D1.</p>
       <div class="v3ClientsToolbar">
+        <a class="v3SaleButton ghost" href="./pro-orders-v3.html?backend=v3">Commandes et factures existantes</a>
         <p id="v3ClientsSource" class="v3ClientsSource" role="status" aria-live="polite">Connexion requise.</p>
         <button id="v3ClientsRefresh" class="v3SaleButton ghost" type="button">Actualiser</button>
       </div>

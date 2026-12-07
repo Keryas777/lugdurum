@@ -4,7 +4,7 @@ import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
 import { readDashboardSummary, readDashboardDetails } from "./dashboard-summary.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.32";
+const API_VERSION = "lugdurum-api-v3-dev.33";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -3192,6 +3192,7 @@ function validateProOrderBundle(body, authUser) {
   }
   if (document.type_document !== "facture" || document.prestataire !== "historique" ||
       !["payee", "facture_creee"].includes(String(document.statut || "")) ||
+      !String(document.numero_document || "").trim() ||
       String(document.commande_id || "") !== commandeId || String(document.client_id || "") !== clientId ||
       !isIsoCalendarDate(document.date_document) ||
       (document.date_echeance && !isIsoCalendarDate(document.date_echeance)) ||
@@ -3283,11 +3284,12 @@ async function saveProOrderBundle(request, env, authUser) {
   const revisionGuard = {
     sql: "EXISTS (SELECT 1 FROM clients WHERE client_id = ? AND _revision = ?) " +
       "AND NOT EXISTS (SELECT 1 FROM commandes_pro WHERE commande_id = ?) " +
-      "AND NOT EXISTS (SELECT 1 FROM documents WHERE document_id = ?) " +
+      "AND NOT EXISTS (SELECT 1 FROM documents WHERE document_id = ? " +
+      "OR upper(trim(numero_document)) = upper(trim(?))) " +
       "AND NOT EXISTS (SELECT 1 FROM commandes_pro_lignes WHERE commande_id = ? " +
       "OR commande_ligne_id IN (" + linePlaceholders + "))",
     params: [bundle.clientId, bundle.clientRevision, bundle.commandeId, bundle.documentId,
-      bundle.commandeId, ...bundle.lineIds]
+      bundle.document.numero_document, bundle.commandeId, ...bundle.lineIds]
   };
   const statements = [
     env.DB.prepare("INSERT OR IGNORE INTO sync_operations " +
@@ -3352,10 +3354,12 @@ async function saveProOrderBundle(request, env, authUser) {
     }
     const duplicate = await env.DB.prepare("SELECT " +
       "EXISTS (SELECT 1 FROM commandes_pro WHERE commande_id = ?) OR " +
-      "EXISTS (SELECT 1 FROM documents WHERE document_id = ?) OR " +
+      "EXISTS (SELECT 1 FROM documents WHERE document_id = ? " +
+      "OR upper(trim(numero_document)) = upper(trim(?))) OR " +
       "EXISTS (SELECT 1 FROM commandes_pro_lignes WHERE commande_id = ? OR commande_ligne_id IN (" +
       linePlaceholders + ")) AS found")
-      .bind(bundle.commandeId, bundle.documentId, bundle.commandeId, ...bundle.lineIds).first();
+      .bind(bundle.commandeId, bundle.documentId, bundle.document.numero_document,
+        bundle.commandeId, ...bundle.lineIds).first();
     if (Number(duplicate?.found || 0)) return json({ ok: false, error: "pro_order_duplicate" }, 409);
     return json({ ok: false, error: "pro_order_write_failed" }, 503);
   } catch {
