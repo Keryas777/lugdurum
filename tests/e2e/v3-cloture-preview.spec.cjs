@@ -16,11 +16,11 @@ test('clôture V3 calcule le stock partagé et reste en file IndexedDB sans POST
       await route.fulfill({status:200,headers:{...cors,'content-type':'application/json','cache-control':'private, no-store'},body:JSON.stringify({
         ok:true,api_mode:'getClotureData',journee_id:dayId,stock_mission_id:stockId,
         missions:[{mission_id:eventId,nom:'Marché de test'}],
-        missionsStock:[{mission_id:stockId,nom:'Stock partagé test',statut:'en_cours',_server_revision:4}],
+        missionsStock:[{mission_id:stockId,nom:'Stock partagé test',statut:'en_cours',ca_total_ttc:'100.00',total_frais_ttc:'20.00',_server_revision:4}],
         journees:[{journee_id:dayId,mission_id:eventId,stock_mission_id:stockId,date:'2026-12-06',jour_label:'J1',statut:'en_cours',_server_revision:2},{journee_id:nextDayId,mission_id:nextEventId,stock_mission_id:stockId,date:'2026-12-07',jour_label:'J2',statut:'en_cours',_server_revision:3}],
         transactions:[{transaction_id:'TEST_TX_CLOSURE_1',journee_id:dayId,statut:'valide',paiement_statut:'paye',mode_paiement:'ESP',total_encaisse_ttc:'18.00',detail_ticket:[{type:'bottle',sku_id:skuId,parfum_code:'OC',parfum_nom:'Orange Cannelle',format_cl:50,quantite:2}]}],
         ventesLignes:[],frais:[{frais_id:'TEST_FEE_CLOSURE_1',journee_id:dayId,stock_mission_id:stockId,montant_ttc:'3.50',statut:'valide'}],
-        mouvementsStock:[{mouvement_stock_id:'TEST_PREP_CLOSURE_1',mission_id:eventId,stock_mission_id:stockId,journee_id:dayId,type_mouvement:'PREPARATION',sku_id:skuId,parfum_code:'OC',parfum_nom:'Orange Cannelle',format_cl:50,quantite:6,statut:'valide'}],clotures:[]
+        mouvementsStock:[{mouvement_stock_id:'TEST_PREP_CLOSURE_1',mission_id:eventId,stock_mission_id:stockId,journee_id:dayId,type_mouvement:'PREPARATION',sku_id:skuId,parfum_code:'OC',parfum_nom:'Orange Cannelle',format_cl:50,quantite:6,statut:'valide'}],clotures:[{salon_id:dayId,journee_id:dayId,cloture_id:'TEST_CLOSURE_OLD',statut:'brouillon',ca_total_ttc:'8.00',total_frais_ttc:'1.00',stock_lignes:[],_server_revision:1}]
       })});return;}
     await route.fulfill({status:404,headers:{...cors,'content-type':'application/json'},body:'{"ok":false,"error":"not_found"}'});
   });
@@ -30,11 +30,11 @@ test('clôture V3 calcule le stock partagé et reste en file IndexedDB sans POST
   const product=page.locator('#v3ClosureRows tr[data-sku="'+skuId+'"]');await expect(product).toContainText('6');await expect(product).toContainText('2');await expect(product).toContainText('4');
   await page.locator('#v3ClosureRows input[data-count-sku="'+skuId+'"]').fill('3');await page.locator('#v3ClosureSave').click();await expect(page.locator('#v3ClosureStatus')).toContainText('non confirmée dans D1');await expect(page.locator('#v3ClosureSave')).toBeDisabled();
   const stored=await page.evaluate(async()=>{const db=window.LugdurumStorageV3.create();const [closures,movements,days,missions,operations]=await Promise.all([db.getAll('clotures_journees'),db.getAll('mouvements_stock'),db.getAll('journees_vente'),db.getAll('missions_stock'),db.getAll('pending_operations')]);return{closures,movements,days,missions,operations,localKeys:Object.keys(localStorage)};});
-  expect(stored.closures).toHaveLength(1);expect(stored.closures[0]).toMatchObject({salon_id:dayId,cloture_id:'CLOT_'+dayId,statut:'cloturee',total_reel:'18.00',total_tickets_calcule:'18.00',total_frais_ttc:'3.50'});
+  expect(stored.closures).toHaveLength(1);expect(stored.closures[0]).toMatchObject({salon_id:dayId,cloture_id:'TEST_CLOSURE_OLD',statut:'cloturee',total_reel:'18.00',total_tickets_calcule:'18.00',total_frais_ttc:'3.50'});
   expect(stored.closures[0].stock_lignes.find(x=>x.sku_id===skuId)).toMatchObject({stock_initial:6,quantite_vendue:2,stock_theorique:4,stock_compte:3,ecart:-1});
   expect(stored.movements.find(x=>x.type_mouvement==='CLOTURE_COMPTE')).toMatchObject({mission_id:eventId,stock_mission_id:stockId,journee_id:dayId,quantite:3,ecart:-1});
-  expect(stored.days.find(x=>x.journee_id===dayId)).toMatchObject({mission_id:eventId,stock_mission_id:stockId,statut:'cloture',cloture_id:'CLOT_'+dayId});
-  expect(stored.missions[0]).toMatchObject({mission_id:stockId,statut:'en_cours'});expect(stored.operations).toHaveLength(1);expect(stored.operations[0]).toMatchObject({type:'closure.save',state:'pending'});expect(stored.localKeys).toEqual([]);
+  expect(stored.days.find(x=>x.journee_id===dayId)).toMatchObject({mission_id:eventId,stock_mission_id:stockId,statut:'cloture',cloture_id:'TEST_CLOSURE_OLD'});
+  expect(stored.missions[0]).toMatchObject({mission_id:stockId,statut:'en_cours',ca_total_ttc:'110.00',total_frais_ttc:'22.50',stock_initial_total:6,stock_vendu_total:2,stock_theorique_total:4,stock_compte_total:3,stock_ecart_total:-1});expect(stored.operations).toHaveLength(1);expect(stored.operations[0]).toMatchObject({type:'closure.save',state:'pending'});expect(stored.localKeys).toEqual([]);
   expect(calls.some(x=>x.pathname==='/api/v3/sync/closures'||(x.method==='POST'&&x.pathname!=='/api/v3/auth/login'))).toBe(false);
   await page.reload();await page.locator('#v3AuthUserId').fill(userId);await page.locator('#v3AuthAccessKey').fill(accessKey);await page.locator('#v3AuthSubmit').click();
   await expect(page.locator('#v3ClosureRows input[data-count-sku="'+skuId+'"]')).toHaveValue('3');await expect(page.locator('#v3ClosureRows input[data-count-sku="'+skuId+'"]')).toBeDisabled();await expect(page.locator('#v3ClosureStatus')).toContainText('non confirmée dans D1');

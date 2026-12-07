@@ -134,7 +134,15 @@ async function save(){
   const movements=counted.map(x=>({mouvement_stock_id:"MVT_CLOT_"+closureId+"_"+x.sku_id,type_mouvement:"CLOTURE_COMPTE",mission_id:eid,stock_mission_id:stockId,journee_id:dayId,source_id:closureId,source_type:"CLOTURE",sku_id:x.sku_id,parfum_code:x.parfum_code,parfum_nom:x.parfum_nom,format_cl:x.format_cl,quantite:x.stock_compte,quantite_theorique:x.stock_theorique,ecart:x.ecart,statut:"valide",note:closure.note,user_id:closure.user_id,created_at:now,updated_at:now}));
   const nextDay={...day,statut:"cloture",cloture_id:closureId,closed_at:now};
   const allDone=rows(data.journees).every(x=>String(x.journee_id||"")===dayId||["cloture","cloturee","annule","annulee","cancelled","canceled"].includes(normalize(x.statut)));
-  const nextStock={...stock,statut:allDone?"cloture":(stock.statut||"en_cours")};if(allDone)nextStock.closed_at=now;
+  const previousRevenue=cents(state.closure?.ca_total_ttc??0),previousFees=cents(state.closure?.total_frais_ttc??0);
+  const nextStock={...stock,statut:allDone?"cloture":(stock.statut||"en_cours"),
+    ca_total_ttc:amount(cents(stock.ca_total_ttc??0)-previousRevenue+revenue),
+    total_frais_ttc:amount(cents(stock.total_frais_ttc??0)-previousFees+feeTotal),
+    stock_initial_total:stockLines.reduce((a,x)=>a+x.stock_initial,0),
+    stock_vendu_total:stockLines.reduce((a,x)=>a+x.quantite_vendue,0),
+    stock_theorique_total:stockLines.reduce((a,x)=>a+x.stock_theorique,0),
+    stock_compte_total:counted.length?countTotal:"",
+    stock_ecart_total:counted.length?gap:"",updated_at:now,closed_at:allDone?now:String(stock.closed_at||"")};
   const movementMap=new Map(rows(data.mouvementsStock).map(x=>[String(x.mouvement_stock_id||""),x]));
   const expected={closure:Number(existing?._server_revision)||0,journee:Number(day._server_revision)||0,mission_stock:Number(stock._server_revision)||0,movements:{}};
   movements.forEach(x=>expected.movements[x.mouvement_stock_id]=Number(movementMap.get(x.mouvement_stock_id)?._server_revision)||0);
