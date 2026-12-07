@@ -4207,6 +4207,7 @@ async function rollbackImport(request, env, authUser) {
   if (!reason || reason.length > 200 || /[\u0000-\u001f]/.test(reason)) {
     return json({ ok: false, error: "invalid_rollback_reason" }, 400);
   }
+  let failureStage = "rollback_receipt_lookup";
   try {
     const existing = await env.DB.prepare(
       "SELECT import_id, source_name, source_revision, rolled_back_at, reason, row_counts_json " +
@@ -4221,6 +4222,7 @@ async function rollbackImport(request, env, authUser) {
         reason: existing.reason, row_counts: rowCounts
       } });
     }
+    failureStage = "rollback_run_lookup";
     const run = await env.DB.prepare(
       "SELECT source_name, source_revision, status FROM import_runs WHERE import_id = ? LIMIT 1"
     ).bind(importId).first();
@@ -4259,7 +4261,9 @@ async function rollbackImport(request, env, authUser) {
       "DELETE FROM import_runs WHERE import_id = ? " +
       "AND EXISTS (SELECT 1 FROM import_rollback_receipts WHERE import_id = ?)"
     ).bind(importId, importId));
+    failureStage = "rollback_atomic_batch";
     await env.DB.batch(statements);
+    failureStage = "rollback_receipt_verify";
     const receipt = await env.DB.prepare(
       "SELECT import_id, source_name, source_revision, rolled_back_at, reason, row_counts_json " +
       "FROM import_rollback_receipts WHERE import_id = ? LIMIT 1"
@@ -4292,7 +4296,9 @@ async function rollbackImport(request, env, authUser) {
       return json({ ok: false, error: "import_rollback_conflict" }, 409);
     }
     return json({ ok: false, error: "import_rollback_unavailable",
-      ...(env.ENVIRONMENT === "development" ? { diagnostic: safeImportDiagnostic(error) } : {}) }, 503);
+      ...(env.ENVIRONMENT === "development" ? {
+        diagnostic: failureStage + ":" + safeImportDiagnostic(error)
+      } : {}) }, 503);
   }
 }
 
