@@ -28,6 +28,7 @@
     offline: false,
     hasContext: false,
     paymentAttempt: null,
+    paymentCancellation: null,
     paymentRequestBusy: false
   };
   const qs = (selector) => document.querySelector(selector);
@@ -250,6 +251,7 @@
       const cash = parsePaymentCents(qs("#v3MixedCash")?.value);
       const cheque = parsePaymentCents(qs("#v3MixedCheque")?.value);
       const card = parsePaymentCents(qs("#v3MixedCard")?.value);
+      const sumupCard = qs("#v3MixedSumup")?.checked === true;
       if (!cash.valid || !cheque.valid || !card.valid) {
         return { valid: false, error: "Saisis chaque montant en euros, avec au plus deux décimales." };
       }
@@ -260,12 +262,13 @@
       if (parts.filter((amount) => amount > 0).length < 2) {
         return { valid: false, error: "Un paiement mixte doit contenir au moins deux moyens de paiement." };
       }
-      if (card.cents > 0 && !note) {
+      if (card.cents > 0 && !sumupCard && !note) {
         return { valid: false, error: "Confirme la CB déjà encaissée sur le terminal externe." };
       }
+      const provider = card.cents > 0 ? (sumupCard ? "SUMUP" : "EXTERNE") : "";
       return { valid: true, mode: "MIXTE", source: "WEBAPP_MIXTE",
-        provider: card.cents > 0 ? "EXTERNE" : "", cashCents: cash.cents,
-        chequeCents: cheque.cents, cardCents: card.cents, note };
+        provider, cashCents: cash.cents, chequeCents: cheque.cents, cardCents: card.cents,
+        note: provider === "SUMUP" ? "Paiement mixte : part CB à vérifier par SumUp" : note };
     }
 
     if (selected === "CB_EXT") {
@@ -457,12 +460,15 @@
     const saveButton = qs("#v3SaveSale");
     if (saveButton) saveButton.disabled = state.busy || state.paymentRequestBusy || !state.hasContext ||
       !state.items.length || total <= 0 || !paymentValid ||
-      (selectedPayment === "SUMUP" && state.paymentAttempt?.state !== "verified");
+      (payment.provider === "SUMUP" && state.paymentAttempt?.state !== "verified");
     const mixedFields = qs("#v3MixedPaymentFields");
     if (mixedFields) mixedFields.hidden = qs("#v3QuickSalePayment")?.value !== "MIXTE";
     const externalField = qs("#v3ExternalPaymentField");
+    const mixedSumup = qs("#v3MixedSumup");
+    const mixedSumupField = qs("#v3MixedSumupField");
+    if (mixedSumupField) mixedSumupField.hidden = selectedPayment !== "MIXTE";
     const hasExternalCard = selectedPayment === "CB_EXT" ||
-      (selectedPayment === "MIXTE" && mixedCard.valid && mixedCard.cents > 0);
+      (selectedPayment === "MIXTE" && mixedCard.valid && mixedCard.cents > 0 && mixedSumup?.checked !== true);
     if (externalField) externalField.hidden = !hasExternalCard;
     renderCatalog();
     renderSumupControls();
@@ -985,17 +991,27 @@
 
   const renderSumupControls = () => {
     const selected = qs("#v3QuickSalePayment")?.value || "ESP";
-    const attempt = activeSumupAttempt();
+    const attempt = state.paymentAttempt;
+    const activeAttempt = activeSumupAttempt();
+    const mixedSumupSelected = selected === "MIXTE" && qs("#v3MixedSumup")?.checked === true;
+    const sumupSelected = selected === "SUMUP" || mixedSumupSelected;
+    const rejectedMixed = attempt?.state === "rejected" && attempt.payment_mode === "MIXTE";
+    const cancellation = state.paymentCancellation;
+    const hasCancellation = Boolean(cancellation);
     const panel = qs("#v3SumupPanel");
     const start = qs("#v3SumupStart");
     const resume = qs("#v3SumupReturn");
-    if (panel) panel.hidden = selected !== "SUMUP" && !attempt;
+    const refundField = qs("#v3SumupRefundField");
+    const refundConfirm = qs("#v3SumupRefundConfirmed");
+    const cancelButton = qs("#v3SumupCancel");
+    const retryButton = qs("#v3SumupCancelRetry");
+    if (panel) panel.hidden = !sumupSelected && !attempt;
     if (start) {
-      start.hidden = (selected !== "SUMUP" && !attempt) || attempt?.state === "verified" ||
+      start.hidden = !sumupSelected || attempt?.state === "verified" || attempt?.state === "rejected" ||
         Boolean(attempt?.server_registered);
       start.disabled = state.paymentRequestBusy || state.busy || !state.hasContext ||
         !state.items.length || cartTotalCents() <= 0;
-      start.textContent = attempt
+      start.textContent = activeAttempt
         ? "Reprendre l’enregistrement de la tentative"
         : "Créer la tentative V3 (sans terminal)";
     }
@@ -1003,15 +1019,33 @@
       resume.hidden = !(attempt?.state === "pending" && attempt.server_registered);
       resume.disabled = state.paymentRequestBusy || state.busy;
     }
-    const locked = Boolean(attempt || state.paymentRequestBusy);
+    if (refundField) refundField.hidden = !rejectedMixed || hasCancellation;
+    if (cancelButton) {
+      cancelButton.hidden = !rejectedMixed || hasCancellation;
+      cancelButton.disabled = state.paymentRequestBusy || state.busy || refundConfirm?.checked !== true;
+    }
+    if (retryButton) {
+      retryButton.hidden = !rejectedMixed || !hasCancellation || cancellation?.state === "confirmed";
+      retryButton.disabled = state.paymentRequestBusy || state.busy;
+    }
+    const status = qs("#v3SumupCancelStatus");
+    if (status && rejectedMixed) {
+      status.textContent = hasCancellation
+        ? (cancellation.state === "confirmed"
+          ? "Remboursement et annulation confirmés par le Worker. Le journal est conservé dans IndexedDB."
+          : "Remboursement confirmé localement. Le journal durable attend sa confirmation par le Worker.")
+        : "Après le refus SumUp confirmé, rends les espèces/chèques avant de confirmer l’annulation.";
+    } else if (status) status.textContent = "";
+    const locked = Boolean((attempt && ["pending", "verified", "rejected"].includes(attempt.state)) ||
+      state.paymentRequestBusy);
     const selectors = "#v3SaleDiscount, #v3QuickSalePayment, #v3MixedCash, #v3MixedCheque, " +
-      "#v3MixedCard, #v3ExternalPaymentConfirmed, [data-product-mode], [data-box-size], [data-format], " +
+      "#v3MixedCard, #v3MixedSumup, #v3ExternalPaymentConfirmed, [data-product-mode], [data-box-size], [data-format], " +
       "#v3ProductGrid [data-add-sku], #v3ProductGrid [data-add-box-sku], " +
       "#v3CartLines [data-quantity], #v3CartLines [data-gift-sku], #v3CartLines [data-unit-price-sku]";
     document.querySelectorAll(selectors).forEach((element) => {
       if (locked) element.disabled = true;
       else if (element.matches("#v3SaleDiscount, #v3QuickSalePayment, #v3MixedCash, #v3MixedCheque, " +
-        "#v3MixedCard, #v3ExternalPaymentConfirmed, [data-product-mode], [data-box-size], [data-format]")) {
+        "#v3MixedCard, #v3MixedSumup, #v3ExternalPaymentConfirmed, [data-product-mode], [data-box-size], [data-format]")) {
         element.disabled = false;
       }
     });
@@ -1065,6 +1099,10 @@
     journee_id: attempt.journee_id,
     stock_mission_id: attempt.stock_mission_id,
     amount_cents: attempt.amount_cents,
+    payment_mode: attempt.payment_mode,
+    sale_total_cents: attempt.sale_total_cents,
+    cash_cents: attempt.cash_cents,
+    cheque_cents: attempt.cheque_cents,
     currency: attempt.currency
   });
 
@@ -1115,7 +1153,9 @@
       await registerSumupAttempt();
       return;
     }
-    if (qs("#v3QuickSalePayment")?.value !== "SUMUP") {
+    const selectedPayment = qs("#v3QuickSalePayment")?.value || "ESP";
+    const mixedSumupSelected = selectedPayment === "MIXTE" && qs("#v3MixedSumup")?.checked === true;
+    if (selectedPayment !== "SUMUP" && !mixedSumupSelected) {
       setSumupStatus("Sélectionne SumUp avant de préparer une tentative.", true);
       return;
     }
@@ -1157,7 +1197,11 @@
         mission_id: saleDraft.transaction.mission_id,
         journee_id: saleDraft.transaction.journee_id,
         stock_mission_id: saleDraft.transaction.stock_mission_id,
-        amount_cents: cartTotalCents() - saleDraft.discount_cents,
+        amount_cents: payment.cardCents,
+        payment_mode: payment.mode,
+        sale_total_cents: payment.cashCents + payment.chequeCents + payment.cardCents,
+        cash_cents: payment.cashCents,
+        cheque_cents: payment.chequeCents,
         currency: "EUR",
         state: "pending",
         created_at: createdAt,
@@ -1231,6 +1275,85 @@
     }
   };
 
+  const cancelMixedSumupAfterRefund = async (retry = false) => {
+    const attempt = state.paymentAttempt;
+    if (state.busy || state.paymentRequestBusy || !attempt || attempt.state !== "rejected" ||
+        attempt.payment_mode !== "MIXTE") return;
+    const db = storage();
+    if (!db?.persistPaymentCancellation || !db?.get || !db?.updateOperation ||
+        !window.LugdurumSyncV3?.create) {
+      setSumupStatus("Le journal IndexedDB ou le synchroniseur V3 est indisponible.", true);
+      return;
+    }
+    const refundConfirmed = qs("#v3SumupRefundConfirmed")?.checked === true;
+    if (!state.paymentCancellation && !refundConfirmed) {
+      setSumupStatus("Confirme d’abord que les espèces/chèques ont été rendus au client.", true);
+      return;
+    }
+    state.paymentRequestBusy = true;
+    renderCart();
+    try {
+      let cancellation = state.paymentCancellation;
+      if (!cancellation) {
+        const cancellationId = "CAN_" + attempt.attempt_id;
+        const operationId = "OP_" + cancellationId;
+        const saved = await db.persistPaymentCancellation({
+          cancellation_id: cancellationId, operation_id: operationId,
+          attempt_id: attempt.attempt_id, user_id: state.userId,
+          refund_confirmed: true, created_at: new Date().toISOString()
+        });
+        if (!saved.saved && !saved.idempotent) throw new Error("Le journal de remboursement n’a pas été conservé.");
+        cancellation = await db.get("payment_cancellations", cancellationId);
+        state.paymentCancellation = cancellation;
+      }
+      const operation = await db.get("pending_operations", cancellation.operation_id);
+      if (!operation) throw new Error("L’opération durable du journal est introuvable.");
+      if (retry || ["needs_intervention", "conflict", "retry"].includes(String(operation.state || ""))) {
+        await db.updateOperation(operation.operation_id, {
+          state: "pending", next_attempt_at: new Date().toISOString(),
+          claimed_by: "", lease_until: "", last_error: ""
+        });
+      }
+      const endpoint = validateSaleSyncEndpoint();
+      const sync = window.LugdurumSyncV3.create({
+        baseUrl: endpoint.origin, storage: db,
+        getAccessToken: () => window.LugdurumV3Auth.getAccessToken()
+      });
+      await sync.syncOnce({
+        limit: 1, operationIds: [cancellation.operation_id],
+        operationTypes: ["payment.cancel"]
+      });
+      cancellation = await db.get("payment_cancellations", cancellation.cancellation_id);
+      state.paymentCancellation = cancellation;
+      if (cancellation?.state === "confirmed") {
+        state.paymentAttempt = null;
+        state.paymentCancellation = null;
+        state.items = [];
+        ["#v3MixedCash", "#v3MixedCheque", "#v3MixedCard"].forEach((selector) => {
+          const input = qs(selector);
+          if (input) input.value = "";
+        });
+        const refundInput = qs("#v3SumupRefundConfirmed");
+        if (refundInput) refundInput.checked = false;
+        const mixedSumup = qs("#v3MixedSumup");
+        if (mixedSumup) mixedSumup.checked = false;
+        const paymentMode = qs("#v3QuickSalePayment");
+        if (paymentMode) paymentMode.value = "ESP";
+        setSumupStatus("Le refus SumUp est rapproché; le remboursement espèces/chèque et l’annulation sont journalisés.");
+        setStatus("Paiement mixte annulé après remboursement confirmé · journal reçu par le Worker.");
+      } else {
+        const operationAfter = await db.get("pending_operations", cancellation.operation_id);
+        const error = String(operationAfter?.last_error || "worker_unavailable");
+        setSumupStatus("Le remboursement est conservé dans IndexedDB. La confirmation Worker reste à reprendre (" + error + ").", true);
+      }
+    } catch (error) {
+      setSumupStatus("Le journal de remboursement reste local et récupérable : " + String(error.message || error), true);
+    } finally {
+      state.paymentRequestBusy = false;
+      renderCart();
+    }
+  };
+
   const restorePendingSumupAttempt = async () => {
     if (!state.data || !state.userId) return;
     const db = storage();
@@ -1242,15 +1365,20 @@
     const stockId = String(stock.mission_id || day.stock_mission_id || "");
     if (!dayId || !missionId || !stockId) return;
     const rows = await db.getAll("payment_attempts").catch(() => []);
+    const cancellationRows = await db.getAll("payment_cancellations").catch(() => []);
+    const matchingCancellations = cancellationRows.filter((row) => row.user_id === state.userId &&
+      row.journee_id === dayId && row.mission_id === missionId && row.stock_mission_id === stockId &&
+      row.state !== "confirmed");
     const matching = rows.filter((row) => row.user_id === state.userId && row.journee_id === dayId &&
       row.mission_id === missionId && row.stock_mission_id === stockId &&
-      ["pending", "verified"].includes(String(row.state || "")))
+      (["pending", "verified"].includes(String(row.state || "")) ||
+       (row.state === "rejected" && row.payment_mode === "MIXTE" && row.cancellation_state !== "confirmed")))
       .sort((a, b) => Date.parse(b.created_at || "") - Date.parse(a.created_at || ""));
     let attempt = null;
     for (const row of matching) {
       const deadline = Date.parse(row.expires_at || "") ||
         (Date.parse(row.created_at || "") + 30 * 60 * 1000);
-      if (row.state === "verified" || deadline > Date.now()) {
+      if (row.state === "verified" || (row.state === "rejected" && row.payment_mode === "MIXTE") || deadline > Date.now()) {
         attempt = row;
         break;
       }
@@ -1268,17 +1396,31 @@
       return;
     }
     state.paymentAttempt = attempt;
+    state.paymentCancellation = matchingCancellations.find((row) => row.attempt_id === attempt.attempt_id) || null;
     state.items = JSON.parse(JSON.stringify(draft.cart_items));
     const discount = qs("#v3SaleDiscount");
     if (discount) discount.value = formatPriceInput(Number(draft.discount_cents || 0));
     const paymentMode = qs("#v3QuickSalePayment");
-    if (paymentMode) paymentMode.value = "SUMUP";
+    const mixed = String(draft.transaction.mode_paiement || "").toUpperCase() === "MIXTE";
+    if (paymentMode) paymentMode.value = mixed ? "MIXTE" : "SUMUP";
+    const mixedSumup = qs("#v3MixedSumup");
+    if (mixedSumup) mixedSumup.checked = mixed && String(draft.transaction.paiement_provider || "").toUpperCase() === "SUMUP";
+    if (mixed) {
+      const cash = qs("#v3MixedCash");
+      const cheque = qs("#v3MixedCheque");
+      const card = qs("#v3MixedCard");
+      if (cash) cash.value = formatPriceInput(toCents(draft.transaction.montant_esp || 0));
+      if (cheque) cheque.value = formatPriceInput(toCents(draft.transaction.montant_chq || 0));
+      if (card) card.value = formatPriceInput(toCents(draft.transaction.montant_cb || 0));
+    }
     renderCart();
     setSumupStatus(attempt.state === "verified"
       ? "Tentative vérifiée récupérée depuis IndexedDB. Enregistre la vente pour terminer."
-      : attempt.server_registered
-        ? "Tentative SumUp récupérée depuis IndexedDB. Simule le retour pour reprendre la vérification."
-        : "Tentative SumUp récupérée depuis IndexedDB. Reprends son enregistrement Worker.");
+      : attempt.state === "rejected"
+        ? "Tentative refusée récupérée depuis IndexedDB. Reprends le journal de remboursement."
+        : attempt.server_registered
+          ? "Tentative SumUp récupérée depuis IndexedDB. Simule le retour pour reprendre la vérification."
+          : "Tentative SumUp récupérée depuis IndexedDB. Reprends son enregistrement Worker.");
   };
 
   const saveSaleLocally = async () => {
@@ -1289,7 +1431,8 @@
       const db = storage();
       if (!db?.persistSaleBundle || !db?.getAll) throw new Error("IndexedDB V3 indisponible.");
       let bundle;
-      if (qs("#v3QuickSalePayment")?.value === "SUMUP") {
+      const currentPayment = getPaymentDetails(getDiscountDetails(cartTotalCents()).netCents);
+      if (currentPayment.provider === "SUMUP") {
         const attempt = state.paymentAttempt;
         if (!attempt || attempt.state !== "verified" || !attempt.sale_draft) {
           throw new Error("La tentative SumUp doit être vérifiée avant l’enregistrement de la vente.");
@@ -1313,6 +1456,9 @@
       });
       const externalConfirmation = qs("#v3ExternalPaymentConfirmed");
       if (externalConfirmation) externalConfirmation.checked = false;
+      const mixedSumup = qs("#v3MixedSumup");
+      if (mixedSumup) mixedSumup.checked = false;
+      state.paymentCancellation = null;
       renderCart();
       await refreshPendingSaleCount();
       setStatus(`Vente enregistrée sur cet appareil · ${formatCurrency(toCents(bundle.transaction.total_catalogue_ttc))} · en attente de synchronisation.`);
@@ -1337,6 +1483,7 @@
       state.items = [];
       state.draftBox = [];
       state.paymentAttempt = null;
+      state.paymentCancellation = null;
       state.paymentRequestBusy = false;
       state.hasContext = false;
       const app = qs("#v3QuickSaleApp");
@@ -1373,6 +1520,8 @@
     qs("#v3QuickSalePayment")?.addEventListener("change", () => renderCart());
     qs("#v3SumupStart")?.addEventListener("click", () => { void startSumupAttempt(); });
     qs("#v3SumupReturn")?.addEventListener("click", () => { void resumeSumupAttempt(); });
+    qs("#v3SumupCancel")?.addEventListener("click", () => { void cancelMixedSumupAfterRefund(false); });
+    qs("#v3SumupCancelRetry")?.addEventListener("click", () => { void cancelMixedSumupAfterRefund(true); });
     qs("#v3SaleDiscount")?.addEventListener("input", () => renderCart());
     document.querySelectorAll("[data-v3-payment-input]").forEach((input) =>
       input.addEventListener("input", () => renderCart()));
