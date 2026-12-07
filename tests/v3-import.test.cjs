@@ -179,3 +179,13 @@ test('chunks large conflict and verification checks below SQLite expression limi
   );
   assert.deepEqual(plan.verification_queries.map((query) => query.expected), [250, 250, 10]);
 });
+
+test('preflight fails closed when any D1 query result is missing or unsuccessful', () => {
+  const plan = prepareImport({ input: readInputFixture(), importId: 'fixture:preflight-fail-closed' });
+  assert.ok(plan.preflight_queries.length > 0);
+  assert.equal(evaluatePreflight(plan, []).ok, false);
+  const failedResults = plan.preflight_queries.map(() => ({ success: false, errors: [{ message: 'synthetic failure' }], results: [] }));
+  const report = evaluatePreflight(plan, failedResults);
+  assert.equal(report.ok, false);
+  assert.equal(report.errors.length, plan.preflight_queries.length);
+});
