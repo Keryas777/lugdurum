@@ -223,7 +223,7 @@ test('pro-orders V3 enregistre ventes, reprises et réassort avec un placeholder
   await signIn(page);
   await expect(page.locator('#proActivityClient')).toContainText('Cave test pro');
   await page.locator('#proActivityClient').selectOption(clientId);
-  const row = page.locator('#proActivityLines [data-sku="TEST_SKU_PRO_A"]');
+  const row = page.locator('#proActivityLines article.v3ActivityRow[data-sku="TEST_SKU_PRO_A"]');
   await expect(row).toContainText('Stock attendu chez le client : 2');
   await row.locator('input[data-field="sold"]').fill('1');
   await row.locator('input[data-field="returned"]').fill('1');
@@ -300,7 +300,7 @@ test('pro-orders V3 enregistre un réassort seul sans créer de document', async
   await expect(page.locator('#proActivityClient')).toContainText('Cave test pro');
   await page.locator('#proActivityClient').selectOption(clientId);
   await page.locator('#proActivityType').selectOption('depot_vente_reappro');
-  const row = page.locator('#proActivityLines [data-sku="TEST_SKU_PRO_A"]');
+  const row = page.locator('#proActivityLines article.v3ActivityRow[data-sku="TEST_SKU_PRO_A"]');
   await row.locator('input[data-field="deposit"]').fill('4');
   await page.locator('#proActivitySave').click();
   await expect(page.locator('#v3ProActivityStatus')).toContainText('non confirmée dans D1');
