@@ -62,10 +62,17 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 | `POST /api/v3/sync/fees` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Upsert idempotent d'un frais attribué à l'utilisateur authentifié, avec `expected_revision`, contrôle du contexte évènement/journée/stock et journal de changement atomique. Accepte l'alias V2 `montant` ou le champ canonique `montant_ttc`, en rejetant deux montants contradictoires. |
 | `POST /api/v3/sync/closures` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit le snapshot de clôture, les mouvements de comptage, la journée et la mission de stock dans un batch D1 idempotent et protégé par révisions. |
 | `POST /api/v3/sync/stock-preparation` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit les mouvements `PREPARATION`, la mission de stock et les journées liées dans un batch D1 idempotent ; vérifie les révisions, la mission active et l'affectation vendeur à chaque journée. |
+| `POST /api/v3/sync/production` | Administrateur authentifié; `ENVIRONMENT=development` et `PRODUCTION_WRITE_ENABLED=true` requis | Accepte `operation_id`, `bundle_type` (`recipe`, `cuvee`, `materials`) et 1 à 40 lignes allowlistées avec `expected_revision`; limite le corps à 192 Kio. Vérifie les relations recipe/cuvée, colonnes sources et révisions, puis écrit atomiquement les lignes, `sync_operations` et `change_log`. Rejeu idempotent; gate fermé par défaut. |
 | `POST /api/v3/sync/event-plans` | Administrateur authentifié ; écriture aussi verrouillée par environnement | Écrit une inscription, son évènement confirmé éventuel et les journées prévues/annulées dans un batch D1 idempotent, avec révisions explicites. Une création d'évènement requiert une inscription acceptée ; une journée déjà affectée au stock, commencée ou clôturée ne peut pas être écrasée. |
 | `POST /api/v3/sync/clients` | Administrateur authentifié ; développement seulement avec `CLIENTS_WRITE_ENABLED=true` | Upsert idempotent d'une fiche client avec `operation_id`, les colonnes exactes de l'onglet V2 `clients` et `expected_revision`. Le client, le reçu d'idempotence et le journal de changement sont écrits atomiquement. La route est fermée par défaut. |
 | `POST /api/v3/sync/pro-orders` | Administrateur authentifié ; développement seulement avec `PRO_ORDERS_WRITE_ENABLED=true` | Écrit atomiquement une commande déjà facturée, ses lignes et la référence d'une facture déjà émise. Vérifie client/révision, HT=TTC, TVA 0 %, total, numéro de facture unique et idempotence. N'émet ni n'envoie aucun document. Gate absent par défaut. |
 | `POST /api/v3/sync/pro-order-activities` | Administrateur authentifié ; développement seulement avec `PRO_ORDERS_WRITE_ENABLED=true` | Écrit atomiquement une activité dépôt-vente (commande, lignes et document-placeholder facultatif). Contrôle le client/révision, les SKU, le stock net, les quantités et l'idempotence. Gate absent par défaut; le document `facture_a_creer` n'est ni émis ni envoyé. |
+
+### État préproduction — 7 décembre 2026
+
+Le Worker `lugdurum-api-v3-dev` est en version .35 à 100 %; la santé CI retourne HTTP 200, `environment=development`, schéma D1 `0005` prêt. Ses seuls bindings sont `AUTH_SECRET`, `CORS_ORIGINS`, `DB` et `ENVIRONMENT=development`. `PRODUCTION_WRITE_ENABLED` et les autres flags d’écriture sont absents. Ainsi, `POST /api/v3/sync/production` répond actuellement `503 production_write_disabled`; l'interface de production V3 ne fait aucun POST et conserve ses bundles dans IndexedDB. Les neuf tables de recettes, ingrédients, cuvées et matières sont à zéro ligne après SELECT en lecture seule.
+
+Le smoke `47875845349` est marqué vert, mais son log indique explicitement qu'il a été ignoré faute de secrets de connexion synthétique. Il ne valide pas un login réel. Les tests de bundles Worker sont exécutés sur SQLite isolée; aucun paiement, write métier D1, changement Sheets ou Apps Script n'est effectué par les aperçus.
 
 ### Synchronisation d'un client — lot .42
 
@@ -631,20 +638,24 @@ IndexedDB lorsqu'il existe un cache pour cette page, et les écritures restent e
 file locale, sans fallback Apps Script. L'aperçu Accueil ne lit aucun cache et
 reste indisponible hors ligne; Vente rapide peut relire son instantané de sept
 jours et conserver une simulation locale isolée. La lecture Frais est liée à
-une mission de stock explicite. Les autres pages restent sur V2. La pagination des plans est consommée dans
+une mission de stock explicite. Clôture, Clients, Commandes professionnelles et
+Production disposent aussi d'aperçus V3 locaux décrits dans les jalons ci-dessous;
+les parcours V2 ne sont pas tous migrés. La pagination des plans est consommée dans
 son intégralité et la borne de cache IndexedDB est de 5 000 lignes par
 collection. Le journal couvre les ventes, frais, clôtures et préparations de
 stock écrits par le Worker ; il ne contient pas encore les imports ni toutes
 les autres mutations métier.
 
 La configuration préproduction actuelle autorise uniquement les origines
-localhost sur le port 4173. Un smoke test réel a validé health, login, bootstrap,
-home-data, frais-data, objectifs collectifs, CORS et le refus des routes de
-vente/frais. Le contrôle reproductible est fourni par
-[`ops/smoke-v3-preprod.cjs`](../../ops/smoke-v3-preprod.cjs) : il lit la clé
-depuis l'environnement du processus sans l'afficher. `BUSINESS_WRITE_ENABLED`
-a été activé uniquement le temps d'un test synthétique de frais (0 €), puis
-supprimé; `SALES_WRITE_ENABLED` n'a jamais été activé.
+localhost sur le port 4173. Le health Worker a été vérifié en CI (HTTP 200, API
+.35, D1 `0005`). Le dernier smoke `47875845349` est vert mais son journal
+confirme qu'il a sauté l'authentification, faute de secrets synthétiques; aucun
+login réel préproduction n'est donc démontré. Le script
+[`ops/smoke-v3-preprod.cjs`](../../ops/smoke-v3-preprod.cjs) lit la clé depuis
+l'environnement du processus sans l'afficher. Le gate `BUSINESS_WRITE_ENABLED`
+avait été activé uniquement pendant un test synthétique antérieur de frais (0 €),
+puis supprimé; `SALES_WRITE_ENABLED` n'a jamais été activé. Les bindings relus
+après le déploiement .35 ne contiennent aucun flag d'écriture.
 
 
 ### Composition de coffrets dans la vente rapide V3
