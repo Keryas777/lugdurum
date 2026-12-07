@@ -4,7 +4,7 @@ import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
 import { readDashboardSummary, readDashboardDetails } from "./dashboard-summary.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.43";
+const API_VERSION = "lugdurum-api-v3-dev.44";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -4269,6 +4269,21 @@ async function rollbackImport(request, env, authUser) {
       if (importId !== "TEST_V3_IMPORT_20261207") {
         return json({ ok: false, error: "rollback_probe_unavailable" }, 404);
       }
+      const schemaDiagnostics = {};
+      try {
+        const [foreignKeys, missionColumns] = await Promise.all([
+          env.DB.prepare("PRAGMA foreign_key_list('sumup_payment_attempts')").all(),
+          env.DB.prepare("PRAGMA table_info('missions_stock')").all()
+        ]);
+        schemaDiagnostics.sumup_payment_foreign_keys = (foreignKeys.results || []).map((row) => ({
+          table: String(row.table || ""), from: String(row.from || ""), to: String(row.to || "")
+        }));
+        schemaDiagnostics.missions_stock_primary_key = (missionColumns.results || [])
+          .filter((row) => Number(row.pk) > 0)
+          .map((row) => ({ column: String(row.name || ""), position: Number(row.pk) }));
+      } catch (error) {
+        schemaDiagnostics.schema_probe_failure = safeImportDiagnostic(error);
+      }
       const probePrefix = async (count) => {
         try {
           const sentinel = env.DB.prepare("SELECT v3_rollback_probe_sentinel");
@@ -4300,14 +4315,16 @@ async function rollbackImport(request, env, authUser) {
           statement_count: statements.length,
           successful_prefix_count: low,
           first_failing_statement: statementStages[low],
-          failure_class: failure.diagnostic
+          failure_class: failure.diagnostic,
+          ...schemaDiagnostics
         } });
       }
       return json({ ok: true, diagnostic_probe: {
         statement_count: statements.length,
         successful_prefix_count: low,
         first_failing_statement: null,
-        failure_class: null
+        failure_class: null,
+        ...schemaDiagnostics
       } });
     }
     failureStage = "rollback_atomic_batch";
