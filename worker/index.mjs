@@ -4016,7 +4016,13 @@ async function readImportStatus(url, env, authUser) {
       "SELECT table_name, batch_index, row_count, expected_batch_count, created_at " +
       "FROM import_batch_receipts WHERE import_id = ? ORDER BY table_name, batch_index"
     ).bind(importId).all();
-    return json({ ok: true, import: run, batches: result.results || [] });
+    const sourceTables = Object.keys(SOURCE_TABLES);
+    const countSql = sourceTables.map((tableName) =>
+      "SELECT '" + tableName + "' AS table_name, count(*) AS row_count FROM " +
+      quoteIdentifier(tableName) + " WHERE \"_source_import_id\" = ?"
+    ).join(" UNION ALL ");
+    const counts = await env.DB.prepare(countSql).bind(...sourceTables.map(() => importId)).all();
+    return json({ ok: true, import: run, batches: result.results || [], tables: counts.results || [] });
   } catch {
     return json({ ok: false, error: "import_status_unavailable" }, 503);
   }
