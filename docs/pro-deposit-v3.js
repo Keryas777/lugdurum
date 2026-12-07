@@ -13,6 +13,7 @@
   };
   const clean = (value) => String(value == null ? '' : value).trim();
   const nowIso = () => new Date().toISOString();
+  const currentSession = () => window.LugdurumV3Auth?.getSession?.() || null;
   const randomUuid = () => {
     if (typeof window.crypto?.randomUUID === 'function') return window.crypto.randomUUID();
     if (typeof window.crypto?.getRandomValues !== 'function') throw new Error('Générateur d’identifiants sécurisé indisponible.');
@@ -56,7 +57,7 @@
   };
 
   const loadSnapshot = async () => {
-    const session = window.LugdurumV3Auth?.getSession?.();
+    const session = currentSession();
     if (!enabled || !session || session.user?.role !== 'admin' || !state.storage) return;
     try {
       const [clients, products, offers, orders, orderLines, operations] = await Promise.all([
@@ -531,7 +532,7 @@
   };
 
   const save = async () => {
-    const session = window.LugdurumV3Auth?.getSession?.();
+    const session = currentSession();
     if (!session || session.user?.role !== 'admin') throw new Error('Une session administrateur est requise.');
     let client = null, clientOperationId = '', clientPending = false, newClientDraft = null;
     if (state.newClientMode) {
@@ -755,7 +756,7 @@
     window.addEventListener('lugdurum-v3-pro-orders-data-ready', loadSnapshot);
     window.addEventListener('lugdurum-v3-auth-change', loadSnapshot);
     window.addEventListener('online', loadSnapshot);
-    if (window.LugdurumV3Auth?.getSession?.()) loadSnapshot();
+    if (currentSession()) loadSnapshot();
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind, { once: true });
