@@ -2,8 +2,9 @@
 
 PR #78 est ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-indexeddb-d1`. Le code/test du lot .42 est sur le commit `e5dd7b5767f0f9ad255102b79b450a73b5514724`; le dernier checkpoint documentation se trouve sur la tête de branche actuelle. La production n'a pas été touchée.
 
-## Lot .42 — gestion admin des clients, reprise en cours
+## Lot .42 — gestion admin des clients validé
 
+- Vérification finale sur le code/test .42 `e5dd7b5767f0f9ad255102b79b450a73b5514724`; HEAD documentation de la PR à la reprise `428312fb9b9450a4ac5b9d9deb5298eb3e4ae6a28`. CI navigateur `47813771995` : 240/240.
 - Nouvelle page `docs/clients-v3.html?backend=v3`, limitée à `localhost` / `127.0.0.1` et au module V3. Elle réserve les lectures et actions client aux administrateurs; un vendeur ne provoque aucune lecture du répertoire.
 - Lecture paginée de `clients` via le Worker .31, cache IndexedDB avec conservation des opérations locales, filtre/recherche, édition, création, archivage et réactivation. Les données restent conformes aux 19 colonnes V2; `remise_habituelle` est gardé comme texte pour préserver son format existant.
 - Une modification est d'abord persistée atomiquement dans IndexedDB avec l'opération `client.upsert`, puis le synchroniseur tente l'endpoint uniquement en ligne. Avec le gate fermé, `client_write_disabled` reste visible et l'opération locale devient une intervention non confirmée. Le payload retire les métadonnées internes IDB.
@@ -14,7 +15,7 @@ PR #78 est ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-in
 ## Vérifications récentes
 
 - Contrôles de migration run `47812360691` : **377/377 tests**, health HTTP 200, `environment=development`, Worker `.31`, schéma D1 `0005`, base prête.
-- Run navigateur `47812360697` terminé : **239 réussites, 1 échec** sur 240 scénarios. Les trois scénarios Clients passent sur Chromium Android et desktop; sur WebKit, l'enregistrement local a tenté l'appel Worker après l'installation du service worker, et le token synthétique a été refusé (`invalid_token`). La requête n'a rien écrit; elle n'a pas reçu le mock de test. Correction : limiter `serviceWorkers: allow` au scénario PWA hors ligne; le nouveau run `47813771995` est en cours.
+- Run navigateur final `47813771995` : **240/240 réussis** sur WebKit iPhone, Chromium Android et desktop. Les parcours Clients passent sur les trois profils : lecture/cache IDB, verrou d'écriture serveur, refus vendeur sans lecture du répertoire, puis shell/service worker et création locale après reload réellement hors ligne. Correction validée : `serviceWorkers: allow` est limité au seul scénario de shell PWA; l'API simulée reste interceptée dans les autres tests. Le précédent run `47812360697` (239/240) avait échoué uniquement à cause de cette isolation Playwright; aucun enregistrement D1 n'avait été effectué.
 - Vente rapide `47812360749` et simulation Apps Script `47812360815` de la première exécution étaient réussies.
 - Smoke lecture seule `47812360734` vert; vérifier ses logs avant d'en conclure une authentification réelle (les runs précédents ignoraient le login lorsque les secrets synthétiques n'étaient pas configurés).
 - Cloudflare relu via la connexion `lugdurum@gmail.com` uniquement, compte `e2d01eb15dd9753c10ea381c46421cb6`. Worker `lugdurum-api-v3-dev`, dernier déploiement `9f4e45dc-4218-4bb4-86eb-2fcc38f95252`, 100 %, créé le 7 décembre à 12:23 heure de Paris. Bindings présents : `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT`; aucune variable/gate `CLIENTS_WRITE_ENABLED`.
