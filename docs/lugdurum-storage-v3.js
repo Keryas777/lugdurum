@@ -44,6 +44,11 @@
   });
 
   const INDEXES = Object.freeze({ ...ENTITY_STORES, ...TECHNICAL_STORES });
+  const PRODUCTION_BUNDLE_TABLES = Object.freeze({
+    recipe: Object.freeze(["recettes", "recettes_ingredients", "ingredients"]),
+    cuvee: Object.freeze(["cuvees", "cuvees_ingredients_reels", "cuvees_matieres_consommees", "mouvements_matieres", "matieres_lots"]),
+    materials: Object.freeze(["matieres_premieres", "matieres_lots", "mouvements_matieres"])
+  });
   const nowIso = () => new Date().toISOString();
 
   function makeError(name, message) {
@@ -731,6 +736,212 @@
         operationRequest.onerror = () => { failure = operationRequest.error; try { transaction.abort(); } catch {} };
         transaction.oncomplete = () => resolve(answer);
         transaction.onabort = () => reject(failure || transaction.error || new Error("Écriture métier locale annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    async function persistProductionBundle(bundle, operation) {
+      const bundleType = String(bundle?.bundle_type || "");
+      const allowedTables = PRODUCTION_BUNDLE_TABLES[bundleType];
+      const operationId = String(operation?.operation_id || "").trim();
+      if (!allowedTables) throw new TypeError("Type de bundle production invalide.");
+      if (!/^[A-Za-z0-9._:-]{8,128}$/.test(operationId) || String(operation?.type || "") !== "production.save") {
+        throw new TypeError("Identifiant et type d'opération production invalides.");
+      }
+      if (!Array.isArray(bundle?.rows) || bundle.rows.length < 1 || bundle.rows.length > 40) {
+        throw new TypeError("Le bundle production doit contenir entre 1 et 40 lignes.");
+      }
+      const ids = new Set();
+      const rows = bundle.rows.map((item) => {
+        const table = String(item?.table || "");
+        if (!allowedTables.includes(table) || !ENTITY_STORES[table]) throw new TypeError("Table production non autorisée.");
+        const raw = item?.row;
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("Ligne production invalide.");
+        const keyPath = ENTITY_STORES[table].keyPath;
+        const id = String(raw[keyPath] || "").trim();
+        if (!id || id.length > 128) throw new TypeError("Identifiant production manquant.");
+        const compound = table + ":" + id;
+        if (ids.has(compound)) throw new TypeError("Ligne production dupliquée.");
+        ids.add(compound);
+        const expectedRevision = Number(item.expected_revision ?? raw._server_revision ?? 0);
+        if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || expectedRevision > 1000000000) {
+          throw new TypeError("Révision production invalide.");
+        }
+        const sourceRow = Object.fromEntries(Object.entries(raw)
+          .filter(([field]) => field !== "_server_revision" && field !== "_v3_sync_state"));
+        return { table, id, expected_revision: expectedRevision, row: normalizedEntity(table, sourceRow) };
+      });
+      const byTable = (table) => rows.filter((item) => item.table === table);
+      if (bundleType === "recipe") {
+        const recipes = byTable("recettes");
+        if (recipes.length !== 1) throw new TypeError("Le bundle recette doit contenir une recette.");
+        const recipeId = recipes[0].id;
+        if (byTable("recettes_ingredients").some((item) => String(item.row.recette_id || "") !== recipeId)) {
+          throw new TypeError("Un ingrédient du bundle référence une autre recette.");
+        }
+      } else if (bundleType === "cuvee") {
+        const cuvees = byTable("cuvees");
+        if (cuvees.length !== 1) throw new TypeError("Le bundle cuvée doit contenir une cuvée.");
+        const cuveeId = cuvees[0].id;
+        if (byTable("cuvees_ingredients_reels").some((item) => String(item.row.cuvee_id || "") !== cuveeId) ||
+            byTable("cuvees_matieres_consommees").some((item) => String(item.row.cuvee_id || "") !== cuveeId)) {
+          throw new TypeError("Une ligne du bundle référence une autre cuvée.");
+        }
+        if (byTable("mouvements_matieres").some((item) =>
+          String(item.row.source_type || "") !== "cuvee" || String(item.row.source_id || "") !== cuveeId)) {
+          throw new TypeError("Un mouvement du bundle ne référence pas la cuvée.");
+        }
+      }
+      const payload = { bundle_type: bundleType, rows };
+      const fingerprint = stableJson(payload);
+      const now = nowIso();
+      const operationRecord = {
+        ...operation,
+        operation_id: operationId,
+        type: "production.save",
+        payload,
+        payload_fingerprint: fingerprint,
+        user_id: String(operation.user_id || ""),
+        state: operation.state || "pending",
+        attempts: Number(operation.attempts) || 0,
+        created_at: String(operation.created_at || now),
+        next_attempt_at: String(operation.next_attempt_at || now)
+      };
+      const localRows = rows.map((item) => ({
+        ...item,
+        localRow: { ...item.row, _server_revision: item.expected_revision, _v3_sync_state: "pending" }
+      }));
+      const db = await open();
+      const storeNames = [...new Set(["pending_operations", ...rows.map((item) => item.table)])];
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeNames, "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const requests = [operationStore.get(operationId),
+          ...localRows.map((item) => transaction.objectStore(item.table).get(item.id))];
+        const results = new Array(requests.length);
+        let remaining = requests.length;
+        let answer;
+        let failure;
+        const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
+        const decide = () => {
+          if (--remaining > 0) return;
+          const [priorOperation, ...priorRows] = results;
+          if (priorOperation) {
+            if (priorOperation.type === "production.save" && priorOperation.payload_fingerprint === fingerprint) {
+              answer = { saved: false, idempotent: true, local: true, operation_id: operationId };
+              return;
+            }
+            abort(makeError("ConflictError", "operation_id réutilisé avec un payload différent."));
+            return;
+          }
+          for (let index = 0; index < localRows.length; index += 1) {
+            const item = localRows[index];
+            const prior = priorRows[index];
+            if (item.expected_revision === 0 ? Boolean(prior) :
+                (!prior || Number(prior._server_revision ?? 0) !== item.expected_revision ||
+                 prior._v3_sync_state === "pending")) {
+              abort(makeError("ConflictError", "La révision locale ne correspond pas à la révision serveur de production."));
+              return;
+            }
+          }
+          try {
+            for (const item of localRows) transaction.objectStore(item.table).put(item.localRow);
+            operationStore.add(operationRecord);
+            answer = { saved: true, local: true, operation_id: operationId };
+          } catch (error) { abort(error); }
+        };
+        requests.forEach((request, index) => {
+          request.onsuccess = () => { results[index] = request.result; decide(); };
+          request.onerror = () => abort(request.error || new Error("Lecture locale du bundle production impossible."));
+        });
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Écriture locale du bundle production annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    async function confirmProductionOperation(operationId, serverReceipt = {}) {
+      const safeOperationId = String(operationId || "").trim();
+      if (!safeOperationId) throw new TypeError("operation_id manquant pour confirmer la production.");
+      const queued = await get("pending_operations", safeOperationId);
+      if (!queued || queued.type !== "production.save") throw new Error("Opération production locale inconnue.");
+      const payload = queued.payload || {};
+      const allowedTables = PRODUCTION_BUNDLE_TABLES[String(payload.bundle_type || "")];
+      const rows = Array.isArray(payload.rows) ? payload.rows : [];
+      if (!allowedTables || !rows.length || rows.some((item) => !allowedTables.includes(String(item.table || "")))) {
+        throw new Error("Bundle production local invalide à la confirmation.");
+      }
+      const revisionMap = serverReceipt.revisions || {};
+      const localRows = rows.map((item) => {
+        const table = String(item.table || "");
+        const keyPath = ENTITY_STORES[table]?.keyPath;
+        const row = item.row;
+        const id = String(row?.[keyPath] || "").trim();
+        const expectedRevision = Number(item.expected_revision);
+        const revision = Number(revisionMap[table + ":" + id]);
+        if (!keyPath || !id || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 ||
+            !Number.isSafeInteger(revision) || revision !== expectedRevision + 1) {
+          throw new TypeError("L'accusé serveur contient une révision production invalide.");
+        }
+        return { table, id, expectedRevision, revision };
+      });
+      const storeNames = [...new Set(["pending_operations", ...localRows.map((item) => item.table)])];
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeNames, "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const operationRequest = operationStore.get(safeOperationId);
+        const requests = localRows.map((item) => transaction.objectStore(item.table).get(item.id));
+        const results = new Array(requests.length);
+        let remaining = requests.length + 1;
+        let operation;
+        let answer;
+        let failure;
+        const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
+        const decide = () => {
+          if (--remaining > 0) return;
+          if (!operation || operation.type !== "production.save") {
+            abort(new Error("Opération production locale absente."));
+            return;
+          }
+          if (operation.state === "confirmed") {
+            answer = { confirmed: true, idempotent: true, operation_id: safeOperationId };
+            return;
+          }
+          for (let index = 0; index < localRows.length; index += 1) {
+            const item = localRows[index];
+            const saved = results[index];
+            if (!saved || Number(saved._server_revision ?? 0) !== item.expectedRevision ||
+                saved._v3_sync_state !== "pending") {
+              abort(new Error("La ligne locale a changé avant la confirmation du bundle production."));
+              return;
+            }
+            const updatedAt = String(serverReceipt.updated_at || "");
+            transaction.objectStore(item.table).put({
+              ...saved,
+              ...(updatedAt && Object.hasOwn(saved, "updated_at") ? { updated_at: updatedAt } : {}),
+              _server_revision: item.revision, _v3_sync_state: "synced"
+            });
+          }
+          const cursor = Number(serverReceipt.server_cursor) || 0;
+          const revisions = serverReceipt.revisions || {};
+          operationStore.put({
+            ...operation, state: "confirmed", claimed_by: "", lease_until: "",
+            confirmed_at: nowIso(), server_cursor: cursor,
+            server_receipt: { status: "confirmed", idempotent: Boolean(serverReceipt.idempotent), revisions, server_cursor: cursor },
+            last_error: ""
+          });
+          answer = { confirmed: true, idempotent: Boolean(serverReceipt.idempotent),
+            operation_id: safeOperationId, server_cursor: cursor };
+        };
+        operationRequest.onsuccess = () => { operation = operationRequest.result; decide(); };
+        operationRequest.onerror = () => abort(operationRequest.error || new Error("Lecture de l'opération production impossible."));
+        requests.forEach((request, index) => {
+          request.onsuccess = () => { results[index] = request.result; decide(); };
+          request.onerror = () => abort(request.error || new Error("Lecture des lignes production impossible."));
+        });
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Confirmation locale du bundle production annulée."));
         transaction.onerror = () => { failure = failure || transaction.error; };
       });
     }
@@ -2378,6 +2589,7 @@
       persistEntityOperation,
       persistClosureBundle,
       persistStockPreparationBundle,
+      persistProductionBundle,
       persistEventPlanBundle,
       persistProOrderBundle,
       persistProOrderActivityBundle,
@@ -2389,6 +2601,7 @@
       confirmPaymentCancellation,
       confirmClientOperation,
       confirmFeeOperation,
+      confirmProductionOperation,
       confirmClosureOperation,
       confirmStockPreparationOperation,
       confirmEventPlanOperation,

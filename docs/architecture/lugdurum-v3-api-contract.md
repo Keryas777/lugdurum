@@ -771,3 +771,14 @@ Le prochain lot doit conserver la sémantique V2 de `reapprovisionnement-facture
 - Une transaction D1 vérifie toutes les révisions avant insertion, écrit le bundle, les opérations idempotentes et les entrées `change_log`; les conflits renvoient HTTP 409 et les bundles invalides sont rejetés avant insertion. Taille maximale 192 Kio. Pas de suppression physique; les pages archivent par statut.
 - tests SQLite simulés sur données synthétiques : gate fermé, bundle recette atomique, rejeu idempotent, conflit de révision et incohérence recette/ingrédient; **398/398 tests métier** sur `47859373981`.
 - Le contrat de transport existe maintenant, mais la persistance atomique de bundle dans IndexedDB, l'enqueue/sync frontend et les pages recette/cuvée/matières restent à implémenter. Aucun POST de ce type n'a été envoyé au Worker déployé ou à D1 Cloudflare.
+
+
+## .45b — file IndexedDB des bundles de production (candidate)
+
+- L'interface V3 stocke chaque bundle complet avant synchronisation par \`persistProductionBundle\`, dans les stores métier existants et \`pending_operations\`, dans une seule transaction IndexedDB.
+- \`bundle_type\` reste limité à \`recipe\`, \`cuvee\` et \`materials\`; les tables suivent les mêmes listes strictes que le Worker .45a. Les relations recette/ingrédients et cuvée/consommations/mouvements sont contrôlées avant l'écriture locale.
+- Chaque ligne porte une \`expected_revision\`; une révision absente, périmée ou déjà en attente bloque l'ensemble du bundle. Les métadonnées locales \`_server_revision\` et \`_v3_sync_state\` ne sont pas envoyées au Worker.
+- Le synchroniseur n'envoie \`production.save\` qu'après authentification, via \`POST /api/v3/sync/production\` avec \`credentials: omit\`. Hors ligne, l'opération reste persistée dans IndexedDB. \`production_write_disabled\` passe en intervention sans retry automatique.
+- Les stores métier ne passent à \`synced\` qu'après vérification de chaque révision de l'accusé serveur. L'horodatage serveur \`updated_at\` est appliqué à l'accusé pour garder le cache cohérent.
+- Ce lot est limité au service local et au transport; les pages recette, cuvée, matières et historique restent à construire. Le gate \`PRODUCTION_WRITE_ENABLED\` reste fermé, et le Worker .34 déployé n'est pas modifié.
+

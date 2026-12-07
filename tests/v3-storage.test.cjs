@@ -714,3 +714,75 @@ test('a not-yet-due retry does not crowd a ready sale out of the sync batch', as
   assert.equal(batch.length, 1);
   assert.equal(batch[0].operation_id, ready.operation.operation_id);
 });
+
+
+test('production bundle is persisted atomically and confirmed with every server revision', async () => {
+  const storage = makeStorage();
+  const recipeId = 'TEST_RECIPE_STORAGE_001';
+  const ingredientId = 'TEST_ING_STORAGE_001';
+  const bundle = {
+    bundle_type: 'recipe',
+    rows: [
+      { table: 'recettes', expected_revision: 0, row: { recette_id: recipeId, nom: 'Recette test', updated_at: '2026-12-06T14:00:00.000Z' } },
+      { table: 'ingredients', expected_revision: 0, row: { ingredient_id: ingredientId, nom: 'Sucre test' } },
+      { table: 'recettes_ingredients', expected_revision: 0, row: {
+        recette_ingredient_id: 'TEST_RECIPE_ING_STORAGE_001', recette_id: recipeId,
+        ingredient_id: ingredientId, quantite_par_litre_rhum: 12, unite: 'g'
+      } }
+    ]
+  };
+  const operation = { operation_id: 'TEST_PROD_STORAGE_OP_001', type: 'production.save', user_id: 'TEST_ADMIN' };
+  const saved = await storage.persistProductionBundle(bundle, operation);
+  assert.equal(saved.saved, true);
+  const queued = await storage.get('pending_operations', operation.operation_id);
+  assert.equal(queued.state, 'pending');
+  assert.equal(queued.payload.bundle_type, 'recipe');
+  assert.equal(queued.payload.rows.length, 3);
+  assert.equal(queued.payload.rows[0].row._v3_sync_state, undefined);
+  assert.equal((await storage.get('recettes', recipeId))._v3_sync_state, 'pending');
+  assert.equal((await storage.get('ingredients', ingredientId))._server_revision, 0);
+  assert.equal((await storage.persistProductionBundle(bundle, operation)).idempotent, true);
+  const keys = { recettes: 'recette_id', ingredients: 'ingredient_id', recettes_ingredients: 'recette_ingredient_id' };
+  const revisions = Object.fromEntries(queued.payload.rows.map((item) =>
+    [item.table + ':' + item.row[keys[item.table]], 1]));
+  const confirmed = await storage.confirmProductionOperation(operation.operation_id, {
+    status: 'confirmed', idempotent: false, revisions, server_cursor: 405, updated_at: '2026-12-06T14:05:00.000Z'
+  });
+  assert.equal(confirmed.confirmed, true);
+  assert.equal((await storage.get('recettes', recipeId))._server_revision, 1);
+  assert.equal((await storage.get('recettes', recipeId)).updated_at, '2026-12-06T14:05:00.000Z');
+  assert.equal((await storage.get('recettes_ingredients', 'TEST_RECIPE_ING_STORAGE_001'))._v3_sync_state, 'synced');
+  assert.equal((await storage.get('pending_operations', operation.operation_id)).state, 'confirmed');
+});
+
+test('production bundle rejects cross-recipe rows before writing IndexedDB', async () => {
+  const storage = makeStorage();
+  const bundle = {
+    bundle_type: 'recipe',
+    rows: [
+      { table: 'recettes', expected_revision: 0, row: { recette_id: 'TEST_RECIPE_STORAGE_002', nom: 'Recette test' } },
+      { table: 'recettes_ingredients', expected_revision: 0, row: {
+        recette_ingredient_id: 'TEST_RECIPE_ING_STORAGE_002', recette_id: 'TEST_RECIPE_OTHER',
+        ingredient_id: 'TEST_ING_STORAGE_002', quantite_par_litre_rhum: 2, unite: 'g'
+      } }
+    ]
+  };
+  await assert.rejects(storage.persistProductionBundle(bundle, {
+    operation_id: 'TEST_PROD_STORAGE_OP_002', type: 'production.save'
+  }), /autre recette/);
+  assert.equal(await storage.get('recettes', 'TEST_RECIPE_STORAGE_002'), undefined);
+  assert.equal(await storage.get('pending_operations', 'TEST_PROD_STORAGE_OP_002'), undefined);
+});
+
+test('production bundle rejects stale local revisions and unsupported tables', async () => {
+  const storage = makeStorage();
+  await storage.putEntity('recettes', { recette_id: 'TEST_RECIPE_STORAGE_003', nom: 'Existante',
+    _server_revision: 2, _v3_sync_state: 'synced' });
+  await assert.rejects(storage.persistProductionBundle({ bundle_type: 'recipe', rows: [
+    { table: 'recettes', expected_revision: 1, row: { recette_id: 'TEST_RECIPE_STORAGE_003', nom: 'Obsolète' } }
+  ] }, { operation_id: 'TEST_PROD_STORAGE_OP_003', type: 'production.save' }), /révision locale/);
+  await assert.rejects(storage.persistProductionBundle({ bundle_type: 'recipe', rows: [
+    { table: 'transactions', expected_revision: 0, row: { transaction_id: 'TEST_TX_FORBIDDEN' } }
+  ] }, { operation_id: 'TEST_PROD_STORAGE_OP_004', type: 'production.save' }), /non autorisée/);
+  assert.equal((await storage.get('recettes', 'TEST_RECIPE_STORAGE_003')).nom, 'Existante');
+});

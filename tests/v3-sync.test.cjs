@@ -491,3 +491,69 @@ test('two sync runs from separate tabs claim and send the same sale only once', 
   assert.equal(results.reduce((sum, result) => sum + result.processed, 0), 1);
   assert.equal((await storage.get('pending_operations', bundle.operation.operation_id)).state, 'confirmed');
 });
+
+
+test('sync posts a production bundle and atomically confirms all local revisions', async () => {
+  const storage = makeStorage();
+  const recipeId = 'TEST_RECIPE_SYNC_001';
+  const ingredientId = 'TEST_ING_SYNC_001';
+  const bundle = {
+    bundle_type: 'recipe',
+    rows: [
+      { table: 'recettes', expected_revision: 0, row: { recette_id: recipeId, nom: 'Recette test', updated_at: FIXED_NOW.toISOString() } },
+      { table: 'ingredients', expected_revision: 0, row: { ingredient_id: ingredientId, nom: 'Sucre test' } },
+      { table: 'recettes_ingredients', expected_revision: 0, row: {
+        recette_ingredient_id: 'TEST_RECIPE_ING_SYNC_001', recette_id: recipeId,
+        ingredient_id: ingredientId, quantite_par_litre_rhum: 10, unite: 'g'
+      } }
+    ]
+  };
+  const operation = { operation_id: 'TEST_PROD_SYNC_OP_001', type: 'production.save',
+    user_id: 'TEST_SYNC_ADMIN', created_at: FIXED_NOW.toISOString(), next_attempt_at: FIXED_NOW.toISOString() };
+  await storage.persistProductionBundle(bundle, operation);
+  let request;
+  const sync = createSync(storage, async (url, options) => {
+    request = { url, options };
+    return new Response(JSON.stringify({
+      ok: true, status: 'confirmed', idempotent: false, bundle_type: 'recipe', server_cursor: 406,
+      updated_at: '2026-12-06T14:05:00.000Z',
+      revisions: {
+        ['recettes:' + recipeId]: 1, ['ingredients:' + ingredientId]: 1,
+        'recettes_ingredients:TEST_RECIPE_ING_SYNC_001': 1
+      }
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  });
+  const result = await sync.syncOnce({ operationType: 'production.save' });
+  assert.equal(result.processed, 1);
+  assert.equal(request.url, 'https://v3-dev.example/api/v3/sync/production');
+  assert.equal(request.options.credentials, 'omit');
+  const sent = JSON.parse(request.options.body);
+  assert.equal(sent.operation_id, operation.operation_id);
+  assert.equal(sent.bundle_type, 'recipe');
+  assert.equal(sent.rows.length, 3);
+  assert.equal(sent.rows[0].row._v3_sync_state, undefined);
+  assert.equal((await storage.get('recettes', recipeId))._server_revision, 1);
+  assert.equal((await storage.get('recettes', recipeId)).updated_at, '2026-12-06T14:05:00.000Z');
+  assert.equal((await storage.get('recettes', recipeId))._v3_sync_state, 'synced');
+  assert.equal((await storage.get('pending_operations', operation.operation_id)).state, 'confirmed');
+});
+
+test('disabled production endpoint stops automatic retries and keeps the bundle for intervention', async () => {
+  const storage = makeStorage();
+  const operation = { operation_id: 'TEST_PROD_SYNC_OP_DISABLED', type: 'production.save',
+    created_at: FIXED_NOW.toISOString(), next_attempt_at: FIXED_NOW.toISOString() };
+  await storage.persistProductionBundle({
+    bundle_type: 'materials',
+    rows: [{ table: 'matieres_premieres', expected_revision: 0,
+      row: { matiere_id: 'TEST_MATIERE_DISABLED', nom: 'Matière test' } }]
+  }, operation);
+  const sync = createSync(storage, async () => new Response(JSON.stringify({
+    ok: false, error: 'production_write_disabled'
+  }), { status: 503, headers: { 'content-type': 'application/json' } }));
+  const result = await sync.syncOnce({ operationType: 'production.save' });
+  assert.equal(result.needs_intervention, 1);
+  const queued = await storage.get('pending_operations', operation.operation_id);
+  assert.equal(queued.state, 'needs_intervention');
+  assert.equal(queued.last_error, 'production_write_disabled');
+  assert.equal((await storage.get('matieres_premieres', 'TEST_MATIERE_DISABLED'))._v3_sync_state, 'pending');
+});

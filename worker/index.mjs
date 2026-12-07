@@ -3100,7 +3100,7 @@ async function saveProductionBundle(request, env, authUser) {
   const payloadJson = JSON.stringify(canonicalize(fingerprintPayload));
   const revisions = Object.fromEntries(bundle.rows.map((item) =>
     [item.table + ":" + item.id, item.expectedRevision + 1]));
-  const resultJson = JSON.stringify({ bundle_type: bundle.bundleType, revisions });
+  const resultJson = JSON.stringify({ bundle_type: bundle.bundleType, revisions, updated_at: bundle.now });
   const guards = bundle.rows.map((item) => {
     const definition = SOURCE_TABLES[item.table];
     const key = quoteIdentifier(definition.keyField);

@@ -744,6 +744,7 @@ test('recipe bundles are atomic, revision checked and idempotent in isolated D1'
   const result = await response.json();
   assert.equal(result.status, 'confirmed');
   assert.equal(result.bundle_type, 'recipe');
+  assert.ok(Number.isFinite(Date.parse(result.updated_at)));
   assert.equal(Object.keys(result.revisions).length, 2);
   assert.equal(h.database.prepare('SELECT _revision FROM recettes WHERE recette_id=?')
     .get('TEST_RECIPE_V3_OK')._revision, 1);

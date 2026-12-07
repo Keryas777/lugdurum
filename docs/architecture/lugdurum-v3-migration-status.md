@@ -1,34 +1,24 @@
 # État de la migration Lugdurum V3 — 7 décembre 2026
 
-PR #78 est ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-indexeddb-d1`. Le code/test du lot .42 est sur le commit `e5dd7b5767f0f9ad255102b79b450a73b5514724`; le dernier checkpoint documentation se trouve sur la tête de branche actuelle. La production n'a pas été touchée.
+## État actuel vérifié
 
-## Lot .42 — gestion admin des clients validé
+PR #78 reste ouverte, en brouillon, non fusionnée et basée sur `main`. Branche : `work/lugdurum-v3-indexeddb-d1`. HEAD vérifié avant le lot .45b : `c8e977a62ca25623278d1aed740a152282ec7534`. La production n'a pas été touchée.
 
-- Vérification finale sur le code/test .42 `e5dd7b5767f0f9ad255102b79b450a73b5514724`; HEAD documentation de la PR à la reprise `428312fb9b9450a4ac5b9d9deb5298eb3e4ae6a28`. CI navigateur `47813771995` : 240/240.
-- Nouvelle page `docs/clients-v3.html?backend=v3`, limitée à `localhost` / `127.0.0.1` et au module V3. Elle réserve les lectures et actions client aux administrateurs; un vendeur ne provoque aucune lecture du répertoire.
-- Lecture paginée de `clients` via le Worker .31, cache IndexedDB avec conservation des opérations locales, filtre/recherche, édition, création, archivage et réactivation. Les données restent conformes aux 19 colonnes V2; `remise_habituelle` est gardé comme texte pour préserver son format existant.
-- Une modification est d'abord persistée atomiquement dans IndexedDB avec l'opération `client.upsert`, puis le synchroniseur tente l'endpoint uniquement en ligne. Avec le gate fermé, `client_write_disabled` reste visible et l'opération locale devient une intervention non confirmée. Le payload retire les métadonnées internes IDB.
-- L'écran dispose d'un shell PWA statique dédié. Le service worker ne met en cache ni données métier ni API; le profil hors ligne ne contient ni jeton ni clé. La reprise offline a été généralisée aux pages locales explicitement opt-in V3.
-- Tests navigateur ajoutés : verrou serveur et file IDB, refus vendeur sans requête client, rechargement/saisie hors ligne.
-- Contrat API et matrice mis à jour. Le Worker route `POST /api/v3/sync/clients` est déjà déployé en .31, fermé par défaut.
+- Lots fonctionnels antérieurs validés jusqu'à .44c : parcours clients, commandes professionnelles, consultation, dépôt-vente et création inline; 273/273 E2E sur WebKit iPhone, Chromium Android et desktop pour le dernier parcours .44c.
+- .45a : Worker `POST /api/v3/sync/production` ajouté à la branche et testé sur SQLite synthétique, gates fermés; commit code `b0e7213eb122d2f488adc5d7c2fb31e81319df48`, suite Worker `f9b8d776c176e30dc4131db8e8d2212ed0b3dcab`. CI `47859373981` : 398/398 tests métier. Run navigateur `47859373706` : 273/273 réussis, y compris les répétitions hors ligne WebKit iPhone. Vérifications vente rapide `47859373899` et simulation Apps Script `47859373743` réussies.
+- Le smoke authentifié `47859373726` ne prouve pas de login réel : le workflow a sauté cette étape faute de secrets synthétiques Actions.
+- Vérification Cloudflare via le profil Lugdurum uniquement : Worker `lugdurum-api-v3-dev` .34 à 100 % (déploiement `81e4f9be-6cb6-463c-acd3-63a2b0bbb4df`, 7 décembre 15:34 heure de Paris). D1 `lugdurum-v3-dev` au schéma 0005. Le Worker .45a de la branche n'a pas été déployé.
+- Lecture D1 en préproduction : les neuf tables recette/ingrédients/cuvée/matières comptent chacune 0 ligne; schéma 0005; `rows_written=0`, `changed_db=false`. Les 38 tables applicatives sont présentes. Le catalogue D1 reste vide pour ce domaine et les onglets sources concernés sont en-tête seul selon l'inventaire lu.
+- Vérification navigateur précédente : 273 tests passés en 4 min sur WebKit iPhone, Chromium Android et desktop; le quota localStorage, les répétitions offline et la reprise après fermeture sont couverts.
 
-## Vérifications récentes
+## Lot actif .45b — file IndexedDB de production
 
-- Contrôles de migration run `47812360691` : **377/377 tests**, health HTTP 200, `environment=development`, Worker `.31`, schéma D1 `0005`, base prête.
-- Run navigateur final `47813771995` : **240/240 réussis** sur WebKit iPhone, Chromium Android et desktop. Les parcours Clients passent sur les trois profils : lecture/cache IDB, verrou d'écriture serveur, refus vendeur sans lecture du répertoire, puis shell/service worker et création locale après reload réellement hors ligne. Correction validée : `serviceWorkers: allow` est limité au seul scénario de shell PWA; l'API simulée reste interceptée dans les autres tests. Le précédent run `47812360697` (239/240) avait échoué uniquement à cause de cette isolation Playwright; aucun enregistrement D1 n'avait été effectué.
-- Vente rapide `47812360749` et simulation Apps Script `47812360815` de la première exécution étaient réussies.
-- Smoke lecture seule `47812360734` vert; vérifier ses logs avant d'en conclure une authentification réelle (les runs précédents ignoraient le login lorsque les secrets synthétiques n'étaient pas configurés).
-- Cloudflare relu via la connexion `lugdurum@gmail.com` uniquement, compte `e2d01eb15dd9753c10ea381c46421cb6`. Worker `lugdurum-api-v3-dev`, dernier déploiement `9f4e45dc-4218-4bb4-86eb-2fcc38f95252`, 100 %, créé le 7 décembre à 12:23 heure de Paris. Bindings présents : `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT`; aucune variable/gate `CLIENTS_WRITE_ENABLED`.
-- D1 `lugdurum-v3-dev` : 38 tables, version `0005`. SELECT uniquement dans cette reprise : clients = 0, commandes = 0, documents = 0, `rows_written=0`, `changed_db=false`.
-- Aucun changement de production, Google Sheets ou Apps Script. Aucun paiement ni dépense. Aucune écriture métier D1 dans ce lot.
+- Code en préparation pour sauvegarder atomiquement un bundle recette/cuvée/matières dans les stores IndexedDB existants et la file `pending_operations`, avec contrôle d'allowlist, d'identifiants, de relations et de révisions.
+- Le synchroniseur prépare `POST /api/v3/sync/production`, n'envoie pas les métadonnées IDB, et ne confirme les stores locaux qu'après l'accusé Worker et les révisions correspondantes. Le gate fermé devient une intervention persistante, sans boucle de retry.
+- Tests de stockage, de sync et de retour Worker ajoutés. La validation du commit candidat sera consignée dès que les workflows auront terminé.
+- Étape suivante après ce lot : pages mobile-first recettes/historique/versionnage/calcul au litre, production/cuvée/coûts et matières/lots/mouvements; puis événements/journées restantes, import/réconciliation V2→D1, tests de performance et procédure de retour arrière.
+- Garder `PRODUCTION_WRITE_ENABLED` absent; aucun POST réel au Worker et aucune mutation D1 Cloudflare.
 
-## Reprise autonome — ordre de travail
-
-1. .43 est finalisé sur le candidat `3f559407a14ac6ffcfd90101d7ccf561151b57dd`; ses contrôles restent consignés ci-dessous. Ne pas les répéter sans changement technique.
-2. .44a est validé sur le candidat `2d0f47a405e489b597a54fe9433fed0dd504cd58` : lecture admin des commandes/lignes/documents, cache IDB préservant les changements en attente, recherche par SKU/produit, filtres et pagination. Run navigateur `47829714552` : 252/252 sur WebKit iPhone, Chromium Android et desktop; contrôles métier `47829714252` : 386/386 et health HTTP 200, Worker .33, D1 0005 prête. L'ancien run `47828181536` avait échoué avant correction de l'alias API; le run final confirme la correction.
-3. .44b démarre ensuite : cycle dépôt-vente client (dépôt initial, réassort, ventes, reprises et clôture), avec saisie atomique IDB, invariants V2, idempotence et tests Worker/SQLite. Conserver `PRO_ORDERS_WRITE_ENABLED` absent/fermé; aucun write métier D1 réel.
-4. Migrer ensuite recettes, ingrédients, cuvées, matières premières/lots; poursuivre import/réconciliation V2→D1, benchmark comparable, rollback et couverture PWA/offline.
-5. Actualiser journal, matrice, contrat et PR après chaque sous-lot. La migration reste incomplète et doit reprendre depuis le SHA courant de cette branche.
 ## Contraintes permanentes
 
 - Ne pas fusionner dans `main`, publier GitHub Pages ou modifier la production.
@@ -503,6 +493,6 @@ Lecture seule du compte Cloudflare Lugdurum (`lugdurum@gmail.com`), base `lugdur
 
 - Nouveau `POST /api/v3/sync/production` sur la branche : bundles `recipe`, `cuvee`, `materials`, tables strictement allowlistées, validation des colonnes inventoriées, contrôle de rôle admin, révisions optimistes, idempotence et journal `change_log` dans un batch atomique. Limites : 192 Kio / 40 lignes. Le gate `PRODUCTION_WRITE_ENABLED` est obligatoire et absent par défaut.
 - Tests SQLite synthétiques : gate fermé sans mutation, création atomique d'une recette + ingrédient, rejeu idempotent, conflit révision et relation invalide; **398/398 tests métier** dans `47859373981`. Workflow ventes rapides `47859373899` et simulation Apps Script `47859373743` verts. Smoke `47859373726` ne prouve pas un login réel faute de secrets synthétiques.
-- Worker `lugdurum-api-v3-dev` .34 et D1 0005 restent inchangés. Aucun déploiement, aucune écriture D1 Cloudflare, aucun changement Sheets/Apps Script/production, paiement ou dépense. Le navigateur `47859373706` est en cours après ce checkpoint.
+- Worker `lugdurum-api-v3-dev` .34 et D1 0005 restent inchangés. Aucun déploiement, aucune écriture D1 Cloudflare, aucun changement Sheets/Apps Script/production, paiement ou dépense. Le navigateur `47859373706` est terminé : 273/273 E2E réussis, y compris les répétitions hors ligne WebKit iPhone et la reprise après réouverture.
 - Restant .45 : ajouter `production.save` à la file de synchronisation, persistance atomique IndexedDB des bundles et confirmation locale des révisions; créer les aperçus mobile-first recettes, historique/versionnage, production/cuvées et matières/lots; tests offline et régression. Garder gate fermé jusqu'à validation de la chaîne synthétique.
 - Les onglets Google Sheets sources et tables D1 restent vides; aucun import de données métier n'est à effectuer pour l'état observé.
