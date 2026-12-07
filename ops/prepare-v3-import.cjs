@@ -285,9 +285,7 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
       const keyColumn = table.keyField || '_source_record_key';
       if (!conflictChecks.has(tableName)) conflictChecks.set(tableName, []);
       if (!verificationChecks.has(tableName)) verificationChecks.set(tableName, []);
-      conflictChecks.get(tableName).push(
-        `(${quoteIdentifier(keyColumn)}=${quoteValue(duplicateKey)} AND ("_source_values_json" != ${quoteValue(record._source_values_json)} OR "_source_import_id" != ${quoteValue(safeImportId)}))`
-      );
+      conflictChecks.get(tableName).push({ key: duplicateKey });
       verificationChecks.get(tableName).push(quoteValue(duplicateKey));
       preparedRows += 1;
     }
@@ -370,12 +368,13 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
   if (!errors.length) {
     for (const [tableName, predicates] of conflictChecks.entries()) {
       const keyColumn = byName.get(tableName).keyField || '_source_record_key';
-      for (const predicateChunk of chunk(predicates)) {
+      for (const keyChunk of chunk(predicates)) {
         preflightQueries.push({
           kind: 'conflict',
           table: tableName,
-          expected: predicateChunk.length,
-          sql: `SELECT ${quoteIdentifier(keyColumn)} AS record_key FROM ${quoteIdentifier(tableName)} WHERE ${predicateChunk.join(' OR ')};`
+          import_id: safeImportId,
+          expected: keyChunk.length,
+          sql: `SELECT ${quoteIdentifier(keyColumn)} AS record_key, "_source_import_id" AS source_import_id FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(keyColumn)} IN (${keyChunk.map(({ key }) => quoteValue(key)).join(', ')});`
         });
       }
     }
@@ -489,7 +488,10 @@ function evaluatePreflight(plan, queryResults) {
       }
       continue;
     }
-    if (rows.length) conflicts.push({ table: query.table, count: rows.length });
+    const foreignRows = query.kind === 'conflict'
+      ? rows.filter((row) => String(row.source_import_id || '') !== String(query.import_id || ''))
+      : rows;
+    if (foreignRows.length) conflicts.push({ table: query.table, count: foreignRows.length });
   }
   return {
     ok: errors.length === 0 && conflicts.length === 0 && missingReferences.length === 0,
