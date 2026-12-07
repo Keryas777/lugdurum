@@ -286,7 +286,7 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
       if (!conflictChecks.has(tableName)) conflictChecks.set(tableName, []);
       if (!verificationChecks.has(tableName)) verificationChecks.set(tableName, []);
       conflictChecks.get(tableName).push(
-        `(${quoteIdentifier(keyColumn)}=${quoteValue(duplicateKey)} AND "_source_values_json" != ${quoteValue(record._source_values_json)})`
+        `(${quoteIdentifier(keyColumn)}=${quoteValue(duplicateKey)} AND ("_source_values_json" != ${quoteValue(record._source_values_json)} OR "_source_import_id" != ${quoteValue(safeImportId)}))`
       );
       verificationChecks.get(tableName).push(quoteValue(duplicateKey));
       preparedRows += 1;
