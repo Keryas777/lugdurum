@@ -48,7 +48,7 @@ const V3_CLIENTS_SHELL_PATHS = [
 ];
 
 const V3_PRO_ORDERS_CACHE_PREFIX = "lugdurum-cache-v3-pro-orders-";
-const V3_PRO_ORDERS_CACHE_NAME = "lugdurum-cache-v3-pro-orders-v1";
+const V3_PRO_ORDERS_CACHE_NAME = "lugdurum-cache-v3-pro-orders-v2";
 const V3_PRO_ORDERS_SHELL_PATHS = [
   "pro-orders-v3.html",
   "style.css",
@@ -60,7 +60,8 @@ const V3_PRO_ORDERS_SHELL_PATHS = [
   "lugdurum-v3-auth.js",
   "lugdurum-api.js",
   "lugdurum-sync-v3.js",
-  "pro-orders-v3.js"
+  "pro-orders-v3.js",
+  "pro-deposit-v3.js"
 ];
 
 const isApiRequest = (url) => {
