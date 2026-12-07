@@ -3004,6 +3004,160 @@ async function saveEventPlanBundle(request, env, authUser) {
 }
 
 
+
+const MAX_PRODUCTION_WRITE_BYTES = 192 * 1024;
+const MAX_PRODUCTION_WRITE_ROWS = 40;
+const PRODUCTION_BUNDLE_TABLES = Object.freeze({
+  recipe: new Set(["recettes", "recettes_ingredients", "ingredients"]),
+  cuvee: new Set(["cuvees", "cuvees_ingredients_reels", "cuvees_matieres_consommees", "mouvements_matieres", "matieres_lots"]),
+  materials: new Set(["matieres_premieres", "matieres_lots", "mouvements_matieres"])
+});
+
+function validateProductionBundle(body, authUser) {
+  if (authUser.role !== "admin") throw new TypeError("production_admin_required");
+  const operationId = String(body?.operation_id || "").trim();
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(operationId)) throw new TypeError("invalid_operation_id");
+  const bundleType = String(body?.bundle_type || "");
+  const allowedTables = PRODUCTION_BUNDLE_TABLES[bundleType];
+  if (!allowedTables) throw new TypeError("invalid_production_bundle_type");
+  const rawRows = body?.rows;
+  if (!Array.isArray(rawRows) || rawRows.length < 1 || rawRows.length > MAX_PRODUCTION_WRITE_ROWS) {
+    throw new TypeError("invalid_production_rows");
+  }
+  const now = new Date().toISOString();
+  const ids = new Set();
+  const rows = rawRows.map((item) => {
+    const tableName = String(item?.table || "");
+    if (!allowedTables.has(tableName) || !SOURCE_TABLES[tableName]) {
+      throw new TypeError("production_table_not_allowed");
+    }
+    const raw = item?.row;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("invalid_production_row");
+    const definition = SOURCE_TABLES[tableName];
+    const expectedRevision = Number(item.expected_revision);
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || expectedRevision > 1000000000) {
+      throw new TypeError("invalid_production_revision");
+    }
+    const id = String(raw[definition.keyField] || "").trim();
+    if (!id || id.length > 128) throw new TypeError("production_id_required");
+    const compound = tableName + ":" + id;
+    if (ids.has(compound)) throw new TypeError("duplicate_production_row");
+    ids.add(compound);
+    const input = { ...raw };
+    if (definition.columns.includes("created_at") && !input.created_at) input.created_at = now;
+    const row = prepareSourceRow(tableName, input, definition.columns.includes("updated_at") ? { updated_at: now } : {});
+    return { table: tableName, id, row, expectedRevision };
+  });
+  const byTable = (table) => rows.filter((item) => item.table === table);
+  if (bundleType === "recipe") {
+    const recipes = byTable("recettes");
+    if (recipes.length !== 1) throw new TypeError("production_recipe_required");
+    const recipeId = recipes[0].id;
+    if (byTable("recettes_ingredients").some((item) => String(item.row.recette_id || "") !== recipeId)) {
+      throw new TypeError("production_recipe_ingredient_mismatch");
+    }
+  } else if (bundleType === "cuvee") {
+    const batches = byTable("cuvees");
+    if (batches.length !== 1) throw new TypeError("production_cuvee_required");
+    const cuveeId = batches[0].id;
+    if (byTable("cuvees_ingredients_reels").some((item) => String(item.row.cuvee_id || "") !== cuveeId) ||
+        byTable("cuvees_matieres_consommees").some((item) => String(item.row.cuvee_id || "") !== cuveeId)) {
+      throw new TypeError("production_cuvee_relation_mismatch");
+    }
+    if (byTable("mouvements_matieres").some((item) =>
+      String(item.row.source_type || "") !== "cuvee" || String(item.row.source_id || "") !== cuveeId)) {
+      throw new TypeError("production_cuvee_movement_mismatch");
+    }
+  }
+  return { operationId, bundleType, rows, now };
+}
+
+async function saveProductionBundle(request, env, authUser) {
+  if (env.ENVIRONMENT !== "development" || env.PRODUCTION_WRITE_ENABLED !== "true") {
+    return json({ ok: false, error: "production_write_disabled" }, 503);
+  }
+  if (authUser.role !== "admin") return json({ ok: false, error: "admin_required" }, 403);
+  if (!env.DB || typeof env.DB.batch !== "function") return json({ ok: false, error: "d1_batch_unavailable" }, 503);
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_PRODUCTION_WRITE_BYTES) {
+    return json({ ok: false, error: "payload_too_large" }, 413);
+  }
+  let body;
+  try { body = JSON.parse(rawBody); }
+  catch { return json({ ok: false, error: "invalid_json" }, 400); }
+  let bundle;
+  try { bundle = validateProductionBundle(body, authUser); }
+  catch (error) {
+    const code = String(error?.message || "invalid_production_bundle").split(":")[0];
+    return json({ ok: false, error: code }, code === "production_admin_required" ? 403 : 400);
+  }
+  const stableRows = bundle.rows.map((item) => ({
+    table: item.table, id: item.id, expected_revision: item.expectedRevision,
+    row: { ...item.row, ...(Object.hasOwn(item.row, "updated_at") ? { updated_at: "" } : {}) }
+  }));
+  const fingerprintPayload = { bundle_type: bundle.bundleType, rows: stableRows };
+  const fingerprint = await sha256(JSON.stringify(canonicalize(fingerprintPayload)));
+  const payloadJson = JSON.stringify(canonicalize(fingerprintPayload));
+  const revisions = Object.fromEntries(bundle.rows.map((item) =>
+    [item.table + ":" + item.id, item.expectedRevision + 1]));
+  const resultJson = JSON.stringify({ bundle_type: bundle.bundleType, revisions });
+  const guards = bundle.rows.map((item) => {
+    const definition = SOURCE_TABLES[item.table];
+    const key = quoteIdentifier(definition.keyField);
+    const table = quoteIdentifier(item.table);
+    if (item.expectedRevision === 0) {
+      return { sql: "NOT EXISTS (SELECT 1 FROM " + table + " WHERE " + key + " = ?)", params: [item.id] };
+    }
+    return { sql: "EXISTS (SELECT 1 FROM " + table + " WHERE " + key + " = ? AND \"_revision\" = ?)",
+      params: [item.id, item.expectedRevision] };
+  });
+  const guardSql = guards.map((guard) => guard.sql).join(" AND ");
+  const guardParams = guards.flatMap((guard) => guard.params);
+  const statements = [env.DB.prepare("INSERT OR IGNORE INTO sync_operations " +
+    "(operation_id, operation_type, user_id, payload_json, payload_fingerprint, status, result_json, created_at, updated_at, server_cursor) " +
+    "SELECT ?, 'production.save', ?, ?, ?, 'pending', ?, ?, ?, NULL WHERE " + guardSql)
+    .bind(bundle.operationId, authUser.user_id, payloadJson, fingerprint, resultJson,
+      bundle.now, bundle.now, ...guardParams)];
+  for (const item of bundle.rows) {
+    const upsert = makeClosureUpsert(item.table, item.row, bundle.operationId, fingerprint, item.expectedRevision);
+    statements.push(env.DB.prepare(upsert.sql).bind(...upsert.params));
+  }
+  for (const item of bundle.rows) {
+    statements.push(env.DB.prepare("INSERT INTO change_log " +
+      "(entity_type, record_id, change_type, revision, changed_at, operation_id) " +
+      "SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sync_operations " +
+      "WHERE operation_id = ? AND payload_fingerprint = ? AND status = 'pending')")
+      .bind(item.table, item.id, item.expectedRevision === 0 ? "create" : "upsert",
+        item.expectedRevision + 1, bundle.now, bundle.operationId, bundle.operationId, fingerprint));
+  }
+  statements.push(env.DB.prepare("UPDATE sync_operations SET status = 'confirmed', result_json = ?, " +
+    "server_cursor = (SELECT max(cursor) FROM change_log WHERE operation_id = ?), updated_at = ? " +
+    "WHERE operation_id = ? AND payload_fingerprint = ? AND status = 'pending' " +
+    "AND (SELECT count(*) FROM change_log WHERE operation_id = ?) = ?")
+    .bind(resultJson, bundle.operationId, bundle.now, bundle.operationId, fingerprint,
+      bundle.operationId, bundle.rows.length));
+  statements.push(env.DB.prepare("DELETE FROM sync_operations WHERE operation_id = ? AND status = 'pending' " +
+    "AND NOT EXISTS (SELECT 1 FROM change_log WHERE operation_id = ?)")
+    .bind(bundle.operationId, bundle.operationId));
+  let batchResults;
+  try { batchResults = await env.DB.batch(statements); }
+  catch { return json({ ok: false, error: "production_write_failed" }, 503); }
+  try {
+    const existing = await env.DB.prepare("SELECT operation_type, user_id, payload_fingerprint, status, result_json, server_cursor " +
+      "FROM sync_operations WHERE operation_id = ?").bind(bundle.operationId).first();
+    if (existing) {
+      if (existing.operation_type !== "production.save" || existing.user_id !== authUser.user_id ||
+          existing.payload_fingerprint !== fingerprint || existing.status !== "confirmed") {
+        return json({ ok: false, error: "idempotency_conflict" }, 409);
+      }
+      return json({ ok: true, status: "confirmed", idempotent: Number(batchResults?.[0]?.meta?.changes || 0) === 0,
+        ...(existing.result_json ? JSON.parse(existing.result_json) : {}),
+        server_cursor: Number(existing.server_cursor || 0) });
+    }
+    return json({ ok: false, error: "production_revision_conflict" }, 409);
+  } catch { return json({ ok: false, error: "production_write_unavailable" }, 503); }
+}
+
 const MAX_CLIENT_WRITE_BYTES = 32 * 1024;
 const MAX_PRO_ORDER_WRITE_BYTES = 128 * 1024;
 
@@ -3713,6 +3867,8 @@ export async function handleRequest(request, env = {}) {
     response = await saveProOrderBundle(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/pro-order-activities") {
     response = await saveProOrderActivityBundle(request, env, databaseUser.user);
+  } else if (request.method === "POST" && url.pathname === "/api/v3/sync/production") {
+    response = await saveProductionBundle(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/fees") {
     response = await saveFeeBundle(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/closures") {
