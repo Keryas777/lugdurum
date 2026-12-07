@@ -1204,9 +1204,9 @@
 
     function proOrderCents(value) {
       if (typeof value !== "number" && typeof value !== "string") return null;
-      let text = String(value).trim().replace(/\\s/g, "");
+      let text = String(value).trim().replace(/\s/g, "");
       if (text.includes(",") && !text.includes(".")) text = text.replace(",", ".");
-      if (!/^-?(?:0|[1-9]\\d*)(?:\\.\\d{1,2})?$/.test(text)) return null;
+      if (!/^-?(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(text)) return null;
       const negative = text.startsWith("-");
       const parts = (negative ? text.slice(1) : text).split(".");
       const cents = Number(parts[0]) * 100 + Number((parts[1] || "").padEnd(2, "0"));
