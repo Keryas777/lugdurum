@@ -184,7 +184,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.37');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.38');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 1);
 });
@@ -2660,7 +2660,7 @@ test('admin import rejects key collisions and altered batch replays without over
   const harness = await importHarness({ enabled: true });
   const { payload } = syntheticImportBatch('fixture:import-collision-test');
   const record = payload.records[0].record;
-  const sourceColumns = schema.get('catalogue').columns.map((column) => column.target);
+  const sourceColumns = Object.keys(record).filter((column) => !column.startsWith('_'));
   const insertColumns = [...sourceColumns, '_source_row_number', '_source_values_json', '_source_import_id', '_revision'];
   const insertValues = [
     ...sourceColumns.map((column) => record[column] ?? null),
