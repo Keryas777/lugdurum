@@ -1,31 +1,31 @@
 # État de la migration Lugdurum V3 — 7 décembre 2026
 
-## Checkpoint actuel — dernier code testé
+## Checkpoint actuel — Worker .37 en préproduction
 
-PR #78 reste ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-indexeddb-d1`; base `main`. Dernier code vérifié : `e1b4db7197692a577016ea3eca2746aa1d517fe9`.
+PR #78 reste ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-indexeddb-d1`; base `main`. Code candidat testé : `18c35df346d42961e2d636246c1e60c72ad77610`. Dernier commit de documentation précédent : `bf9ab3da3510b7709f5670686b9aacdba81309d8`.
 
-- Le Worker .36 est déployé à 100 % uniquement sur `lugdurum-api-v3-dev` : déploiement `ab363368-e025-497d-b06a-114a52fa4fa6`, version `026594bc-6712-4c74-890f-1bc8cadb3ee8`. La CI `47884775246` passe **414/414 tests** et lit health HTTP 200, `environment=development`, API .36 et schéma D1 `0005`.
-- Vente rapide `47884775143`, simulation Apps Script `47884775126` et smoke en lecture seule `47884775099` passent. Le smoke vérifie l'authentification, les lectures et les gates fermés.
-- L'E2E multi-navigateurs `47884775121` est encore en cours sur WebKit iPhone, Chromium mobile et desktop. Un mock de test corrige le passage camelCase/snake_case des noms d'onglets; le test de santé attend maintenant .36.
-- Le lot .47 renforce l'outil de préparation d'import : validation des références internes aux tables exportées, préflight D1 des références externes, et requêtes de conflit/vérification bornées à 250 lignes. Les tests synthétiques couvrent références manquantes et 510 transactions.
-- Relecture Cloudflare strictement en SELECT : les neuf tables recettes/cuvées/matières sont toujours à 0 ligne; réponses `rows_written=0`, `changed_db=false`. Bindings inchangés : `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT`; aucun gate métier d'écriture n'est présent.
-- Pas de POST métier ni d'import appliqué. Production, Google Sheets et Apps Script restent inchangés; aucun paiement ni dépense.
+- Le lot .37 du Worker ajoute la création admin de mission de stock, l'association de journées non affectées, les reports vers des journées supplémentaires sans mouvement dupliqué et les mouvements `REAPPROVISIONNEMENT`. Les tests de bundle stock vérifient aussi l'édition d'un mouvement PREPARATION existant sous révision optimiste.
+- CI migration `47890057718` : **419/419 tests métier** réussis. L'étape santé a échoué avant déploiement car le Worker était encore en .36; le candidat .37 a été déployé ensuite et doit être revalidé par la CI suivante.
+- Vente rapide `47890057791`, simulation Apps Script sans écriture `47890058013` et smoke lecture seule `47890058027` réussis. E2E multi-navigateurs `47890057684` encore en cours au moment de ce checkpoint.
+- Worker `lugdurum-api-v3-dev`, compte `lugdurum@gmail.com` : déploiement `08768c55-f70e-4a38-ab0b-03fcff6e5809`, version `2112b61e-e94d-4f31-ab2f-49daad599012`, **100 %**. Bindings relus : `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT`; seul secret `AUTH_SECRET`; aucun gate d'écriture métier ou paiement.
+- D1 `lugdurum-v3-dev`, relue exclusivement par SELECT : **38 tables applicatives**, migration `0005`; contrôle `changed_db=false`, `rows_written=0`. Aucun import ni enregistrement métier.
+- Production, Google Sheets et Apps Script inchangés; aucun paiement, dépense ou déploiement de production.
 
 ## Reprise exacte
 
-1. Terminer l'E2E `47884775121`, ouvrir les logs en cas d'échec et consigner le résultat réel par navigateur. Ne pas répéter les suites déjà vertes sans changement de code pertinent.
-2. Après le résultat navigateur, actualiser le checkpoint et le corps de PR #78.
-3. Continuer les domaines partiels de la matrice, en priorité parcours évènements/journées/missions de stock, conflits/synchronisation, docs/facturation, puis benchmark comparatif et rollback.
-4. Maintenir PR #78 en brouillon, garder tous les gates fermés et les écritures D1 métier inactives; faire les tests à partir de fixtures/SQLite isolées.
-5. Poursuivre jusqu'à une V3 testée et utilisable en préproduction. La seule validation humaine réservée est la mise en production.
+1. Terminer l'E2E `47890057684` et consigner le total réel ainsi que les navigateurs.
+2. Relancer la CI après ce checkpoint; vérifier les 419 tests, health HTTP 200 / API .37 / D1 0005 et les workflows annexes. Le health précédent reflétait l'ancien Worker .36 avant le déploiement .37.
+3. Implémenter le parcours utilisateur V3 de préparation de stock sur IndexedDB, accessible depuis l'accueil V3, sans appeler Apps Script/localStorage. Couvrir préparation/réédition, création mission, association multi-évènements, report sans mouvement, réapprovisionnement et reprise hors ligne. Les écritures D1 restent verrouillées.
+4. Poursuivre ensuite la gestion V3 des évènements/journées, les conflits et documents, puis l'import/réconciliation, le benchmark V2/V3 et la procédure de rollback. Actualiser ces fichiers à chaque jalon.
 
 ## Contraintes permanentes
 
 - Ne pas fusionner dans `main`, publier GitHub Pages ni modifier la production.
 - Ne pas modifier Google Sheets ni redéployer Apps Script.
 - Aucun paiement réel, aucune dépense, aucun gate de vente/métier/paiement/production ouvert.
-- Utiliser uniquement le compte Cloudflare Lugdurum (`lugdurum@gmail.com`), Worker `lugdurum-api-v3-dev`, D1 `lugdurum-v3-dev`; jamais le compte MSF.
-- Les sections qui suivent conservent l'historique des jalons précédents; ce checkpoint et la matrice actuelle priment pour la reprise.
+- Utiliser uniquement Cloudflare Lugdurum (`lugdurum@gmail.com`), Worker `lugdurum-api-v3-dev`, D1 `lugdurum-v3-dev`; jamais le compte Cloudflare MSF.
+- Tester les bundles métier sur fixtures/SQLite isolées; ne pas écrire de données métier en D1 de préproduction.
+- Continuer sans validation intermédiaire jusqu'à une V3 complète, testée, documentée et disponible en préproduction. La mise en production reste la seule validation humaine.
 
 ## Lot .46a — interfaces, créations locales et shell hors ligne
 
