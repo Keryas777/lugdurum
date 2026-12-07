@@ -19,6 +19,9 @@
     offers: [],
     items: [],
     formatCl: 50,
+    productMode: "unit",
+    boxSize: 3,
+    draftBox: [],
     busy: false,
     syncingSales: false,
     syncRetryTimer: 0,
@@ -77,6 +80,24 @@
       normalize(item.type_offre) === "bouteille" && Number(item.format_cl) === Number(product.format_cl) &&
       normalize(item.gamme_tarif) === normalize(product.gamme_tarif));
     return offer ? toCents(offer.prix_ttc) : null;
+  };
+
+  const findBoxOffer = (size = state.boxSize) => state.offers.find((offer) =>
+    isTrue(offer.actif, false) && normalize(offer.type_offre) === "coffret" &&
+    Number(offer.format_cl) === 20 && Number(offer.quantite_bouteilles) === Number(size)
+  ) || null;
+
+  const getBoxPricing = (composition, size = state.boxSize, offer = findBoxOffer(size)) => {
+    if (!offer || !Array.isArray(composition) || composition.length !== Number(size)) return null;
+    const baseCents = toCents(offer.prix_ttc);
+    const supplementCents = toCents(offer.supplement_unitaire_ttc || 0);
+    if (!Number.isSafeInteger(baseCents) || baseCents <= 0 || supplementCents < 0) return null;
+    const supplementCode = normalize(offer.supplement_parfum_code);
+    const supplementCount = supplementCode
+      ? composition.filter((product) => normalize(product.parfum_code) === supplementCode).length : 0;
+    const totalCents = baseCents + supplementCents * supplementCount;
+    if (!Number.isSafeInteger(totalCents) || totalCents <= 0) return null;
+    return { offer, baseCents, supplementCents, supplementCount, totalCents };
   };
 
   const normalizePayload = (payload) => {
@@ -182,7 +203,7 @@
 
   const getCurrentPrice = (product) => productPriceCents(product, state.offers);
   const cartTotalCents = () => state.items.reduce((sum, item) => sum + item.unit_price_cents * item.quantity, 0);
-  const itemKey = (item) => String(item.sku_id || "");
+  const itemKey = (item) => String(item?.item_id || item?.sku_id || "");
   const formatPriceInput = (cents) => (Number(cents || 0) / 100).toFixed(2).replace(".", ",");
 
   const parsePaymentCents = (value) => {
@@ -244,31 +265,91 @@
 
   const renderCatalog = () => {
     const root = qs("#v3ProductGrid");
+    const unitTabs = qs("#v3ProductModeTabs");
+    const sizeTabs = qs("#v3BoxSizeTabs");
+    const inBoxMode = state.formatCl === 20 && state.productMode === "box";
+    if (unitTabs) unitTabs.hidden = state.formatCl !== 20;
+    if (sizeTabs) sizeTabs.hidden = !inBoxMode;
+    document.querySelectorAll("[data-product-mode]").forEach((button) =>
+      button.setAttribute("aria-pressed", String(button.dataset.productMode === state.productMode)));
+    document.querySelectorAll("[data-box-size]").forEach((button) => {
+      const size = Number(button.dataset.boxSize);
+      button.setAttribute("aria-pressed", String(size === state.boxSize));
+      button.disabled = !findBoxOffer(size);
+    });
     if (!root) return;
     const products = state.catalogue.filter((item) => Number(item.format_cl) === state.formatCl &&
-      isTrue(item.vendable_seul, false))
+      isTrue(inBoxMode ? item.composable_coffret : item.vendable_seul, false))
       .sort((a, b) => toNumber(a.ordre_affichage, 9999) - toNumber(b.ordre_affichage, 9999));
     if (!products.length) {
-      root.innerHTML = '<p class="v3SaleMuted">Aucun produit actif pour ce format.</p>';
+      root.innerHTML = '<p class="v3SaleMuted">' +
+        (inBoxMode ? "Aucun produit composable pour ce format." : "Aucun produit actif pour ce format.") +
+        "</p>";
+      renderBoxComposer();
       return;
     }
     root.innerHTML = products.map((product) => {
-      const priceCents = getCurrentPrice(product);
-      const priceText = priceCents === null ? "Prix manquant" : formatCurrency(priceCents);
+      const priceCents = inBoxMode ? null : getCurrentPrice(product);
+      const priceText = inBoxMode ? "À composer dans le coffret"
+        : priceCents === null ? "Prix manquant" : formatCurrency(priceCents);
       const stockValue = state.data?.stock_by_sku?.[String(product.sku_id || "")];
       const stockQuantity = stockValue === null || stockValue === undefined || stockValue === ""
         ? null : Number(stockValue);
       const stockText = Number.isFinite(stockQuantity)
-        ? `${stockQuantity} bouteille${stockQuantity === 1 ? "" : "s"}`
+        ? stockQuantity + " bouteille" + (stockQuantity === 1 ? "" : "s")
         : "indisponible";
       const stockLabel = state.offline ? "Dernier stock lu" : "Stock indicatif";
-      return `<article class="v3ProductCard">
-        <strong>${escapeHtml(product.parfum_code)} · ${escapeHtml(product.parfum_nom || product.parfum_code)}</strong>
-        <span>${Number(product.format_cl)} cL · ${priceText}</span>
-        <small class="v3ProductStock">${stockLabel} : ${escapeHtml(stockText)}</small>
-        <button type="button" data-add-sku="${escapeHtml(product.sku_id)}" aria-label="Ajouter ${escapeHtml(product.parfum_nom || product.parfum_code)}" ${priceCents === null ? "disabled" : ""}>+</button>
-      </article>`;
+      const button = inBoxMode
+        ? '<button type="button" data-add-box-sku="' + escapeHtml(product.sku_id) +
+          '" aria-label="Ajouter ' + escapeHtml(product.parfum_nom || product.parfum_code) +
+          ' à la composition">+</button>'
+        : '<button type="button" data-add-sku="' + escapeHtml(product.sku_id) +
+          '" aria-label="Ajouter ' + escapeHtml(product.parfum_nom || product.parfum_code) +
+          '" ' + (priceCents === null ? "disabled" : "") + '>+</button>';
+      const selectedCount = state.draftBox.filter((item) => item.sku_id === product.sku_id).length;
+      return '<article class="v3ProductCard">' +
+        '<strong>' + escapeHtml(product.parfum_code) + ' · ' +
+        escapeHtml(product.parfum_nom || product.parfum_code) + '</strong>' +
+        '<span>' + Number(product.format_cl) + ' cL · ' + priceText +
+        (inBoxMode && selectedCount ? ' · ×' + selectedCount : '') + '</span>' +
+        '<small class="v3ProductStock">' + stockLabel + ' : ' + escapeHtml(stockText) + '</small>' +
+        button + '</article>';
     }).join("");
+    renderBoxComposer();
+  };
+
+  const renderBoxComposer = () => {
+    const composer = qs("#v3BoxComposer");
+    const enabled = state.formatCl === 20 && state.productMode === "box";
+    if (composer) composer.hidden = !enabled;
+    if (!enabled) return;
+    const offer = findBoxOffer(state.boxSize);
+    const pricing = getBoxPricing(state.draftBox, state.boxSize, offer);
+    const progress = qs("#v3BoxProgress");
+    if (progress) progress.textContent = "Composition : " + state.draftBox.length + " / " + state.boxSize + " bouteilles de 20 cL";
+    const price = qs("#v3BoxPrice");
+    if (price) price.textContent = pricing
+      ? "Prix du coffret : " + formatCurrency(pricing.totalCents)
+      : offer ? "Complète la composition pour afficher le prix."
+        : "Aucune offre de coffret active pour ce format et cette quantité.";
+    const info = qs("#v3BoxOfferInfo");
+    if (info) info.textContent = offer
+      ? String(offer.libelle || offer.offre_id) + " · base " + formatCurrency(toCents(offer.prix_ttc)) +
+        (toCents(offer.supplement_unitaire_ttc || 0) > 0
+          ? " · supplément " + normalize(offer.supplement_parfum_code).toUpperCase() +
+            " : " + formatCurrency(toCents(offer.supplement_unitaire_ttc)) + " par bouteille"
+          : "")
+      : "L’offre est chargée depuis le catalogue D1.";
+    const draft = qs("#v3BoxDraft");
+    if (draft) draft.innerHTML = state.draftBox.length
+      ? state.draftBox.map((item, index) => '<button class="v3BoxDraftChip" type="button" ' +
+          'data-remove-box-index="' + index + '" aria-label="Retirer ' +
+          escapeHtml(item.parfum_nom || item.parfum_code) + ' de la composition">' +
+          escapeHtml(item.parfum_code) + ' · ' + escapeHtml(item.parfum_nom || item.parfum_code) +
+          ' <span>×</span></button>').join("")
+      : '<p class="v3SaleMuted">Choisis ' + state.boxSize + ' bouteilles pour composer le coffret.</p>';
+    const add = qs("#v3AddBox");
+    if (add) add.disabled = state.busy || state.draftBox.length !== state.boxSize || !pricing;
   };
 
   const renderCart = () => {
@@ -278,17 +359,35 @@
         root.innerHTML = '<p class="v3SaleMuted">Aucun produit ajouté.</p>';
       } else {
         root.innerHTML = state.items.map((item) => {
+          const key = escapeHtml(itemKey(item));
+          if (item.type === "box") {
+            const composition = item.composition.map((product) =>
+              escapeHtml(product.parfum_code || product.parfum_nom || product.sku_id)).join(" · ");
+            return '<article class="v3CartLine">' +
+              '<div class="v3CartLineName"><strong>' + escapeHtml(item.offre_libelle) +
+              '</strong><span>Composition : ' + composition + '</span>' +
+              '<span>20 cL · ' + formatCurrency(item.unit_price_cents) + ' / coffret</span></div>' +
+              '<div class="v3QtyControls" aria-label="Quantité coffret">' +
+              '<button type="button" data-quantity="-1" data-item-key="' + key +
+              '" aria-label="Retirer ce coffret">−</button><strong>1</strong>' +
+              '<button type="button" data-quantity="1" data-item-key="' + key +
+              '" aria-label="Ajouter un coffret identique">+</button></div></article>';
+          }
           const priceDisplay = Number(item.format_cl) === 20
-            ? `<label class="v3CartEditablePrice"><span>Prix unitaire (€)</span><input type="text" inputmode="decimal" autocomplete="off" data-unit-price-sku="${escapeHtml(item.sku_id)}" aria-label="Prix unitaire ${escapeHtml(item.parfum_code)}" value="${formatPriceInput(item.unit_price_cents)}" /></label>`
-            : `<span>${item.format_cl} cL · ${formatCurrency(item.unit_price_cents)} / bouteille</span>`;
-          return `<article class="v3CartLine">
-          <div class="v3CartLineName"><strong>${escapeHtml(item.parfum_code)} · ${escapeHtml(item.parfum_nom)}</strong>${priceDisplay}</div>
-          <div class="v3QtyControls" aria-label="Quantité ${escapeHtml(item.parfum_code)}">
-            <button type="button" data-quantity="-1" data-item-sku="${escapeHtml(item.sku_id)}" aria-label="Retirer une bouteille">−</button>
-            <strong>${item.quantity}</strong>
-            <button type="button" data-quantity="1" data-item-sku="${escapeHtml(item.sku_id)}" aria-label="Ajouter une bouteille">+</button>
-          </div>
-        </article>`;
+            ? '<label class="v3CartEditablePrice"><span>Prix unitaire (€)</span>' +
+              '<input type="text" inputmode="decimal" autocomplete="off" data-unit-price-sku="' +
+              escapeHtml(item.sku_id) + '" aria-label="Prix unitaire ' +
+              escapeHtml(item.parfum_code) + '" value="' + formatPriceInput(item.unit_price_cents) + '" /></label>'
+            : '<span>' + item.format_cl + ' cL · ' + formatCurrency(item.unit_price_cents) + ' / bouteille</span>';
+          return '<article class="v3CartLine"><div class="v3CartLineName"><strong>' +
+            escapeHtml(item.parfum_code) + ' · ' + escapeHtml(item.parfum_nom) + '</strong>' +
+            priceDisplay + '</div><div class="v3QtyControls" aria-label="Quantité ' +
+            escapeHtml(item.parfum_code) + '">' +
+            '<button type="button" data-quantity="-1" data-item-key="' + key +
+            '" data-item-sku="' + escapeHtml(item.sku_id) + '" aria-label="Retirer une bouteille">−</button>' +
+            '<strong>' + item.quantity + '</strong><button type="button" data-quantity="1" data-item-key="' +
+            key + '" data-item-sku="' + escapeHtml(item.sku_id) +
+            '" aria-label="Ajouter une bouteille">+</button></div></article>';
         }).join("");
       }
     }
@@ -573,11 +672,60 @@
     renderCart();
   };
 
-  const updateQuantity = (skuId, delta) => {
-    const item = state.items.find((entry) => itemKey(entry) === skuId);
+  const addBoxProduct = (skuId) => {
+    if (state.draftBox.length >= state.boxSize) return;
+    const product = state.catalogue.find((item) => String(item.sku_id) === String(skuId));
+    if (!product || Number(product.format_cl) !== 20 || !isTrue(product.composable_coffret, false)) return;
+    state.draftBox.push({
+      sku_id: String(product.sku_id),
+      parfum_code: String(product.parfum_code || ""),
+      parfum_nom: String(product.parfum_nom || product.parfum_code || ""),
+      format_cl: 20
+    });
+    setStatus("");
+    renderCart();
+  };
+
+  const addBoxToCart = () => {
+    const pricing = getBoxPricing(state.draftBox, state.boxSize);
+    if (!pricing) {
+      setStatus("Choisis la composition complète et vérifie l’offre active du coffret.", true);
+      return;
+    }
+    const itemId = "BOX_" + (window.crypto?.randomUUID?.() ||
+      Date.now() + "_" + Math.random().toString(36).slice(2, 10));
+    state.items.push({
+      item_id: itemId,
+      type: "box",
+      offre_id: String(pricing.offer.offre_id),
+      offre_libelle: String(pricing.offer.libelle || ("Coffret " + state.boxSize + " ×20 cL")),
+      format_cl: 20,
+      box_size: state.boxSize,
+      composition: state.draftBox.map((product) => ({ ...product })),
+      unit_price_cents: pricing.totalCents,
+      quantity: 1
+    });
+    state.draftBox = [];
+    setStatus(String(pricing.offer.libelle || "Coffret") + " ajouté au panier.");
+    renderCart();
+  };
+
+  const updateQuantity = (itemKeyValue, delta) => {
+    const item = state.items.find((entry) => itemKey(entry) === String(itemKeyValue));
     if (!item) return;
+    if (item.type === "box") {
+      if (delta > 0) state.items.push({
+        ...item,
+        item_id: "BOX_" + (window.crypto?.randomUUID?.() ||
+          Date.now() + "_" + Math.random().toString(36).slice(2, 10)),
+        composition: item.composition.map((product) => ({ ...product }))
+      });
+      else state.items = state.items.filter((entry) => itemKey(entry) !== String(itemKeyValue));
+      renderCart();
+      return;
+    }
     item.quantity += delta;
-    if (item.quantity <= 0) state.items = state.items.filter((entry) => itemKey(entry) !== skuId);
+    if (item.quantity <= 0) state.items = state.items.filter((entry) => itemKey(entry) !== String(itemKeyValue));
     renderCart();
   };
 
@@ -625,8 +773,47 @@
       updated_at: createdAt,
       sync_status: "pending"
     };
-    const lines = state.items.map((item, index) => {
-      const lineId = `${transactionId}_L${String(index + 1).padStart(2, "0")}`;
+    const saleComponents = [];
+    state.items.forEach((item) => {
+      if (item.type !== "box") {
+        saleComponents.push({ ...item });
+        return;
+      }
+      const offer = state.offers.find((candidate) =>
+        String(candidate.offre_id || "") === String(item.offre_id || "") &&
+        isTrue(candidate.actif, false) && normalize(candidate.type_offre) === "coffret"
+      );
+      const pricing = getBoxPricing(item.composition, item.box_size, offer);
+      if (!offer || !pricing || pricing.totalCents !== item.unit_price_cents) {
+        throw new Error("L’offre du coffret a changé ou sa composition est invalide. Recompose-le avant l’enregistrement.");
+      }
+      const basePerBottle = Math.floor(pricing.baseCents / item.box_size);
+      const baseRemainder = pricing.baseCents % item.box_size;
+      const supplementCode = normalize(offer.supplement_parfum_code);
+      const compositionLabel = item.composition.map((product) => product.parfum_code).join(" ");
+      item.composition.forEach((component, index) => {
+        const product = state.catalogue.find((candidate) =>
+          String(candidate.sku_id) === String(component.sku_id) &&
+          Number(candidate.format_cl) === 20 && isTrue(candidate.composable_coffret, false)
+        );
+        if (!product) throw new Error("Un composant du coffret n’est plus vendable pour la composition.");
+        const supplement = supplementCode && normalize(product.parfum_code) === supplementCode
+          ? pricing.supplementCents : 0;
+        saleComponents.push({
+          sku_id: String(product.sku_id),
+          parfum_code: String(product.parfum_code || ""),
+          parfum_nom: String(product.parfum_nom || product.parfum_code || ""),
+          format_cl: 20,
+          gamme_tarif: String(product.gamme_tarif || ""),
+          quantity: 1,
+          unit_price_cents: basePerBottle + (index < baseRemainder ? 1 : 0) + supplement,
+          offre_id: String(offer.offre_id),
+          note: String(offer.libelle || item.offre_libelle) + " · " + compositionLabel
+        });
+      });
+    });
+    const lines = saleComponents.map((item, index) => {
+      const lineId = transactionId + "_L" + String(index + 1).padStart(2, "0");
       const lineCents = item.unit_price_cents * item.quantity;
       return {
         ligne_id: lineId,
@@ -650,7 +837,7 @@
         cout_unitaire: 0,
         marge_brute_ligne: 0,
         source,
-        note: item.offre_id ? `Offre : ${item.offre_id}` : "Bouteille à l’unité",
+        note: item.note || (item.offre_id ? "Offre : " + item.offre_id : "Bouteille à l’unité"),
         created_at: createdAt,
         updated_at: createdAt
       };
@@ -727,6 +914,7 @@
       state.catalogue = [];
       state.offers = [];
       state.items = [];
+      state.draftBox = [];
       state.hasContext = false;
       const app = qs("#v3QuickSaleApp");
       if (app) app.hidden = true;
@@ -772,9 +960,34 @@
       if (button && !button.disabled) addProduct(button.dataset.addSku);
     });
     qs("#v3CartLines")?.addEventListener("click", (event) => {
-      const button = event.target?.closest?.("[data-quantity][data-item-sku]");
-      if (button) updateQuantity(button.dataset.itemSku, Number(button.dataset.quantity));
+      const button = event.target?.closest?.("[data-quantity][data-item-key]");
+      if (button) updateQuantity(button.dataset.itemKey, Number(button.dataset.quantity));
     });
+    qs("#v3ProductGrid")?.addEventListener("click", (event) => {
+      const button = event.target?.closest?.("[data-add-box-sku]");
+      if (button) addBoxProduct(button.dataset.addBoxSku);
+    });
+    qs("#v3BoxDraft")?.addEventListener("click", (event) => {
+      const button = event.target?.closest?.("[data-remove-box-index]");
+      if (!button) return;
+      state.draftBox.splice(Number(button.dataset.removeBoxIndex), 1);
+      renderCart();
+    });
+    qs("#v3AddBox")?.addEventListener("click", addBoxToCart);
+    document.querySelectorAll("[data-product-mode]").forEach((button) =>
+      button.addEventListener("click", () => {
+        state.productMode = button.dataset.productMode === "box" ? "box" : "unit";
+        state.draftBox = [];
+        renderCart();
+      }));
+    document.querySelectorAll("[data-box-size]").forEach((button) =>
+      button.addEventListener("click", () => {
+        const size = Number(button.dataset.boxSize);
+        if (![3, 6].includes(size) || !findBoxOffer(size)) return;
+        state.boxSize = size;
+        state.draftBox = [];
+        renderCart();
+      }));
     qs("#v3CartLines")?.addEventListener("change", (event) => {
       const input = event.target?.closest?.("[data-unit-price-sku]");
       if (!input) return;

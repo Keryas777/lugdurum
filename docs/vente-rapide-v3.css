@@ -64,3 +64,14 @@ body.v3QuickSaleLocalOnly #v3LocalOnlyError { display: block; }
   .v3ProductGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .v3SalePanel { padding: 20px; }
 }
+
+
+/* V3 coffret composer */
+.v3ProductModeTabs, .v3BoxSizeTabs { margin-top: 8px; }
+.v3SaleFormatTabs button:disabled { opacity: .45; cursor: not-allowed; }
+.v3BoxComposer { display: grid; gap: 9px; margin-top: 12px; padding: 13px; border: 1px solid var(--border); border-radius: 15px; background: #fffaf1; }
+.v3BoxComposer[hidden] { display: none; }
+.v3BoxProgress, .v3BoxPrice { margin: 0; color: var(--rum); font-weight: 800; }
+.v3BoxDraft { display: flex; flex-wrap: wrap; gap: 7px; }
+.v3BoxDraftChip { min-height: 40px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; background: #fffdf8; color: var(--text); font: inherit; font-weight: 700; }
+.v3BoxDraftChip span { margin-left: 5px; color: var(--rum); font-size: 1.2rem; }

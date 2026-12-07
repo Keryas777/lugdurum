@@ -9,6 +9,106 @@ const eventId = 'TEST_EVENT_PREPROD_01';
 const dayId = 'TEST_DAY_PREPROD_20261206_01';
 const stockId = 'TEST_STOCK_PREPROD_01';
 
+test('vente rapide V3 compose un coffret et écrit une ligne et un mouvement par bouteille', async ({ page }) => {
+  const cors = {
+    'access-control-allow-origin': appOrigin,
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    'access-control-allow-headers': 'authorization, content-type, x-request-id',
+    'access-control-max-age': '600',
+    vary: 'Origin'
+  };
+  await page.route('**/*', async route => {
+    const origin = new URL(route.request().url()).origin;
+    if (origin !== appOrigin && origin !== workerOrigin) {
+      await route.abort('blockedbyclient');
+      return;
+    }
+    await route.fallback();
+  });
+  await page.route(`${workerOrigin}/**`, async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: cors });
+      return;
+    }
+    if (url.pathname === '/api/v3/auth/login') {
+      await route.fulfill({
+        status: 200,
+        headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
+        body: JSON.stringify({
+          ok: true, access_token: accessToken, token_type: 'Bearer',
+          expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+          authenticated_user: { user_id: userId, nom: 'Préproduction', role: 'vendeur' }
+        })
+      });
+      return;
+    }
+    if (url.pathname === '/api/v3/vente-rapide-data') {
+      await route.fulfill({
+        status: 200,
+        headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
+        body: JSON.stringify({
+          ok: true, context_missing: false,
+          journee: { journee_id: dayId, mission_id: eventId, stock_mission_id: stockId, date: '2026-12-06', jour_label: 'J1', statut: 'en_cours' },
+          stockMission: { mission_id: stockId, nom: 'Stock de test', statut: 'pret' },
+          linkedDays: [], stock_by_sku: {},
+          catalogue: [{
+            sku_id: 'TEST_PE_20', parfum_code: 'PE', parfum_nom: 'Passion Exotique',
+            format_cl: 20, gamme_tarif: 'CLASSIQUE', vendable_seul: true,
+            composable_coffret: true, actif: true, visible_webapp: true, ordre_affichage: 1
+          }],
+          offresVente: [{
+            offre_id: 'TEST_BOX_3_20', libelle: 'Coffret test · 3 ×20 cL',
+            type_offre: 'coffret', format_cl: 20, quantite_bouteilles: 3,
+            prix_ttc: 39, prix_ht: 39, taux_tva: 0, actif: true,
+            supplement_parfum_code: 'PE', supplement_unitaire_ttc: 1.5
+          }],
+          transactions: [], resume: { ca_jour_ttc: 0, nb_transactions: 0, by_payment: {} }
+        })
+      });
+      return;
+    }
+    await route.fulfill({ status: 404, headers: { ...cors, 'content-type': 'application/json' }, body: '{"ok":false,"error":"not_found"}' });
+  });
+
+  await page.goto(`vente-rapide-v3.html?backend=v3&journee_id=${dayId}&stock_mission_id=${stockId}`);
+  await page.locator('#v3AuthUserId').fill(userId);
+  await page.locator('#v3AuthAccessKey').fill(accessKey);
+  await page.locator('#v3AuthSubmit').click();
+  await expect(page.locator('#v3QuickSaleApp')).toBeVisible();
+  await page.locator('[data-format="20"]').click();
+  await page.locator('[data-product-mode="box"]').click();
+  await expect(page.locator('[data-box-size="3"]')).toBeEnabled();
+  await page.locator('[data-box-size="3"]').click();
+  const component = page.locator('[data-add-box-sku="TEST_PE_20"]');
+  await component.click();
+  await component.click();
+  await component.click();
+  await expect(page.locator('#v3BoxProgress')).toContainText('3 / 3');
+  await expect(page.locator('#v3BoxPrice')).toContainText('43,50');
+  await page.locator('#v3AddBox').click();
+  await expect(page.locator('#v3CartTotal')).toContainText('43,50');
+  await page.locator('#v3SaveSale').click();
+  await expect(page.locator('#v3SaleStatus')).toContainText('en attente de synchronisation');
+  const persisted = await page.evaluate(async () => {
+    const db = window.LugdurumStorageV3.create();
+    const [transactions, lines, movements] = await Promise.all([
+      db.getAll('transactions'), db.getAll('ventes_lignes'), db.getAll('mouvements_stock')
+    ]);
+    return { transactions, lines, movements };
+  });
+  expect(persisted.transactions).toHaveLength(1);
+  expect(persisted.transactions[0]).toMatchObject({ total_catalogue_ttc: 43.5, mode_paiement: 'ESP' });
+  expect(persisted.lines).toHaveLength(3);
+  expect(persisted.lines.map(line => line.sku_id)).toEqual(['TEST_PE_20', 'TEST_PE_20', 'TEST_PE_20']);
+  expect(persisted.lines.map(line => line.offre_id)).toEqual(['TEST_BOX_3_20', 'TEST_BOX_3_20', 'TEST_BOX_3_20']);
+  expect(persisted.lines.every(line => line.quantite === 1 && line.prix_unitaire_ttc === 14.5)).toBe(true);
+  expect(persisted.lines.reduce((sum, line) => sum + line.total_catalogue_ligne_ttc, 0)).toBe(43.5);
+  expect(persisted.movements).toHaveLength(3);
+  expect(persisted.movements.reduce((sum, movement) => sum + movement.quantite, 0)).toBe(3);
+});
+
 test('vente rapide V3 lit le Worker puis enregistre une vente durable locale sans synchroniser ni lancer SumUp', async ({ page }) => {
   const calls = [];
   const requestedUrls = [];

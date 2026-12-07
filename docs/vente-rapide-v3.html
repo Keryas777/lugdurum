@@ -59,7 +59,7 @@
       </section>
 
       <main id="v3QuickSaleApp" class="v3QuickSaleApp" hidden>
-        <p class="v3SaleNotice"><strong>Préproduction V3 locale.</strong> La vente est d’abord conservée atomiquement dans IndexedDB. Le stock affiché est indicatif; le Worker le contrôle avant toute confirmation serveur. La synchronisation vers D1 n’est tentée qu’avec <code>sync=v3</code>. CB, paiement mixte et SumUp restent désactivés. Cet aperçu ne lance pas SumUp.</p>
+        <p class="v3SaleNotice"><strong>Préproduction V3 locale.</strong> La vente est d’abord conservée atomiquement dans IndexedDB. Le stock affiché est indicatif; le Worker le contrôle avant toute confirmation serveur. La synchronisation vers D1 n’est tentée qu’avec <code>sync=v3</code>. La CB externe et le paiement mixte enregistrent seulement un paiement déjà encaissé; aucun terminal ne s’ouvre. SumUp reste désactivé.</p>
         <button id="v3SaleLogout" class="v3SaleButton ghost v3SaleLogout" type="button">Fermer la session V3</button>
         <section class="v3SalePanel v3SaleContext" aria-labelledby="v3SaleContextTitle">
           <div>
@@ -79,8 +79,23 @@
             <button type="button" data-format="50" aria-pressed="true">50 cL</button>
             <button type="button" data-format="20" aria-pressed="false">20 cL</button>
           </div>
+          <div id="v3ProductModeTabs" class="v3SaleFormatTabs v3ProductModeTabs" role="group" aria-label="Type de vente 20 cL" hidden>
+            <button type="button" data-product-mode="unit" aria-pressed="true">Bouteilles à l’unité</button>
+            <button type="button" data-product-mode="box" aria-pressed="false">Composer un coffret</button>
+          </div>
+          <div id="v3BoxSizeTabs" class="v3SaleFormatTabs v3BoxSizeTabs" role="group" aria-label="Taille du coffret" hidden>
+            <button type="button" data-box-size="3" aria-pressed="true">Coffret 3 ×20 cL</button>
+            <button type="button" data-box-size="6" aria-pressed="false">Coffret 6 ×20 cL</button>
+          </div>
           <div id="v3ProductGrid" class="v3ProductGrid" aria-live="polite">
             <p class="v3SaleMuted">Connecte-toi pour charger le catalogue.</p>
+          </div>
+          <div id="v3BoxComposer" class="v3BoxComposer" hidden>
+            <p id="v3BoxProgress" class="v3BoxProgress">Composition : 0 bouteille</p>
+            <p id="v3BoxOfferInfo" class="v3SaleMuted"></p>
+            <div id="v3BoxDraft" class="v3BoxDraft" aria-live="polite"></div>
+            <p id="v3BoxPrice" class="v3BoxPrice" aria-live="polite">Choisis les bouteilles du coffret.</p>
+            <button id="v3AddBox" class="v3SaleButton primary" type="button" disabled>Ajouter le coffret au panier</button>
           </div>
         </section>
 
@@ -112,7 +127,7 @@
           </label>
           <p id="v3PaymentSummary" class="v3PaymentSummary" aria-live="polite">Ajoute des produits pour afficher la répartition.</p>
           <p id="v3PaymentError" class="v3PaymentError" role="alert" hidden></p>
-          <p class="v3SaleMuted">CB externe et paiements mixtes ne lancent aucun terminal. SumUp et tout paiement dans cette page restent désactivés.</p>
+          <p class="v3SaleMuted">La CB externe et les paiements mixtes enregistrent un moyen déjà encaissé. Aucun terminal ne s’ouvre; SumUp reste désactivé.</p>
           <button id="v3SaveSale" class="v3SaleButton primary v3SaveSale" type="button" disabled>Enregistrer la vente localement</button>
           <p id="v3SaleStatus" class="v3SaleStatus" role="status" aria-live="polite">Aucune vente locale enregistrée.</p>
         </section>

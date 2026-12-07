@@ -579,3 +579,24 @@ vente/frais. Le contrôle reproductible est fourni par
 depuis l'environnement du processus sans l'afficher. `BUSINESS_WRITE_ENABLED`
 a été activé uniquement le temps d'un test synthétique de frais (0 €), puis
 supprimé; `SALES_WRITE_ENABLED` n'a jamais été activé.
+
+
+### Composition de coffrets dans la vente rapide V3
+
+- La page V3 opt-in propose les coffrets actifs du catalogue D1 selon leur
+  format et leur nombre de bouteilles. Seuls les SKU marqués
+  `composable_coffret` peuvent entrer dans la composition; le mode bouteille
+  conserve le filtre `vendable_seul`.
+- Le tarif du coffret vient de l'offre active D1 (`type_offre=coffret`,
+  `format_cl`, `quantite_bouteilles`). Les suppléments par parfum sont
+  appliqués par bouteille composante à partir de
+  `supplement_parfum_code` et `supplement_unitaire_ttc`.
+- À l'enregistrement local, le coffret reste dans `detail_ticket` pour
+  préserver sa composition. Les `ventes_lignes` et mouvements de stock sont
+  ensuite produits pour chaque bouteille et son SKU réel; leur somme en
+  centimes correspond exactement au prix du coffret, même si le tarif de base
+  se répartit avec un reste d'un centime.
+- La route Worker/D1 reste le contrôle final du stock atomique. Un coffret ne
+  confirme jamais la vente à lui seul et n'ouvre aucun terminal de paiement.
+  Test navigateur : prix de base + supplément et trois lignes/mouvements par
+  SKU composant; aucune écriture D1 réelle n'est effectuée.
