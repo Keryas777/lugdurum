@@ -217,5 +217,4 @@ test.describe('clients V3 — shell PWA hors ligne', () => {
   expect(local.localKeys).toEqual([]);
   expect(calls.filter((call) => call.method === 'POST' && call.pathname !== '/api/v3/auth/login')).toHaveLength(0);
 });
-  });
-});
+  })
