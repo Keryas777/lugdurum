@@ -4,7 +4,7 @@ import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
 import { readDashboardSummary, readDashboardDetails } from "./dashboard-summary.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.35";
+const API_VERSION = "lugdurum-api-v3-dev.36";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
