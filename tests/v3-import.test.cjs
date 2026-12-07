@@ -250,10 +250,16 @@ test('keeps historical orphan references with a warning and redacts their values
   const plan = prepareImport({ input, importId: 'normalization:legacy-orphans' });
   assert.equal(plan.can_apply, true);
   assert.equal(plan.errors.length, 0);
-  assert.equal(plan.warnings.length, 2);
+  assert.equal(plan.warnings.length, 1);
   assert.ok(plan.warnings.every((warning) => warning.code === 'legacy_orphan_source_reference'));
-  assert.equal(JSON.stringify(plan.warnings).includes('USER_REMOVED_TEST'), false);
-  assert.equal(JSON.stringify(plan.warnings).includes('ORDER_REMOVED_TEST'), false);
+  const sourceWarningJson = JSON.stringify(plan.warnings);
+  assert.equal(sourceWarningJson.includes('USER_REMOVED_TEST'), false);
+  assert.equal(sourceWarningJson.includes('ORDER_REMOVED_TEST'), false);
+  const preflight = evaluatePreflight(plan, plan.preflight_queries.map(() => []));
+  assert.equal(preflight.ok, true);
+  assert.equal(preflight.missing_references.length, 0);
+  assert.equal(preflight.warnings.length, 1);
+  assert.equal(JSON.stringify(preflight.warnings).includes('USER_REMOVED_TEST'), false);
 
   const external = prepareImport({
     input: {
