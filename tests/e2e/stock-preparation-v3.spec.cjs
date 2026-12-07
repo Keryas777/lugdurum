@@ -316,5 +316,5 @@ test.describe('reprise du shell V3 hors ligne', () => {
   expect(saved.operations[0].payload.mission_stock.stock_prepare).toBe(true);
   expect(saved.localKeys).toEqual([]);
   expect(mock.calls.filter(call => call.method === 'POST').map(call => call.pathname)).toEqual(['/api/v3/auth/login', '/api/v3/auth/login']);
-}  });
+  });
 });
