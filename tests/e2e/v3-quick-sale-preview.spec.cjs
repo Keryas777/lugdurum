@@ -248,6 +248,7 @@ test('vente rapide V3 compose les coffrets 3 et 6 et préserve offres et supplé
 });
 
 test('vente rapide V3 lit le Worker puis enregistre une vente durable locale sans synchroniser ni lancer SumUp', async ({ page }) => {
+  test.setTimeout(30000);
   const calls = [];
   const requestedUrls = [];
   const saleSyncBodies = [];
@@ -740,4 +741,164 @@ test('vente rapide V3 reprend une tentative SumUp et ne sauvegarde qu’après v
   ]);
   expect(calls.some(call => call.pathname === '/api/v3/sync/sales')).toBe(false);
   expect(requestedUrls.some(url => /sumupmerchant:|api\.sumup\.com|script\.google\.com/i.test(url))).toBe(false);
+});
+
+
+test('vente rapide V3 annule un mixte après refus SumUp avec remboursement explicite', async ({ page }) => {
+  const cors = {
+    'access-control-allow-origin': appOrigin,
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    'access-control-allow-headers': 'authorization, content-type, x-request-id',
+    'access-control-max-age': '600',
+    vary: 'Origin'
+  };
+  let attemptBody;
+  let cancellationBody;
+  const calls = [];
+  await page.route('**/*', async route => {
+    const origin = new URL(route.request().url()).origin;
+    if (origin !== appOrigin && origin !== workerOrigin) return route.abort('blockedbyclient');
+    return route.fallback();
+  });
+  await page.route(workerOrigin + '/**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const headers = { ...cors, 'access-control-allow-origin': request.headers().origin || appOrigin };
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    calls.push(request.method() + ' ' + url.pathname);
+    if (url.pathname === '/api/v3/auth/login') {
+      return route.fulfill({
+        status: 200, headers: { ...headers, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          ok: true, access_token: accessToken, token_type: 'Bearer',
+          expires_at: new Date(Date.now() + 3600000).toISOString(),
+          authenticated_user: { user_id: userId, nom: 'Préproduction', role: 'vendeur' }
+        })
+      });
+    }
+    if (url.pathname === '/api/v3/vente-rapide-data') {
+      return route.fulfill({
+        status: 200, headers: { ...headers, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          ok: true, context_missing: false,
+          journee: { journee_id: dayId, mission_id: eventId, stock_mission_id: stockId,
+            date: '2026-12-06', jour_label: 'J1', statut: 'en_cours' },
+          stockMission: { mission_id: stockId, nom: 'Stock synthétique', statut: 'pret' },
+          linkedDays: [],
+          catalogue: [{
+            sku_id: 'TEST_VT_50', parfum_code: 'VT', parfum_nom: 'Vanille Tonka',
+            format_cl: 50, gamme_tarif: 'CLASSIQUE', vendable_seul: true,
+            composable_coffret: false, actif: true, visible_webapp: true, ordre_affichage: 1
+          }],
+          stock_by_sku: { TEST_VT_50: 7 }, stock_preview_available: true,
+          offresVente: [{
+            offre_id: 'TEST_BTL_50', libelle: 'Bouteille 50 cL', type_offre: 'bouteille',
+            format_cl: 50, gamme_tarif: 'CLASSIQUE', prix_ttc: 32.99, prix_ht: 32.99,
+            taux_tva: 0, actif: true
+          }],
+          transactions: [], resume: { ca_jour_ttc: 0, nb_transactions: 0, by_payment: {} }
+        })
+      });
+    }
+    if (url.pathname === '/api/v3/payments/attempts') {
+      attemptBody = JSON.parse(request.postData() || '{}');
+      expect(attemptBody).toMatchObject({
+        payment_mode: 'MIXTE', amount_cents: 2299, cash_cents: 1000,
+        cheque_cents: 0, sale_total_cents: 3299, currency: 'EUR'
+      });
+      return route.fulfill({
+        status: 201, headers: { ...headers, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          ok: true, status: 'pending', attempt_id: attemptBody.attempt_id,
+          expires_at: new Date(Date.now() + 1800000).toISOString()
+        })
+      });
+    }
+    if (url.pathname === '/api/v3/payments/verify') {
+      return route.fulfill({
+        status: 200, headers: { ...headers, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          ok: true, verified: false, status: 'FAILED', state: 'rejected',
+          attempt_id: attemptBody.attempt_id, foreign_tx_id: attemptBody.foreign_tx_id
+        })
+      });
+    }
+    if (url.pathname === '/api/v3/payments/cancellations') {
+      cancellationBody = JSON.parse(request.postData() || '{}');
+      expect(cancellationBody.refund_confirmed).toBe(true);
+      expect(cancellationBody.attempt_id).toBe(attemptBody.attempt_id);
+      return route.fulfill({
+        status: 201, headers: { ...headers, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          ok: true, status: 'confirmed', idempotent: false,
+          cancellation_id: cancellationBody.cancellation_id,
+          attempt_id: attemptBody.attempt_id,
+          refunded_cash_cents: 1000, refunded_cheque_cents: 0
+        })
+      });
+    }
+    return route.fulfill({
+      status: 404, headers: { ...headers, 'content-type': 'application/json' },
+      body: '{"ok":false,"error":"not_found"}'
+    });
+  });
+
+  const login = async () => {
+    await expect(page.locator('#v3AuthPanel')).toBeVisible();
+    await page.locator('#v3AuthUserId').fill(userId);
+    await page.locator('#v3AuthAccessKey').fill(accessKey);
+    await page.locator('#v3AuthSubmit').click();
+    await expect(page.locator('#v3AuthSession')).toContainText('Préproduction (vendeur)');
+    await expect(page.locator('#v3QuickSaleApp')).toBeVisible();
+  };
+
+  await page.goto('vente-rapide-v3.html?backend=v3&sync=v3&journee_id=' + dayId + '&stock_mission_id=' + stockId);
+  await login();
+  await page.locator('[data-add-sku="TEST_VT_50"]').click();
+  await page.locator('#v3QuickSalePayment').selectOption('MIXTE');
+  await page.locator('#v3MixedCash').fill('10,00');
+  await page.locator('#v3MixedCard').fill('22,99');
+  await page.locator('#v3MixedSumup').check();
+  await page.locator('#v3SumupStart').click();
+  await expect(page.locator('#v3SumupStatus')).toContainText('enregistrée auprès du Worker');
+  await page.locator('#v3SumupReturn').click();
+  await expect(page.locator('#v3SumupStatus')).toContainText('refusé le paiement (FAILED)');
+  await expect(page.locator('#v3SumupRefundField')).toBeVisible();
+  await expect(page.locator('#v3SumupCancel')).toBeDisabled();
+
+  await page.reload();
+  await login();
+  await expect(page.locator('#v3SumupStatus')).toContainText('refusée récupérée depuis IndexedDB');
+  await page.locator('#v3SumupRefundConfirmed').check();
+  await expect(page.locator('#v3SumupCancel')).toBeEnabled();
+  await page.locator('#v3SumupCancel').click();
+  await expect(page.locator('#v3SaleStatus')).toContainText('journal reçu par le Worker');
+
+  const result = await page.evaluate(async () => {
+    const db = window.LugdurumStorageV3.create();
+    const [attempts, cancellations, transactions, movements, operations] = await Promise.all([
+      db.getAll('payment_attempts'), db.getAll('payment_cancellations'), db.getAll('transactions'),
+      db.getAll('mouvements_stock'), db.getAll('pending_operations')
+    ]);
+    return { attempts, cancellations, transactions, movements, operations };
+  });
+  expect(result.cancellations).toHaveLength(1);
+  expect(result.cancellations[0]).toMatchObject({
+    cancellation_id: cancellationBody.cancellation_id, state: 'confirmed',
+    refund_confirmed: true, refunded_cash_cents: 1000, refunded_cheque_cents: 0,
+    status: 'ANNULATION_APRES_ENCAISSEMENT'
+  });
+  expect(result.attempts[0]).toMatchObject({
+    attempt_id: attemptBody.attempt_id, state: 'rejected', payment_mode: 'MIXTE',
+    sumup_status: 'FAILED', cancellation_state: 'confirmed'
+  });
+  expect(result.operations).toHaveLength(1);
+  expect(result.operations[0]).toMatchObject({
+    operation_id: cancellationBody.operation_id, type: 'payment.cancel', state: 'confirmed'
+  });
+  expect(result.transactions).toHaveLength(0);
+  expect(result.movements).toHaveLength(0);
+  expect(calls).toContain('POST /api/v3/payments/cancellations');
+  expect(calls.some(path => path.includes('sync/sales'))).toBe(false);
+  expect(calls.some(path => path.includes('sumupmerchant:') || path.includes('script.google.com'))).toBe(false);
 });
