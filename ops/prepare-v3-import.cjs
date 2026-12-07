@@ -308,14 +308,15 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
     batches.push(allStatements.slice(offset, offset + size));
   }
   const record_batches = [];
+  const recordBatchSize = Math.min(size, 50);
   for (const report of tableReports) {
     const records = sourceRecordsByTable.get(report.table) || [];
-    for (let offset = 0; offset < records.length; offset += size) {
-      const batchIndex = Math.floor(offset / size);
+    for (let offset = 0; offset < records.length; offset += recordBatchSize) {
+      const batchIndex = Math.floor(offset / recordBatchSize);
       record_batches.push({
         table: report.table,
         batch_index: batchIndex,
-        records: records.slice(offset, offset + size).map(({ row, record }) => ({
+        records: records.slice(offset, offset + recordBatchSize).map(({ row, record }) => ({
           source_row_number: row,
           record
         }))
