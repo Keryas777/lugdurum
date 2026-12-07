@@ -125,7 +125,8 @@
             <p class="v3SaleMuted">Répartis exactement le total entre au moins deux moyens.</p>
             <label class="v3SaleField"><span>Espèces (€)</span><input id="v3MixedCash" data-v3-payment-input type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" /></label>
             <label class="v3SaleField"><span>Chèque (€)</span><input id="v3MixedCheque" data-v3-payment-input type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" /></label>
-            <label class="v3SaleField"><span>CB externe (€)</span><input id="v3MixedCard" data-v3-payment-input type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" /></label>
+            <label class="v3SaleField"><span>CB (€)</span><input id="v3MixedCard" data-v3-payment-input type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" /></label>
+            <label id="v3MixedSumupField" class="v3ExternalPaymentField"><input id="v3MixedSumup" data-v3-payment-input type="checkbox" /><span>Faire vérifier la part CB par SumUp (préproduction simulée).</span></label>
           </div>
           <label id="v3ExternalPaymentField" class="v3ExternalPaymentField" hidden>
             <input id="v3ExternalPaymentConfirmed" data-v3-payment-input type="checkbox" />
@@ -138,6 +139,10 @@
             <p id="v3SumupStatus" class="v3SumupStatus" role="status" aria-live="polite">La tentative SumUp sera conservée dans IndexedDB avant son enregistrement Worker.</p>
             <button id="v3SumupStart" class="v3SaleButton ghost" type="button">Créer la tentative V3 (sans terminal)</button>
             <button id="v3SumupReturn" class="v3SaleButton ghost" type="button" hidden>Simuler le retour et vérifier</button>
+            <label id="v3SumupRefundField" class="v3ExternalPaymentField" hidden><input id="v3SumupRefundConfirmed" data-v3-payment-input type="checkbox" /><span>Je confirme avoir rendu au client les espèces et/ou le chèque déjà encaissés.</span></label>
+            <button id="v3SumupCancel" class="v3SaleButton ghost" type="button" hidden disabled>Confirmer le remboursement et annuler</button>
+            <button id="v3SumupCancelRetry" class="v3SaleButton ghost" type="button" hidden>Réessayer l’envoi du journal</button>
+            <p id="v3SumupCancelStatus" class="v3SumupStatus" role="status" aria-live="polite"></p>
           </div>
           <p class="v3SaleMuted">Une bouteille 20 cL peut être offerte depuis le panier; elle reste décomptée du stock. La remise globale est saisie avant encaissement. La CB externe et les paiements mixtes consignent seulement un moyen déjà encaissé; SumUp suit un parcours de préproduction simulé, sans ouverture de terminal.</p>
           <button id="v3SaveSale" class="v3SaleButton primary v3SaveSale" type="button" disabled>Enregistrer la vente localement</button>
