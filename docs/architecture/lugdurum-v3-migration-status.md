@@ -1,31 +1,43 @@
 # État de la migration Lugdurum V3 — 7 décembre 2026
 
-## Checkpoint actuel — Worker .37 en préproduction
+## Checkpoint actuel — parcours V3 de préparation stock en cours de validation
 
-PR #78 reste ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-indexeddb-d1`; base `main`. Code candidat testé : `18c35df346d42961e2d636246c1e60c72ad77610`. Dernier commit de documentation précédent : `bf9ab3da3510b7709f5670686b9aacdba81309d8`.
+PR #78 reste ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-indexeddb-d1`; candidat de code courant : `4bcc71e0b11f1ac41cf603af9d7a4d3cb06c3f70`. Aucun changement n'a été fait dans `main`.
 
-- Le lot .37 du Worker ajoute la création admin de mission de stock, l'association de journées non affectées, les reports vers des journées supplémentaires sans mouvement dupliqué et les mouvements `REAPPROVISIONNEMENT`. Les tests de bundle stock vérifient aussi l'édition d'un mouvement PREPARATION existant sous révision optimiste.
-- CI migration `47890057718` : **419/419 tests métier** réussis. L'étape santé a échoué avant déploiement car le Worker était encore en .36; le candidat .37 a été déployé ensuite et doit être revalidé par la CI suivante.
-- Vente rapide `47890057791`, simulation Apps Script sans écriture `47890058013` et smoke lecture seule `47890058027` réussis. E2E multi-navigateurs `47890057684` encore en cours au moment de ce checkpoint.
-- Worker `lugdurum-api-v3-dev`, compte `lugdurum@gmail.com` : déploiement `08768c55-f70e-4a38-ab0b-03fcff6e5809`, version `2112b61e-e94d-4f31-ab2f-49daad599012`, **100 %**. Bindings relus : `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT`; seul secret `AUTH_SECRET`; aucun gate d'écriture métier ou paiement.
-- D1 `lugdurum-v3-dev`, relue exclusivement par SELECT : **38 tables applicatives**, migration `0005`; contrôle `changed_db=false`, `rows_written=0`. Aucun import ni enregistrement métier.
-- Production, Google Sheets et Apps Script inchangés; aucun paiement, dépense ou déploiement de production.
+### État réel vérifié
 
-## Reprise exacte
+- PR #78 est ouverte, marquée brouillon, non fusionnée.
+- Worker `lugdurum-api-v3-dev.37` vérifié en health CI : HTTP 200, environnement `development`, D1 `0005` prête. Déploiement Cloudflare Lugdurum à 100 % : `08768c55-f70e-4a38-ab0b-03fcff6e5809`, version `2112b61e-e94d-4f31-ab2f-49daad599012`.
+- Connexion Cloudflare relue : `lugdurum@gmail.com`. D1 `lugdurum-v3-dev` vérifiée exclusivement par SELECT : 39 tables au total, dont 38 applicatives et `schema_versions`; migrations `0001` à `0005`. Résultat D1 : `changed_db=false`, `rows_written=0`.
+- CI migration `47897016181` réussie : syntaxe, génération déterministe du schéma, tests métier V2/V3 et health Worker.
+- Vente rapide `47897016172`, Apps Script simulé sans écriture `47897016269` et workflow smoke lecture seule `47897016210` terminés avec succès. Le résultat du smoke ne vaut pas preuve de login réel si les secrets synthétiques ne sont pas configurés.
+- E2E multi-navigateurs `47897016148` en cours au dernier contrôle. Le nouveau fichier de tests inclut la préparation multi-évènements, le report sans mouvement, le réapprovisionnement ciblé, le verrouillage vendeur et la reprise hors ligne.
 
-1. Terminer l'E2E `47890057684` et consigner le total réel ainsi que les navigateurs.
-2. Relancer la CI après ce checkpoint; vérifier les 419 tests, health HTTP 200 / API .37 / D1 0005 et les workflows annexes. Le health précédent reflétait l'ancien Worker .36 avant le déploiement .37.
-3. Implémenter le parcours utilisateur V3 de préparation de stock sur IndexedDB, accessible depuis l'accueil V3, sans appeler Apps Script/localStorage. Couvrir préparation/réédition, création mission, association multi-évènements, report sans mouvement, réapprovisionnement et reprise hors ligne. Les écritures D1 restent verrouillées.
-4. Poursuivre ensuite la gestion V3 des évènements/journées, les conflits et documents, puis l'import/réconciliation, le benchmark V2/V3 et la procédure de rollback. Actualiser ces fichiers à chaque jalon.
+### Parcours stock V3 ajouté
 
-## Contraintes permanentes
+- `preparation-stock-v3.html` est accessible depuis le lien de l'accueil V3 local; la page reste opt-in sur `localhost` ou `127.0.0.1` avec `?backend=v3`.
+- La session doit être administrateur avant toute lecture. La page lit par pagination le catalogue, les missions stock, les journées, les évènements et les mouvements via le Worker, puis garde le cache et les changements dans IndexedDB.
+- Préparation, correction, report et réapprovisionnement sont groupés dans une opération locale `stock-preparation.save`. Aucun POST de synchronisation n'est envoyé par la page; le verrou D1 du Worker reste fermé. Le service worker précache uniquement le shell statique.
+- Correctifs du commit `4bcc71e` : la préparation initiale est verrouillée dès qu'une mission ou journée liée a démarré; le réapprovisionnement exige une seule journée et utilise cette journée comme cible; les doublons de préparations actives sont annulés dans le bundle local avant synchronisation.
+- Aucun paiement, dépense, écriture métier D1, changement de Google Sheets, redéploiement Apps Script ou changement de production.
 
-- Ne pas fusionner dans `main`, publier GitHub Pages ni modifier la production.
+### Reprise exacte
+
+1. Suivre le workflow navigateur `47897016148` jusqu'à son terme; vérifier les nouveaux cas stock sur WebKit iPhone, Chromium mobile et desktop, corriger toute régression.
+2. Actualiser ce checkpoint et la matrice avec le nombre réel de tests; ne pas présenter les opérations locales comme synchronisées dans D1.
+3. Continuer les domaines non terminés de la matrice : gestion des évènements/journées et conflits, synchronisation synthétique, clients/commandes/documents, recettes/cuvées/matières, import/réconciliation, benchmark V2/V3, installation PWA complète et rollback.
+4. Maintenir les consignes de reprise et les résultats dans ce dépôt après chaque jalon.
+
+### Contraintes permanentes
+
+- Ne pas fusionner dans `main`, publier GitHub Pages ou modifier la production.
 - Ne pas modifier Google Sheets ni redéployer Apps Script.
-- Aucun paiement réel, aucune dépense, aucun gate de vente/métier/paiement/production ouvert.
+- Aucun paiement réel, aucune dépense, aucun gate métier/paiement/production ouvert.
 - Utiliser uniquement Cloudflare Lugdurum (`lugdurum@gmail.com`), Worker `lugdurum-api-v3-dev`, D1 `lugdurum-v3-dev`; jamais le compte Cloudflare MSF.
-- Tester les bundles métier sur fixtures/SQLite isolées; ne pas écrire de données métier en D1 de préproduction.
-- Continuer sans validation intermédiaire jusqu'à une V3 complète, testée, documentée et disponible en préproduction. La mise en production reste la seule validation humaine.
+- Utiliser des fixtures/SQLite isolées pour les essais de bundles; ne pas écrire de données métier dans la D1 de préproduction.
+- Continuer sans validation intermédiaire. Seule la mise en production attend la validation humaine.
+
+## Jalons précédents
 
 ## Lot .46a — interfaces, créations locales et shell hors ligne
 

@@ -61,7 +61,7 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 | `POST /api/v3/sync/sales` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Accepte `operation_id`, `transaction`, `lines` et, pour SumUp, `payment_attempt_id`. Le Worker écrit transaction, lignes, mouvements dérivés, consommation de preuve vérifiée et curseur de changement dans un batch atomique. Une tentative non vérifiée, déjà consommée ou discordante est refusée. |
 | `POST /api/v3/sync/fees` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Upsert idempotent d'un frais attribué à l'utilisateur authentifié, avec `expected_revision`, contrôle du contexte évènement/journée/stock et journal de changement atomique. Accepte l'alias V2 `montant` ou le champ canonique `montant_ttc`, en rejetant deux montants contradictoires. |
 | `POST /api/v3/sync/closures` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit le snapshot de clôture, les mouvements de comptage, la journée et la mission de stock dans un batch D1 idempotent et protégé par révisions. |
-| `POST /api/v3/sync/stock-preparation` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit en batch D1 atomique et idempotent. Un administrateur peut créer une mission à révision 0 et rattacher des journées non affectées; une mission partagée peut couvrir plusieurs évènements. Accepte `PREPARATION` et `REAPPROVISIONNEMENT`; un report n'envoie aucun mouvement. Vérifie les révisions, les relations journée/évènement/stock, les statuts ouverts et l'unicité d'une préparation par SKU tout en autorisant l'édition du mouvement portant le même identifiant. Gate métier fermé. |
+| `POST /api/v3/sync/stock-preparation` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit en batch D1 atomique et idempotent. Un administrateur peut créer une mission à révision 0 et rattacher des journées non affectées; une mission partagée peut couvrir plusieurs évènements. Accepte `PREPARATION` et `REAPPROVISIONNEMENT`; un report n'envoie aucun mouvement. Vérifie révisions, relations jour/évènement/stock, statuts ouverts et unicité des préparations actives par SKU; les lignes annulées `annule/annulee` à quantité zéro ne comptent pas comme préparation active. Gate métier fermé. |
 | `POST /api/v3/sync/production` | Administrateur authentifié; `ENVIRONMENT=development` et `PRODUCTION_WRITE_ENABLED=true` requis | Accepte `operation_id`, `bundle_type` (`recipe`, `cuvee`, `materials`) et 1 à 40 lignes allowlistées avec `expected_revision`; limite le corps à 192 Kio. Vérifie les colonnes et révisions; lie matière/lot/mouvement d’achat et cuvée/consommation/lot/mouvement négatif; la quantité restante doit correspondre au solde serveur. Batch atomique, rejeu idempotent; gate fermé par défaut. |
 | `POST /api/v3/sync/event-plans` | Administrateur authentifié ; écriture aussi verrouillée par environnement | Écrit une inscription, son évènement confirmé éventuel et les journées prévues/annulées dans un batch D1 idempotent, avec révisions explicites. Une création d'évènement requiert une inscription acceptée ; une journée déjà affectée au stock, commencée ou clôturée ne peut pas être écrasée. |
 | `POST /api/v3/sync/clients` | Administrateur authentifié ; développement seulement avec `CLIENTS_WRITE_ENABLED=true` | Upsert idempotent d'une fiche client avec `operation_id`, les colonnes exactes de l'onglet V2 `clients` et `expected_revision`. Le client, le reçu d'idempotence et le journal de changement sont écrits atomiquement. La route est fermée par défaut. |
@@ -451,27 +451,52 @@ et le vendeur doit les resynchroniser après retour du réseau.
   La route reste verrouillée par `BUSINESS_WRITE_ENABLED` et n'est pas utilisée
   par la page V2.
 
-### Synchronisation d'une préparation de stock
+### Préparation stock V3 et synchronisation
 
-- `LugdurumAPI.saveStockPreparationBundleV3(bundle)` persiste en une seule
-  transaction IndexedDB la mission de stock, les journées éventuellement
-  passées à « prêt », les mouvements de préparation et l'opération
-  `stock-preparation.save`. Sans jeton disponible, le lot reste durablement en
-  attente locale.
+- `preparation-stock-v3.html?backend=v3` est un aperçu local opt-in accessible
+  seulement sur `localhost` ou `127.0.0.1`. Le rôle admin est exigé avant
+  toute lecture. La page récupère par pagination catalogue, missions stock,
+  journées, évènements et mouvements avec leurs révisions.
+- Le cache et les modifications sont écrits dans IndexedDB. Chaque brouillon,
+  validation, report ou réapprovisionnement est une opération atomique
+  `stock-preparation.save`. La page ne déclenche pas de POST métier; une ligne
+  en attente n'est jamais présentée comme confirmée dans D1. Le shell public est
+  précaché par le service worker, tandis que les données restent dans IndexedDB.
+- Une mission de stock peut réunir des journées de plusieurs évènements :
+  `journees_vente.mission_id` garde l'évènement d'origine et
+  `journees_vente.stock_mission_id` porte la mission de stock. Le report ajoute
+  seulement le lien de journée et n'ajoute pas de mouvement.
+- La préparation initiale est bloquée après le démarrage d'une mission ou d'une
+  journée liée. Le réapprovisionnement doit désigner exactement une journée,
+  qui devient la cible des mouvements `REAPPROVISIONNEMENT`. Les doublons
+  historiques de `PREPARATION` sont annulés dans le bundle de correction afin
+  de préserver une seule préparation active par SKU.
+- Le stockage local peut coalescer une opération encore en attente ou bloquée
+  uniquement par `business_write_disabled`; il conserve l'identifiant
+  d'opération et les révisions optimistes. Les autres conflits ne sont pas
+  écrasés.
+
+### Synchronisation D1 d'une préparation de stock
+
+- `LugdurumAPI.saveStockPreparationBundleV3(bundle)` et
+  `LugdurumStorageV3.persistStockPreparationBundle(bundle, operation)`
+  regroupent en une transaction IndexedDB la mission de stock, les journées,
+  les mouvements et l'opération `stock-preparation.save`. Sans jeton
+  disponible, le lot reste durablement en attente locale.
 - Le Worker n'écrit que dans `missions_stock`, `journees_vente` et
-  `mouvements_stock`. Il exige une mission de stock ouverte, des identifiants
-  stables, des quantités entières non négatives, le type `PREPARATION` et le
-  sens `ENTREE`; un mouvement annulé doit porter une quantité nulle. Chaque
-  journée et chaque mouvement doivent être rattachés à la mission de stock.
-- Le contexte serveur vérifie que le vendeur est autorisé sur chaque journée
-  modifiée. Les révisions de mission, journée et mouvement empêchent une
-  préparation ancienne d'écraser les changements reçus entre-temps. Les
-  enregistrements et le journal différentiel sont écrits dans un unique batch
-  D1; un échec du journal annule le lot entier.
-- Le Worker renvoie les révisions attribuées; IndexedDB confirme ensemble les
-  lignes et la file. Un rejeu du même `operation_id` et du même contenu retourne
-  la confirmation existante. La route reste sous `BUSINESS_WRITE_ENABLED` et
-  la page de préparation n'est pas encore basculée.
+  `mouvements_stock`. Il exige une mission ouverte, des identifiants stables,
+  des révisions explicites et des quantités entières bornées. Les mouvements
+  `PREPARATION` et `REAPPROVISIONNEMENT` ont le sens `ENTREE`; une ligne
+  annulée `annule/annulee` a une quantité zéro et n'est pas comptée pour
+  l'unicité du SKU.
+- Le contexte serveur vérifie le lien entre chaque journée, son évènement
+  d'origine et la mission de stock, ainsi que l'autorisation du vendeur sur
+  chaque journée. Les révisions évitent qu'un lot ancien écrase un changement
+  concurrent.
+- Les écritures et le journal différentiel sont atomiques. Le Worker renvoie les
+  révisions attribuées; IndexedDB confirme ensemble les lignes et la file. Un
+  rejeu du même `operation_id` et contenu retourne la confirmation existante.
+  La route reste sous `BUSINESS_WRITE_ENABLED`, absent en préproduction.
 
 ### Synchronisation inscription, évènement et journées
 
