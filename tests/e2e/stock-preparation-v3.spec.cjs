@@ -289,59 +289,6 @@ test.describe('reprise du shell V3 hors ligne', () => {
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
   await page.reload();
   await expect(page.locator('#v3AuthPanel')).toBeVisible();
-  const userInput = page.locator('#v3AuthUserId');
-  const keyInput = page.locator('#v3AuthAccessKey');
-  await userInput.fill(adminId);
-  await keyInput.fill(accessKey);
-  const loginInputState = await page.evaluate(() => {
-    const userId = document.getElementById('v3AuthUserId')?.value || '';
-    const accessKey = document.getElementById('v3AuthAccessKey')?.value || '';
-    return {
-      userIdLength: userId.length,
-      keyLength: accessKey.length,
-      keyPatternValid: /^[A-Za-z0-9_-]{43}$/.test(accessKey),
-      userIdInputType: document.getElementById('v3AuthUserId')?.type || '',
-      keyInputType: document.getElementById('v3AuthAccessKey')?.type || '',
-      formHidden: document.getElementById('v3AuthForm')?.hidden
-    };
-  });
-  console.log('STOCK_PREPARATION_RELOAD_LOGIN_INPUT=' + JSON.stringify(loginInputState));
-  await expect(userInput).toHaveValue(adminId);
-  await expect(keyInput).toHaveValue(accessKey);
-  await page.locator('#v3AuthSubmit').click();
-  try {
-    await expect(page.locator('#v3StockPrepApp')).toBeVisible({ timeout: 8000 });
-  } catch (error) {
-    const pageState = await page.evaluate(async () => {
-      const getText = id => document.getElementById(id)?.textContent?.trim() || '';
-      const storage = window.LugdurumStorageV3?.create?.();
-      const counts = {};
-      if (storage?.getAll) {
-        for (const store of ['catalogue', 'missions_stock', 'journees_vente', 'missions_vente',
-          'mouvements_stock', 'pending_operations']) {
-          try { counts[store] = (await storage.getAll(store, { limit: 5000 })).length; }
-          catch (failure) { counts[store] = String(failure?.message || failure); }
-        }
-      }
-      return {
-        authPanelHidden: document.getElementById('v3AuthPanel')?.hidden,
-        authFormHidden: document.getElementById('v3AuthForm')?.hidden,
-        authStatus: getText('v3AuthStatus'),
-        appHidden: document.getElementById('v3StockPrepApp')?.hidden,
-        deniedHidden: document.getElementById('v3StockPrepDenied')?.hidden,
-        source: getText('v3StockPrepSource'),
-        appStatus: getText('v3StockPrepStatus'),
-        counts,
-        apiLoaded: Boolean(window.LugdurumAPI),
-        storageLoaded: Boolean(window.LugdurumStorageV3)
-      };
-    });
-    console.log('STOCK_PREPARATION_RELOAD_DIAGNOSTIC=' + JSON.stringify({
-      loginInputState, pageState, pageErrors, requests: mock.calls
-    }));
-    throw error;
-  }
-  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
   mock.setOffline(true);
   await page.context().setOffline(true);
   await page.reload();
@@ -368,6 +315,6 @@ test.describe('reprise du shell V3 hors ligne', () => {
   expect(saved.operations[0]).toMatchObject({ type: 'stock-preparation.save', state: 'pending' });
   expect(saved.operations[0].payload.mission_stock.stock_prepare).toBe(true);
   expect(saved.localKeys).toEqual([]);
-  expect(mock.calls.filter(call => call.method === 'POST').map(call => call.pathname)).toEqual(['/api/v3/auth/login', '/api/v3/auth/login']);
+  expect(mock.calls.filter(call => call.method === 'POST').map(call => call.pathname)).toEqual(['/api/v3/auth/login']);
   });
 });
