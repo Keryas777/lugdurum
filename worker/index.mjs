@@ -3,7 +3,7 @@ import { buildHomeDataResponse_ } from "./home-data.mjs";
 import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.26";
+const API_VERSION = "lugdurum-api-v3-dev.27";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -1530,9 +1530,13 @@ function saleContextGuardSql() {
       AND lower(coalesce(j.statut,'')) NOT LIKE '%clotur%'
       AND lower(coalesce(j.statut,'')) NOT LIKE '%annul%'
       AND coalesce(j.closed_at,'') = ''
-      AND EXISTS (
-        SELECT 1 FROM json_each(CASE WHEN json_valid(j.vendeurs_autorises) THEN j.vendeurs_autorises ELSE '[]' END) vendor
-        WHERE coalesce(json_extract(vendor.value,'$.user_id'), vendor.value) = ?
+      AND (
+        EXISTS (
+          SELECT 1 FROM json_each(CASE WHEN json_valid(j.vendeurs_autorises) THEN j.vendeurs_autorises ELSE '[]' END) vendor
+          WHERE coalesce(json_extract(vendor.value,'$.user_id'), vendor.value) = ?
+        )
+        OR (NOT json_valid(j.vendeurs_autorises)
+          AND trim(coalesce(j.vendeurs_autorises,'')) = u.user_id)
       )
       AND s.mission_id = ?
       AND lower(coalesce(s.statut,'')) NOT LIKE '%clotur%'

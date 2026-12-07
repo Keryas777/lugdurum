@@ -1506,6 +1506,23 @@ test('sale write route stays disabled unless the isolated development gate is en
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?').get('TEST_TX_V3_002').n, 0);
 });
 
+test('sale context accepts an exact legacy scalar seller assignment only', async () => {
+  const authorized = await saleHarness();
+  authorized.database.prepare('UPDATE journees_vente SET vendeurs_autorises=? WHERE journee_id=?')
+    .run('TEST_USER_JEROME', 'TEST_DAY_20261205');
+  const accepted = await authorized.post(authorized.body());
+  assert.equal(accepted.status, 201, authorized.env.DB.lastBatchError || 'exact legacy seller was rejected');
+
+  const denied = await saleHarness();
+  denied.database.prepare('UPDATE journees_vente SET vendeurs_autorises=? WHERE journee_id=?')
+    .run('ANOTHER_SYNTHETIC_USER', 'TEST_DAY_20261205');
+  const rejected = await denied.post(denied.body());
+  assert.equal(rejected.status, 409);
+  assert.equal((await rejected.json()).error, 'sale_context_not_valid');
+  assert.equal(denied.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?')
+    .get('TEST_TX_V3_002').n, 0);
+});
+
 test('sale bundle writes transaction, lines, movements, idempotency and change cursor atomically', async () => {
   const h = await saleHarness();
   const first = await h.post(h.body());

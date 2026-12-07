@@ -31,7 +31,7 @@ async function main() {
   const health = await request("/api/v3/health");
   assert(health.response.status === 200 &&
     health.payload?.environment === "development" &&
-    health.payload?.api_version === "lugdurum-api-v3-dev.26" &&
+    health.payload?.api_version === "lugdurum-api-v3-dev.27" &&
     health.payload?.schema_version === "0005" &&
     health.payload?.database === "ready", "Worker/D1 preflight failed");
 
