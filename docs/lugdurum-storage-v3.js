@@ -2,7 +2,7 @@
   "use strict";
 
   const DEFAULT_DATABASE_NAME = "lugdurum-v3";
-  const DATABASE_VERSION = 2;
+  const DATABASE_VERSION = 3;
 
   const ENTITY_STORES = Object.freeze({
     utilisateurs: { keyPath: "user_id", indexes: [] },
@@ -37,6 +37,7 @@
   const TECHNICAL_STORES = Object.freeze({
     pending_operations: { keyPath: "operation_id", indexes: ["state", "created_at", "next_attempt_at", "type"] },
     payment_attempts: { keyPath: "attempt_id", indexes: ["transaction_id", "state", "created_at"] },
+    payment_cancellations: { keyPath: "cancellation_id", indexes: ["attempt_id", "state", "created_at"] },
     legacy_imports: { keyPath: "storage_key", indexes: ["state", "imported_at"] },
     migration_state: { keyPath: "key", indexes: ["state"] },
     sync_meta: { keyPath: "key", indexes: [] }
@@ -367,7 +368,11 @@
               priorAttempt.user_id === String(sale.user_id || "") && priorAttempt.mission_id === String(sale.mission_id || "") &&
               priorAttempt.journee_id === String(sale.journee_id || "") &&
               priorAttempt.stock_mission_id === String(sale.stock_mission_id || "") &&
-              Number(priorAttempt.amount_cents) === expectedCents && priorAttempt.currency === "EUR";
+              Number(priorAttempt.amount_cents) === expectedCents && priorAttempt.currency === "EUR" &&
+              priorAttempt.payment_mode === mode &&
+              Number(priorAttempt.cash_cents || 0) === saleCents(sale.montant_esp) &&
+              Number(priorAttempt.cheque_cents || 0) === saleCents(sale.montant_chq) &&
+              Number(priorAttempt.sale_total_cents || priorAttempt.amount_cents) === saleCents(sale.total_encaisse_ttc);
             if (!matchingAttempt) {
               failure = makeError("InvalidStateError", "La tentative vérifiée ne correspond pas au montant ou au contexte de la vente.");
               try { idbTransaction.abort(); } catch {}
@@ -418,6 +423,23 @@
       if (!Number.isSafeInteger(attempt.amount_cents) || attempt.amount_cents < 1 || attempt.amount_cents > 1000000) {
         throw new TypeError("Montant de tentative invalide.");
       }
+      attempt.payment_mode = String(attempt.payment_mode || "CB").trim().toUpperCase();
+      if (!["CB", "MIXTE"].includes(attempt.payment_mode)) throw new TypeError("Mode de paiement SumUp invalide.");
+      attempt.cash_cents = Number(attempt.cash_cents || 0);
+      attempt.cheque_cents = Number(attempt.cheque_cents || 0);
+      attempt.sale_total_cents = Number(attempt.sale_total_cents || attempt.amount_cents);
+      if (![attempt.cash_cents, attempt.cheque_cents, attempt.sale_total_cents].every(Number.isSafeInteger) ||
+          attempt.cash_cents < 0 || attempt.cheque_cents < 0 || attempt.sale_total_cents < 1 ||
+          attempt.sale_total_cents > 1000000) throw new TypeError("Répartition de tentative SumUp invalide.");
+      if (attempt.payment_mode === "CB" &&
+          (attempt.cash_cents !== 0 || attempt.cheque_cents !== 0 || attempt.sale_total_cents !== attempt.amount_cents)) {
+        throw new TypeError("Répartition CB SumUp incohérente.");
+      }
+      if (attempt.payment_mode === "MIXTE" &&
+          (attempt.cash_cents + attempt.cheque_cents + attempt.amount_cents !== attempt.sale_total_cents ||
+           attempt.cash_cents + attempt.cheque_cents <= 0)) {
+        throw new TypeError("Répartition mixte SumUp incohérente.");
+      }
       attempt.currency = String(attempt.currency || "").toUpperCase();
       if (attempt.currency !== "EUR") throw new TypeError("La devise de la tentative doit être EUR.");
       attempt.state = String(attempt.state || "pending");
@@ -446,7 +468,8 @@
           const sameId = rows.find((row) => row.attempt_id === attempt.attempt_id);
           if (sameId) {
             const identityFields = ["attempt_id", "transaction_id", "foreign_tx_id", "user_id", "mission_id",
-              "journee_id", "stock_mission_id", "amount_cents", "currency", "created_at"];
+              "journee_id", "stock_mission_id", "amount_cents", "currency", "payment_mode",
+              "cash_cents", "cheque_cents", "sale_total_cents", "created_at"];
             if (identityFields.every((field) => sameId[field] === attempt[field])) {
               answer = { saved: false, idempotent: true, local: true, attempt_id: attempt.attempt_id };
             } else {
@@ -482,7 +505,8 @@
         throw new TypeError("Identifiant et changements de tentative requis.");
       }
       const immutable = new Set(["attempt_id", "transaction_id", "foreign_tx_id", "user_id", "mission_id",
-        "journee_id", "stock_mission_id", "amount_cents", "currency", "created_at"]);
+        "journee_id", "stock_mission_id", "amount_cents", "currency", "payment_mode",
+        "cash_cents", "cheque_cents", "sale_total_cents", "created_at"]);
       if (Object.keys(changes).some((key) => immutable.has(key))) throw new TypeError("Les champs d'identité d'une tentative sont immuables.");
       const db = await open();
       return new Promise((resolve, reject) => {
@@ -519,6 +543,116 @@
         };
         transaction.oncomplete = () => resolve(answer);
         transaction.onabort = () => reject(failure || transaction.error || new Error("Mise à jour de la tentative annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    async function persistPaymentCancellation(value) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError("Journal d'annulation invalide.");
+      const cancellationId = String(value.cancellation_id || "").trim();
+      const operationId = String(value.operation_id || "").trim();
+      const attemptId = String(value.attempt_id || "").trim();
+      const userId = String(value.user_id || "").trim();
+      if (!/^[A-Za-z0-9._:-]{8,128}$/.test(cancellationId) ||
+          !/^[A-Za-z0-9._:-]{8,128}$/.test(operationId) ||
+          !/^[A-Za-z0-9._:-]{8,128}$/.test(attemptId) || !userId) {
+        throw new TypeError("Identifiants du journal d'annulation invalides.");
+      }
+      if (value.refund_confirmed !== true) throw new TypeError("Le remboursement espèces/chèque doit être confirmé explicitement.");
+      const createdAt = String(value.created_at || nowIso());
+      if (!Number.isFinite(Date.parse(createdAt))) throw new TypeError("Date du journal d'annulation invalide.");
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["payment_attempts", "payment_cancellations", "pending_operations"], "readwrite");
+        const attempts = transaction.objectStore("payment_attempts");
+        const cancellations = transaction.objectStore("payment_cancellations");
+        const operations = transaction.objectStore("pending_operations");
+        const attemptRequest = attempts.get(attemptId);
+        const cancellationIdRequest = cancellations.get(cancellationId);
+        const cancellationAttemptRequest = cancellations.index("attempt_id").get(attemptId);
+        const operationRequest = operations.get(operationId);
+        const requests = [attemptRequest, cancellationIdRequest, cancellationAttemptRequest, operationRequest];
+        let ready = 0;
+        let attempt;
+        let existingById;
+        let existingByAttempt;
+        let existingOperation;
+        let answer;
+        let failure;
+        const decide = () => {
+          ready += 1;
+          if (ready !== requests.length) return;
+          if (!attempt || attempt.user_id !== userId || attempt.state !== "rejected" ||
+              attempt.payment_mode !== "MIXTE" || attempt.server_registered !== true ||
+              !["FAILED", "CANCELLED", "NON_COLLECTION"].includes(String(attempt.sumup_status || "").toUpperCase())) {
+            failure = makeError("InvalidStateError", "Seule une tentative mixte refusée par le Worker peut être annulée.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          const cashCents = Number(attempt.cash_cents || 0);
+          const chequeCents = Number(attempt.cheque_cents || 0);
+          if (!Number.isSafeInteger(cashCents) || !Number.isSafeInteger(chequeCents) ||
+              cashCents < 0 || chequeCents < 0 || cashCents + chequeCents <= 0) {
+            failure = new TypeError("Montants espèces/chèque absents du paiement mixte.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          const matches = (row) => row && row.cancellation_id === cancellationId &&
+            row.operation_id === operationId && row.attempt_id === attemptId &&
+            row.user_id === userId && row.refunded_cash_cents === cashCents &&
+            row.refunded_cheque_cents === chequeCents && row.refund_confirmed === true;
+          if (existingById || existingByAttempt) {
+            const existing = existingById || existingByAttempt;
+            if (matches(existing)) {
+              answer = { saved: false, idempotent: true, local: true, cancellation_id: cancellationId,
+                operation_id: operationId, state: existing.state };
+              return;
+            }
+            failure = makeError("ConflictError", "Cette tentative possède déjà un journal d'annulation différent.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          const cancellation = {
+            cancellation_id: cancellationId, operation_id: operationId, attempt_id: attemptId,
+            transaction_id: attempt.transaction_id, user_id: userId, mission_id: attempt.mission_id,
+            journee_id: attempt.journee_id, stock_mission_id: attempt.stock_mission_id,
+            payment_mode: "MIXTE", sumup_status: String(attempt.sumup_status || "").toUpperCase(),
+            sumup_amount_cents: Number(attempt.amount_cents),
+            refunded_cash_cents: cashCents, refunded_cheque_cents: chequeCents,
+            refund_confirmed: true, status: "ANNULATION_APRES_ENCAISSEMENT",
+            state: "pending", created_at: createdAt, updated_at: createdAt
+          };
+          const payload = { cancellation };
+          const fingerprint = stableJson(payload);
+          if (existingOperation) {
+            if (existingOperation.type === "payment.cancel" && existingOperation.payload_fingerprint === fingerprint) {
+              answer = { saved: false, idempotent: true, local: true, cancellation_id: cancellationId,
+                operation_id: operationId, state: existingOperation.state };
+              return;
+            }
+            failure = makeError("ConflictError", "operation_id réutilisé avec un autre journal d'annulation.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          const operation = {
+            operation_id: operationId, type: "payment.cancel", payload, payload_fingerprint: fingerprint,
+            user_id: userId, created_at: createdAt, next_attempt_at: createdAt,
+            state: "pending", attempts: 0, last_error: ""
+          };
+          cancellations.add(cancellation);
+          operations.add(operation);
+          answer = { saved: true, local: true, cancellation_id: cancellationId, operation_id: operationId, state: "pending" };
+        };
+        attemptRequest.onsuccess = () => { attempt = attemptRequest.result; decide(); };
+        cancellationIdRequest.onsuccess = () => { existingById = cancellationIdRequest.result; decide(); };
+        cancellationAttemptRequest.onsuccess = () => { existingByAttempt = cancellationAttemptRequest.result; decide(); };
+        operationRequest.onsuccess = () => { existingOperation = operationRequest.result; decide(); };
+        for (const request of requests) request.onerror = () => {
+          failure = request.error || new Error("Lecture du journal d'annulation impossible.");
+          try { transaction.abort(); } catch {}
+        };
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Écriture du journal d'annulation annulée."));
         transaction.onerror = () => { failure = failure || transaction.error; };
       });
     }
@@ -1392,6 +1526,79 @@
       });
     }
 
+    async function confirmPaymentCancellation(operationId, serverReceipt = {}) {
+      const safeOperationId = String(operationId || "").trim();
+      if (!safeOperationId) throw new TypeError("operation_id manquant pour confirmer l'annulation.");
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["pending_operations", "payment_cancellations", "payment_attempts"], "readwrite");
+        const operations = transaction.objectStore("pending_operations");
+        const cancellations = transaction.objectStore("payment_cancellations");
+        const attempts = transaction.objectStore("payment_attempts");
+        const operationRequest = operations.get(safeOperationId);
+        let operation;
+        let cancellation;
+        let attempt;
+        let ready = 0;
+        let answer;
+        let failure;
+        const decide = () => {
+          ready += 1;
+          if (ready !== 2) return;
+          if (!operation || operation.type !== "payment.cancel" || !cancellation || !attempt) {
+            failure = new Error("Le journal local d'annulation lié à l'opération est incomplet.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          if (String(operation.state) === "confirmed" && cancellation.state === "confirmed") {
+            answer = { confirmed: true, idempotent: true, operation_id: safeOperationId };
+            return;
+          }
+          if (String(serverReceipt.status || "") !== "confirmed" ||
+              String(serverReceipt.cancellation_id || "") !== cancellation.cancellation_id) {
+            failure = new Error("L'accusé Worker ne correspond pas au journal d'annulation.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          const confirmedAt = nowIso();
+          operations.put({ ...operation, state: "confirmed", claimed_by: "", lease_until: "",
+            confirmed_at: confirmedAt, server_receipt: {
+              status: "confirmed", idempotent: Boolean(serverReceipt.idempotent),
+              cancellation_id: cancellation.cancellation_id
+            }, last_error: "" });
+          cancellations.put({ ...cancellation, state: "confirmed", confirmed_at: confirmedAt,
+            server_receipt: {
+              idempotent: Boolean(serverReceipt.idempotent),
+              refunded_cash_cents: Number(serverReceipt.refunded_cash_cents ?? cancellation.refunded_cash_cents),
+              refunded_cheque_cents: Number(serverReceipt.refunded_cheque_cents ?? cancellation.refunded_cheque_cents)
+            }, updated_at: confirmedAt });
+          attempts.put({ ...attempt, cancellation_id: cancellation.cancellation_id,
+            cancellation_state: "confirmed", updated_at: confirmedAt });
+          answer = { confirmed: true, idempotent: Boolean(serverReceipt.idempotent), operation_id: safeOperationId };
+        };
+        operationRequest.onsuccess = () => {
+          operation = operationRequest.result;
+          const cancellationId = String(operation?.payload?.cancellation?.cancellation_id || "");
+          const attemptId = String(operation?.payload?.cancellation?.attempt_id || "");
+          if (!cancellationId || !attemptId) {
+            failure = new Error("Payload de journal absent de l'opération locale.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          const cancellationRequest = cancellations.get(cancellationId);
+          const attemptRequest = attempts.get(attemptId);
+          cancellationRequest.onsuccess = () => { cancellation = cancellationRequest.result; decide(); };
+          attemptRequest.onsuccess = () => { attempt = attemptRequest.result; decide(); };
+          cancellationRequest.onerror = () => { failure = cancellationRequest.error; try { transaction.abort(); } catch {} };
+          attemptRequest.onerror = () => { failure = attemptRequest.error; try { transaction.abort(); } catch {} };
+        };
+        operationRequest.onerror = () => { failure = operationRequest.error; try { transaction.abort(); } catch {} };
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Confirmation locale de l'annulation annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
     async function confirmFeeOperation(operationId, serverReceipt = {}) {
       const safeOperationId = String(operationId || "").trim();
       if (!safeOperationId) throw new TypeError("operation_id manquant pour confirmer la synchronisation.");
@@ -1587,6 +1794,7 @@
       persistSaleBundle,
       persistPaymentAttempt,
       updatePaymentAttempt,
+      persistPaymentCancellation,
       persistEntityOperation,
       persistClosureBundle,
       persistStockPreparationBundle,
@@ -1595,6 +1803,7 @@
       updateOperation,
       claimOperation,
       confirmOperation,
+      confirmPaymentCancellation,
       confirmFeeOperation,
       confirmClosureOperation,
       confirmStockPreparationOperation,
