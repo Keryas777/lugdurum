@@ -4,7 +4,7 @@ import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
 import { readDashboardSummary, readDashboardDetails } from "./dashboard-summary.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.38";
+const API_VERSION = "lugdurum-api-v3-dev.39";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -20,6 +20,7 @@ const MAX_EVENT_PLAN_DAYS = 100;
 const MAX_PAYMENT_ATTEMPT_BYTES = 8 * 1024;
 const MAX_SUMUP_VERIFICATIONS = 12;
 const MAX_IMPORT_BATCH_BYTES = 256 * 1024;
+const MAX_IMPORT_ROLLBACK_BYTES = 4 * 1024;
 const MAX_IMPORT_BATCH_ROWS = 50;
 const TABLE_NAMES = Object.freeze([
   "utilisateurs", "catalogue", "offres_vente", "inscriptions_evenements",
@@ -3940,6 +3941,7 @@ function validateImportBatch(body) {
   const batchId = String(body?.batch_id || "").trim();
   const definition = SOURCE_TABLES[tableName];
   if (!/^[A-Za-z0-9._:-]{1,128}$/.test(importId)) throw new TypeError("invalid_import_id");
+  if (String(body?.confirm_import_id || "").trim() !== importId) throw new TypeError("import_confirmation_mismatch");
   if (!sourceName || sourceName.length > 100 || /[\u0000-\u001f]/.test(sourceName)) throw new TypeError("invalid_source_name");
   if (sourceRevision !== null && (sourceRevision.length > 200 || /[\u0000-\u001f]/.test(sourceRevision))) {
     throw new TypeError("invalid_source_revision");
@@ -4007,11 +4009,25 @@ async function readImportStatus(url, env, authUser) {
   const importId = String(url.searchParams.get("import_id") || "").trim();
   if (!/^[A-Za-z0-9._:-]{1,128}$/.test(importId)) return json({ ok: false, error: "invalid_import_id" }, 400);
   try {
+    const rollbackRow = await env.DB.prepare(
+      "SELECT import_id, source_name, source_revision, rolled_back_at, reason, row_counts_json " +
+      "FROM import_rollback_receipts WHERE import_id = ? LIMIT 1"
+    ).bind(importId).first();
+    let rollback = null;
+    if (rollbackRow) {
+      let rowCounts = {};
+      try { rowCounts = JSON.parse(rollbackRow.row_counts_json); } catch { rowCounts = {}; }
+      rollback = {
+        import_id: rollbackRow.import_id, source_name: rollbackRow.source_name,
+        source_revision: rollbackRow.source_revision, rolled_back_at: rollbackRow.rolled_back_at,
+        reason: rollbackRow.reason, row_counts: rowCounts
+      };
+    }
     const run = await env.DB.prepare(
       "SELECT import_id, source_name, source_revision, status, started_at, completed_at, report_json " +
       "FROM import_runs WHERE import_id = ? LIMIT 1"
     ).bind(importId).first();
-    if (!run) return json({ ok: true, import: null, batches: [] });
+    if (!run) return json({ ok: true, import: null, batches: [], rollback });
     const result = await env.DB.prepare(
       "SELECT table_name, batch_index, row_count, expected_batch_count, created_at " +
       "FROM import_batch_receipts WHERE import_id = ? ORDER BY table_name, batch_index"
@@ -4022,7 +4038,7 @@ async function readImportStatus(url, env, authUser) {
       quoteIdentifier(tableName) + " WHERE \"_source_import_id\" = ?"
     ).join(" UNION ALL ");
     const counts = await env.DB.prepare(countSql).bind(...sourceTables.map(() => importId)).all();
-    return json({ ok: true, import: run, batches: result.results || [], tables: counts.results || [] });
+    return json({ ok: true, import: run, batches: result.results || [], tables: counts.results || [], rollback });
   } catch {
     return json({ ok: false, error: "import_status_unavailable" }, 503);
   }
@@ -4053,6 +4069,10 @@ async function applyImportBatch(request, env, authUser) {
     total_batches: batch.totalBatches, records: batch.records
   })));
   try {
+    const rollback = await env.DB.prepare(
+      "SELECT import_id FROM import_rollback_receipts WHERE import_id = ? LIMIT 1"
+    ).bind(batch.importId).first();
+    if (rollback) return json({ ok: false, error: "import_rolled_back" }, 409);
     const existingReceipt = await env.DB.prepare(
       "SELECT payload_fingerprint, row_count, expected_batch_count FROM import_batch_receipts " +
       "WHERE import_id = ? AND batch_id = ? LIMIT 1"
@@ -4146,6 +4166,112 @@ async function applyImportBatch(request, env, authUser) {
   }
 }
 
+async function rollbackImport(request, env, authUser) {
+  if (env.ENVIRONMENT !== "development" || env.IMPORT_WRITE_ENABLED !== "true") {
+    return json({ ok: false, error: "import_write_disabled" }, 503);
+  }
+  if (authUser.role !== "admin") return json({ ok: false, error: "admin_required" }, 403);
+  if (!env.DB || typeof env.DB.batch !== "function") return json({ ok: false, error: "d1_batch_unavailable" }, 503);
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_IMPORT_ROLLBACK_BYTES) {
+    return json({ ok: false, error: "payload_too_large" }, 413);
+  }
+  let body;
+  try { body = JSON.parse(rawBody); }
+  catch { return json({ ok: false, error: "invalid_json" }, 400); }
+  const importId = String(body?.import_id || "").trim();
+  const confirmation = String(body?.confirm_import_id || "").trim();
+  const reason = String(body?.reason || "").trim();
+  if (!/^[A-Za-z0-9._:-]{1,128}$/.test(importId) || confirmation !== importId) {
+    return json({ ok: false, error: "import_confirmation_mismatch" }, 400);
+  }
+  if (!reason || reason.length > 200 || /[\u0000-\u001f]/.test(reason)) {
+    return json({ ok: false, error: "invalid_rollback_reason" }, 400);
+  }
+  try {
+    const existing = await env.DB.prepare(
+      "SELECT import_id, source_name, source_revision, rolled_back_at, reason, row_counts_json " +
+      "FROM import_rollback_receipts WHERE import_id = ? LIMIT 1"
+    ).bind(importId).first();
+    if (existing) {
+      let rowCounts = {};
+      try { rowCounts = JSON.parse(existing.row_counts_json); } catch { rowCounts = {}; }
+      return json({ ok: true, replayed: true, rollback: {
+        import_id: existing.import_id, source_name: existing.source_name,
+        source_revision: existing.source_revision, rolled_back_at: existing.rolled_back_at,
+        reason: existing.reason, row_counts: rowCounts
+      } });
+    }
+    const run = await env.DB.prepare(
+      "SELECT source_name, source_revision, status FROM import_runs WHERE import_id = ? LIMIT 1"
+    ).bind(importId).first();
+    if (!run) return json({ ok: false, error: "import_not_found" }, 404);
+    if (!["running", "complete"].includes(String(run.status))) {
+      return json({ ok: false, error: "import_not_rollbackable" }, 409);
+    }
+    const sourceTables = Object.keys(SOURCE_TABLES);
+    const countSql = sourceTables.map((tableName) =>
+      "SELECT '" + tableName + "' AS table_name, count(*) AS row_count FROM " +
+      quoteIdentifier(tableName) + " WHERE \"_source_import_id\" = ?"
+    ).join(" UNION ALL ");
+    const counts = await env.DB.prepare(countSql).bind(...sourceTables.map(() => importId)).all();
+    const rowCounts = Object.fromEntries((counts.results || []).map((row) =>
+      [String(row.table_name), Number(row.row_count) || 0]));
+    const rolledBackAt = new Date().toISOString();
+    const statements = [env.DB.prepare(
+      "INSERT INTO import_rollback_receipts " +
+      "(import_id, source_name, source_revision, rolled_back_at, reason, row_counts_json) " +
+      "SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS " +
+      "(SELECT 1 FROM import_runs WHERE import_id = ?) AND NOT EXISTS " +
+      "(SELECT 1 FROM import_rollback_receipts WHERE import_id = ?)"
+    ).bind(importId, run.source_name, run.source_revision, rolledBackAt, reason, JSON.stringify(rowCounts), importId, importId)];
+    for (const tableName of sourceTables) {
+      statements.push(env.DB.prepare(
+        "DELETE FROM " + quoteIdentifier(tableName) + " WHERE \"_source_import_id\" = ? " +
+        "AND EXISTS (SELECT 1 FROM import_rollback_receipts WHERE import_id = ?)"
+      ).bind(importId, importId));
+    }
+    statements.push(env.DB.prepare(
+      "DELETE FROM import_batch_receipts WHERE import_id = ? " +
+      "AND EXISTS (SELECT 1 FROM import_rollback_receipts WHERE import_id = ?)"
+    ).bind(importId, importId));
+    statements.push(env.DB.prepare(
+      "DELETE FROM import_runs WHERE import_id = ? " +
+      "AND EXISTS (SELECT 1 FROM import_rollback_receipts WHERE import_id = ?)"
+    ).bind(importId, importId));
+    await env.DB.batch(statements);
+    const receipt = await env.DB.prepare(
+      "SELECT import_id, source_name, source_revision, rolled_back_at, reason, row_counts_json " +
+      "FROM import_rollback_receipts WHERE import_id = ? LIMIT 1"
+    ).bind(importId).first();
+    if (!receipt) return json({ ok: false, error: "import_rollback_not_applied" }, 409);
+    return json({ ok: true, replayed: false, rollback: {
+      import_id: receipt.import_id, source_name: receipt.source_name,
+      source_revision: receipt.source_revision, rolled_back_at: receipt.rolled_back_at,
+      reason: receipt.reason, row_counts: JSON.parse(receipt.row_counts_json)
+    } });
+  } catch (error) {
+    const message = String(error?.message || "");
+    if (/unique|constraint/i.test(message)) {
+      const receipt = await env.DB.prepare(
+        "SELECT import_id, source_name, source_revision, rolled_back_at, reason, row_counts_json " +
+        "FROM import_rollback_receipts WHERE import_id = ? LIMIT 1"
+      ).bind(importId).first().catch(() => null);
+      if (receipt) {
+        let rowCounts = {};
+        try { rowCounts = JSON.parse(receipt.row_counts_json); } catch { rowCounts = {}; }
+        return json({ ok: true, replayed: true, rollback: {
+          import_id: receipt.import_id, source_name: receipt.source_name,
+          source_revision: receipt.source_revision, rolled_back_at: receipt.rolled_back_at,
+          reason: receipt.reason, row_counts: rowCounts
+        } });
+      }
+      return json({ ok: false, error: "import_rollback_conflict" }, 409);
+    }
+    return json({ ok: false, error: "import_rollback_unavailable" }, 503);
+  }
+}
+
 export async function handleRequest(request, env = {}) {
   const url = new URL(request.url);
   if (request.method === "OPTIONS") {
@@ -4229,6 +4355,8 @@ export async function handleRequest(request, env = {}) {
     response = await readImportStatus(url, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/admin/import/batches") {
     response = await applyImportBatch(request, env, databaseUser.user);
+  } else if (request.method === "POST" && url.pathname === "/api/v3/admin/import/rollback") {
+    response = await rollbackImport(request, env, databaseUser.user);
   } else {
     response = json({ ok: false, error: "route_not_migrated" }, 501);
   }
