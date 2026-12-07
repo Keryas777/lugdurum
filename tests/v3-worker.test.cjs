@@ -2626,10 +2626,28 @@ test('import batches stay closed by default and require an administrator in deve
   assert.equal(sellerResponse.status, 403);
   assert.equal(seller.database.prepare('SELECT count(*) AS n FROM catalogue').get().n, 0);
 
+  const rollbackBody = {
+    import_id: payload.import_id, confirm_import_id: payload.import_id, reason: 'gate check'
+  };
+  assert.equal((await closed.rollback(rollbackBody)).status, 503);
+  assert.equal((await seller.rollback(rollbackBody)).status, 403);
+
   const production = await importHarness({ enabled: true, environment: 'production' });
   const productionResponse = await production.post(payload);
   assert.equal(productionResponse.status, 503);
+  assert.equal((await production.rollback(rollbackBody)).status, 503);
   assert.equal(production.database.prepare('SELECT count(*) AS n FROM catalogue').get().n, 0);
+});
+
+test('import batches require the exact explicit import confirmation', async () => {
+  const harness = await importHarness({ enabled: true });
+  const { payload } = syntheticImportBatch('fixture:import-confirmation-test');
+  const altered = { ...payload, confirm_import_id: 'fixture:wrong-import' };
+  const response = await harness.post(altered);
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, 'import_confirmation_mismatch');
+  assert.equal(harness.database.prepare('SELECT count(*) AS n FROM catalogue').get().n, 0);
+  assert.equal(harness.database.prepare('SELECT count(*) AS n FROM import_runs').get().n, 0);
 });
 
 test('admin import batches write atomically, complete their run and replay idempotently', async () => {
