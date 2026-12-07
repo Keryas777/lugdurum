@@ -63,6 +63,15 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 | `POST /api/v3/sync/closures` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit le snapshot de clôture, les mouvements de comptage, la journée et la mission de stock dans un batch D1 idempotent et protégé par révisions. |
 | `POST /api/v3/sync/stock-preparation` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit les mouvements `PREPARATION`, la mission de stock et les journées liées dans un batch D1 idempotent ; vérifie les révisions, la mission active et l'affectation vendeur à chaque journée. |
 | `POST /api/v3/sync/event-plans` | Administrateur authentifié ; écriture aussi verrouillée par environnement | Écrit une inscription, son évènement confirmé éventuel et les journées prévues/annulées dans un batch D1 idempotent, avec révisions explicites. Une création d'évènement requiert une inscription acceptée ; une journée déjà affectée au stock, commencée ou clôturée ne peut pas être écrasée. |
+| `POST /api/v3/sync/clients` | Administrateur authentifié ; développement seulement avec `CLIENTS_WRITE_ENABLED=true` | Upsert idempotent d'une fiche client avec `operation_id`, les colonnes exactes de l'onglet V2 `clients` et `expected_revision`. Le client, le reçu d'idempotence et le journal de changement sont écrits atomiquement. La route est fermée par défaut. |
+
+### Synchronisation d'un client — lot .42
+
+- Le corps de `POST /api/v3/sync/clients` contient `operation_id`, `client` et `expected_revision`. Le client ne peut porter que les 19 colonnes de l'onglet V2 : `client_id`, `type_client`, `nom_commercial`, `raison_sociale`, `siren`, `siret`, `email`, `telephone`, `adresse`, `code_postal`, `ville`, `contact_nom`, `statut`, `conditions_paiement`, `remise_habituelle`, `source_contact`, `note`, `created_at`, `updated_at`. Les champs techniques IndexedDB sont exclus du payload.
+- La route réserve les mutations à un administrateur et exige `ENVIRONMENT=development` ainsi que `CLIENTS_WRITE_ENABLED=true`. Les révisions attendues protègent créations et modifications concurrentes. Le même `operation_id` et le même contenu renvoient le reçu précédent sans dupliquer le journal. Une révision périmée produit `client_revision_conflict`.
+- Le batch D1 enregistre le client, `sync_operations` et `change_log) atomiquement. Il n'existe pas de suppression physique : l'interface peut archiver/réactiver une fiche par le champ V2 `statut`.
+- L'interface locale `clients-v3.html?backend=v3` lit les fiches via `getCoreData`, met à jour le cache IndexedDB en préservant les opérations locales et enregistre toute modification avant un envoi éventuel. Une réponse `client_write_disabled` laisse l'opération locale à intervenir; elle ne constitue jamais une confirmation dans D1.
+- En préproduction actuelle, `CLIENTS_WRITE_ENABLED` est absent. Les écritures de cette route restent donc fermées.
 
 ### Aperçu du stock dans la vente rapide
 
