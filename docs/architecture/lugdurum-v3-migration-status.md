@@ -414,3 +414,6 @@ Les seules lectures de production effectuées pour ce jalon sont les métadonné
 - Tests ajoutés : validation/persistance IDB, synchronisation dédiée, cas SQLite du Worker (porte fermée, succès synthétique, idempotence, montant discordant, numéro de facture doublon) et E2E écran/vendeur/offline.
 - **Statut validation** : CI du nouveau commit en attente; déploiement Worker .33 en préproduction à faire après réussite des tests. Aucun changement D1 métier, production, Sheets, Apps Script ou paiement n'est prévu pour ce lot.
 - Dernier jalon : récupérer les workflows Actions du nouveau HEAD, corriger toute régression liée au lot, déployer .33 seulement sur le Worker de développement après CI verte, puis relire health et D1 en lecture seule et compléter la preuve dans ce journal.
+
+
+- Diagnostic E2E initial du lot .43 : l’enregistrement avait bien persisté dans IndexedDB, mais le gestionnaire de remise à zéro effaçait aussitôt le message de résultat. Correction ciblée dans `pro-orders-v3.js` : le retour de synchronisation reste visible après réinitialisation; le bouton d’effacement manuel conserve son comportement. Nouveau run navigateur à contrôler.

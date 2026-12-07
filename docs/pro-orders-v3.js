@@ -291,14 +291,18 @@
     if (saved || pending) throw new Error('Ce numéro de facture existe déjà dans le cache local.');
   };
 
-  const resetForm = () => {
+  const resetForm = (preserveMessage = false) => {
+    const status = q('#v3ProFormStatus');
+    const priorMessage = status?.textContent || '';
+    const priorKind = status?.dataset.kind || '';
     q('#v3ProOrderForm').reset();
     q('#proOrderDate').value = localDate();
     q('#proInvoiceDate').value = localDate();
     q('#proDueDate').value = '';
     state.lineModels = [{ sku: '', quantity: '1', price: '' }];
     renderLines();
-    setMessage('', '');
+    if (preserveMessage) setMessage(priorMessage, priorKind);
+    else setMessage('', '');
   };
 
   const syncOne = async (operationId) => {
@@ -385,7 +389,7 @@
     await refreshLocalState();
     if (session.offline || navigator.onLine === false) {
       setMessage('Commande et référence de facture enregistrées ensemble dans IndexedDB. Synchronisation en attente du retour en ligne.', 'pending');
-      resetForm();
+      resetForm(true);
       return;
     }
     try {
@@ -403,7 +407,7 @@
       await refreshLocalState();
       setMessage('Saisie conservée dans IndexedDB. Synchronisation non confirmée : ' + (error?.message || 'erreur réseau') + '.', 'pending');
     }
-    resetForm();
+    resetForm(true);
   };
 
   const bind = () => {
@@ -453,6 +457,7 @@
     q('#proPaymentStatus').addEventListener('change', () => {
       q('#proInvoiceStatus').value = q('#proPaymentStatus').value === 'paye' ? 'Payée' : 'Émise, règlement à suivre';
     });
+    q('#proReset').addEventListener('click', () => setMessage('', ''));
     q('#v3ProOrderForm').addEventListener('reset', () => {
       window.setTimeout(() => {
         q('#proOrderDate').value = localDate();
@@ -460,7 +465,6 @@
         q('#proInvoiceStatus').value = 'Payée';
         state.lineModels = [{ sku: '', quantity: '1', price: '' }];
         renderLines();
-        setMessage('', '');
       }, 0);
     });
     q('#v3ProOrderForm').addEventListener('submit', async (event) => {
