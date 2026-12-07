@@ -480,3 +480,20 @@ Les seules lectures de production effectuées pour ce jalon sont les métadonné
 Lecture seule du compte Cloudflare Lugdurum (`lugdurum@gmail.com`), base `lugdurum-v3-dev` (`9d65d0be-1e1b-440a-8c37-fa927956800a`) : les neuf tables `recettes`, `recettes_ingredients`, `ingredients`, `cuvees`, `cuvees_ingredients_reels`, `matieres_premieres`, `matieres_lots`, `cuvees_matieres_consommees` et `mouvements_matieres` sont actuellement vides. Réponse D1 : `rows_written=0`, `changed_db=false`. Les tables existent, les noms d'alias/API et les stores IndexedDB sont présents; la synchronisation métier et l'import source restent à construire. Ce relevé n'a modifié aucune donnée.
 
 - Vérification croisée du classeur source en lecture seule : les mêmes neuf onglets ne contiennent que leurs lignes d'en-tête. Le constat `0` dans D1 ne représente donc pas une absence de reprise de lignes existantes; aucun import de données production n'est requis pour l'état observé, mais les écrans, écritures, calculs et tests restent à migrer.
+
+
+## Validation finale .44c — 7 décembre 2026
+
+- Correctif session/rendu dans `docs/pro-deposit-v3.js`, commit code `0e32de35a659a98a554ff91185a90cf7ed04c719`. Le bug `currentSession()` absent qui bloquait le rendu d'une opération pending est corrigé.
+- Navigateur **273/273** (`47854496068`) sur WebKit iPhone, Chromium Android et desktop; y compris test de quota WebKit et répétition cinq fois de la conservation offline et cinq fois de la reprise de file après réouverture.
+- Tests métier/fondations **395/395**; health HTTP 200, API `lugdurum-api-v3-dev.34`, `environment=development`, schéma D1 `0005`, base prête (`47854495936`). Vente rapide `47854495957` et Apps Script simulé `47854496614` réussis.
+- Smoke préproduction `47854496049` marqué vert en lecture seule, mais login synthétique ignoré faute de secrets de connexion Actions; aucune preuve de login réel n'est revendiquée.
+- PR #78 reste ouverte, en brouillon, non fusionnée. Aucun déploiement Worker pendant .44c, aucun changement de production, Sheets, Apps Script ou écriture métier D1; aucun paiement ni dépense.
+
+## Reprise autonome — prochain lot .45
+
+1. Inspecter la tête réelle de la branche et conserver PR #78 en brouillon. .44c est validé sur le commit code `0e32de35a659a98a554ff91185a90cf7ed04c719`; la branche peut ensuite avancer par checkpoints de documentation.
+2. Commencer le domaine recettes/cuvées/ingrédients/matières premières. Les neuf onglets source observés sont en-tête seuls et les neuf tables D1 dev ont 0 ligne; l'import n'a actuellement aucune ligne métier à reprendre.
+3. Implémenter les aperçus admin mobile-first dans IndexedDB, lecture `core-data` V3 sans fallback Apps Script, création/duplication de recette avec ses ingrédients, calcul par litre, production/cuvée, coûts spécifiques, lots de matières, mouvements et consommation de cuvée.
+4. Ajouter un contrat Worker spécialisé et allowlisté pour les bundles de production : validation des colonnes source exactes, révisions optimistes, idempotence, audit `change_log`, transaction atomique; gate `PRODUCTION_WRITE_ENABLED` absent par défaut. Couvrir les parcours avec fixtures synthétiques, permissions et reload offline. Ne pas faire d'écriture métier D1 tant que la chaîne synthétique n'est pas validée.
+5. Après ce domaine, reprendre les autres lignes partielles de la matrice : import/réconciliation V2→D1, événements/journées/missions, vente/frais/clôture/documents, benchmarks comparables, PWA hors ligne et retour arrière. Mettre à jour journal, matrice, contrat et corps de PR pendant le travail; ne pas fusionner ni publier.
