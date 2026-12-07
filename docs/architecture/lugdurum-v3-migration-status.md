@@ -24,12 +24,11 @@ PR #78 est ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-in
 
 ## Reprise autonome — ordre de travail
 
-1. Le lot .42 Clients est vert sur `47813771995` (240/240 navigateurs); garder la porte `CLIENTS_WRITE_ENABLED` absente et ne pas refaire ce run sans changement technique.
-2. Reprendre au lot .43 : saisie V3 des ventes professionnelles/historiques, commandes + lignes + documents dans un bundle atomique IDB, synchronisation Worker dédiée et gate de développement fermé par défaut. Utiliser des clients D1 déjà existants; aucune création de facture/prestataire, aucun claim de conformité.
-3. Ajouter tests Worker SQLite, tests IndexedDB et E2E mobile/offline; déployer .32 uniquement sur le Worker de préproduction après CI verte, sans modifier D1 ni ouvrir de gate.
-4. Continuer ensuite commandes fermes/dépôts, documents, recettes, ingrédients, cuvées et matières premières/lots; combler les fonctions manquantes documentées par la matrice.
-5. Terminer l'import/réconciliation V2→D1, vérifications historiques, benchmark V2/V3, retour arrière et installation PWA. Actualiser statut, matrice et PR #78 après chaque lot; une session doit reprendre depuis ces documents.
-
+1. Le lot .43 est terminé côté code et tests sur `3f559407a14ac6ffcfd90101d7ccf561151b57dd`. Ne pas relancer ses tests navigateur ou métier sans changement technique.
+2. Le job CI de migration est relancé pour revérifier le health après déploiement du Worker .33. Le job précédent avait réussi syntaxe, génération déterministe du schéma et 386/386 tests; son seul échec était l’API .31 alors que le candidat attendait .33.
+3. Si le health confirme HTTP 200, `environment=development`, API .33, schéma 0005 et D1 prête, actualiser la fiche PR puis commencer le lot .44 : cycle de vie des commandes professionnelles (commandes ouvertes/fermées, dépôts/réassorts, quantités déposées/vendues/reprises/facturées), lecture paginée et rapprochement des états. Partir des onglets et colonnes exacts de l’inventaire; ne pas écrire en D1 réel tant que le gate reste fermé.
+4. Étendre ensuite recettes, ingrédients, cuvées et matières premières/lots; achever la migration des parcours, l’import/réconciliation V2→D1, le benchmark comparable, la procédure de retour arrière et les tests PWA/offline.
+5. Actualiser journal, matrice, contrat et PR après chaque lot. Une prochaine session reprend depuis ces fichiers et le SHA courant de la branche. La migration reste incomplète.
 ## Contraintes permanentes
 
 - Ne pas fusionner dans `main`, publier GitHub Pages ou modifier la production.
@@ -406,14 +405,14 @@ Les seules lectures de production effectuées pour ce jalon sont les métadonné
 - CI finale sur `7cd73a7eba1b72b113d25a87c2e12107f94cb68d` : V3 367/367 + santé 200, navigateur 210/210 sur WebKit iPhone/Chromium Android/desktop, vente rapide 50/50 et Apps Script simulé 87/87. Les premières erreurs (timeout WebKit sur un ticket combiné, comparaison float) sont corrigées par séparation des tickets et somme en centimes.
 - Le Worker et D1 n'ont pas été modifiés. La lecture directe du compte Lugdurum confirme version `.25` à 100 %, schéma `0004`, 37 tables; la requête de contrôle n'a écrit aucune ligne. Aucun paiement réel.
 
-## Lot .43 en cours — saisie des ventes professionnelles historiques (7 décembre 2026)
+## Lot .43 — saisie de commandes professionnelles historiques (validé, 7 décembre 2026)
 
-- La couche IndexedDB et le synchroniseur dédiés du lot .43a/.43b sont déjà présents. L'interface \`docs/pro-orders-v3.html\` enregistre une commande historique, ses lignes et la référence d'une facture préexistante en un bundle local atomique; les prix et totaux restent en centimes, avec HT=TTC et TVA 0 %.
-- La page reste administrateur uniquement, lit les clients confirmés et le catalogue via le Worker de développement, supporte reprise hors ligne après reload et sert un shell statique PWA distinct. Elle ne crée, n'envoie ni ne publie de facture.
-- Le Worker .33 ajoute le refus atomique des numéros de facture en doublon; le gate \`PRO_ORDERS_WRITE_ENABLED\` reste absent. Ne pas activer de gate métier.
-- Tests ajoutés : validation/persistance IDB, synchronisation dédiée, cas SQLite du Worker (porte fermée, succès synthétique, idempotence, montant discordant, numéro de facture doublon) et E2E écran/vendeur/offline.
-- **Statut validation** : CI du nouveau commit en attente; déploiement Worker .33 en préproduction à faire après réussite des tests. Aucun changement D1 métier, production, Sheets, Apps Script ou paiement n'est prévu pour ce lot.
-- Dernier jalon : récupérer les workflows Actions du nouveau HEAD, corriger toute régression liée au lot, déployer .33 seulement sur le Worker de développement après CI verte, puis relire health et D1 en lecture seule et compléter la preuve dans ce journal.
-
-
-- Diagnostic E2E initial du lot .43 : l’enregistrement avait bien persisté dans IndexedDB, mais le gestionnaire de remise à zéro effaçait aussitôt le message de résultat. Correction ciblée dans `pro-orders-v3.js` : le retour de synchronisation reste visible après réinitialisation; le bouton d’effacement manuel conserve son comportement. Nouveau run navigateur à contrôler.
+- Le lot saisit une commande déjà facturée, ses lignes et la référence d'une facture préexistante en un bundle IndexedDB atomique. Les montants sont calculés en centimes; le document reste marqué historique, sans génération/envoi de facture ni appel de prestataire.
+- La page est réservée à l'administrateur, utilise les clients/catalogue du Worker de développement, fonctionne localement hors ligne après reload et possède un shell PWA séparé. Les opérations locales non confirmées restent visibles et ne sont jamais présentées comme enregistrées dans D1.
+- Le Worker .33 ajoute le rejet atomique d'un numéro de facture en doublon. Le gate `PRO_ORDERS_WRITE_ENABLED` est absent; aucune commande, ligne, facture ou écriture pro n'a été envoyée à D1 pendant ce lot.
+- CI sur le candidat `3f559407a14ac6ffcfd90101d7ccf561151b57dd` : workflow V3 `47823265283`, syntaxe, génération déterministe et **386/386 tests métier réussis**; le health a échoué uniquement parce que le Worker servait .31 avant le déploiement .33. Le job santé a été relancé après le déploiement.
+- E2E `47823265308` : **249/249** réussis sur WebKit iPhone, Chromium Android et desktop. Les vérifications Vente rapide et Apps Script simulé (`47823265334`, `47823265406`) sont réussies. Le smoke `47823265336` n'est pas une preuve d'authentification : il a ignoré le login faute de secrets de test synthétiques.
+- Worker de développement relu dans le compte Cloudflare Lugdurum dédié : déploiement `9f049f23-3d8a-46c3-9d92-0d55ae6b6fea`, version `8c3c453d-e462-4111-ac00-9d20dc239d97`, 100 % du trafic. Bindings : `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT`; aucun gate ou secret de paiement.
+- D1 `lugdurum-v3-dev`, vérifiée uniquement par SELECT/PRAGMA : 38 tables applicatives, schéma `0005`; commandes pro = 0, lignes = 0, documents = 0. `sync_operations` contient deux anciens `fee.upsert` confirmés, aucun write de commande pro n'est présent. Toutes les requêtes ont `rows_written=0` et `changed_db=false`.
+- Le précédent échec de health est expliqué par `api_version=lugdurum-api-v3-dev.31` contre `.33` attendue; aucun échec de test métier. Ne pas redéployer si la relance confirme .33.
+- Aucun changement de `main`, production, Sheets ou Apps Script; aucun paiement ou coût. Gates de vente, commandes, clients et paiement fermés.
