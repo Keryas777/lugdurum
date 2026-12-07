@@ -5,7 +5,7 @@
   const RETRYABLE_STATUSES = new Set([408, 425, 429]);
   const CONFIGURATION_ERRORS = new Set([
     "auth_not_configured", "sale_write_disabled", "business_write_disabled", "payment_cancellation_write_disabled", "user_not_authorized",
-    "authentication_required", "invalid_token", "invalid_token_signature"
+    "authentication_required", "invalid_token", "invalid_token_signature", "client_write_disabled"
   ]);
 
   function createSync(options = {}) {
@@ -96,7 +96,7 @@
           continue;
         }
         const operationType = String(operation.type || "");
-        if (!["sale.create", "fee.upsert", "closure.save", "stock-preparation.save", "event-plan.save", "payment.cancel"].includes(operationType)) {
+        if (!["sale.create", "fee.upsert", "closure.save", "stock-preparation.save", "event-plan.save", "payment.cancel", "client.upsert"].includes(operationType)) {
           results.push(await recordIntervention(operation, "operation_type_not_supported"));
           continue;
         }
@@ -168,6 +168,15 @@
             attempt_id: String(cancellation.attempt_id),
             refund_confirmed: true
           };
+        } else if (operationType === "client.upsert") {
+          const client = operation.payload?.client;
+          const expectedRevision = Number(operation.payload?.expected_revision);
+          if (!client?.client_id || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+            results.push(await recordIntervention(operation, "client_payload_incomplete"));
+            continue;
+          }
+          requestPath = "/api/v3/sync/clients";
+          requestBody = { operation_id: operation.operation_id, client, expected_revision: expectedRevision };
         } else {
           const inscription = operation.payload?.inscription;
           const event = operation.payload?.event || null;
@@ -218,6 +227,8 @@
               await storage.confirmEventPlanOperation(operation.operation_id, body);
             } else if (operationType === "payment.cancel") {
               await storage.confirmPaymentCancellation(operation.operation_id, body);
+            } else if (operationType === "client.upsert") {
+              await storage.confirmClientOperation(operation.operation_id, body);
             } else {
               await storage.confirmOperation(operation.operation_id, body);
             }
