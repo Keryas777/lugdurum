@@ -1226,9 +1226,12 @@
         created_at: String(operation.created_at || now),
         next_attempt_at: String(operation.next_attempt_at || now)
       };
-      const localMission = { ...missionStock, _server_revision: missionRevision, _v3_sync_state: "pending" };
-      const localDays = days.map((row) => ({ ...row, _server_revision: dayRevisions[row.journee_id], _v3_sync_state: "pending" }));
-      const localMovements = movements.map((row) => ({ ...row, _server_revision: movementRevisions[row.mouvement_stock_id], _v3_sync_state: "pending" }));
+      const localMission = { ...missionStock, _server_revision: missionRevision, _v3_sync_state: "pending",
+        _v3_operation_id: operationRecord.operation_id };
+      const localDays = days.map((row) => ({ ...row, _server_revision: dayRevisions[row.journee_id], _v3_sync_state: "pending",
+        _v3_operation_id: operationRecord.operation_id }));
+      const localMovements = movements.map((row) => ({ ...row, _server_revision: movementRevisions[row.mouvement_stock_id], _v3_sync_state: "pending",
+        _v3_operation_id: operationRecord.operation_id }));
       const db = await open();
       return new Promise((resolve, reject) => {
         const transaction = db.transaction(["missions_stock", "journees_vente", "mouvements_stock", "pending_operations"], "readwrite");
@@ -1247,28 +1250,37 @@
         const decide = () => {
           if (--remaining > 0) return;
           const [priorOperation, priorMission, ...rest] = results;
+          let coalescing = false;
           if (priorOperation) {
             if (priorOperation.type === operationRecord.type && priorOperation.payload_fingerprint === fingerprint) {
               answer = { saved: false, idempotent: true, local: true, operation_id: operationRecord.operation_id };
               return;
             }
-            abort(makeError("ConflictError", "operation_id réutilisé avec un payload différent."));
-            return;
+            const replaceableState = priorOperation.state === "pending" ||
+              (priorOperation.state === "needs_intervention" && priorOperation.last_error === "business_write_disabled");
+            if (priorOperation.type !== operationRecord.type || !replaceableState) {
+              abort(makeError("ConflictError", "operation_id réutilisé avec un payload différent."));
+              return;
+            }
+            coalescing = true;
           }
+          const belongsToOperation = (row) => Boolean(coalescing && row &&
+            row._v3_sync_state === "pending" && row._v3_operation_id === operationRecord.operation_id);
           if (missionRevision === 0) {
-            if (priorMission && (Number(priorMission._server_revision ?? 0) !== 0 || priorMission._v3_sync_state === "pending")) {
+            if (priorMission && (Number(priorMission._server_revision ?? 0) !== 0 || !belongsToOperation(priorMission))) {
               abort(makeError("ConflictError", "La mission de stock locale ne correspond pas à une création serveur."));
               return;
             }
           } else if (!priorMission || Number(priorMission._server_revision ?? 0) !== missionRevision ||
-              priorMission._v3_sync_state === "pending") {
+              (priorMission._v3_sync_state === "pending" && !belongsToOperation(priorMission))) {
             abort(makeError("ConflictError", "La mission de stock locale ne correspond pas à la révision serveur lue."));
             return;
           }
           const priorDays = rest.slice(0, localDays.length);
           for (let index = 0; index < localDays.length; index += 1) {
             const prior = priorDays[index];
-            if (!prior || Number(prior._server_revision ?? 0) !== dayRevisions[localDays[index].journee_id] || prior._v3_sync_state === "pending") {
+            if (!prior || Number(prior._server_revision ?? 0) !== dayRevisions[localDays[index].journee_id] ||
+                (prior._v3_sync_state === "pending" && !belongsToOperation(prior))) {
               abort(makeError("ConflictError", "Une journée locale ne correspond pas à sa révision serveur."));
               return;
             }
@@ -1277,8 +1289,9 @@
           for (let index = 0; index < localMovements.length; index += 1) {
             const prior = priorMovements[index];
             const expectedRevision = movementRevisions[localMovements[index].mouvement_stock_id];
-            if ((expectedRevision === 0 && prior) || (expectedRevision > 0 &&
-                (!prior || Number(prior._server_revision ?? 0) !== expectedRevision || prior._v3_sync_state === "pending"))) {
+            if ((expectedRevision === 0 && prior && !belongsToOperation(prior)) || (expectedRevision > 0 &&
+                (!prior || Number(prior._server_revision ?? 0) !== expectedRevision ||
+                  (prior._v3_sync_state === "pending" && !belongsToOperation(prior))))) {
               abort(makeError("ConflictError", "Un mouvement local ne correspond pas à sa révision serveur."));
               return;
             }
@@ -1287,8 +1300,13 @@
             stockStore.put(localMission);
             for (const row of localDays) dayStore.put(row);
             for (const row of localMovements) movementStore.put(row);
-            operationStore.add(operationRecord);
-            answer = { saved: true, local: true, operation_id: operationRecord.operation_id };
+            if (coalescing) {
+              operationStore.put({ ...priorOperation, ...operationRecord, created_at: priorOperation.created_at,
+                attempts: 0, next_attempt_at: now, claimed_by: "", lease_until: "", last_error: "" });
+            } else {
+              operationStore.add(operationRecord);
+            }
+            answer = { saved: true, local: true, coalesced: coalescing, operation_id: operationRecord.operation_id };
           } catch (error) { abort(error); }
         };
         requests.forEach((request, index) => {
@@ -1337,19 +1355,19 @@
           const cursor = Number(serverReceipt.server_cursor) || 0;
           const revisionFor = (table, key, saved) => Number(revisionMap[`${table}:${key}`]) || Number(saved._server_revision || 0) + 1;
           stockStore.put({ ...savedMission, updated_at: updatedAt,
-            _server_revision: revisionFor("missions_stock", mission.mission_id, savedMission), _v3_sync_state: "synced" });
+            _server_revision: revisionFor("missions_stock", mission.mission_id, savedMission), _v3_sync_state: "synced", _v3_operation_id: "" });
           let offset = 0;
           for (const row of days) {
             const saved = rest[offset++];
             if (!saved) { abort(new Error("Journée locale absente au retour serveur.")); return; }
             dayStore.put({ ...saved, updated_at: updatedAt,
-              _server_revision: revisionFor("journees_vente", row.journee_id, saved), _v3_sync_state: "synced" });
+              _server_revision: revisionFor("journees_vente", row.journee_id, saved), _v3_sync_state: "synced", _v3_operation_id: "" });
           }
           for (const row of movements) {
             const saved = rest[offset++];
             if (!saved) { abort(new Error("Mouvement local absent au retour serveur.")); return; }
             movementStore.put({ ...saved, updated_at: updatedAt,
-              _server_revision: revisionFor("mouvements_stock", row.mouvement_stock_id, saved), _v3_sync_state: "synced" });
+              _server_revision: revisionFor("mouvements_stock", row.mouvement_stock_id, saved), _v3_sync_state: "synced", _v3_operation_id: "" });
           }
           operationStore.put({ ...operation, state: "confirmed", claimed_by: "", lease_until: "",
             confirmed_at: nowIso(), server_cursor: cursor,

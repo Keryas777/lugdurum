@@ -456,8 +456,20 @@ test('persists stock preparation movement rows, mission, days and queue atomical
   assert.equal((await storage.get('journees_vente', bundle.journees[0].journee_id))._v3_sync_state, 'pending');
   assert.equal((await storage.get('mouvements_stock', bundle.mouvements[0].mouvement_stock_id))._v3_sync_state, 'pending');
   assert.equal((await storage.getAll('pending_operations')).length, 1);
-  await assert.rejects(storage.persistStockPreparationBundle(bundle, {
-    operation_id: 'TEST_OP_STOCK_PREP_STALE', type: 'stock-preparation.save', payload: bundle
+
+  const editedBundle = structuredClone(bundle);
+  editedBundle.mouvements[0].quantite = 5;
+  const coalesced = await storage.persistStockPreparationBundle(editedBundle, {
+    ...operation, payload: editedBundle
+  });
+  assert.equal(coalesced.saved, true);
+  assert.equal(coalesced.coalesced, true);
+  assert.equal((await storage.getAll('pending_operations')).length, 1);
+  assert.equal((await storage.get('pending_operations', operation.operation_id)).payload.mouvements[0].quantite, 5);
+  assert.equal((await storage.get('mouvements_stock', bundle.mouvements[0].mouvement_stock_id)).quantite, 5);
+
+  await assert.rejects(storage.persistStockPreparationBundle(editedBundle, {
+    operation_id: 'TEST_OP_STOCK_PREP_STALE', type: 'stock-preparation.save', payload: editedBundle
   }), { name: 'ConflictError' });
   assert.equal((await storage.getAll('pending_operations')).length, 1);
 });
