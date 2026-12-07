@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#a88f68" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Lugdurum" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
+  <title>Lugdurum — Clients V3</title>
+  <link rel="stylesheet" href="./style.css?v=25" />
+  <link rel="stylesheet" href="./vente-rapide-v3.css?v=2" />
+  <link rel="stylesheet" href="./clients-v3.css?v=1" />
+  <script>
+    (() => {
+      if (['localhost', '127.0.0.1'].includes(location.hostname) &&
+          new URLSearchParams(location.search).get('backend') === 'v3') {
+        window.LugdurumV3Config = {
+          environment: 'development',
+          apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev',
+          modules: { clients: 'v3', closure: 'v3' }
+        };
+      }
+    })();
+  </script>
+  <script>
+    (() => {
+      if (!window.LugdurumV3Config || !('serviceWorker' in navigator)) return;
+      let registrationPromise = null;
+      window.registerLugdurumV3ClientsServiceWorker = () => {
+        if (!registrationPromise) {
+          registrationPromise = navigator.serviceWorker.register('./sw.js?v=v3-clients-shell-1', {
+            updateViaCache: 'none'
+          }).catch(() => null);
+        }
+        return registrationPromise;
+      };
+    })();
+  </script>
+  <script src="./lugdurum-storage-v3.js?v=2" defer></script>
+  <script src="./lugdurum-v3-auth.js?v=2" defer></script>
+  <script src="./lugdurum-api.js?v=31" defer></script>
+  <script src="./lugdurum-sync-v3.js?v=1" defer></script>
+  <script src="./clients-v3.js?v=1" defer></script>
+</head>
+<body class="page-v3-clients">
+  <div class="v3SaleShell">
+    <header class="v3SaleHeader">
+      <a class="v3SaleBack" href="./index.html?backend=v3" aria-label="Retour à l’accueil">←</a>
+      <div><p class="sectionKicker">Administration · préproduction</p><h1>Clients professionnels</h1></div>
+      <img src="./assets/icons/icon-180.png" alt="" width="44" height="44" />
+    </header>
+
+    <section id="v3AuthPanel" class="v3SalePanel v3AuthPanel" aria-labelledby="v3AuthTitle" hidden>
+      <div class="v3SaleSectionHeading"><p class="sectionKicker">Session temporaire</p><h2 id="v3AuthTitle">Connexion V3</h2></div>
+      <p class="v3AuthIntro">Connecte-toi avec un compte administrateur. La clé est effacée après la connexion et le jeton reste en mémoire. Hors ligne, seul le profil déjà utilisé et le cache local sont accessibles.</p>
+      <form id="v3AuthForm" class="v3AuthForm">
+        <label class="v3SaleField"><span>Identifiant utilisateur</span><input id="v3AuthUserId" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required /></label>
+        <label class="v3SaleField"><span>Clé d’accès</span><input id="v3AuthAccessKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" pattern="[A-Za-z0-9_-]{43}" required /></label>
+        <button id="v3AuthSubmit" class="v3SaleButton primary" type="submit">Se connecter</button>
+      </form>
+      <button id="v3AuthOffline" class="v3SaleButton ghost" type="button" hidden>Reprendre le cache hors ligne</button>
+      <p id="v3AuthSession" class="v3AuthSession" hidden></p>
+      <button id="v3AuthLogout" class="v3SaleButton ghost" type="button" hidden>Se déconnecter</button>
+      <p id="v3AuthStatus" class="v3AuthStatus" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="v3ClientAccessDenied" class="v3SalePanel v3ClientAccessDenied" hidden>
+      <p class="sectionKicker">Accès restreint</p>
+      <h2>Compte administrateur requis</h2>
+      <p>La gestion des clients est réservée aux administrateurs. Aucune donnée client n’a été demandée au Worker.</p>
+      <button id="v3ClientDeniedLogout" class="v3SaleButton ghost" type="button">Changer de compte</button>
+    </section>
+
+    <main id="v3ClientsApp" class="v3ClientsApp" hidden>
+      <p class="v3SaleNotice v3ClientsNotice"><strong>Aperçu préproduction.</strong> Les données en ligne sont lues depuis D1 et mises en cache dans IndexedDB. Les modifications sont d’abord conservées localement. La porte d’écriture serveur Clients est fermée : une opération en attente n’est pas confirmée dans D1.</p>
+      <div class="v3ClientsToolbar">
+        <p id="v3ClientsSource" class="v3ClientsSource" role="status" aria-live="polite">Connexion requise.</p>
+        <button id="v3ClientsRefresh" class="v3SaleButton ghost" type="button">Actualiser</button>
+      </div>
+
+      <section class="v3SalePanel v3ClientsListPanel" aria-labelledby="v3ClientsListTitle">
+        <div class="v3SaleSectionHeading v3ClientsListHeading">
+          <div><p class="sectionKicker">Répertoire professionnel</p><h2 id="v3ClientsListTitle">Clients et prospects</h2></div>
+          <button id="v3ClientNew" class="v3SaleButton primary" type="button">Nouveau client</button>
+        </div>
+        <div class="v3ClientsFilters">
+          <label class="v3SaleField"><span>Rechercher</span><input id="v3ClientSearch" type="search" autocomplete="off" placeholder="Nom, ville, email, contact…" /></label>
+          <label class="v3SaleField"><span>Afficher</span><select id="v3ClientFilter"><option value="all">Tous les clients</option><option value="active">Actifs et prospects</option><option value="archived">Clients inactifs</option></select></label>
+        </div>
+        <div id="v3ClientList" class="v3ClientList" aria-live="polite"><p class="v3ClientEmpty">Chargement des clients…</p></div>
+      </section>
+
+      <section id="v3ClientEditor" class="v3SalePanel v3ClientEditor" aria-labelledby="v3ClientEditorTitle">
+        <div class="v3SaleSectionHeading"><p class="sectionKicker">Fiche client</p><h2 id="v3ClientEditorTitle">Créer un client</h2><p class="v3SaleMuted">Les noms de colonnes V2 sont conservés. Aucun document de facturation n’est émis depuis cet écran.</p></div>
+        <form id="v3ClientForm" class="v3ClientForm">
+          <label class="v3SaleField"><span>Type client</span><select id="v3ClientType" name="type_client" required>
+            <option value="caviste">Caviste</option><option value="epicerie_fine">Épicerie fine</option><option value="restaurant">Restaurant</option><option value="gite">Gîte / boutique locale</option><option value="revendeur">Revendeur</option><option value="autre">Autre</option>
+          </select></label>
+          <label class="v3SaleField"><span>Statut client</span><select id="v3ClientStatus" name="statut" required>
+            <option value="client_actif">Client actif</option><option value="prospect">Prospect</option><option value="contacte">Contacté</option><option value="interesse">Intéressé</option><option value="a_relancer">À relancer</option><option value="client_inactif">Client inactif</option>
+          </select></label>
+          <label class="v3SaleField v3ClientWide"><span>Nom commercial *</span><input id="v3ClientCommercialName" name="nom_commercial" type="text" autocomplete="organization" maxlength="200" required /></label>
+          <label class="v3SaleField v3ClientWide"><span>Raison sociale</span><input id="v3ClientLegalName" name="raison_sociale" type="text" autocomplete="organization" maxlength="200" /></label>
+          <label class="v3SaleField"><span>SIREN</span><input id="v3ClientSiren" name="siren" type="text" inputmode="numeric" maxlength="20" /></label>
+          <label class="v3SaleField"><span>SIRET</span><input id="v3ClientSiret" name="siret" type="text" inputmode="numeric" maxlength="20" /></label>
+          <label class="v3SaleField"><span>Email</span><input id="v3ClientEmail" name="email" type="email" autocomplete="email" maxlength="254" /></label>
+          <label class="v3SaleField"><span>Téléphone</span><input id="v3ClientPhone" name="telephone" type="tel" autocomplete="tel" maxlength="50" /></label>
+          <label class="v3SaleField v3ClientWide"><span>Adresse</span><input id="v3ClientAddress" name="adresse" type="text" autocomplete="street-address" maxlength="250" /></label>
+          <label class="v3SaleField"><span>Code postal</span><input id="v3ClientPostalCode" name="code_postal" type="text" autocomplete="postal-code" maxlength="20" /></label>
+          <label class="v3SaleField"><span>Ville</span><input id="v3ClientCity" name="ville" type="text" autocomplete="address-level2" maxlength="100" /></label>
+          <label class="v3SaleField"><span>Nom du contact</span><input id="v3ClientContact" name="contact_nom" type="text" autocomplete="name" maxlength="150" /></label>
+          <label class="v3SaleField"><span>Conditions de paiement</span><input id="v3ClientPaymentTerms" name="conditions_paiement" type="text" maxlength="100" placeholder="Ex. 30 jours" /></label>
+          <label class="v3SaleField"><span>Remise habituelle</span><input id="v3ClientDiscount" name="remise_habituelle" type="text" inputmode="decimal" maxlength="50" placeholder="Valeur de la fiche V2" /></label>
+          <label class="v3SaleField"><span>Origine du contact</span><input id="v3ClientSourceContact" name="source_contact" type="text" maxlength="150" /></label>
+          <label class="v3SaleField v3ClientWide"><span>Note</span><textarea id="v3ClientNote" name="note" rows="3" maxlength="2000"></textarea></label>
+          <div class="v3ClientFormActions v3ClientWide">
+            <button id="v3ClientCancel" class="v3SaleButton ghost" type="button">Annuler</button>
+            <button id="v3ClientSave" class="v3SaleButton primary" type="submit">Enregistrer le client</button>
+          </div>
+          <p id="v3ClientFormStatus" class="v3SaleStatus v3ClientFormStatus v3ClientWide" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+    </main>
+
+    <section id="v3ClientsLocalOnlyError" class="v3SalePanel" hidden>
+      <h2>Ouverture locale requise</h2>
+      <p>Cette prévisualisation fonctionne uniquement sur localhost ou 127.0.0.1 avec <code>?backend=v3</code>.</p>
+    </section>
+  </div>
+</body>
+</html>
