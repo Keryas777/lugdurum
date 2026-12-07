@@ -1236,10 +1236,34 @@ test('quick-sale read returns catalog, selected shared-stock context and paid da
   assert.equal(result.stockMission.mission_id, 'TEST_STOCK_20261205');
   assert.equal(result.catalogue[0].format_cl, 50);
   assert.equal(result.catalogue[0].actif, true);
+  assert.equal(result.stock_preview_available, true);
+  assert.deepEqual(result.stock_by_sku, { TEST_SKU_OC_50: 19 });
   assert.equal(result.offresVente.length, 0);
   assert.deepEqual(result.transactions.map((transaction) => transaction.transaction_id), ['TEST_TX_20261205_001']);
   assert.equal(result.resume.ca_jour_ttc, 18);
   assert.deepEqual(result.resume.by_payment, { ESP: 10, CB: 5, CHQ: 3 });
+  assert.equal(result.tables.mouvementsStock.length, 0);
+  assert.equal(result.mouvements_stock_loaded, false);
+});
+
+test('quick-sale stock preview applies active same-day movements and excludes cancelled rows', async () => {
+  const h = await saleHarness();
+  const insert = h.database.prepare(`INSERT INTO mouvements_stock
+    (mouvement_stock_id, mission_id, stock_mission_id, journee_id, sku_id, type_mouvement,
+     sens, quantite, statut, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '{}', 'worker-stock-preview-test')`);
+  insert.run('TEST_PREVIEW_REAPPRO', 'TEST_EVENT_20261205', 'TEST_STOCK_20261205',
+    'TEST_DAY_20261205', 'TEST_SKU_OC_50', 'REAPPRO', 'ENTREE', 2, 'valide');
+  insert.run('TEST_PREVIEW_CANCELLED', 'TEST_EVENT_20261205', 'TEST_STOCK_20261205',
+    'TEST_DAY_20261205', 'TEST_SKU_OC_50', 'PERTE', 'SORTIE', 50, 'annulee');
+
+  const response = await handleRequest(new Request(
+    'https://dev.example/api/v3/vente-rapide-data?stock_mission_id=TEST_STOCK_20261205&journee_id=TEST_DAY_20261205',
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.stock_by_sku.TEST_SKU_OC_50, 21);
   assert.equal(result.tables.mouvementsStock.length, 0);
   assert.equal(result.mouvements_stock_loaded, false);
 });
@@ -1264,6 +1288,8 @@ test('quick-sale read does not reveal or select a day outside the seller assignm
   const result = await response.json();
   assert.equal(result.context_missing, true);
   assert.equal(result.stockMission, null);
+  assert.deepEqual(result.stock_by_sku, {});
+  assert.equal(result.stock_preview_available, false);
   assert.equal(result.journee, null);
   assert.equal(result.transactions.length, 0);
   assert.equal(result.catalogue.length, 1);

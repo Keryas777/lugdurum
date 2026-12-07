@@ -104,6 +104,8 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
             format_cl: 50, gamme_tarif: 'CLASSIQUE', vendable_seul: false,
             composable_coffret: true, actif: true, visible_webapp: true, ordre_affichage: 2
           }],
+          stock_by_sku: { TEST_VT_50: 7 },
+          stock_preview_available: true,
           offresVente: [{
             offre_id: 'TEST_BTL_50', libelle: 'Bouteille 50 cL', type_offre: 'bouteille',
             format_cl: 50, gamme_tarif: 'CLASSIQUE', prix_ttc: 32.99, prix_ht: 32.99,
@@ -130,6 +132,7 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
   await expect(page.locator('#v3QuickSaleApp')).toBeVisible();
   await expect(page.locator('#v3SaleContextMeta')).toContainText('Worker en ligne');
   await expect(page.locator('[data-add-sku="TEST_VT_50"]')).toBeVisible();
+  await expect(page.locator('[data-add-sku="TEST_VT_50"]').locator('xpath=..')).toContainText('Stock indicatif : 7 bouteilles');
   await expect(page.locator('[data-add-sku="TEST_CF_50"]')).toHaveCount(0);
   await expect(page.locator('#v3CartTotal')).toContainText('0,00');
 

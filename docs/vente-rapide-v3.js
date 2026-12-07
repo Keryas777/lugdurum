@@ -98,6 +98,9 @@
       stockMission,
       linkedDays,
       resume: payload?.resume || payload?.resume_journee || {},
+      stock_by_sku: payload?.stock_by_sku && typeof payload.stock_by_sku === "object"
+        ? payload.stock_by_sku : {},
+      stock_preview_available: payload?.stock_preview_available === true,
       hasContext: payload?.context_missing !== true && Boolean(day?.journee_id &&
         day?.stock_mission_id && day?.mission_id && stockMission?.mission_id)
     };
@@ -122,6 +125,8 @@
         stockMission: data.stockMission,
         linkedDays: data.linkedDays,
         resume: data.resume,
+        stock_by_sku: data.stock_by_sku,
+        stock_preview_available: data.stock_preview_available,
         context_missing: false
       }
     };
@@ -192,9 +197,17 @@
     root.innerHTML = products.map((product) => {
       const priceCents = getCurrentPrice(product);
       const priceText = priceCents === null ? "Prix manquant" : formatCurrency(priceCents);
+      const stockValue = state.data?.stock_by_sku?.[String(product.sku_id || "")];
+      const stockQuantity = stockValue === null || stockValue === undefined || stockValue === ""
+        ? null : Number(stockValue);
+      const stockText = Number.isFinite(stockQuantity)
+        ? `${stockQuantity} bouteille${stockQuantity === 1 ? "" : "s"}`
+        : "indisponible";
+      const stockLabel = state.offline ? "Dernier stock lu" : "Stock indicatif";
       return `<article class="v3ProductCard">
         <strong>${escapeHtml(product.parfum_code)} · ${escapeHtml(product.parfum_nom || product.parfum_code)}</strong>
         <span>${Number(product.format_cl)} cL · ${priceText}</span>
+        <small class="v3ProductStock">${stockLabel} : ${escapeHtml(stockText)}</small>
         <button type="button" data-add-sku="${escapeHtml(product.sku_id)}" aria-label="Ajouter ${escapeHtml(product.parfum_nom || product.parfum_code)}" ${priceCents === null ? "disabled" : ""}>+</button>
       </article>`;
     }).join("");

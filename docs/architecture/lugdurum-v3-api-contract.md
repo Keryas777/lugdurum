@@ -48,7 +48,7 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 | `GET /api/v3/bootstrap` | Utilisateur authentifié et actif | Identité vérifiée par D1 et noms des entités connues. |
 | `GET /api/v3/core-data?tables=catalogue,offresVente` | Utilisateur authentifié et actif | Lecture paginée de tables autorisées, sous forme de tableaux indexés par les clés V2 demandées ; `include_revisions=1` ajoute les révisions D1 uniquement pour les administrateurs. |
 | `GET /api/v3/home-data` | Utilisateur authentifié et actif | Projection d'accueil V2 calculée depuis les évènements à venir et le contexte de journées autorisé ; données bornées, sans index complet des transactions. |
-| `GET /api/v3/vente-rapide-data` | Utilisateur authentifié et actif | Catalogue, offres, contexte de stock/journée autorisé et résumé des ventes payées de la journée ; aucune lecture des mouvements historiques. |
+| `GET /api/v3/vente-rapide-data` | Utilisateur authentifié et actif | Catalogue, offres, contexte de stock/journée autorisé, aperçu agrégé du stock par SKU et résumé des ventes payées de la journée ; aucun historique brut de mouvements n'est renvoyé. |
 | `GET /api/v3/cloture-data?journee_id=…&stock_mission_id=…` | Utilisateur authentifié ; journée explicitement affectée au vendeur | Données bornées à la mission de stock et à la journée : évènements liés, journées, tickets, lignes manquantes dans les détails de ticket, frais, mouvements et clôtures. |
 | `GET /api/v3/frais-data?stock_mission_id=…` | Utilisateur authentifié ; vendeur affecté à une journée de la mission | Mission de stock, journées associées et frais de cette mission, avec compatibilité ciblée des anciens frais. |
 | `GET /api/v3/collective-goal?goal_id=noel-2026` | Utilisateur authentifié et actif | Agrégats de chiffre d'affaires et contributions calculés sur les journées définies dans D1. |
@@ -61,6 +61,22 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 | `POST /api/v3/sync/closures` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit le snapshot de clôture, les mouvements de comptage, la journée et la mission de stock dans un batch D1 idempotent et protégé par révisions. |
 | `POST /api/v3/sync/stock-preparation` | Utilisateur authentifié ; écriture aussi verrouillée par environnement | Écrit les mouvements `PREPARATION`, la mission de stock et les journées liées dans un batch D1 idempotent ; vérifie les révisions, la mission active et l'affectation vendeur à chaque journée. |
 | `POST /api/v3/sync/event-plans` | Administrateur authentifié ; écriture aussi verrouillée par environnement | Écrit une inscription, son évènement confirmé éventuel et les journées prévues/annulées dans un batch D1 idempotent, avec révisions explicites. Une création d'évènement requiert une inscription acceptée ; une journée déjà affectée au stock, commencée ou clôturée ne peut pas être écrasée. |
+
+### Aperçu du stock dans la vente rapide
+
+La réponse expose `stock_by_sku`, objet indexé par `sku_id`, et
+`stock_preview_available`. La quantité est calculée côté Worker depuis les
+mouvements actifs de la mission de stock et de la journée, selon les mêmes
+règles d'ouverture, de report, de vente, de perte, de casse et de
+réapprovisionnement que le contrôle transactionnel de `POST /api/v3/sync/sales`.
+Une valeur `null` signifie qu'aucune ouverture de stock exploitable n'est connue
+pour ce SKU. Sans journée autorisée, l'objet reste vide et le drapeau est faux.
+
+Ce résumé ne renvoie aucun mouvement brut et ne constitue jamais une
+autorisation de vendre. Il peut devenir ancien dès qu'une autre personne vend
+ou modifie le stock. Le Worker recalcule le stock dans la transaction d'écriture
+et refuse une vente devenue impossible; les ventes hors ligne restent locales
+et le vendeur doit les resynchroniser après retour du réseau.
 
 ### Lecture `core-data`
 

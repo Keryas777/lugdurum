@@ -3,7 +3,7 @@ import { buildHomeDataResponse_ } from "./home-data.mjs";
 import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.24";
+const API_VERSION = "lugdurum-api-v3-dev.25";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -607,6 +607,8 @@ async function readQuickSaleData(url, env, authUser) {
     let transactions = [];
     let transactionsHasMore = false;
     let summary = { ticketCount: 0, totalCents: 0, byPayment: {} };
+    let stockBySku = {};
+    let stockPreviewAvailable = false;
     if (journee && stockMissionId) {
       const missionWhere = ['"mission_id" = ?'];
       const missionBindings = [stockMissionId];
@@ -618,6 +620,25 @@ async function readQuickSaleData(url, env, authUser) {
       stockMission = missions.find((item) => String(item.mission_id || "") === stockMissionId) || null;
       if (stockMission && isCancelledOrClosed(stockMission)) stockMission = null;
       if (stockMission) {
+        const stockAvailability = saleStockAvailabilitySql(
+          stockMissionId, String(journee.journee_id || ""), "trim(coalesce(product.sku_id, ''))"
+        );
+        try {
+          const stockRows = await env.DB.prepare(`SELECT trim(coalesce(product.sku_id, '')) AS sku_id,
+              (${stockAvailability.sql}) AS quantite_disponible
+            FROM catalogue product
+            WHERE trim(coalesce(product.sku_id, '')) <> ''
+            ORDER BY product.sku_id
+            LIMIT 1000`).bind(...stockAvailability.params).all();
+          stockBySku = Object.fromEntries((stockRows.results || []).map((row) => {
+            const skuId = String(row.sku_id || "");
+            const quantity = row.quantite_disponible == null ? null : Number(row.quantite_disponible);
+            return [skuId, Number.isFinite(quantity) ? quantity : null];
+          }).filter(([skuId]) => Boolean(skuId)));
+          stockPreviewAvailable = true;
+        } catch {
+          stockBySku = {};
+        }
         const linkedWhere = ['"stock_mission_id" = ?', "coalesce(closed_at, '') = ''",
           "lower(coalesce(statut, '')) NOT LIKE '%clotur%'", "lower(coalesce(statut, '')) NOT LIKE '%annul%'",
           "upper(coalesce(source, '')) <> 'SAISIE_HISTORIQUE'"];
@@ -689,6 +710,8 @@ async function readQuickSaleData(url, env, authUser) {
       catalogue,
       offresVente,
       offres_vente: offresVente,
+      stock_by_sku: stockBySku,
+      stock_preview_available: stockPreviewAvailable,
       transactions,
       transactions_count: summary.ticketCount,
       transactions_truncated: summary.ticketCount > transactions.length,
@@ -1519,16 +1542,13 @@ function saleContextGuardSql() {
   )`;
 }
 
-function saleStockGuardSql(sale) {
-  const stockId = String(sale.stockId || "");
-  const dayId = String(sale.dayId || "");
+function saleStockAvailabilitySql(stockId, dayId, skuExpression, skuParams = []) {
   const dayExpr = (alias) => `coalesce(nullif(trim(${alias}.to_journee_id), ''), trim(coalesce(${alias}.journee_id, '')))`;
   const stockExpr = (alias) => `coalesce(nullif(trim(${alias}.stock_mission_id), ''), trim(coalesce(${alias}.mission_id, '')))`;
   const typeExpr = (alias) => `lower(trim(coalesce(${alias}.type_mouvement, '')))`;
   const statusExpr = (alias) => `lower(trim(coalesce(${alias}.statut, '')))`;
   const active = (alias) => `${statusExpr(alias)} NOT IN ('annule', 'annulee', 'refuse', 'refusee', 'brouillon')`;
   const reportTypes = "('report_cloture', 'report', 'stock_report')";
-  const checks = [];
   const bindings = [];
   const addReportExists = (alias) => {
     bindings.push(stockId, dayId);
@@ -1544,56 +1564,65 @@ function saleStockGuardSql(sale) {
       WHERE trim(coalesce(first_day.stock_mission_id, '')) = ?
       ORDER BY coalesce(first_day.date, ''), first_day.journee_id LIMIT 1) = ?`;
   };
-  const addPreparationExists = (alias, skuId) => {
-    bindings.push(stockId, skuId, dayId);
+  const addPreparationExists = (alias) => {
+    bindings.push(stockId, ...skuParams, dayId);
     return `EXISTS (
       SELECT 1 FROM mouvements_stock ${alias}
-      WHERE ${stockExpr(alias)} = ? AND trim(coalesce(${alias}.sku_id, '')) = ?
+      WHERE ${stockExpr(alias)} = ? AND trim(coalesce(${alias}.sku_id, '')) = ${skuExpression}
         AND ${active(alias)} AND ${typeExpr(alias)} = 'preparation'
         AND (trim(coalesce(${alias}.journee_id, '')) = '' OR ${alias}.journee_id = ?)
     )`;
   };
 
+  const opening = `(${addReportExists("opening_report")} OR (${addFirstDay()} AND ${addPreparationExists("opening_preparation")}))`;
+  bindings.push(dayId);
+  const reportOpening = `(${dayExpr("m")} = ? AND ${typeExpr("m")} IN ${reportTypes})`;
+
+  bindings.push(dayId);
+  const reportForDay = addReportExists("report_check");
+  const firstDay = addFirstDay();
+  bindings.push(dayId);
+  const preparationOpening = `(${dayExpr("m")} = ? AND NOT ${reportForDay} AND ${firstDay}
+    AND ${typeExpr("m")} = 'preparation'
+    AND (trim(coalesce(m.journee_id, '')) = '' OR m.journee_id = ?))`;
+
+  bindings.push(dayId);
+  const sameDayNonReport = `(${dayExpr("m")} = ? AND ${typeExpr("m")} NOT IN ${reportTypes})`;
+
+  bindings.push(stockId, ...skuParams);
+  const sql = `SELECT CASE WHEN ${opening} THEN coalesce(sum(CASE
+    WHEN ${reportOpening} THEN coalesce(cast(nullif(m.quantite, '') AS REAL), 0)
+    WHEN ${preparationOpening} THEN coalesce(cast(nullif(m.quantite, '') AS REAL), 0)
+    WHEN ${sameDayNonReport} THEN CASE
+      WHEN ${typeExpr("m")} IN ('preparation', 'cloture_compte') THEN 0
+      WHEN ${typeExpr("m")} = 'vente' OR lower(trim(coalesce(m.sens, ''))) = 'sortie'
+        OR ${typeExpr("m")} IN ('perte', 'casse', 'sortie_stock')
+        THEN -coalesce(cast(nullif(m.quantite, '') AS REAL), 0)
+      WHEN lower(trim(coalesce(m.sens, ''))) = 'entree'
+        OR ${typeExpr("m")} IN ('reappro', 'reapprovisionnement', 'entree_stock')
+        THEN coalesce(cast(nullif(m.quantite, '') AS REAL), 0)
+      ELSE 0 END
+    ELSE 0 END), 0) ELSE NULL END
+    FROM mouvements_stock m
+    WHERE ${stockExpr("m")} = ? AND trim(coalesce(m.sku_id, '')) = ${skuExpression} AND ${active("m")}`;
+  return { sql, params: bindings };
+}
+
+function saleStockGuardSql(sale) {
+  const stockId = String(sale.stockId || "");
+  const dayId = String(sale.dayId || "");
   const quantitiesBySku = new Map();
   for (const line of sale.lines) {
     const skuId = String(line.sku_id || "").trim();
     quantitiesBySku.set(skuId, (quantitiesBySku.get(skuId) || 0) + Number(line.quantite));
   }
 
+  const checks = [];
+  const bindings = [];
   for (const [skuId, requiredQuantity] of quantitiesBySku) {
-    const opening = `(${addReportExists("opening_report")} OR (${addFirstDay()} AND ${addPreparationExists("opening_preparation", skuId)}))`;
-    bindings.push(dayId);
-    const reportOpening = `(${dayExpr("m")} = ? AND ${typeExpr("m")} IN ${reportTypes})`;
-
-    bindings.push(dayId);
-    const reportForDay = addReportExists("report_check");
-    const firstDay = addFirstDay();
-    bindings.push(dayId);
-    const preparationOpening = `(${dayExpr("m")} = ? AND NOT ${reportForDay} AND ${firstDay}
-      AND ${typeExpr("m")} = 'preparation'
-      AND (trim(coalesce(m.journee_id, '')) = '' OR m.journee_id = ?))`;
-
-    bindings.push(dayId);
-    const sameDayNonReport = `(${dayExpr("m")} = ? AND ${typeExpr("m")} NOT IN ${reportTypes})`;
-
-    bindings.push(stockId, skuId, requiredQuantity);
-    checks.push(`(
-      SELECT CASE WHEN ${opening} THEN coalesce(sum(CASE
-        WHEN ${reportOpening} THEN coalesce(cast(nullif(m.quantite, '') AS REAL), 0)
-        WHEN ${preparationOpening} THEN coalesce(cast(nullif(m.quantite, '') AS REAL), 0)
-        WHEN ${sameDayNonReport} THEN CASE
-          WHEN ${typeExpr("m")} IN ('preparation', 'cloture_compte') THEN 0
-          WHEN ${typeExpr("m")} = 'vente' OR lower(trim(coalesce(m.sens, ''))) = 'sortie'
-            OR ${typeExpr("m")} IN ('perte', 'casse', 'sortie_stock')
-            THEN -coalesce(cast(nullif(m.quantite, '') AS REAL), 0)
-          WHEN lower(trim(coalesce(m.sens, ''))) = 'entree'
-            OR ${typeExpr("m")} IN ('reappro', 'reapprovisionnement', 'entree_stock')
-            THEN coalesce(cast(nullif(m.quantite, '') AS REAL), 0)
-          ELSE 0 END
-        ELSE 0 END), 0) END
-      FROM mouvements_stock m
-      WHERE ${stockExpr("m")} = ? AND trim(coalesce(m.sku_id, '')) = ? AND ${active("m")}
-    ) >= ?`);
+    const availability = saleStockAvailabilitySql(stockId, dayId, "?", [skuId]);
+    bindings.push(...availability.params, requiredQuantity);
+    checks.push(`(${availability.sql}) >= ?`);
   }
   return { sql: checks.join(" AND ") || "0 = 1", params: bindings };
 }

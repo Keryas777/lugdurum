@@ -11,7 +11,7 @@
     <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
     <title>Lugdurum — Vente rapide V3</title>
     <link rel="stylesheet" href="./style.css?v=25" />
-    <link rel="stylesheet" href="./vente-rapide-v3.css?v=1" />
+    <link rel="stylesheet" href="./vente-rapide-v3.css?v=2" />
     <script>
       (() => {
         const hosts = new Set(["localhost", "127.0.0.1"]);
@@ -28,7 +28,7 @@
     <script src="./lugdurum-sync-v3.js?v=1" defer></script>
     <script src="./lugdurum-v3-auth.js?v=2" defer></script>
     <script src="./lugdurum-api.js?v=31" defer></script>
-    <script src="./vente-rapide-v3.js?v=1" defer></script>
+    <script src="./vente-rapide-v3.js?v=2" defer></script>
     <script src="./pwa.js?v=9" defer></script>
   </head>
   <body class="page-v3-quick-sale">
@@ -59,7 +59,7 @@
       </section>
 
       <main id="v3QuickSaleApp" class="v3QuickSaleApp" hidden>
-        <p class="v3SaleNotice"><strong>Préproduction V3 locale.</strong> La vente est d’abord conservée atomiquement dans IndexedDB. La synchronisation vers D1 n’est tentée qu’avec <code>sync=v3</code>; le Worker contrôle le stock et peut refuser l’écriture. CB, paiement mixte et SumUp restent désactivés. Cet aperçu ne lance pas SumUp.</p>
+        <p class="v3SaleNotice"><strong>Préproduction V3 locale.</strong> La vente est d’abord conservée atomiquement dans IndexedDB. Le stock affiché est indicatif; le Worker le contrôle avant toute confirmation serveur. La synchronisation vers D1 n’est tentée qu’avec <code>sync=v3</code>. CB, paiement mixte et SumUp restent désactivés. Cet aperçu ne lance pas SumUp.</p>
         <button id="v3SaleLogout" class="v3SaleButton ghost v3SaleLogout" type="button">Fermer la session V3</button>
         <section class="v3SalePanel v3SaleContext" aria-labelledby="v3SaleContextTitle">
           <div>
