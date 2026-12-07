@@ -4029,7 +4029,7 @@ async function readImportStatus(url, env, authUser) {
     ).bind(importId).first();
     if (!run) return json({ ok: true, import: null, batches: [], rollback });
     const result = await env.DB.prepare(
-      "SELECT table_name, batch_index, row_count, expected_batch_count, created_at " +
+      "SELECT table_name, batch_index, payload_fingerprint, row_count, expected_batch_count, created_at " +
       "FROM import_batch_receipts WHERE import_id = ? ORDER BY table_name, batch_index"
     ).bind(importId).all();
     const sourceTables = Object.keys(SOURCE_TABLES);
