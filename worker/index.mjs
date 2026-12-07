@@ -4,7 +4,7 @@ import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
 import { readDashboardSummary, readDashboardDetails } from "./dashboard-summary.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.36";
+const API_VERSION = "lugdurum-api-v3-dev.37";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -1982,6 +1982,7 @@ function validateClosureBundle(body, authUser) {
   const rawMovements = body.mouvements || body.movements || [];
   if (!Array.isArray(rawMovements) || rawMovements.length > MAX_CLOSURE_MOVEMENTS) throw new TypeError("invalid_closure_movements");
   const movementIds = new Set();
+  const preparedSkuIds = new Set();
   const movements = rawMovements.map((raw) => {
     const movement = { ...raw };
     const movementId = String(movement.mouvement_stock_id || "").trim();
@@ -2183,7 +2184,7 @@ function validateStockPreparationBundle(body, authUser) {
   if (!stockId || stockId.length > 128) throw new TypeError("stock_mission_id_required");
   const expected = body.expected_revisions && typeof body.expected_revisions === "object" ? body.expected_revisions : {};
   const missionRevision = preparationRevision(expected.mission_stock ?? rawMission._server_revision, "mission_stock");
-  if (missionRevision < 1) throw new TypeError("stock_mission_revision_required");
+  if (missionRevision === 0 && authUser.role !== "admin") throw new TypeError("stock_mission_create_admin_required");
   const now = new Date().toISOString();
   const missionStock = prepareVersionedRow("missions_stock", rawMission, now);
   const missionStatus = String(missionStock.statut || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -2197,9 +2198,11 @@ function validateStockPreparationBundle(body, authUser) {
   const days = rawDays.map((raw) => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("invalid_preparation_day");
     const dayId = String(raw.journee_id || "").trim();
-    if (!dayId || dayId.length > 128 || dayIds.has(dayId) || String(raw.stock_mission_id || "") !== stockId) {
+    const linkedStockId = String(raw.stock_mission_id || "").trim();
+    if (!dayId || dayId.length > 128 || dayIds.has(dayId) || (linkedStockId && linkedStockId !== stockId)) {
       throw new TypeError("preparation_day_context_mismatch");
     }
+    if (!linkedStockId && authUser.role !== "admin") throw new TypeError("stock_day_assignment_admin_required");
     dayIds.add(dayId);
     const dayStatus = String(raw.statut || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
     if (["cloture", "cloturee", "annule", "annulee"].includes(dayStatus) || String(raw.closed_at || "").trim()) {
@@ -2222,9 +2225,16 @@ function validateStockPreparationBundle(body, authUser) {
     }
     movementIds.add(movementId);
     if (dayIds.size && !dayIds.has(dayId)) throw new TypeError("preparation_movement_day_not_in_bundle");
-    if (String(raw.type_mouvement || "").trim().toUpperCase() !== "PREPARATION" ||
-        String(raw.sens || "").trim().toUpperCase() !== "ENTREE" ||
-        String(raw.sku_id || "").trim().length === 0) throw new TypeError("invalid_preparation_movement_type");
+    const movementType = String(raw.type_mouvement || "").trim().toUpperCase();
+    const skuId = String(raw.sku_id || "").trim();
+    if (!["PREPARATION", "REAPPROVISIONNEMENT"].includes(movementType) ||
+        String(raw.sens || "").trim().toUpperCase() !== "ENTREE" || !skuId) {
+      throw new TypeError("invalid_preparation_movement_type");
+    }
+    if (movementType === "PREPARATION" && preparedSkuIds.has(skuId)) {
+      throw new TypeError("duplicate_preparation_sku");
+    }
+    if (movementType === "PREPARATION") preparedSkuIds.add(skuId);
     const quantity = Number(String(raw.quantite ?? "").replace(/\s/g, "").replace(",", "."));
     if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > 100000 ||
         (String(raw.statut || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase() !== "annule" && quantity <= 0)) {
@@ -2249,35 +2259,54 @@ function validateStockPreparationBundle(body, authUser) {
 function stockPreparationContextSql(preparation, authUser) {
   const params = [preparation.stockId];
   const sellerAccess = authUser.role === "vendeur"
-    ? `EXISTS (SELECT 1 FROM journees_vente AS assigned_day
-        JOIN json_each(CASE WHEN json_valid(assigned_day.vendeurs_autorises)
-          THEN assigned_day.vendeurs_autorises ELSE '[]' END) AS vendor
-        WHERE assigned_day.stock_mission_id = s.mission_id
-          AND coalesce(json_extract(vendor.value, '$.user_id'), vendor.value) = ?)`
+    ? `EXISTS (SELECT 1 FROM missions_stock AS s
+        WHERE s.mission_id = ? AND EXISTS (
+          SELECT 1 FROM journees_vente AS assigned_day
+          JOIN json_each(CASE WHEN json_valid(assigned_day.vendeurs_autorises)
+            THEN assigned_day.vendeurs_autorises ELSE '[]' END) AS vendor
+          WHERE assigned_day.stock_mission_id = s.mission_id
+            AND coalesce(json_extract(vendor.value, '$.user_id'), vendor.value) = ?))`
     : "1 = 1";
-  if (authUser.role === "vendeur") params.push(authUser.user_id);
-  const clauses = [`EXISTS (SELECT 1 FROM missions_stock AS s
-    WHERE s.mission_id = ? AND lower(trim(coalesce(s.statut,''))) NOT IN ('cloture','cloturee','annule','annulee')
-      AND coalesce(s.closed_at,'') = '' AND ${sellerAccess})`];
+  if (authUser.role === "vendeur") params.push(preparation.stockId, authUser.user_id);
+  const missionClause = preparation.missionRevision === 0
+    ? "NOT EXISTS (SELECT 1 FROM missions_stock AS s WHERE s.mission_id = ?)"
+    : `EXISTS (SELECT 1 FROM missions_stock AS s
+        WHERE s.mission_id = ? AND lower(trim(coalesce(s.statut,''))) NOT IN ('cloture','cloturee','annule','annulee')
+          AND coalesce(s.closed_at,'') = '' AND ${sellerAccess})`;
+  const clauses = [missionClause];
+  const dayStockPredicate = authUser.role === "admin"
+    ? "(trim(coalesce(d.stock_mission_id,'')) = '' OR d.stock_mission_id = ?)"
+    : "d.stock_mission_id = ?";
   for (const day of preparation.days) {
-    clauses.push(`EXISTS (SELECT 1 FROM journees_vente AS d WHERE d.journee_id = ?
-      AND d.stock_mission_id = ? AND lower(trim(coalesce(d.statut,''))) NOT IN ('cloture','cloturee','annule','annulee')
-      AND coalesce(d.closed_at,'') = ''${authUser.role === "vendeur"
-        ? ` AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(d.vendeurs_autorises)
-            THEN d.vendeurs_autorises ELSE '[]' END) AS vendor
-            WHERE coalesce(json_extract(vendor.value, '$.user_id'), vendor.value) = ?)` : ""})`);
+    clauses.push(`EXISTS (SELECT 1 FROM journees_vente AS d
+      JOIN missions_vente AS origin_event ON origin_event.mission_id = d.mission_id
+      WHERE d.journee_id = ? AND ${dayStockPredicate}
+        AND lower(trim(coalesce(d.statut,''))) NOT IN ('cloture','cloturee','annule','annulee')
+        AND coalesce(d.closed_at,'') = ''${authUser.role === "vendeur"
+          ? ` AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(d.vendeurs_autorises)
+              THEN d.vendeurs_autorises ELSE '[]' END) AS vendor
+              WHERE coalesce(json_extract(vendor.value, '$.user_id'), vendor.value) = ?)` : ""})`);
     params.push(day.id, preparation.stockId);
     if (authUser.role === "vendeur") params.push(authUser.user_id);
   }
   for (const movement of preparation.movements) {
-    clauses.push(`EXISTS (SELECT 1 FROM journees_vente AS d WHERE d.journee_id = ? AND d.stock_mission_id = ?
-      AND lower(trim(coalesce(d.statut,''))) NOT IN ('cloture','cloturee','annule','annulee')
-      AND coalesce(d.closed_at,'') = ''${authUser.role === "vendeur"
-        ? ` AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(d.vendeurs_autorises)
-            THEN d.vendeurs_autorises ELSE '[]' END) AS vendor
-            WHERE coalesce(json_extract(vendor.value, '$.user_id'), vendor.value) = ?)` : ""})`);
+    clauses.push(`EXISTS (SELECT 1 FROM journees_vente AS d
+      JOIN missions_vente AS origin_event ON origin_event.mission_id = d.mission_id
+      WHERE d.journee_id = ? AND ${dayStockPredicate}
+        AND lower(trim(coalesce(d.statut,''))) NOT IN ('cloture','cloturee','annule','annulee')
+        AND coalesce(d.closed_at,'') = ''${authUser.role === "vendeur"
+          ? ` AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(d.vendeurs_autorises)
+              THEN d.vendeurs_autorises ELSE '[]' END) AS vendor
+              WHERE coalesce(json_extract(vendor.value, '$.user_id'), vendor.value) = ?)` : ""})`);
     params.push(movement.dayId, preparation.stockId);
     if (authUser.role === "vendeur") params.push(authUser.user_id);
+    if (String(movement.row.type_mouvement || "").trim().toUpperCase() === "PREPARATION") {
+      clauses.push(`NOT EXISTS (SELECT 1 FROM mouvements_stock AS prior
+        WHERE prior.stock_mission_id = ? AND prior.sku_id = ?
+          AND upper(trim(coalesce(prior.type_mouvement,''))) = 'PREPARATION'
+          AND lower(trim(coalesce(prior.statut,''))) NOT IN ('annule','annulee'))`);
+      params.push(preparation.stockId, movement.row.sku_id);
+    }
   }
   return { sql: clauses.join(" AND "), params };
 }

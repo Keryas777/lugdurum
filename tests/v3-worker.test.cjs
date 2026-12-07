@@ -183,7 +183,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.36');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.37');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 1);
 });
@@ -1537,6 +1537,106 @@ test('stock preparation rejects invalid relationships, stale revisions and unaut
   assert.equal(deniedResponse.status, 404);
   assert.equal((await deniedResponse.json()).error, 'stock_preparation_context_not_found');
   assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='stock-preparation.save'").get().n, 0);
+});
+
+
+test('stock preparation creates a shared mission and attaches days from separate events atomically', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  const stockId = 'TEST_STOCK_NEW_SHARED';
+  h.database.prepare("UPDATE journees_vente SET stock_mission_id='' WHERE journee_id='TEST_DAY_20261205'").run();
+  h.database.prepare(`INSERT INTO missions_vente
+    (mission_id, nom, date_debut, date_fin, statut, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, ?, ?, ?, 0, '{}', 'worker-test')`)
+    .run('TEST_EVENT_20261206', 'Autre évènement fixture', '2026-12-06', '2026-12-06', 'CONFIRME');
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, '', ?, 'PREVU', '[]', 0, '{}', 'worker-test')`)
+    .run('TEST_DAY_20261206', 'TEST_EVENT_20261206', '2026-12-06');
+
+  const dayIds = ['TEST_DAY_20261205', 'TEST_DAY_20261206'];
+  const payload = {
+    operation_id: 'op:stock-prep-create-shared',
+    mission_stock: {
+      mission_id: stockId, nom: 'Stock partagé multi-évènements',
+      date_debut: '2026-12-05', date_fin: '2026-12-06',
+      statut: 'stock_a_preparer', stock_prepare: true,
+      total_bouteilles_preparees: 12, responsable_user_id: 'TEST_USER_JEROME',
+      source: 'WEBAPP_V3', _server_revision: 0
+    },
+    journees: dayIds.map((id, index) => ({
+      journee_id: id,
+      mission_id: index === 0 ? 'TEST_EVENT_20261205' : 'TEST_EVENT_20261206',
+      stock_mission_id: stockId,
+      date: index === 0 ? '2026-12-05' : '2026-12-06',
+      statut: 'PREVU',
+      _server_revision: Number(h.database.prepare('SELECT _revision FROM journees_vente WHERE journee_id=?').get(id)._revision)
+    })),
+    mouvements: [{
+      mouvement_stock_id: 'TEST_MOVE_SHARED_PREP',
+      mission_id: stockId, stock_mission_id: stockId, journee_id: dayIds[0],
+      date_heure: '2026-12-05T09:00:00.000Z', type_mouvement: 'PREPARATION',
+      sens: 'ENTREE', sku_id: 'TEST_SKU_OC_50', parfum_code: 'TEST_OC',
+      parfum_nom: 'Orange cannelle — fixture', format_cl: 50, quantite: 12,
+      source: 'PREPARATION_STOCK', statut: 'valide', user_id: 'TEST_USER_JEROME',
+      _server_revision: 0
+    }],
+    expected_revisions: {
+      mission_stock: 0,
+      days: Object.fromEntries(dayIds.map((id) => [id, Number(h.database.prepare('SELECT _revision FROM journees_vente WHERE journee_id=?').get(id)._revision)])),
+      movements: { TEST_MOVE_SHARED_PREP: 0 }
+    }
+  };
+  const response = await adminRequest(h, payload, '/api/v3/sync/stock-preparation');
+  assert.equal(response.status, 200, await response.clone().text());
+  const result = await response.json();
+  assert.equal(result.stock_mission_id, stockId);
+  assert.equal(result.day_count, 2);
+  assert.equal(result.movement_count, 1);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM missions_stock WHERE mission_id=?').get(stockId).n, 1);
+  assert.equal(h.database.prepare('SELECT stock_mission_id FROM journees_vente WHERE journee_id=?').get(dayIds[1]).stock_mission_id, stockId);
+  assert.equal(h.database.prepare('SELECT _revision FROM missions_stock WHERE mission_id=?').get(stockId)._revision, 1);
+});
+
+test('stock carry-forward attaches a new event day without duplicating preparation movements', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  h.database.prepare(`INSERT INTO missions_vente
+    (mission_id, nom, date_debut, date_fin, statut, _source_row_number, _source_values_json, _source_import_id)
+    VALUES ('TEST_EVENT_CARRY', 'Évènement reprise fixture', '2026-12-06', '2026-12-06', 'CONFIRME', 0, '{}', 'worker-test')`).run();
+  h.database.prepare(`INSERT INTO journees_vente
+    (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
+     _source_row_number, _source_values_json, _source_import_id)
+    VALUES ('TEST_DAY_CARRY', 'TEST_EVENT_CARRY', '', '2026-12-06', 'PREVU', '[]', 0, '{}', 'worker-test')`).run();
+  const mission = h.database.prepare('SELECT _revision FROM missions_stock WHERE mission_id=?').get('TEST_STOCK_20261205');
+  const day = h.database.prepare('SELECT _revision FROM journees_vente WHERE journee_id=?').get('TEST_DAY_CARRY');
+  const payload = {
+    operation_id: 'op:stock-prep-carry-forward',
+    mission_stock: { mission_id: 'TEST_STOCK_20261205', statut: 'en_cours', stock_prepare: true,
+      _server_revision: Number(mission._revision) },
+    journees: [{ journee_id: 'TEST_DAY_CARRY', mission_id: 'TEST_EVENT_CARRY',
+      stock_mission_id: 'TEST_STOCK_20261205', date: '2026-12-06', statut: 'PREVU',
+      _server_revision: Number(day._revision) }],
+    mouvements: [],
+    expected_revisions: { mission_stock: Number(mission._revision), days: { TEST_DAY_CARRY: Number(day._revision) }, movements: {} }
+  };
+  const before = h.database.prepare('SELECT count(*) AS n FROM mouvements_stock WHERE stock_mission_id=?').get('TEST_STOCK_20261205').n;
+  const response = await adminRequest(h, payload, '/api/v3/sync/stock-preparation');
+  assert.equal(response.status, 200, await response.clone().text());
+  const result = await response.json();
+  assert.equal(result.movement_count, 0);
+  assert.equal(h.database.prepare('SELECT stock_mission_id FROM journees_vente WHERE journee_id=?').get('TEST_DAY_CARRY').stock_mission_id, 'TEST_STOCK_20261205');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM mouvements_stock WHERE stock_mission_id=?').get('TEST_STOCK_20261205').n, before);
+});
+
+test('stock reapprovisionnement adds positive inbound movements without reopening preparation', async () => {
+  const h = await saleHarness({ businessWritesEnabled: true });
+  const payload = stockPreparationBundle(h, 'RESTOCK');
+  payload.mouvements[0].type_mouvement = 'REAPPROVISIONNEMENT';
+  const response = await adminRequest(h, payload, '/api/v3/sync/stock-preparation');
+  assert.equal(response.status, 200, await response.clone().text());
+  const movement = h.database.prepare('SELECT type_mouvement, sens, quantite FROM mouvements_stock WHERE mouvement_stock_id=?')
+    .get(payload.mouvements[0].mouvement_stock_id);
+  assert.deepEqual(movement, { type_mouvement: 'REAPPROVISIONNEMENT', sens: 'ENTREE', quantite: '2' });
 });
 
 test('stock preparation batch rolls back all rows if a change-log insert fails', async () => {

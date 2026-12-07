@@ -462,6 +462,45 @@ test('persists stock preparation movement rows, mission, days and queue atomical
   assert.equal((await storage.getAll('pending_operations')).length, 1);
 });
 
+
+test('creates a stock mission and links an unassigned day atomically in IndexedDB', async () => {
+  const storage = makeStorage();
+  const bundle = stockPreparationBundle('CREATE');
+  bundle.mission_stock._server_revision = 0;
+  bundle.expected_revisions.mission_stock = 0;
+  const sourceDay = { ...bundle.journees[0], stock_mission_id: '' };
+  bundle.journees[0] = { ...sourceDay, stock_mission_id: bundle.mission_stock.mission_id };
+  await storage.putEntity('journees_vente', sourceDay);
+  const operationId = 'TEST_OP_STOCK_PREP_CREATE';
+  const result = await storage.persistStockPreparationBundle(bundle, {
+    operation_id: operationId, type: 'stock-preparation.save', payload: bundle
+  });
+  assert.equal(result.saved, true);
+  assert.equal((await storage.get('missions_stock', bundle.mission_stock.mission_id))._v3_sync_state, 'pending');
+  assert.equal((await storage.get('journees_vente', sourceDay.journee_id)).stock_mission_id, bundle.mission_stock.mission_id);
+  assert.equal((await storage.get('pending_operations', operationId)).state, 'pending');
+});
+
+test('keeps shared stock for a new day without creating a preparation movement', async () => {
+  const storage = makeStorage();
+  const bundle = stockPreparationBundle('CARRY');
+  const originalDay = bundle.journees[0];
+  const sourceDay = { ...originalDay, journee_id: 'TEST_DAY_CARRY', mission_id: 'TEST_EVENT_CARRY',
+    stock_mission_id: '', date: '2026-12-06', statut: 'prevu', _server_revision: 1 };
+  bundle.journees = [{ ...sourceDay, stock_mission_id: bundle.mission_stock.mission_id }];
+  bundle.mouvements = [];
+  bundle.expected_revisions.days = { [sourceDay.journee_id]: 1 };
+  bundle.expected_revisions.movements = {};
+  await storage.putEntity('missions_stock', bundle.mission_stock);
+  await storage.putEntity('journees_vente', sourceDay);
+  const result = await storage.persistStockPreparationBundle(bundle, {
+    operation_id: 'TEST_OP_STOCK_PREP_CARRY', type: 'stock-preparation.save', payload: bundle
+  });
+  assert.equal(result.saved, true);
+  assert.equal((await storage.get('journees_vente', sourceDay.journee_id)).stock_mission_id, bundle.mission_stock.mission_id);
+  assert.equal((await storage.getAll('mouvements_stock')).length, 0);
+});
+
 test('confirms stock preparation revisions and its queue in one IndexedDB transaction', async () => {
   const storage = makeStorage();
   const bundle = stockPreparationBundle('ACK');

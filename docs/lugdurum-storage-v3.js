@@ -1255,7 +1255,13 @@
             abort(makeError("ConflictError", "operation_id réutilisé avec un payload différent."));
             return;
           }
-          if (!priorMission || Number(priorMission._server_revision ?? 0) !== missionRevision || priorMission._v3_sync_state === "pending") {
+          if (missionRevision === 0) {
+            if (priorMission && (Number(priorMission._server_revision ?? 0) !== 0 || priorMission._v3_sync_state === "pending")) {
+              abort(makeError("ConflictError", "La mission de stock locale ne correspond pas à une création serveur."));
+              return;
+            }
+          } else if (!priorMission || Number(priorMission._server_revision ?? 0) !== missionRevision ||
+              priorMission._v3_sync_state === "pending") {
             abort(makeError("ConflictError", "La mission de stock locale ne correspond pas à la révision serveur lue."));
             return;
           }
