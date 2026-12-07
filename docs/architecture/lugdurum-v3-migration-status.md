@@ -2,26 +2,26 @@
 
 ## Reprise autonome — checkpoint courant
 
-PR #78 reste ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-indexeddb-d1`, HEAD vérifié : `bb026a3dcc7b3d1ffffb9ceab03327d3de756b15`. Aucun changement de `main`.
+PR #78 reste ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-indexeddb-d1`; code candidat courant `bb026a3dcc7b3d1ffffb9ceab03327d3de756b15` (les derniers commits sont uniquement de documentation). Aucun changement de `main`.
 
-### État vérifié et portée actuelle
+### État vérifié
 
-- Cloudflare est utilisé sous le profil exclusif `lugdurum@gmail.com`. Le Worker `lugdurum-api-v3-dev` est au déploiement .37, à 100 %, et le health CI donne HTTP 200 / `environment=development`. D1 `lugdurum-v3-dev` est en schéma `0005`; la dernière lecture a compté 38 tables applicatives, sans écriture métier pendant cette reprise (`rows_written=0`, `changed_db=false`). Aucun gate métier ou paiement n'est lié au Worker.
-- Les sources du dépôt comprennent désormais l'endpoint allowlisté `POST /api/v3/sync/production` (.45a), la file locale atomique `production.save` (.45b), et les aperçus admin mobile `production-dashboard-v3.html`, `recipes-v3.html`, `cuvees-v3.html`, `materials-v3.html` (.46a). Les pages conservent leurs bundles dans IndexedDB et ne déclenchent pas la synchronisation métier. Le Worker .37 actif n'est pas réputé contenir les changements Worker restés ultérieurs à .37.
-- Les cinq migrations SQL `0001`–`0005` ont été relues. Les neuf tables recettes/cuvées/ingrédients/matières gardent les identifiants et colonnes source; les onglets correspondants et tables D1 étaient vides au dernier relevé. Aucun import métier n'était à exécuter pour ces tables à ce relevé.
-- CI de migration sur .f738 : `47898694702` réussie (syntaxe V3, génération de schéma, suites métier et health Worker). Vente rapide `47898695025` et Apps Script simulé `47898694768` réussis. Le smoke `47898694896` ne vaut pas preuve de login réel si l'authentification synthétique a été ignorée.
-- Le navigateur `47898694751` a échoué dans les deux nouveaux scénarios stock, sur plusieurs profils : la journée déjà liée restait sélectionnée lors du report; le rechargement hors ligne attendait un service worker explicitement bloqué par Playwright.
-- Correctif local versionné : commits `7ff550e9e1f4113d0f1eefc90cd5539d9e7c6924` (report limité aux journées nouvelles; réapprovisionnement ciblé sur le jour de contexte), `a9db50df8e12928b24558a985f693256f391ff04` (scénarios E2E mis à jour; autorisation du service worker limitée au scénario offline), HEAD de formatage `bb026a3dcc7b3d1ffffb9ceab03327d3de756b15`.
-- Runs associés aux corrections : navigateur `47899751487` sur le candidat .a9db et contrôles de migration `47899733340` sur .7ff en attente au dernier relevé; vérifier leur conclusion avant d'annoncer le lot stock comme validé. Le commit .bb026 n'ajoute que le formatage de fermeture du test.
-- Les six scénarios stock couvrent la préparation multi-évènements, report sans mouvement, sélection d'un seul jour au réapprovisionnement, dédoublonnage de SKU, refus vendeur avant lecture et reprise offline IndexedDB/service worker.
+- Connexion Cloudflare explicitement sélectionnée : compte `lugdurum@gmail.com`, ID `e2d01eb15dd9753c10ea381c46421cb6`. Worker `lugdurum-api-v3-dev`, déploiement `08768c55-f70e-4a38-ab0b-03fcff6e5809`, version #35 `2112b61e-e94d-4f31-ab2f-49daad599012`, 100 % du trafic; version API .37. Le health CI antérieur renvoie HTTP 200 / `environment=development`.
+- Bindings relus : secret `AUTH_SECRET`, `CORS_ORIGINS` limité à localhost, D1 `lugdurum-v3-dev`, `ENVIRONMENT=development`. Aucun gate vente, client, commande pro, production ou paiement n'est lié.
+- D1 `lugdurum-v3-dev` (`9d65d0be-1e1b-440a-8c37-fa927956800a`) : 38 tables applicatives, migrations 0001–0005. Requêtes SELECT actuelles : zéro ligne dans les neuf tables recettes/cuvées/ingrédients/matières; `rows_written=0`, `changed_db=false`. Aucun import ou écrit métier fait pendant cette reprise.
+- Le code Worker de branche .37 expose les routes de synchronisation stock et production. L'endpoint production .45a/.46b est allowlisté, transactionnel, idempotent et protégé par `PRODUCTION_WRITE_ENABLED`; le binding est absent. Les aperçus production .46a n'appellent pas de POST de production. Les tests Worker/SQLite .46b (412/412 notés dans la matrice antérieure) utilisent des données synthétiques.
+- Le préflight d'import .47 est un outil dry-run : validation d'en-têtes/colonnes/identifiants, rapports, relations inter-tables, conflits, et lots bornés; il produit des requêtes SQL de précontrôle/vérification. L'application de lots et la réconciliation post-import complète ne sont pas encore terminées. Aucun import des données d'exploitation n'a été lancé.
+- Suites stock : `47898694751` a échoué sur report/réapprovisionnement et shell offline. Le correctif .7ff cible uniquement les journées nouvelles en mode report et la journée de contexte en mode réapprovisionnement; le test met le service worker en `allow` uniquement pour le cas offline. Run navigateur `47899751487` sur le candidat de test .a9db et migration `47899733340` sur .7ff étaient en attente au dernier contrôle.
+- Les runs .bb `47900033729` (migration), `47900030859` (Apps Script) et `47900034478` (smoke) ont terminé `startup_failure` sans job créé. Ce sont des échecs de démarrage GitHub Actions, pas des résultats de test. La tentative de relance du run migration a été refusée par GitHub (403 : workflow run cannot be retried). Le run vente rapide .bb `47899898733` était en attente.
+- Six scénarios de préparation stock couvrent création multi-évènements, report sans mouvement, sélection de journée pour réapprovisionnement, dédoublonnage SKU, refus vendeur avant lecture et reprise hors ligne.
 
 ### Prochaine reprise technique
 
-1. Relever les résultats réels des runs `47899751487` et `47899733340`. Si l'E2E échoue encore, corriger le comportement ou le test à partir de la trace avant de mettre à jour la matrice.
-2. Après le stock, terminer le branchement contrôlé production .45b/.46a : état d'attente explicite, reprise/authentification, payload/révision conforme et contrat .45a; ne jamais ouvrir le gate métier dans le cadre actuel. Ajouter les tests Worker/SQLite et E2E pour les pages production.
-3. Poursuivre les lignes partielles de la matrice : évènements/journées et conflits; vente/frais/clôture avec réconciliation; commandes/factures et catalogue; import/réconciliation historique; compatibilité IDB des navigateurs existants; mesures V2/V3 reproductibles et procédure de retour arrière.
-4. Maintenir journal, matrice, contrat API et description PR synchronisés à chaque jalon. Chaque reprise doit commencer par le HEAD réel, l'état PR, les runs CI et le Worker/D1 du compte Lugdurum, puis continuer sans reconstruire le contexte.
-
+1. Relever `47899751487`, `47899733340` et `47899898733`; corriger les défauts confirmés, puis vérifier la version de test sur le HEAD réel. Ne pas considérer `startup_failure` comme une validation.
+2. Terminer la chaîne d'import/préflight .47 : export source en lecture seule, rapport complet, conflits/références, application idempotente par petits lots en D1 de développement, vérification des nombres/empreintes et rollback documenté. Éviter l'import tant que le rapport n'est pas sans conflit.
+3. Vérifier la synchronisation synthétique production .46b avec gate fermé, puis compléter l'interface offline et les conflits sans activer de gate métier. Garder les données de test isolées et aucune écriture de paiement.
+4. Continuer les lignes partielles de la matrice : évènements/journées, vente/frais/clôture, catalogue/référentiels, documents, compatibilité IDB des navigateurs, benchmarks reproductibles et retour arrière.
+5. Après chaque jalon, actualiser ce journal, la matrice, le contrat API et la description de PR #78. Une reprise commence par le HEAD réel, l'état PR, Actions et le compte Cloudflare Lugdurum.
 ### Contraintes permanentes
 
 - Ne pas fusionner dans `main`, publier GitHub Pages ou modifier la production.
