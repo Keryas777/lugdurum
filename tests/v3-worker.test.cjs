@@ -1514,6 +1514,24 @@ test('stock preparation saves movements, mission and linked days atomically and 
   assert.equal((await replay.json()).idempotent, true);
   assert.equal(h.database.prepare('SELECT _revision FROM missions_stock WHERE mission_id=?').get('TEST_STOCK_20261205')._revision, 2);
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?').get(payload.operation_id).n, 3);
+
+  const edit = structuredClone(payload);
+  edit.operation_id = 'op:worker-preparation-edit';
+  edit.expected_revisions = {
+    mission_stock: 2,
+    days: { TEST_DAY_20261205: 2 },
+    movements: { TEST_PREPARATION_V3_001: 1 }
+  };
+  edit.mission_stock._server_revision = 2;
+  edit.journees[0]._server_revision = 2;
+  edit.mouvements[0]._server_revision = 1;
+  edit.mouvements[0].quantite = 3;
+  const edited = await post(edit);
+  assert.equal(edited.status, 200, await edited.clone().text());
+  assert.equal(h.database.prepare('SELECT quantite, _revision FROM mouvements_stock WHERE mouvement_stock_id=?')
+    .get('TEST_PREPARATION_V3_001').quantite, '3');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM mouvements_stock WHERE stock_mission_id=? AND type_mouvement=?')
+    .get('TEST_STOCK_20261205', 'PREPARATION').n, 1);
 });
 
 test('stock preparation rejects invalid relationships, stale revisions and unauthorized seller assignments', async () => {
@@ -1636,7 +1654,7 @@ test('stock reapprovisionnement adds positive inbound movements without reopenin
   assert.equal(response.status, 200, await response.clone().text());
   const movement = h.database.prepare('SELECT type_mouvement, sens, quantite FROM mouvements_stock WHERE mouvement_stock_id=?')
     .get(payload.mouvements[0].mouvement_stock_id);
-  assert.deepEqual(movement, { type_mouvement: 'REAPPROVISIONNEMENT', sens: 'ENTREE', quantite: '2' });
+  assert.deepEqual({ ...movement }, { type_mouvement: 'REAPPROVISIONNEMENT', sens: 'ENTREE', quantite: '2' });
 });
 
 test('stock preparation batch rolls back all rows if a change-log insert fails', async () => {

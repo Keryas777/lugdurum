@@ -2215,6 +2215,7 @@ function validateStockPreparationBundle(body, authUser) {
   const rawMovements = body.mouvements || body.movements || [];
   if (!Array.isArray(rawMovements) || rawMovements.length > MAX_PREPARATION_MOVEMENTS) throw new TypeError("invalid_preparation_movements");
   const movementIds = new Set();
+  const preparedSkuIds = new Set();
   const movements = rawMovements.map((raw) => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new TypeError("invalid_preparation_movement");
     const movementId = String(raw.mouvement_stock_id || "").trim();
@@ -2303,9 +2304,10 @@ function stockPreparationContextSql(preparation, authUser) {
     if (String(movement.row.type_mouvement || "").trim().toUpperCase() === "PREPARATION") {
       clauses.push(`NOT EXISTS (SELECT 1 FROM mouvements_stock AS prior
         WHERE prior.stock_mission_id = ? AND prior.sku_id = ?
+          AND prior.mouvement_stock_id != ?
           AND upper(trim(coalesce(prior.type_mouvement,''))) = 'PREPARATION'
           AND lower(trim(coalesce(prior.statut,''))) NOT IN ('annule','annulee'))`);
-      params.push(preparation.stockId, movement.row.sku_id);
+      params.push(preparation.stockId, movement.row.sku_id, movement.id);
     }
   }
   return { sql: clauses.join(" AND "), params };
