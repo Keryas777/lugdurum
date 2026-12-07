@@ -40,12 +40,13 @@
 </header>
 <section id="v3AuthPanel" class="v3SalePanel v3AuthPanel" aria-labelledby="v3AuthTitle" hidden>
 <div class="v3SaleSectionHeading"><p class="sectionKicker">Session temporaire</p><h2 id="v3AuthTitle">Connexion V3</h2></div>
-<p class="v3AuthIntro">La lecture vient du Worker de développement. La clé est effacée après la connexion et la session reste en mémoire dans cet onglet.</p>
+<p class="v3AuthIntro">La lecture vient du Worker de développement. La clé est effacée après la connexion et aucun jeton n’est sauvegardé. En mode hors ligne, seules les données déjà en cache et les nouvelles opérations locales sont accessibles; une connexion en ligne reste nécessaire pour synchroniser.</p>
 <form id="v3AuthForm" class="v3AuthForm">
 <label class="v3SaleField"><span>Identifiant utilisateur</span><input id="v3AuthUserId" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required /></label>
 <label class="v3SaleField"><span>Clé d’accès</span><input id="v3AuthAccessKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" pattern="[A-Za-z0-9_-]{43}" required /></label>
 <button id="v3AuthSubmit" class="v3SaleButton primary" type="submit">Se connecter</button>
 </form>
+<button id="v3AuthOffline" class="v3SaleButton ghost" type="button" hidden>Reprendre la clôture hors ligne</button>
 <p id="v3AuthSession" class="v3AuthSession" hidden></p>
 <button id="v3AuthLogout" class="v3SaleButton ghost" type="button" hidden>Se déconnecter</button>
 <p id="v3AuthStatus" class="v3AuthStatus" role="status" aria-live="polite"></p>
