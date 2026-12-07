@@ -2,13 +2,19 @@ const { test, expect } = require('@playwright/test');
 
 const workerOrigin = 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev';
 const appOrigin = 'http://127.0.0.1:4173';
+test.use({ timezoneId: 'Europe/Paris' });
+
+const todayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date());
+const tomorrowDate = new Date(`${todayIso}T00:00:00Z`);
+tomorrowDate.setUTCDate(tomorrowDate.getUTCDate() + 1);
+const tomorrowIso = tomorrowDate.toISOString().slice(0, 10);
+const dayId = `TEST_DAY_PREPROD_${todayIso.replaceAll('-', '')}_01`;
+const otherDayId = `TEST_DAY_PREPROD_${tomorrowIso.replaceAll('-', '')}_01`;
 const accessToken = 'synthetic.header.signature';
 const accessKey = 'H'.repeat(43);
 const userId = 'TEST_USER_JEROME';
-const dayId = 'TEST_DAY_PREPROD_20261206_01';
 
 test('aperçu local accueil V3 authentifié lit Worker et objectif sans toucher aux caches V2', async ({ page }) => {
-  await page.clock.install({ time: new Date('2026-12-06T12:00:00Z') });
   const calls = [];
   const requestedUrls = [];
   page.on('request', request => requestedUrls.push(request.url()));
@@ -61,19 +67,18 @@ test('aperçu local accueil V3 authentifié lit Worker et objectif sans toucher 
     if (url.pathname === '/api/v3/home-data') {
       expect(request.headers().authorization).toBe(`Bearer ${accessToken}`);
       const selectedDayId = url.searchParams.get('selected_day_id') || dayId;
-      const otherDayId = 'TEST_DAY_PREPROD_20261207_01';
       const selectedDay = {
         journee_id: selectedDayId,
         mission_id: 'TEST_EVENT_PREPROD_01',
         stock_mission_id: 'TEST_STOCK_PREPROD_01',
-        date: selectedDayId === otherDayId ? '2026-12-07' : '2026-12-06',
+        date: selectedDayId === otherDayId ? tomorrowIso : todayIso,
         jour_label: selectedDayId === otherDayId ? 'J2' : 'J1',
         statut: 'en_cours',
         vendeurs_autorises: JSON.stringify([{ user_id: userId }])
       };
       const event = {
         mission_id: 'TEST_EVENT_PREPROD_01', nom: 'Marché V3 de test',
-        date_debut: '2026-12-06', date_fin: '2026-12-07', ville: 'Lyon',
+        date_debut: todayIso, date_fin: tomorrowIso, ville: 'Lyon',
         horaires: '10h - 18h', mise_en_place: '9h - 10h'
       };
       const stock = {
@@ -96,7 +101,7 @@ test('aperçu local accueil V3 authentifié lit Worker et objectif sans toucher 
           events: [event],
           stockMissions: [stock],
           journees: [selectedDay, {
-            ...selectedDay, journee_id: otherDayId, date: '2026-12-07', jour_label: 'J2'
+            ...selectedDay, journee_id: otherDayId, date: tomorrowIso, jour_label: 'J2'
           }],
           transactions: [{ transaction_id: 'TEST_TX_PREPROD_01', journee_id: selectedDayId, total_encaisse_ttc: 125.5, statut: 'valide' }],
           mouvementsStock: [{ mouvement_stock_id: 'TEST_MOV_PREPROD_01', stock_mission_id: 'TEST_STOCK_PREPROD_01', type_mouvement: 'preparation_initiale', quantite: 10 }]
@@ -138,7 +143,7 @@ test('aperçu local accueil V3 authentifié lit Worker et objectif sans toucher 
           amount: 1589.54,
           contributions: { U_ANTHONY: 463.86, U_JEROME: 125.96, U_WILL: 999.72 },
           daily_contributions: { U_ANTHONY: 463.86, U_JEROME: 125.96, U_WILL: 999.72 },
-          daily_date: '2026-12-06',
+          daily_date: todayIso,
           updated_at: new Date().toISOString()
         })
       });
@@ -163,7 +168,7 @@ test('aperçu local accueil V3 authentifié lit Worker et objectif sans toucher 
   await expect(page.locator('#todayRevenue')).toContainText(/126\s*€/);
   await expect(page.locator('#collectiveGoalAmount')).toContainText('1\u202f589,54');
   await expect(page.locator('#v3PreviewNotice')).toContainText('lecture seule');
-  await expect(page.locator('#v3QuickSalePreviewLink')).toHaveAttribute('href', /vente-rapide-v3\.html\?.*journee_id=TEST_DAY_PREPROD_20261206_01/);
+  await expect(page.locator('#v3QuickSalePreviewLink')).toHaveAttribute('href', new RegExp(`vente-rapide-v3\\.html\\?.*journee_id=${dayId}`));
   await expect.poll(() => calls.filter(call => call.pathname === '/api/v3/home-data').length).toBe(1);
   await expect.poll(() => calls.filter(call => call.pathname === '/api/v3/collective-goal').length).toBeGreaterThan(0);
 
@@ -189,12 +194,12 @@ test('aperçu local accueil V3 authentifié lit Worker et objectif sans toucher 
   expect(storedState.values.join('\n')).not.toContain(accessKey);
   expect(storedState.values.join('\n')).not.toContain(accessToken);
 
-  await page.locator('#homeDaySelect').selectOption('TEST_DAY_PREPROD_20261207_01');
+  await page.locator('#homeDaySelect').selectOption(otherDayId);
   await expect.poll(() => calls.filter(call => call.pathname === '/api/v3/home-data').length).toBe(2);
   expect(calls.filter(call => call.pathname === '/api/v3/home-data')[1].url.searchParams.get('selected_day_id'))
-    .toBe('TEST_DAY_PREPROD_20261207_01');
+    .toBe(otherDayId);
   await expect(page.locator('#homeDayDate')).toContainText('J2');
-  await expect(page.locator('#v3QuickSalePreviewLink')).toHaveAttribute('href', /journee_id=TEST_DAY_PREPROD_20261207_01/);
+  await expect(page.locator('#v3QuickSalePreviewLink')).toHaveAttribute('href', new RegExp(`journee_id=${otherDayId}`));
   await expect(page.locator('#primaryAction')).toHaveAttribute('href', /preparation-stock\.html/);
   await page.locator('#primaryAction').click();
   await expect(page).toHaveURL(/index\.html\?backend=v3/);
