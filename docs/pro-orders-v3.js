@@ -57,8 +57,8 @@
       state.storage.getAll('catalogue', { limit: 5000 }),
       state.storage.getAll('pending_operations', { limit: 5000 }),
       state.storage.getAll('documents', { limit: 5000 }),
-      state.storage.getAll('commandes_pro', { limit: 10000 }),
-      state.storage.getAll('commandes_pro_lignes', { limit: 10000 })
+      state.storage.getAll('commandes_pro', { limit: 5000 }),
+      state.storage.getAll('commandes_pro_lignes', { limit: 5000 })
     ]);
     state.clients = clients || [];
     state.products = products || [];
@@ -72,7 +72,7 @@
     renderOrders();
   };
 
-  const readRemoteTable = async (table) => {
+  const readRemoteTable = async (table, rowLimit = 10000) => {
     const rows = [];
     let cursor = '';
     for (let page = 0; page < 20; page += 1) {
@@ -81,7 +81,7 @@
       const result = await window.LugdurumAPI.getCoreData([table], options);
       if (result?.ok !== true || !Array.isArray(result[table])) throw new Error('Réponse V3 incomplète pour ' + table + '.');
       rows.push(...result[table]);
-      if (rows.length > 10000) throw new Error('La table ' + table + ' dépasse la limite de 10 000 lignes de ce module.');
+      if (rows.length > rowLimit) throw new Error('La table ' + table + ' dépasse la limite de ' + rowLimit.toLocaleString('fr-FR') + ' lignes de ce module.');
       const pageInfo = result.pagination?.[table] || {};
       if (pageInfo.has_more !== true) return rows;
       cursor = String(pageInfo.next_cursor || '');
@@ -117,9 +117,9 @@
       const [clients, products, orders, orderLines, documents] = await Promise.all([
         readRemoteTable('clients'),
         readRemoteTable('catalogue'),
-        readRemoteTable('commandes_pro'),
-        readRemoteTable('commandes_pro_lignes'),
-        readRemoteTable('documents')
+        readRemoteTable('commandes_pro', 5000),
+        readRemoteTable('commandes_pro_lignes', 5000),
+        readRemoteTable('documents', 5000)
       ]);
       await state.storage.putEntities({ clients, catalogue: products, commandes_pro: orders,
         commandes_pro_lignes: orderLines, documents }, { preservePending: true });
