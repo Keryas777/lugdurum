@@ -1760,8 +1760,8 @@ test('dashboard summary is admin-only and aggregates current business-year metri
   harness.database.prepare(
     "INSERT INTO ventes_lignes (ligne_id, transaction_id, journee_id, sku_id, parfum_code, parfum_nom, format_cl, quantite, statut, " +
     "_source_row_number, _source_values_json, _source_import_id) " +
-    "VALUES ('TEST_DASH_LINE', 'TEST_DASH_TX_LINKED', 'TEST_DAY_20261205', " +
-    "'TEST_DASH_LINE_SKU', '1', 'valide', 0, '{}', 'dashboard-summary-test')"
+    "VALUES ('TEST_DASH_LINE', 'TEST_DASH_TX_LINKED', 'TEST_DASH_DAY_1', " +
+    "'TEST_DASH_LINE_SKU', 'TEST_DASH_LINE', 'Produit ligne', '20', '1', 'valide', 0, '{}', 'dashboard-summary-test')"
   ).run();
   harness.database.prepare(
     "INSERT INTO frais (frais_id, date, journee_id, montant_ttc, statut, _source_row_number, " +

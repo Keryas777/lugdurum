@@ -185,6 +185,7 @@ export async function readDashboardDetails(url, env, authUser) {
   const fee = centsSql("f.montant_ttc");
   const quantity = "CAST(REPLACE(REPLACE(TRIM(COALESCE(NULLIF(l.quantite, ''), '0')), ' ', ''), ',', '.') AS REAL)";
   const itemQuantity = "CAST(REPLACE(REPLACE(TRIM(COALESCE(NULLIF(CAST(json_extract(item.value, '$.quantity') AS TEXT), ''), NULLIF(CAST(json_extract(item.value, '$.quantite') AS TEXT), ''), '1')), ' ', ''), ',', '.') AS REAL)";
+  const legacyItemQuantity = itemQuantity.replaceAll("item.value", "item.item_json");
   const partQuantity = "CAST(REPLACE(REPLACE(TRIM(COALESCE(NULLIF(CAST(json_extract(part.value, '$.quantity') AS TEXT), ''), NULLIF(CAST(json_extract(part.value, '$.quantite') AS TEXT), ''), '1')), ' ', ''), ',', '.') AS REAL)";
 
   const monthlySalesSql =
@@ -255,7 +256,7 @@ export async function readDashboardDetails(url, env, authUser) {
     " NULLIF(trim(json_extract(item_json, '$.label')), ''), " +
     " NULLIF(trim(json_extract(item_json, '$.parfum_code')), ''), " +
     " NULLIF(trim(json_extract(item_json, '$.sku_id')), '')) AS parfum_nom, " +
-    " CAST(json_extract(item_json, '$.format_cl') AS INTEGER) AS format_cl, " + itemQuantity + " AS quantite " +
+    " CAST(json_extract(item_json, '$.format_cl') AS INTEGER) AS format_cl, " + legacyItemQuantity + " AS quantite " +
     " FROM legacy_items AS item WHERE item_type = 'bottle' OR " +
     " (item_type IS NULL AND COALESCE(NULLIF(trim(json_extract(item_json, '$.sku_id')), ''), " +
     " NULLIF(trim(json_extract(item_json, '$.parfum_code')), '')) IS NOT NULL)" +
@@ -267,7 +268,7 @@ export async function readDashboardDetails(url, env, authUser) {
     " NULLIF(trim(json_extract(part.value, '$.parfum_code')), ''), " +
     " NULLIF(trim(json_extract(part.value, '$.sku_id')), '')) AS parfum_nom, " +
     " CAST(json_extract(part.value, '$.format_cl') AS INTEGER) AS format_cl, " +
-    itemQuantity.replaceAll("item.value", "item.item_json") + " * " + partQuantity + " AS quantite " +
+    legacyItemQuantity + " * " + partQuantity + " AS quantite " +
     " FROM legacy_items AS item CROSS JOIN json_each(CASE " +
     " WHEN json_type(item.item_json, '$.composition') = 'array' THEN json_extract(item.item_json, '$.composition') " +
     " ELSE '[]' END) AS part WHERE item.item_type = 'box'" +
