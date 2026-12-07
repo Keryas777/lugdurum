@@ -1599,6 +1599,78 @@
       });
     }
 
+    async function confirmClientOperation(operationId, serverReceipt = {}) {
+      const safeOperationId = String(operationId || "").trim();
+      if (!safeOperationId) throw new TypeError("operation_id manquant pour confirmer le client.");
+      const queued = await get("pending_operations", safeOperationId);
+      if (!queued || queued.type !== "client.upsert") throw new Error("Opération client locale inconnue.");
+      const clientId = String(queued.payload?.client?.client_id || "").trim();
+      const serverRevision = Number(serverReceipt.revision);
+      if (!clientId || !Number.isSafeInteger(serverRevision) || serverRevision < 1) {
+        throw new TypeError("L'accusé serveur du client doit contenir client_id et revision.");
+      }
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["pending_operations", "clients"], "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const clientStore = transaction.objectStore("clients");
+        const operationRequest = operationStore.get(safeOperationId);
+        const clientRequest = clientStore.get(clientId);
+        let operation;
+        let client;
+        let remaining = 2;
+        let answer;
+        let failure;
+        const decide = () => {
+          if (--remaining > 0) return;
+          if (!operation || operation.type !== "client.upsert" || !client) {
+            failure = new Error("L'accusé local doit retrouver l'opération et le client complet.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          if (String(operation.state) === "confirmed") {
+            answer = { confirmed: true, idempotent: true, operation_id: safeOperationId };
+            return;
+          }
+          const confirmedAt = nowIso();
+          const serverCursor = Number(serverReceipt.server_cursor) || 0;
+          operationStore.put({
+            ...operation,
+            state: "confirmed",
+            claimed_by: "",
+            lease_until: "",
+            confirmed_at: confirmedAt,
+            server_cursor: serverCursor,
+            server_receipt: {
+              status: String(serverReceipt.status || "confirmed"),
+              idempotent: Boolean(serverReceipt.idempotent),
+              revision: serverRevision,
+              server_cursor: serverCursor
+            },
+            last_error: ""
+          });
+          clientStore.put({
+            ...client,
+            created_at: String(serverReceipt.created_at || client.created_at || ""),
+            updated_at: String(serverReceipt.updated_at || client.updated_at || ""),
+            _server_revision: serverRevision,
+            _v3_sync_state: "confirmed",
+            _v3_operation_id: "",
+            _server_cursor: serverCursor,
+            _synced_at: confirmedAt
+          });
+          answer = { confirmed: true, idempotent: false, operation_id: safeOperationId, server_cursor: serverCursor };
+        };
+        operationRequest.onsuccess = () => { operation = operationRequest.result; decide(); };
+        clientRequest.onsuccess = () => { client = clientRequest.result; decide(); };
+        operationRequest.onerror = () => { failure = operationRequest.error; try { transaction.abort(); } catch {} };
+        clientRequest.onerror = () => { failure = clientRequest.error; try { transaction.abort(); } catch {} };
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Confirmation locale du client annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
     async function confirmFeeOperation(operationId, serverReceipt = {}) {
       const safeOperationId = String(operationId || "").trim();
       if (!safeOperationId) throw new TypeError("operation_id manquant pour confirmer la synchronisation.");
@@ -1804,6 +1876,7 @@
       claimOperation,
       confirmOperation,
       confirmPaymentCancellation,
+      confirmClientOperation,
       confirmFeeOperation,
       confirmClosureOperation,
       confirmStockPreparationOperation,
