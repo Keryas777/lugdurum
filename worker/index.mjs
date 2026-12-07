@@ -3020,6 +3020,7 @@ function validateClientBundle(body, authUser) {
   }
   const now = new Date().toISOString();
   const fields = SOURCE_TABLES.clients.columns;
+  if (Object.keys(raw).some((field) => !fields.includes(field))) throw new TypeError("invalid_client_column");
   const input = {};
   for (const field of fields) {
     if (raw[field] !== undefined) input[field] = raw[field];
@@ -3070,7 +3071,7 @@ async function saveClientBundle(request, env, authUser) {
     return json({ ok: false, error: code }, code === "client_admin_required" ? 403 : 400);
   }
 
-  const stableClient = { ...client.client, updated_at: "" };
+  const stableClient = { ...client.client, created_at: String(body.client.created_at || ""), updated_at: "" };
   const fingerprintPayload = { client: stableClient, expected_revision: client.expectedRevision };
   const fingerprint = await sha256(JSON.stringify(canonicalize(fingerprintPayload)));
   const payloadJson = JSON.stringify(canonicalize(fingerprintPayload));
