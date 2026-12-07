@@ -4,7 +4,7 @@ const WORKER_ORIGIN = "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev"
 const ALLOWED_ORIGIN = "http://localhost:4173";
 const CONTEXT = Object.freeze({
   eventId: "TEST_EVENT_20261205",
-  dayId: "TEST_DAY_PREPROD_20261206_01",
+  dayId: "TEST_DAY_20261205",
   stockId: "TEST_STOCK_20261205",
   skuId: "TEST_SKU_OC_50"
 });
