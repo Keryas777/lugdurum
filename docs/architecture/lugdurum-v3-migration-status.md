@@ -24,11 +24,11 @@ PR #78 est ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-in
 
 ## Reprise autonome — ordre de travail
 
-1. Relire le résultat du run navigateur `47812360697`; corriger toute défaillance sur la branche, relancer les contrôles touchés et mettre à jour la matrice.
-2. Si le parcours Clients est vert, poursuivre commandes professionnelles et lignes, puis documents, en gardant les gates fermés; ne jamais émettre une facture ni présenter la solution comme agréée/conforme.
-3. Continuer recettes, ingrédients, cuvées, matières premières et stocks de lots.
-4. Terminer l'import/réconciliation V2→D1, les vérifications historiques, le benchmark comparable V2/V3 et la procédure de retour arrière.
-5. Mettre à jour ce journal et la matrice après chaque lot, puis actualiser le corps de PR #78. Une session interrompue doit pouvoir reprendre depuis ces documents.
+1. Le lot .42 Clients est vert sur `47813771995` (240/240 navigateurs); garder la porte `CLIENTS_WRITE_ENABLED` absente et ne pas refaire ce run sans changement technique.
+2. Reprendre au lot .43 : saisie V3 des ventes professionnelles/historiques, commandes + lignes + documents dans un bundle atomique IDB, synchronisation Worker dédiée et gate de développement fermé par défaut. Utiliser des clients D1 déjà existants; aucune création de facture/prestataire, aucun claim de conformité.
+3. Ajouter tests Worker SQLite, tests IndexedDB et E2E mobile/offline; déployer .32 uniquement sur le Worker de préproduction après CI verte, sans modifier D1 ni ouvrir de gate.
+4. Continuer ensuite commandes fermes/dépôts, documents, recettes, ingrédients, cuvées et matières premières/lots; combler les fonctions manquantes documentées par la matrice.
+5. Terminer l'import/réconciliation V2→D1, vérifications historiques, benchmark V2/V3, retour arrière et installation PWA. Actualiser statut, matrice et PR #78 après chaque lot; une session doit reprendre depuis ces documents.
 
 ## Contraintes permanentes
 
