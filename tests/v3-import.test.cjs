@@ -127,7 +127,7 @@ test('generated import batches run in SQLite and replay without duplicate rows',
   const conflictResults = conflictPlan.preflight_queries.map((query) => database.prepare(query.sql).all());
   const conflictReport = evaluatePreflight(conflictPlan, conflictResults);
   assert.equal(conflictReport.ok, false);
-  assert.deepEqual(conflictReport.conflicts, [{ table: 'transactions', record_key: 'TEST_TX_20261205_001' }]);
+  assert.deepEqual(conflictReport.conflicts, [{ table: 'transactions', count: 1 }]);
 });
 
 test('escapes apostrophes as data, and reports unknown or malformed rows without leaking cell contents', () => {
@@ -160,6 +160,7 @@ test('validates in-import and existing D1 references before producing an import 
   assert.equal(invalid.batches.length, 0);
   assert.ok(invalid.errors.some((error) => error.code === 'missing_source_reference'
     && error.table === 'journees_vente' && error.field === 'stock_mission_id'));
+  assert.equal(JSON.stringify(invalid.errors).includes('MISSING_STOCK'), false);
 
   const external = prepareImport({
     input: readInputFixture(),
@@ -172,6 +173,103 @@ test('validates in-import and existing D1 references before producing an import 
   assert.equal(preflight.ok, false);
   assert.equal(preflight.missing_references.length, 4);
   assert.ok(preflight.missing_references.every((reference) => reference.table === 'transactions'));
+});
+
+test('normalizes linked event and stock identifiers while preserving raw source cells', () => {
+  const makeRow = (tableName, values) => schema.get(tableName).columns.map((column) =>
+    Object.prototype.hasOwnProperty.call(values, column.header) ? values[column.header] : null);
+  const input = {
+    time_zone: 'Europe/Paris',
+    tables: {
+      journees_vente: tableExport('journees_vente', [makeRow('journees_vente', {
+        journee_id: 'DAY_LINK_TEST', mission_id: 'EVENT_LINK_TEST',
+        stock_mission_id: 'STOCK_LINK_TEST', date: 46000
+      })]),
+      transactions: tableExport('transactions', [makeRow('transactions', {
+        transaction_id: 'TX_LINK_TEST', mission_id: 'STOCK_LINK_TEST',
+        journee_id: 'DAY_LINK_TEST', date_heure: 46000.5
+      })]),
+      ventes_lignes: tableExport('ventes_lignes', [makeRow('ventes_lignes', {
+        ligne_id: 'LINE_LINK_TEST', transaction_id: 'TX_LINK_TEST',
+        mission_id: 'STOCK_LINK_TEST', journee_id: 'DAY_LINK_TEST'
+      })]),
+      frais: tableExport('frais', [makeRow('frais', {
+        frais_id: 'FEE_LINK_TEST', mission_id: 'STOCK_LINK_TEST',
+        journee_id: 'DAY_LINK_TEST'
+      })])
+    }
+  };
+  const plan = prepareImport({
+    input,
+    selectedTables: ['transactions', 'ventes_lignes', 'frais', 'journees_vente'],
+    importId: 'normalization:linked-day'
+  });
+  const records = Object.fromEntries(plan.record_batches.flatMap((batch) => batch.records.map(({ record }) => [
+    record.transaction_id || record.ligne_id || record.frais_id || record.journee_id, record
+  ])));
+  assert.equal(records.TX_LINK_TEST.mission_id, 'EVENT_LINK_TEST');
+  assert.equal(records.TX_LINK_TEST.stock_mission_id, 'STOCK_LINK_TEST');
+  assert.equal(records.TX_LINK_TEST.date_heure, '2025-12-09T12:00:00.000+01:00');
+  assert.equal(records.LINE_LINK_TEST.mission_id, 'EVENT_LINK_TEST');
+  assert.equal(records.LINE_LINK_TEST.stock_mission_id, 'STOCK_LINK_TEST');
+  assert.equal(records.FEE_LINK_TEST.mission_id, 'EVENT_LINK_TEST');
+  assert.equal(records.FEE_LINK_TEST.stock_mission_id, 'STOCK_LINK_TEST');
+  assert.equal(records.DAY_LINK_TEST.date, '2025-12-09');
+  const original = JSON.parse(records.TX_LINK_TEST._source_values_json);
+  assert.equal(original.values[input.tables.transactions.headers.indexOf('mission_id')], 'STOCK_LINK_TEST');
+  assert.equal(original.values[input.tables.transactions.headers.indexOf('stock_mission_id')], null);
+  assert.equal(original.values[input.tables.transactions.headers.indexOf('date_heure')], 46000.5);
+  assert.deepEqual(plan.normalizations.transactions, {
+    mission_id_to_event: 1, stock_mission_id_from_day: 1
+  });
+  assert.deepEqual(plan.normalizations.ventes_lignes, {
+    mission_id_to_event: 1, stock_mission_id_from_day: 1
+  });
+  assert.deepEqual(plan.normalizations.frais, {
+    mission_id_to_event: 1, stock_mission_id_from_day: 1
+  });
+});
+
+test('keeps historical orphan references with a warning and redacts their values', () => {
+  const makeRow = (tableName, values) => schema.get(tableName).columns.map((column) =>
+    Object.prototype.hasOwnProperty.call(values, column.header) ? values[column.header] : null);
+  const input = {
+    tables: {
+      inscriptions_evenements: tableExport('inscriptions_evenements', [makeRow('inscriptions_evenements', {
+        inscription_id: 'INS_ORPHAN_TEST', responsable_user_id: 'USER_REMOVED_TEST'
+      })]),
+      commandes_pro: tableExport('commandes_pro', []),
+      commandes_pro_lignes: tableExport('commandes_pro_lignes', [makeRow('commandes_pro_lignes', {
+        commande_ligne_id: 'ORDER_LINE_ORPHAN_TEST', commande_id: 'ORDER_REMOVED_TEST', sku_id: 'SKU_ORPHAN_TEST'
+      })]),
+      catalogue: tableExport('catalogue', [makeRow('catalogue', { sku_id: 'SKU_ORPHAN_TEST' })])
+    }
+  };
+  const plan = prepareImport({ input, importId: 'normalization:legacy-orphans' });
+  assert.equal(plan.can_apply, true);
+  assert.equal(plan.errors.length, 0);
+  assert.equal(plan.warnings.length, 2);
+  assert.ok(plan.warnings.every((warning) => warning.code === 'legacy_orphan_source_reference'));
+  assert.equal(JSON.stringify(plan.warnings).includes('USER_REMOVED_TEST'), false);
+  assert.equal(JSON.stringify(plan.warnings).includes('ORDER_REMOVED_TEST'), false);
+
+  const external = prepareImport({
+    input: {
+      tables: {
+        commandes_pro_lignes: tableExport('commandes_pro_lignes', [makeRow('commandes_pro_lignes', {
+          commande_ligne_id: 'ORDER_LINE_EXTERNAL_TEST', commande_id: 'ORDER_REMOVED_TEST'
+        })])
+      }
+    },
+    selectedTables: ['commandes_pro_lignes'],
+    importId: 'normalization:external-orphan'
+  });
+  const results = external.preflight_queries.map(() => []);
+  const preflight = evaluatePreflight(external, results);
+  assert.equal(preflight.ok, true);
+  assert.equal(preflight.missing_references.length, 0);
+  assert.equal(preflight.warnings.length, 1);
+  assert.equal(JSON.stringify(preflight.warnings).includes('ORDER_REMOVED_TEST'), false);
 });
 
 test('chunks large conflict and verification checks below SQLite expression limits', () => {

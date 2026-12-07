@@ -75,9 +75,67 @@ function quoteValue(value) {
   return `'${String(value).replace(/'/g, "''")}'`;
 }
 
-function normalizeCell(value) {
+const DATE_ONLY_HEADERS = new Set([
+  'date', 'date_debut', 'date_fin', 'date_dossier_envoye', 'date_acceptation',
+  'date_livraison_prevue', 'date_document', 'date_echeance', 'date_achat',
+  'date_lancement', 'date_filtration', 'date_mise_bouteille'
+]);
+const DATE_TIME_HEADERS = new Set([
+  'date_heure', 'date_cloture', 'created_at', 'updated_at', 'started_at',
+  'closed_at', 'email_envoye_at'
+]);
+const DAY_LINKED_TABLES = new Set(['transactions', 'ventes_lignes', 'frais']);
+const LEGACY_ORPHAN_RELATIONS = new Set([
+  'inscriptions_evenements.responsable_user_id',
+  'commandes_pro_lignes.commande_id'
+]);
+
+function timeZoneOffsetMinutes(instantMs, timeZone) {
+  const label = new Intl.DateTimeFormat('en-GB', {
+    timeZone, timeZoneName: 'longOffset'
+  }).formatToParts(new Date(instantMs)).find((part) => part.type === 'timeZoneName')?.value || '';
+  if (label === 'GMT' || label === 'UTC') return 0;
+  const match = label.match(/^GMT([+-])(\d{2}):(\d{2})$/);
+  if (!match) throw new TypeError('Fuseau horaire source invalide.');
+  const minutes = Number(match[2]) * 60 + Number(match[3]);
+  return match[1] === '-' ? -minutes : minutes;
+}
+
+function normalizeDateSerial(value, header, timeZone) {
+  if (!Number.isFinite(value) || value < -100000 || value > 100000) {
+    throw new TypeError('Numéro de série de date invalide.');
+  }
+  const millisecondsPerDay = 86400000;
+  const wholeDays = Math.floor(value);
+  const fractionMilliseconds = Math.round((value - wholeDays) * millisecondsPerDay);
+  const wallDate = new Date(Date.UTC(1899, 11, 30) + wholeDays * millisecondsPerDay + fractionMilliseconds);
+  if (!Number.isFinite(wallDate.getTime())) throw new TypeError('Numéro de série de date invalide.');
+  if (DATE_ONLY_HEADERS.has(header)) return wallDate.toISOString().slice(0, 10);
+  let offset = timeZoneOffsetMinutes(wallDate.getTime(), timeZone);
+  let utcMilliseconds = wallDate.getTime() - offset * 60000;
+  const actualOffset = timeZoneOffsetMinutes(utcMilliseconds, timeZone);
+  if (actualOffset !== offset) {
+    offset = actualOffset;
+    utcMilliseconds = wallDate.getTime() - offset * 60000;
+    if (timeZoneOffsetMinutes(utcMilliseconds, timeZone) !== offset) {
+      throw new TypeError('Heure source ambiguë au changement de fuseau.');
+    }
+  }
+  const sign = offset < 0 ? '-' : '+';
+  const absolute = Math.abs(offset);
+  const offsetLabel = sign + String(Math.floor(absolute / 60)).padStart(2, '0') + ':' +
+    String(absolute % 60).padStart(2, '0');
+  return wallDate.toISOString().slice(0, 23) + offsetLabel;
+}
+
+function normalizeCell(value, header, timeZone = 'Europe/Paris') {
   if (value === null || value === undefined || value === '') return null;
-  if (typeof value === 'number' && !Number.isFinite(value)) throw new TypeError('Valeur numérique non finie.');
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new TypeError('Valeur numérique non finie.');
+    if (DATE_ONLY_HEADERS.has(header) || DATE_TIME_HEADERS.has(header)) {
+      return normalizeDateSerial(value, header, timeZone);
+    }
+  }
   if (typeof value === 'object') throw new TypeError('Les cellules doivent être des valeurs JSON simples.');
   return String(value);
 }
@@ -117,12 +175,20 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
   const schema = parseInventory(fs.readFileSync(inventoryPath, 'utf8'));
   const byName = new Map(schema.map((table) => [table.name, table]));
   const selected = selectedTables.length ? [...new Set(selectedTables)] : Object.keys(input.tables);
+  const inventoryOrder = new Map(schema.map((table, index) => [table.name, index]));
+  selected.sort((left, right) =>
+    (inventoryOrder.get(left) ?? Number.MAX_SAFE_INTEGER) -
+    (inventoryOrder.get(right) ?? Number.MAX_SAFE_INTEGER));
   const errors = [];
   const tableReports = [];
   const statements = [];
   const conflictChecks = new Map();
   const verificationChecks = new Map();
   const sourceRecordsByTable = new Map();
+  const dayById = new Map();
+  const warnings = [];
+  const normalizationSummary = {};
+  const sourceTimeZone = String(input.time_zone || input.source_time_zone || 'Europe/Paris');
   const sourceName = String(input.source_name || 'google-sheets-export').slice(0, 100);
   const sourceRevision = input.source_revision == null ? null : String(input.source_revision).slice(0, 200);
 
@@ -166,8 +232,10 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
       }
 
       let normalized;
-      try { normalized = padded.map(normalizeCell); }
-      catch {
+      try {
+        normalized = padded.map((value, index) =>
+          normalizeCell(value, table.columns[index].header, sourceTimeZone));
+      } catch {
         errors.push({ table: tableName, row: sourceRowNumber, code: 'invalid_cell_value' });
         continue;
       }
@@ -175,6 +243,28 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
       for (let columnIndex = 0; columnIndex < table.columns.length; columnIndex += 1) {
         const column = table.columns[columnIndex];
         record[column.target] = normalized[columnIndex];
+      }
+      if (DAY_LINKED_TABLES.has(tableName) && record.journee_id) {
+        const linkedDay = dayById.get(String(record.journee_id));
+        if (linkedDay) {
+          const eventId = String(linkedDay.mission_id || '');
+          const stockId = String(linkedDay.stock_mission_id || '');
+          const currentMissionId = String(record.mission_id || '');
+          const stats = normalizationSummary[tableName] || {
+            mission_id_to_event: 0, stock_mission_id_from_day: 0
+          };
+          if (eventId && stockId && currentMissionId === stockId && currentMissionId !== eventId) {
+            record.mission_id = eventId;
+            stats.mission_id_to_event += 1;
+          }
+          if (stockId && !String(record.stock_mission_id || '').trim()) {
+            record.stock_mission_id = stockId;
+            stats.stock_mission_id_from_day += 1;
+          }
+          if (stats.mission_id_to_event || stats.stock_mission_id_from_day) {
+            normalizationSummary[tableName] = stats;
+          }
+        }
       }
       const keyValue = table.keyField ? record[table.keyField] : stableRecordKey(tableName, sourceRowNumber, padded);
       if (!String(keyValue || '').trim()) {
@@ -201,7 +291,19 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
       verificationChecks.get(tableName).push(quoteValue(duplicateKey));
       preparedRows += 1;
     }
-    tableReports.push({ table: tableName, source_rows: source.rows.length, prepared_rows: preparedRows, blank_rows: blankRows });
+    if (tableName === 'journees_vente') {
+      for (const { record } of sourceRecordsByTable.get(tableName) || []) {
+        const id = String(record.journee_id || '');
+        if (id) dayById.set(id, {
+          mission_id: String(record.mission_id || ''),
+          stock_mission_id: String(record.stock_mission_id || '')
+        });
+      }
+    }
+    tableReports.push({
+      table: tableName, source_rows: source.rows.length, prepared_rows: preparedRows, blank_rows: blankRows,
+      ...(normalizationSummary[tableName] || {})
+    });
   }
 
   const selectedSet = new Set(selected);
@@ -224,14 +326,14 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
       for (const { row, record } of childRows) {
         const value = record[childField];
         if (value && !parentKeys.has(value)) {
-          errors.push({
-            table: childTable,
-            row,
-            code: 'missing_source_reference',
-            field: childField,
-            referenced_table: parentTable,
-            record_key: value
-          });
+          const relationKey = [childTable, childField, parentTable, parentField].join('.');
+          const issue = {
+            table: childTable, row,
+            code: LEGACY_ORPHAN_RELATIONS.has(relationKey)
+              ? 'legacy_orphan_source_reference' : 'missing_source_reference',
+            field: childField, referenced_table: parentTable
+          };
+          (LEGACY_ORPHAN_RELATIONS.has(relationKey) ? warnings : errors).push(issue);
         }
       }
       continue;
@@ -250,11 +352,15 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
       field: childField,
       referenced_table: parentTable,
       referenced_field: parentField,
+      optional: LEGACY_ORPHAN_RELATIONS.has(relationKey),
       rows_by_value: values
     });
   }
 
-  const importSummary = { source_name: sourceName, source_revision: sourceRevision, tables: tableReports, errors };
+  const importSummary = {
+    source_name: sourceName, source_revision: sourceRevision, source_time_zone: sourceTimeZone,
+    tables: tableReports, normalizations: normalizationSummary, warnings, errors
+  };
   const reportJson = JSON.stringify(importSummary);
   const now = new Date().toISOString();
   const start = `INSERT OR IGNORE INTO import_runs (import_id, source_name, source_revision, status, started_at, report_json) VALUES (${quoteValue(safeImportId)}, ${quoteValue(sourceName)}, ${quoteValue(sourceRevision)}, 'running', ${quoteValue(now)}, ${quoteValue(reportJson)});`;
@@ -281,6 +387,7 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
           table: relation.table,
           field: relation.field,
           referenced_table: relation.referenced_table,
+          optional: relation.optional,
           expected_values: keyChunk,
           rows_by_value: Object.fromEntries(keyChunk.map((value) => [value, relation.rows_by_value.get(value)])),
           sql: 'SELECT ' + quoteIdentifier(relation.referenced_field) + ' AS record_key FROM '
@@ -328,10 +435,13 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
     import_id: safeImportId,
     source_name: sourceName,
     source_revision: sourceRevision,
+    source_time_zone: sourceTimeZone,
     dry_run: true,
     can_apply: errors.length === 0,
     total_prepared_rows: counts,
     table_reports: tableReports,
+    normalizations: normalizationSummary,
+    warnings,
     errors,
     batches,
     record_batches,
@@ -344,12 +454,13 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
 function evaluatePreflight(plan, queryResults) {
   const conflicts = [];
   const missingReferences = [];
+  const warnings = [];
   const errors = [];
   const queries = Array.isArray(plan?.preflight_queries) ? plan.preflight_queries : [];
   if (!Array.isArray(queryResults) || queryResults.length !== queries.length) {
     return {
       ok: false, conflicts, missing_references: missingReferences,
-      errors: [{ code: 'preflight_result_count_mismatch' }]
+      warnings, errors: [{ code: 'preflight_result_count_mismatch' }]
     };
   }
   for (let index = 0; index < queries.length; index += 1) {
@@ -369,20 +480,21 @@ function evaluatePreflight(plan, queryResults) {
       for (const value of query.expected_values) {
         if (found.has(String(value))) continue;
         for (const row of query.rows_by_value[value] || []) {
-          missingReferences.push({
-            table: query.table,
-            row,
-            field: query.field,
+          (query.optional ? warnings : missingReferences).push({
+            table: query.table, row, field: query.field,
             referenced_table: query.referenced_table,
-            record_key: value
+            code: query.optional ? 'legacy_orphan_reference' : 'missing_d1_reference'
           });
         }
       }
       continue;
     }
-    for (const row of rows) conflicts.push({ table: query.table, record_key: row.record_key });
+    if (rows.length) conflicts.push({ table: query.table, count: rows.length });
   }
-  return { ok: errors.length === 0 && conflicts.length === 0 && missingReferences.length === 0, conflicts, missing_references: missingReferences, errors };
+  return {
+    ok: errors.length === 0 && conflicts.length === 0 && missingReferences.length === 0,
+    conflicts, missing_references: missingReferences, warnings, errors
+  };
 }
 
 function evaluateVerification(plan, queryResults) {
