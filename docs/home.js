@@ -777,6 +777,9 @@
     if (V3_HOME_PREVIEW && url.pathname.endsWith("/vente-rapide-v3.html")) {
       url.searchParams.set("backend", "v3");
     }
+    if (V3_HOME_PREVIEW && url.pathname.endsWith("/cloture-v3.html")) {
+      url.searchParams.set("backend", "v3");
+    }
 
     return `${url.pathname.split("/").pop()}${url.search}${url.hash}`;
   };
@@ -2375,6 +2378,10 @@
     const v3QuickSaleLink = qs("#v3QuickSalePreviewLink");
     if (V3_HOME_PREVIEW && v3QuickSaleLink) {
       v3QuickSaleLink.href = appendContextToHref("./vente-rapide-v3.html", homeState);
+    }
+    const v3ClosureLink = qs("#v3ClosurePreviewLink");
+    if (V3_HOME_PREVIEW && v3ClosureLink) {
+      v3ClosureLink.href = appendContextToHref("./cloture-v3.html", homeState);
     }
     const feesLink = qs("#feesToolLink");
     if (feesLink) {
