@@ -255,11 +255,11 @@ test('keeps historical orphan references with a warning and redacts their values
   const sourceWarningJson = JSON.stringify(plan.warnings);
   assert.equal(sourceWarningJson.includes('USER_REMOVED_TEST'), false);
   assert.equal(sourceWarningJson.includes('ORDER_REMOVED_TEST'), false);
-  const preflight = evaluatePreflight(plan, plan.preflight_queries.map(() => []));
-  assert.equal(preflight.ok, true);
-  assert.equal(preflight.missing_references.length, 0);
-  assert.equal(preflight.warnings.length, 1);
-  assert.equal(JSON.stringify(preflight.warnings).includes('USER_REMOVED_TEST'), false);
+  const sourceOrphanPreflight = evaluatePreflight(plan, plan.preflight_queries.map(() => []));
+  assert.equal(sourceOrphanPreflight.ok, true);
+  assert.equal(sourceOrphanPreflight.missing_references.length, 0);
+  assert.equal(sourceOrphanPreflight.warnings.length, 1);
+  assert.equal(JSON.stringify(sourceOrphanPreflight.warnings).includes('USER_REMOVED_TEST'), false);
 
   const external = prepareImport({
     input: {
