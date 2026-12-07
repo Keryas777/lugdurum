@@ -180,15 +180,17 @@ test('validates in-import and existing D1 references before producing an import 
     importId: 'refs:existing-source-row'
   });
   const collisionQuery = exactExisting.preflight_queries.find((query) => query.kind === 'conflict');
-  assert.match(collisionQuery.sql, /"_source_import_id" != 'refs:existing-source-row'/);
-  const collisionResults = exactExisting.preflight_queries.map((query) =>
+  assert.match(collisionQuery.sql, /"_source_import_id" AS source_import_id/);
+  const resultsFor = (owner) => exactExisting.preflight_queries.map((query) =>
     query.kind === 'conflict'
-      ? [{ record_key: 'TEST_TX_20261205_001' }]
+      ? [{ record_key: 'TEST_TX_20261205_001', source_import_id: owner }]
       : query.expected_values.map((record_key) => ({ record_key })));
-  const collisionReport = evaluatePreflight(exactExisting, collisionResults);
+  const collisionReport = evaluatePreflight(exactExisting, resultsFor('fixture:older-import'));
   assert.equal(collisionReport.ok, false);
   assert.deepEqual(collisionReport.conflicts, [{ table: 'transactions', count: 1 }]);
   assert.equal(collisionReport.missing_references.length, 0);
+  const resumeReport = evaluatePreflight(exactExisting, resultsFor(exactExisting.import_id));
+  assert.equal(resumeReport.ok, true);
 });
 
 test('normalizes linked event and stock identifiers while preserving raw source cells', () => {
