@@ -2,28 +2,29 @@
 
 ## Checkpoint actuel — parcours V3 de préparation stock en cours de validation
 
-PR #78 reste ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-indexeddb-d1`; candidat de code courant : `4bcc71e0b11f1ac41cf603af9d7a4d3cb06c3f70`. Aucun changement n'a été fait dans `main`.
+PR #78 reste ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-indexeddb-d1`; candidat de code courant : `1141ee6260565391afe0dec9454203f8cd77b732`. Aucun changement n'a été fait dans `main`.
 
 ### État réel vérifié
 
 - PR #78 est ouverte, marquée brouillon, non fusionnée.
 - Worker `lugdurum-api-v3-dev.37` vérifié en health CI : HTTP 200, environnement `development`, D1 `0005` prête. Déploiement Cloudflare Lugdurum à 100 % : `08768c55-f70e-4a38-ab0b-03fcff6e5809`, version `2112b61e-e94d-4f31-ab2f-49daad599012`.
+- Version Worker relue par le connecteur Cloudflare : l'unique secret est `AUTH_SECRET`; les bindings sont `AUTH_SECRET`, `CORS_ORIGINS`, `DB` et `ENVIRONMENT`. Aucun gate d'écriture métier ou paiement n'est lié.
 - Connexion Cloudflare relue : `lugdurum@gmail.com`. D1 `lugdurum-v3-dev` vérifiée exclusivement par SELECT : 39 tables au total, dont 38 applicatives et `schema_versions`; migrations `0001` à `0005`. Résultat D1 : `changed_db=false`, `rows_written=0`.
-- CI migration `47897016181` réussie : syntaxe, génération déterministe du schéma, tests métier V2/V3 et health Worker.
+- CI migration `47897016181` réussie sur le commit précédent : syntaxe, génération déterministe du schéma, tests métier V2/V3 et health Worker. Après le correctif de dédoublonnage, CI `47898379266` est en attente.
 - Vente rapide `47897016172`, Apps Script simulé sans écriture `47897016269` et workflow smoke lecture seule `47897016210` terminés avec succès. Le résultat du smoke ne vaut pas preuve de login réel si les secrets synthétiques ne sont pas configurés.
-- E2E multi-navigateurs `47897016148` en cours au dernier contrôle. Le nouveau fichier de tests inclut la préparation multi-évènements, le report sans mouvement, le réapprovisionnement ciblé, le verrouillage vendeur et la reprise hors ligne.
+- E2E navigateur `47897701741` encore en cours; le nouveau run `47898375427` est en file d'attente après l'ajout du cas de dédoublonnage. Les six scénarios couvrent préparation multi-évènements, report sans mouvement, réapprovisionnement ciblé, correction d'un SKU dupliqué, verrouillage vendeur et reprise hors ligne.
 
 ### Parcours stock V3 ajouté
 
 - `preparation-stock-v3.html` est accessible depuis le lien de l'accueil V3 local; la page reste opt-in sur `localhost` ou `127.0.0.1` avec `?backend=v3`.
 - La session doit être administrateur avant toute lecture. La page lit par pagination le catalogue, les missions stock, les journées, les évènements et les mouvements via le Worker, puis garde le cache et les changements dans IndexedDB.
 - Préparation, correction, report et réapprovisionnement sont groupés dans une opération locale `stock-preparation.save`. Aucun POST de synchronisation n'est envoyé par la page; le verrou D1 du Worker reste fermé. Le service worker précache uniquement le shell statique.
-- Correctifs du commit `4bcc71e` : la préparation initiale est verrouillée dès qu'une mission ou journée liée a démarré; le réapprovisionnement exige une seule journée et utilise cette journée comme cible; les doublons de préparations actives sont annulés dans le bundle local avant synchronisation.
+- Correctifs des commits `4bcc71e` et `1141ee6` : la préparation initiale est verrouillée dès qu'une mission ou journée liée a démarré; le réapprovisionnement exige une seule journée et utilise cette journée comme cible; les doublons de préparations actives sont annulés dans le bundle local avant synchronisation.
 - Aucun paiement, dépense, écriture métier D1, changement de Google Sheets, redéploiement Apps Script ou changement de production.
 
 ### Reprise exacte
 
-1. Suivre le workflow navigateur `47897016148` jusqu'à son terme; vérifier les nouveaux cas stock sur WebKit iPhone, Chromium mobile et desktop, corriger toute régression.
+1. Suivre les workflows navigateur `47897701741` et `47898375427` jusqu'à leur terme; vérifier les six cas stock sur WebKit iPhone, Chromium mobile et desktop, corriger toute régression.
 2. Actualiser ce checkpoint et la matrice avec le nombre réel de tests; ne pas présenter les opérations locales comme synchronisées dans D1.
 3. Continuer les domaines non terminés de la matrice : gestion des évènements/journées et conflits, synchronisation synthétique, clients/commandes/documents, recettes/cuvées/matières, import/réconciliation, benchmark V2/V3, installation PWA complète et rollback.
 4. Maintenir les consignes de reprise et les résultats dans ce dépôt après chaque jalon.
