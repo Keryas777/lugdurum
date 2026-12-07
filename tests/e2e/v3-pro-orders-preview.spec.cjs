@@ -267,6 +267,57 @@ test('pro-orders V3 enregistre ventes, reprises et réassort avec un placeholder
     call.pathname === '/api/v3/sync/pro-order-activities')).toHaveLength(1);
 });
 
+test('pro-orders V3 garde les lignes saisies hors du filtre de recherche', async ({ page }) => {
+  const calls = await mockPageNetwork(page, 'admin', true);
+  await signIn(page);
+  await page.locator('#proActivityClient').selectOption(clientId);
+  await page.locator('#proActivity20Mode').selectOption('detail');
+  await page.locator('#proActivityLines [data-sku="TEST_SKU_PRO_A"] input[data-field="sold"]').fill('1');
+  await page.locator('#proActivitySearch').fill('Vanille Tonka');
+  await page.locator('#proActivityLines [data-sku="TEST_SKU_PRO_B"] input[data-field="deposit"]').fill('2');
+  await expect(page.locator('#proActivityInvoiceAmount')).toHaveValue('18.00');
+  await page.locator('#proActivitySave').click();
+  await expect(page.locator('#v3ProActivityStatus')).toContainText('non confirmée dans D1');
+
+  const lines = await page.evaluate(async () => {
+    const storage = window.LugdurumStorageV3.create();
+    return (await storage.getAll('commandes_pro_lignes')).filter((row) => row.commande_id.includes('CP_DEPOT_'));
+  });
+  expect(lines).toHaveLength(2);
+  expect(lines.find((line) => line.sku_id === 'TEST_SKU_PRO_A')).toMatchObject({
+    quantite_vendue: 1, quantite_deposee: 0
+  });
+  expect(lines.find((line) => line.sku_id === 'TEST_SKU_PRO_B')).toMatchObject({
+    quantite_vendue: 0, quantite_deposee: 2
+  });
+  expect(calls.filter((call) => call.method === 'POST' &&
+    call.pathname === '/api/v3/sync/pro-order-activities')).toHaveLength(1);
+});
+
+test('pro-orders V3 permet une reprise seule sans document de facture', async ({ page }) => {
+  await mockPageNetwork(page, 'admin', true);
+  await signIn(page);
+  await page.locator('#proActivityClient').selectOption(clientId);
+  await page.locator('#proActivityLines [data-sku="TEST_SKU_PRO_A"] input[data-field="returned"]').fill('1');
+  await page.locator('#proActivitySave').click();
+  await expect(page.locator('#v3ProActivityStatus')).toContainText('non confirmée dans D1');
+
+  const local = await page.evaluate(async () => {
+    const storage = window.LugdurumStorageV3.create();
+    const [orders, lines, documents] = await Promise.all([
+      storage.getAll('commandes_pro'), storage.getAll('commandes_pro_lignes'), storage.getAll('documents')
+    ]);
+    return {
+      order: orders.find((row) => row.type_operation === 'depot_vente_complet'),
+      line: lines.find((row) => row.commande_id.includes('CP_DEPOT_')),
+      documents
+    };
+  });
+  expect(local.order).toMatchObject({ statut: 'stock_mis_a_jour', montant_total_ttc: '0.00' });
+  expect(local.line).toMatchObject({ quantite: 1, quantite_vendue: 0, quantite_reprise: 1, quantite_deposee: 0 });
+  expect(local.documents).toHaveLength(0);
+});
+
 test('pro-orders V3 enregistre un réassort seul sans créer de document', async ({ page }) => {
   const calls = await mockPageNetwork(page);
   await signIn(page);
