@@ -1,0 +1,430 @@
+(() => {
+  'use strict';
+
+  const config = window.LugdurumV3Config || {};
+  const enabled = config.environment === 'development' &&
+    config.modules?.clients === 'v3' &&
+    new URLSearchParams(location.search).get('backend') === 'v3' &&
+    ['localhost', '127.0.0.1'].includes(location.hostname);
+  const q = (selector) => document.querySelector(selector);
+  const state = { storage: null, rows: [], operations: [], editingId: '', mode: 'local', busy: false };
+  const CLIENT_TYPES = {
+    caviste: 'Caviste',
+    epicerie_fine: 'Épicerie fine',
+    restaurant: 'Restaurant',
+    gite: 'Gîte / boutique locale',
+    revendeur: 'Revendeur',
+    autre: 'Autre'
+  };
+  const CLIENT_STATUSES = {
+    client_actif: 'Client actif',
+    prospect: 'Prospect',
+    contacte: 'Contacté',
+    interesse: 'Intéressé',
+    a_relancer: 'À relancer',
+    client_inactif: 'Client inactif'
+  };
+  const CLIENT_FIELDS = {
+    type_client: '#v3ClientType',
+    nom_commercial: '#v3ClientCommercialName',
+    raison_sociale: '#v3ClientLegalName',
+    siren: '#v3ClientSiren',
+    siret: '#v3ClientSiret',
+    email: '#v3ClientEmail',
+    telephone: '#v3ClientPhone',
+    adresse: '#v3ClientAddress',
+    code_postal: '#v3ClientPostalCode',
+    ville: '#v3ClientCity',
+    contact_nom: '#v3ClientContact',
+    statut: '#v3ClientStatus',
+    conditions_paiement: '#v3ClientPaymentTerms',
+    remise_habituelle: '#v3ClientDiscount',
+    source_contact: '#v3ClientSourceContact',
+    note: '#v3ClientNote'
+  };
+  const clean = (value) => String(value == null ? '' : value).trim();
+  const nowIso = () => new Date().toISOString();
+  const formatClientName = (client) => clean(client.nom_commercial || client.raison_sociale || client.client_id);
+  const setText = (selector, value) => { const node = q(selector); if (node) node.textContent = value; };
+
+  const setMessage = (message, kind) => {
+    const node = q('#v3ClientFormStatus');
+    if (!node) return;
+    node.textContent = message || '';
+    node.dataset.kind = kind || '';
+  };
+
+  const currentSession = () => window.LugdurumV3Auth?.getSession?.() || null;
+
+  const getPendingOperation = (clientId) => state.operations
+    .filter((op) => op.type === 'client.upsert' &&
+      String(op.payload?.client?.client_id || '') === String(clientId) &&
+      op.state !== 'confirmed')
+    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))[0] || null;
+
+  const refreshLocalState = async () => {
+    const [rows, operations] = await Promise.all([
+      state.storage.getAll('clients', { limit: 5000 }),
+      state.storage.getAll('pending_operations', { limit: 5000 })
+    ]);
+    state.rows = rows || [];
+    state.operations = operations || [];
+    renderClients();
+  };
+
+  const escapeText = (value) => String(value == null ? '' : value);
+
+  const makeTag = (label, className) => {
+    const tag = document.createElement('span');
+    tag.className = 'v3ClientTag' + (className ? ' ' + className : '');
+    tag.textContent = label;
+    return tag;
+  };
+
+  const addContactLine = (container, value, prefix) => {
+    const safe = clean(value);
+    if (!safe) return;
+    const line = document.createElement('span');
+    line.textContent = prefix + safe;
+    container.append(line);
+  };
+
+  const makeActionButton = (label, action, disabled, className) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'v3ClientAction' + (className ? ' ' + className : '');
+    button.dataset.action = action;
+    button.disabled = Boolean(disabled);
+    button.textContent = label;
+    return button;
+  };
+
+  const renderClients = () => {
+    const host = q('#v3ClientList');
+    if (!host) return;
+    const query = clean(q('#v3ClientSearch')?.value).toLocaleLowerCase('fr-FR');
+    const filter = q('#v3ClientFilter')?.value || 'all';
+    const visible = state.rows
+      .filter((client) => {
+        const archived = String(client.statut || '') === 'client_inactif';
+        if (filter === 'active' && archived) return false;
+        if (filter === 'archived' && !archived) return false;
+        if (!query) return true;
+        return Object.values(client).some((value) => String(value || '').toLocaleLowerCase('fr-FR').includes(query));
+      })
+      .sort((a, b) => formatClientName(a).localeCompare(formatClientName(b), 'fr-FR'));
+
+    host.replaceChildren();
+    if (!visible.length) {
+      const empty = document.createElement('p');
+      empty.className = 'v3ClientEmpty';
+      empty.textContent = state.rows.length
+        ? 'Aucun client ne correspond à cette recherche.'
+        : 'Aucun client en cache. Actualise en ligne ou crée une fiche.';
+      host.append(empty);
+      return;
+    }
+
+    for (const client of visible) {
+      const card = document.createElement('article');
+      card.className = 'v3ClientCard';
+      card.dataset.clientId = String(client.client_id || '');
+      const main = document.createElement('div');
+      main.className = 'v3ClientCardMain';
+      const title = document.createElement('h3');
+      title.className = 'v3ClientCardTitle';
+      title.textContent = formatClientName(client);
+      main.append(title);
+      const legal = clean(client.raison_sociale);
+      if (legal && legal !== formatClientName(client)) {
+        const sub = document.createElement('p');
+        sub.className = 'v3ClientCardSub';
+        sub.textContent = legal;
+        main.append(sub);
+      }
+      const tags = document.createElement('div');
+      tags.className = 'v3ClientCardMeta';
+      const status = String(client.statut || '');
+      tags.append(makeTag(CLIENT_TYPES[client.type_client] || client.type_client || 'Type non défini'));
+      tags.append(makeTag(CLIENT_STATUSES[status] || status || 'Statut non défini', status === 'client_inactif' ? 'isInactive' : ''));
+      const pending = getPendingOperation(client.client_id);
+      if (pending) {
+        const label = pending.state === 'needs_intervention'
+          ? 'À reprendre · ' + (pending.last_error || 'synchronisation')
+          : 'En attente de synchronisation';
+        tags.append(makeTag(label, 'isPending'));
+      }
+      main.append(tags);
+
+      const contact = document.createElement('div');
+      contact.className = 'v3ClientCardContact';
+      addContactLine(contact, client.ville, '');
+      addContactLine(contact, client.contact_nom, 'Contact · ');
+      if (clean(client.email)) {
+        const email = document.createElement('a');
+        email.href = 'mailto:' + clean(client.email);
+        email.textContent = clean(client.email);
+        contact.append(email);
+      }
+      addContactLine(contact, client.telephone, '');
+
+      const actions = document.createElement('div');
+      actions.className = 'v3ClientCardActions';
+      const retryAvailable = pending && pending.state !== 'confirmed';
+      if (retryAvailable) actions.append(makeActionButton('Réessayer', 'retry', !navigator.onLine || Boolean(currentSession()?.offline)));
+      actions.append(makeActionButton('Modifier', 'edit', Boolean(pending)));
+      const archived = status === 'client_inactif';
+      actions.append(makeActionButton(archived ? 'Réactiver' : 'Archiver', archived ? 'restore' : 'archive',
+        Boolean(pending), archived ? '' : 'isDanger'));
+      card.append(main, contact, actions);
+      host.append(card);
+    }
+  };
+
+  const readRemoteClients = async () => {
+    const rows = [];
+    let cursor = '';
+    for (let pageNumber = 0; pageNumber < 10; pageNumber += 1) {
+      const options = { backend: 'v3', includeRevisions: true, limit: 500 };
+      if (cursor) options.cursor = { clients: cursor };
+      const result = await window.LugdurumAPI.getCoreData(['clients'], options);
+      if (result?.ok !== true || !Array.isArray(result.clients)) {
+        throw new Error('Réponse V3 incomplète pour les clients.');
+      }
+      rows.push(...result.clients);
+      if (rows.length > 5000) throw new Error('Le répertoire clients dépasse la limite locale de 5 000 fiches.');
+      const pagination = result.pagination?.clients || {};
+      if (pagination.has_more !== true) break;
+      cursor = String(pagination.next_cursor || '');
+      if (!cursor) throw new Error('Curseur de pagination V3 absent pour les clients.');
+      if (pageNumber === 9) throw new Error('Pagination V3 des clients trop longue.');
+    }
+    await state.storage.putEntities({ clients: rows }, { preservePending: true });
+    await refreshLocalState();
+    state.mode = 'online';
+    setText('#v3ClientsSource', rows.length + ' client(s) chargé(s) depuis D1 · cache IndexedDB actualisé.');
+    window.registerLugdurumV3ClientsServiceWorker?.();
+  };
+
+  const readLocalClients = async (message) => {
+    await refreshLocalState();
+    state.mode = 'local';
+    setText('#v3ClientsSource', message || (state.rows.length
+      ? 'Cache IndexedDB · ' + state.rows.length + ' fiche(s) · lecture hors ligne.'
+      : 'Mode hors ligne · aucun client n’est encore en cache.'));
+  };
+
+  const loadClients = async () => {
+    const session = currentSession();
+    if (!session) return;
+    const isAdmin = session.user?.role === 'admin';
+    q('#v3ClientsApp').hidden = !isAdmin;
+    q('#v3ClientAccessDenied').hidden = isAdmin;
+    if (!isAdmin) {
+      setText('#v3ClientsSource', 'Accès administrateur requis.');
+      return;
+    }
+    if (session.offline || navigator.onLine === false) {
+      await readLocalClients();
+      return;
+    }
+    setText('#v3ClientsSource', 'Lecture du répertoire D1…');
+    try {
+      await readRemoteClients();
+    } catch (error) {
+      if (error?.status === 401 || error?.status === 403) {
+        q('#v3ClientsApp').hidden = true;
+        q('#v3ClientAccessDenied').hidden = false;
+        setText('#v3ClientsSource', 'Accès refusé par le Worker.');
+        return;
+      }
+      const cached = await state.storage.getAll('clients', { limit: 5000 }).catch(() => []);
+      if (cached.length) {
+        await readLocalClients('Worker indisponible · affichage du cache IndexedDB (' + cached.length + ' fiche(s)).');
+      } else {
+        q('#v3ClientList').replaceChildren();
+        const empty = document.createElement('p');
+        empty.className = 'v3ClientEmpty';
+        empty.textContent = 'Impossible de charger les clients : ' + (error?.message || 'erreur réseau');
+        q('#v3ClientList').append(empty);
+        setText('#v3ClientsSource', 'Aucune donnée en cache; vérifie la connexion ou les droits administrateur.');
+      }
+    }
+  };
+
+  const fillForm = (client) => {
+    state.editingId = client ? String(client.client_id || '') : '';
+    q('#v3ClientEditorTitle').textContent = client ? 'Modifier ' + formatClientName(client) : 'Créer un client';
+    for (const [field, selector] of Object.entries(CLIENT_FIELDS)) {
+      q(selector).value = client ? escapeText(client[field]) : '';
+    }
+    if (!client) {
+      q('#v3ClientType').value = 'caviste';
+      q('#v3ClientStatus').value = 'client_actif';
+    }
+    q('#v3ClientSave').textContent = client ? 'Enregistrer les modifications' : 'Enregistrer le client';
+    setMessage('', '');
+    q('#v3ClientEditor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    q('#v3ClientCommercialName').focus({ preventScroll: true });
+  };
+
+  const collectForm = () => {
+    const client = {};
+    for (const [field, selector] of Object.entries(CLIENT_FIELDS)) {
+      client[field] = clean(q(selector).value);
+    }
+    const existing = state.rows.find((row) => String(row.client_id || '') === state.editingId);
+    const timestamp = nowIso();
+    client.client_id = state.editingId || 'CLI_' + window.crypto.randomUUID();
+    client.created_at = existing?.created_at || timestamp;
+    client.updated_at = timestamp;
+    return { client, existing };
+  };
+
+  const runSync = async (operationId) => {
+    if (!navigator.onLine || currentSession()?.offline) {
+      setMessage('Fiche conservée dans IndexedDB. Elle sera synchronisée quand une session en ligne sera disponible.', 'pending');
+      return;
+    }
+    try {
+      const sync = window.LugdurumSyncV3.create({
+        storage: state.storage,
+        baseUrl: config.apiBaseUrl,
+        getAccessToken: () => window.LugdurumV3Auth.getAccessToken()
+      });
+      const result = await sync.syncOnce({ operationId });
+      const item = result.results?.find((entry) => entry.operation_id === operationId);
+      if (item?.state === 'confirmed') {
+        await refreshLocalState();
+        setMessage('Client confirmé par le Worker et enregistré dans D1.', 'success');
+      } else if (item?.state === 'needs_intervention') {
+        await refreshLocalState();
+        setMessage('Fiche conservée dans IndexedDB. Le Worker a refusé la synchronisation (' + (item.error || 'configuration') + '); aucune écriture D1 n’a été faite.', 'pending');
+      } else if (item?.state === 'retry' || item?.state === 'local_ack_pending') {
+        await refreshLocalState();
+        setMessage('Fiche conservée dans IndexedDB et en attente d’une nouvelle tentative.', 'pending');
+      } else {
+        await refreshLocalState();
+        setMessage('Fiche conservée dans IndexedDB; état de synchronisation : ' + (item?.state || result.blocked || 'à vérifier') + '.', 'pending');
+      }
+    } catch (error) {
+      await refreshLocalState();
+      setMessage('Fiche conservée dans IndexedDB. Synchronisation non confirmée : ' + (error?.message || 'erreur réseau') + '.', 'pending');
+    }
+  };
+
+  const persistClient = async (client, existing, statusOverride) => {
+    const session = currentSession();
+    if (!session || session.user?.role !== 'admin') throw new Error('Une session administrateur est requise.');
+    const pending = existing && getPendingOperation(existing.client_id);
+    if (pending) throw new Error('Cette fiche possède déjà une opération non confirmée. Réessaie la synchronisation avant de la modifier.');
+    if (statusOverride) client.statut = statusOverride;
+    const expectedRevision = existing ? Number(existing._server_revision || 0) : 0;
+    const timestamp = nowIso();
+    const operationId = 'client:' + client.client_id + ':' + window.crypto.randomUUID();
+    const operation = {
+      operation_id: operationId,
+      type: 'client.upsert',
+      payload: { client, expected_revision: expectedRevision },
+      user_id: String(session.user.user_id),
+      state: 'pending',
+      created_at: timestamp,
+      next_attempt_at: timestamp
+    };
+    await state.storage.persistEntityOperation('clients', client, operation);
+    await refreshLocalState();
+    fillForm(null);
+    await runSync(operationId);
+    renderClients();
+  };
+
+  const retryOperation = async (operationId) => {
+    if (!navigator.onLine || currentSession()?.offline) {
+      setText('#v3ClientsSource', 'Reconnexion et nouvelle authentification requises avant la synchronisation.');
+      return;
+    }
+    await state.storage.updateOperation(operationId, {
+      state: 'pending',
+      last_error: '',
+      needs_intervention_at: '',
+      claimed_by: '',
+      lease_until: '',
+      next_attempt_at: nowIso()
+    });
+    await runSync(operationId);
+    renderClients();
+  };
+
+  const onListClick = async (event) => {
+    const button = event.target.closest('button[data-action]');
+    if (!button) return;
+    const card = button.closest('[data-client-id]');
+    const client = state.rows.find((row) => String(row.client_id) === String(card?.dataset.clientId || ''));
+    if (!client) return;
+    try {
+      if (button.dataset.action === 'edit') {
+        fillForm(client);
+      } else if (button.dataset.action === 'archive') {
+        await persistClient({ ...client, updated_at: nowIso() }, client, 'client_inactif');
+      } else if (button.dataset.action === 'restore') {
+        await persistClient({ ...client, updated_at: nowIso() }, client, 'client_actif');
+      } else if (button.dataset.action === 'retry') {
+        const operation = getPendingOperation(client.client_id);
+        if (operation) await retryOperation(operation.operation_id);
+      }
+    } catch (error) {
+      setMessage(error?.message || 'Action impossible.', 'error');
+    }
+  };
+
+  const bind = () => {
+    if (!enabled) {
+      q('#v3ClientsLocalOnlyError').hidden = false;
+      q('#v3AuthPanel').hidden = true;
+      return;
+    }
+    const storageApi = window.LugdurumStorageV3;
+    if (!storageApi || typeof storageApi.create !== 'function') {
+      setText('#v3ClientsSource', 'IndexedDB V3 indisponible.');
+      return;
+    }
+    state.storage = storageApi.create();
+    q('#v3ClientsRefresh').addEventListener('click', loadClients);
+    q('#v3ClientNew').addEventListener('click', () => fillForm(null));
+    q('#v3ClientCancel').addEventListener('click', () => fillForm(null));
+    q('#v3ClientSearch').addEventListener('input', renderClients);
+    q('#v3ClientFilter').addEventListener('change', renderClients);
+    q('#v3ClientList').addEventListener('click', (event) => { onListClick(event).catch((error) => setMessage(error.message, 'error')); });
+    q('#v3ClientForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (state.busy) return;
+      state.busy = true;
+      q('#v3ClientSave').disabled = true;
+      setMessage('Enregistrement atomique dans IndexedDB…', '');
+      try {
+        const { client, existing } = collectForm();
+        if (!clean(client.nom_commercial || client.raison_sociale)) throw new Error('Le nom commercial ou la raison sociale est obligatoire.');
+        if (client.email && !q('#v3ClientEmail').validity.valid) throw new Error('Adresse email invalide.');
+        await persistClient(client, existing);
+      } catch (error) {
+        setMessage(error?.message || 'Enregistrement local impossible.', 'error');
+      } finally {
+        state.busy = false;
+        q('#v3ClientSave').disabled = false;
+      }
+    });
+    q('#v3ClientDeniedLogout').addEventListener('click', () => window.LugdurumV3Auth.logout());
+    window.addEventListener('lugdurum-v3-auth-change', (event) => {
+      if (event.detail?.authenticated) loadClients();
+      else {
+        q('#v3ClientsApp').hidden = true;
+        q('#v3ClientAccessDenied').hidden = true;
+        setText('#v3ClientsSource', 'Connecte-toi pour charger les clients.');
+      }
+    });
+    if (window.LugdurumV3Auth?.isAuthenticated?.()) loadClients();
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind, { once: true });
+  else bind();
+})();
