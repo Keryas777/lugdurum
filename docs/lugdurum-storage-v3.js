@@ -1461,7 +1461,7 @@
             quantity <= 0 || deposit + sold + returned !== quantity || billed !== sold ||
             !Number.isSafeInteger(total) || total < 0 || totalHt !== total ||
             !Number.isSafeInteger(unit) || unit < 0 || unitHt !== unit || proOrderCents(line.taux_tva) !== 0 ||
-            (sold === 0 && (total !== 0 || unit !== 0)) || (sold > 0 && total <= 0)) {
+            (sold === 0 && (total !== 0 || unit !== 0)) || (sold > 0 && (total <= 0 || Math.abs(unit * sold - total) > Math.floor(sold / 2)))) {
           throw new TypeError("Ligne de dépôt professionnel invalide.");
         }
         lineIds.add(lineId); skuIds.add(skuId);
@@ -1592,13 +1592,14 @@
         created_at: String(operation.created_at || nowIso()),
         next_attempt_at: String(operation.next_attempt_at || nowIso())
       };
-      const [cachedOrders, cachedLines] = await Promise.all([
+      const [cachedOrders, cachedLines, cachedProducts] = await Promise.all([
         getAll("commandes_pro", { limit: 10000 }),
-        getAll("commandes_pro_lignes", { limit: 20000 })
+        getAll("commandes_pro_lignes", { limit: 20000 }),
+        getAll("catalogue", { limit: 5000 })
       ]);
       const validOrderIds = new Set((cachedOrders || []).filter((row) =>
         String(row.client_id) === validated.clientId &&
-        !["annule", "annulee", "refuse", "refusee"].includes(
+        !["annule", "annulee", "annulée", "refuse", "refusee", "refusée"].includes(
           String(row.statut || row.paiement_statut || "valide").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
         )).map((row) => String(row.commande_id)));
       const stock = new Map();
@@ -1607,6 +1608,11 @@
         stock.set(sku, (stock.get(sku) || 0) + Number(row.quantite_deposee || 0) -
           Number(row.quantite_vendue || 0) - Number(row.quantite_reprise || 0));
       });
+      let global20 = Number(stock.get("VIRT_20CL_MIXTE") || 0);
+      (cachedProducts || []).filter((row) => Number(row.format_cl) === 20).forEach((row) => {
+        global20 += Number(stock.get(String(row.sku_id)) || 0);
+      });
+      stock.set("VIRT_20CL_MIXTE", global20);
       for (const line of validated.lignes) {
         const requested = Number(line.quantite_vendue || 0) + Number(line.quantite_reprise || 0);
         if (requested > Math.max(0, stock.get(String(line.sku_id)) || 0)) {
