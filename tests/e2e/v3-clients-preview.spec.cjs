@@ -14,8 +14,6 @@ const cors = {
   vary: 'Origin'
 };
 
-test.use({ serviceWorkers: 'allow' });
-
 const mockPageNetwork = async (page, options = {}) => {
   const calls = [];
   const clients = options.clients || [{
@@ -171,7 +169,10 @@ test('clients V3 protège les données si un vendeur ouvre la page admin', async
   expect(calls.some((call) => call.pathname === '/api/v3/sync/clients')).toBe(false);
 });
 
-test('clients V3 reprend son shell et ses fiches depuis IndexedDB après rechargement hors ligne', async ({ page }) => {
+test.describe('clients V3 — shell PWA hors ligne', () => {
+  test.use({ serviceWorkers: 'allow' });
+
+  test('clients V3 reprend son shell et ses fiches depuis IndexedDB après rechargement hors ligne', async ({ page }) => {
   const calls = await mockPageNetwork(page);
   await page.goto('clients-v3.html?backend=v3');
   await page.locator('#v3AuthUserId').fill(userId);
@@ -215,4 +216,6 @@ test('clients V3 reprend son shell et ses fiches depuis IndexedDB après recharg
     operation.state === 'pending')).toBe(true);
   expect(local.localKeys).toEqual([]);
   expect(calls.filter((call) => call.method === 'POST' && call.pathname !== '/api/v3/auth/login')).toHaveLength(0);
+});
+  });
 });
