@@ -115,6 +115,14 @@ test('generated import batches run in SQLite and replay without duplicate rows',
   for (const statement of replay.batches.flat()) {
     database.exec(statement);
   }
+  const expectedRowsByTable = new Map();
+  for (const batch of plan.record_batches) {
+    expectedRowsByTable.set(batch.table, (expectedRowsByTable.get(batch.table) || 0) + batch.records.length);
+  }
+  for (const [table, expected] of expectedRowsByTable) {
+    const actual = database.prepare(`SELECT count(*) AS n FROM "${table}"`).get().n;
+    assert.equal(actual, expected, `imported row count for ${table}`);
+  }
   assert.equal(database.prepare('SELECT count(*) AS n FROM transactions').get().n, 1);
   assert.equal(database.prepare('SELECT count(*) AS n FROM mouvements_stock').get().n, 2);
   assert.equal(database.prepare('SELECT status FROM import_runs WHERE import_id=?').get('fixture:sqlite').status, 'complete');

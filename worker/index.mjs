@@ -4066,7 +4066,8 @@ async function applyImportBatch(request, env, authUser) {
   const payloadFingerprint = await sha256(JSON.stringify(canonicalize({
     import_id: batch.importId, source_name: batch.sourceName, source_revision: batch.sourceRevision,
     table: batch.tableName, batch_id: batch.batchId, batch_index: batch.batchIndex,
-    total_batches: batch.totalBatches, records: batch.records
+    total_batches: batch.totalBatches,
+    records: batch.records.map((item) => ({ source_row_number: item.sourceRowNumber, record: item.record }))
   })));
   try {
     const rollback = await env.DB.prepare(
