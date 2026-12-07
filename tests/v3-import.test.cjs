@@ -5,6 +5,7 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { prepareImport, evaluatePreflight, evaluateVerification } = require('../ops/prepare-v3-import.cjs');
 const { parseInventory } = require('../ops/generate-v3-schema.cjs');
+const { parseArgs } = require('../ops/apply-v3-import.cjs');
 
 const root = path.resolve(__dirname, '..');
 const schema = new Map(parseInventory(fs.readFileSync(path.join(root, 'docs/architecture/lugdurum-v3-sheets-inventory.md'), 'utf8'))
@@ -44,6 +45,18 @@ function readInputFixture() {
     path.join(__dirname, 'fixtures/lugdurum-v3-synthetic-export.cjs')
   ], { encoding: 'utf8' }));
 }
+
+test('rollback CLI requires an exact import confirmation and a reason', () => {
+  const args = parseArgs([
+    '--rollback', '--import-id', 'fixture:rollback-1',
+    '--confirm-import', 'fixture:rollback-1', '--reason', 'synthetic check'
+  ]);
+  assert.deepEqual(args, {
+    rollback: true, importId: 'fixture:rollback-1',
+    confirmImport: 'fixture:rollback-1', reason: 'synthetic check'
+  });
+  assert.throws(() => parseArgs(['--rollback', '--unknown']), /Option inconnue/);
+});
 
 test('prepares exact headers, stable ids, dry-run report and small resumable batches', () => {
   const plan = prepareImport({ input: readInputFixture(), importId: 'fixture:2026-12-05', batchSize: 4 });
