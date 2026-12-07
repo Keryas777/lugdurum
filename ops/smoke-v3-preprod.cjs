@@ -23,7 +23,8 @@ async function main() {
   assert(/^[A-Za-z0-9_-]{43}$/.test(accessKey), "V3_PREPROD_ACCESS_KEY doit contenir 43 caractères base64url");
 
   const health = await request("/api/v3/health");
-  assert(health.response.status === 200 && health.payload?.environment === "development" && health.payload?.database === "ready",
+  assert(health.response.status === 200 && health.payload?.environment === "development" && health.payload?.database === "ready" &&
+    health.payload?.api_version === "lugdurum-api-v3-dev.28" && health.payload?.schema_version === "0005",
     "Santé Worker/D1 incorrecte");
 
   const allowedPreflight = await request("/api/v3/auth/login", {

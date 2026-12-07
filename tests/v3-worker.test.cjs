@@ -180,7 +180,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.27');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.28');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 1);
 });
@@ -1676,4 +1676,106 @@ test('sale batch rolls back all rows if any movement id collides', async () => {
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM sync_operations WHERE operation_id=?').get('op:worker-sale-0002').n, 0);
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?').get('TEST_TX_V3_002').n, 0);
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM ventes_lignes WHERE transaction_id=?').get('TEST_TX_V3_002').n, 0);
+});
+
+
+test('dashboard summary is admin-only and aggregates current business-year metrics without raw history', async () => {
+  const harness = await saleHarness({ enabled: false });
+  const url = 'https://dev.example/api/v3/dashboard-summary?year=2026';
+  const sellerResponse = await handleRequest(new Request(url, {
+    headers: { authorization: 'Bearer ' + harness.token }
+  }), harness.env);
+  assert.equal(sellerResponse.status, 403);
+  assert.equal((await sellerResponse.json()).error, 'admin_required');
+
+  harness.database.prepare("UPDATE utilisateurs SET role='admin' WHERE user_id=?")
+    .run('TEST_USER_JEROME');
+  const adminToken = await signedToken('worker-test-secret', {
+    aud: 'lugdurum-v3', sub: 'TEST_USER_JEROME', role: 'admin',
+    exp: Math.floor(Date.now() / 1000) + 3600
+  });
+  const request = () => handleRequest(new Request(url, {
+    headers: { authorization: 'Bearer ' + adminToken }
+  }), harness.env);
+  const invalidYear = await handleRequest(new Request(
+    'https://dev.example/api/v3/dashboard-summary?year=20x6',
+    { headers: { authorization: 'Bearer ' + adminToken } }
+  ), harness.env);
+  assert.equal(invalidYear.status, 400);
+  assert.equal((await invalidYear.json()).error, 'invalid_year');
+
+  const baselineResponse = await request();
+  assert.equal(baselineResponse.status, 200);
+  const baseline = (await baselineResponse.json()).summary;
+
+  const addTransaction = ({ id, date, total, mode = 'ESP', paymentStatus = 'PAYE',
+    status = 'validee', cash = '', card = '', cheque = '', ticket = '[]', dayId = '' }) => {
+    harness.database.prepare(
+      "INSERT INTO transactions (transaction_id, date_heure, journee_id, user_id, mode_paiement, " +
+      "paiement_statut, total_catalogue_ttc, total_encaisse_ttc, statut, detail_ticket, " +
+      "montant_esp, montant_cb, montant_chq, _source_row_number, _source_values_json, _source_import_id) " +
+      "VALUES (?, ?, ?, 'TEST_USER_JEROME', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '{}', 'dashboard-summary-test')"
+    ).run(id, date, dayId, mode, paymentStatus, total, total, status, ticket, cash, card, cheque);
+  };
+
+  addTransaction({
+    id: 'TEST_DASH_TX_LINKED', date: '2025-12-05T10:00:00+01:00', total: '25.50',
+    dayId: 'TEST_DAY_20261205'
+  });
+  addTransaction({
+    id: 'TEST_DASH_TX_TICKET', date: '2026-12-06T10:00:00+01:00', total: '11.75',
+    ticket: JSON.stringify([{ type: 'bottle', sku_id: 'TEST_DASH_TICKET_SKU' }])
+  });
+  addTransaction({
+    id: 'TEST_DASH_TX_PARTIAL', date: '2026-12-06T11:00:00+01:00', total: '100.00',
+    mode: 'MIXTE', cash: '40.00'
+  });
+  addTransaction({
+    id: 'TEST_DASH_TX_CANCELLED', date: '2026-12-06T12:00:00+01:00', total: '999.00',
+    status: 'annulée'
+  });
+  harness.database.prepare(
+    "INSERT INTO ventes_lignes (ligne_id, transaction_id, journee_id, sku_id, quantite, statut, " +
+    "_source_row_number, _source_values_json, _source_import_id) " +
+    "VALUES ('TEST_DASH_LINE', 'TEST_DASH_TX_LINKED', 'TEST_DAY_20261205', " +
+    "'TEST_DASH_LINE_SKU', '1', 'valide', 0, '{}', 'dashboard-summary-test')"
+  ).run();
+  harness.database.prepare(
+    "INSERT INTO frais (frais_id, date, journee_id, montant_ttc, statut, _source_row_number, " +
+    "_source_values_json, _source_import_id) VALUES ('TEST_DASH_FEE', '2025-01-01', " +
+    "'TEST_DAY_20261205', '2.50', 'validee', 0, '{}', 'dashboard-summary-test')"
+  ).run();
+  harness.database.prepare(
+    "INSERT INTO missions_stock (mission_id, date_debut, date_fin, statut, _source_row_number, " +
+    "_source_values_json, _source_import_id) VALUES ('TEST_DASH_STOCK', '2026-01-01', " +
+    "'2026-12-31', 'actif', 0, '{}', 'dashboard-summary-test')"
+  ).run();
+  harness.database.prepare(
+    "INSERT INTO mouvements_stock (mouvement_stock_id, date_heure, journee_id, type_mouvement, " +
+    "quantite, statut, _source_row_number, _source_values_json, _source_import_id) " +
+    "VALUES ('TEST_DASH_MOVE', '2025-01-01', 'TEST_DAY_20261205', 'PREPARATION', " +
+    "'4', 'valide', 0, '{}', 'dashboard-summary-test')"
+  ).run();
+  harness.database.prepare(
+    "INSERT INTO journees_vente (journee_id, mission_id, stock_mission_id, date, statut, " +
+    "vendeurs_autorises, _source_row_number, _source_values_json, _source_import_id) " +
+    "VALUES ('TEST_DASH_CLOSED_DAY', 'TEST_DASH_EVENT', 'TEST_DASH_STOCK', '2026-09-01', " +
+    "'Clôturée', '[]', 0, '{}', 'dashboard-summary-test')"
+  ).run();
+
+  const response = await request();
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.ok, true);
+  assert.equal(result.source, 'd1_aggregate');
+  assert.equal(result.year, 2026);
+  assert.equal(result.summary.tickets, baseline.tickets + 2);
+  assert.ok(Math.abs(result.summary.ca_total_ttc - baseline.ca_total_ttc - 37.25) < 0.001);
+  assert.equal(result.summary.frais_count, baseline.frais_count + 1);
+  assert.ok(Math.abs(result.summary.frais_total_ttc - baseline.frais_total_ttc - 2.5) < 0.001);
+  assert.equal(result.summary.product_references, baseline.product_references + 2);
+  assert.equal(result.summary.missions_stock_count, baseline.missions_stock_count + 1);
+  assert.equal(result.summary.stock_prepare, baseline.stock_prepare + 4);
+  assert.equal(result.summary.journees_cloturees, baseline.journees_cloturees + 1);
+  assert.equal(Object.hasOwn(result, 'transactions'), false);
 });

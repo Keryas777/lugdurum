@@ -48,6 +48,7 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 | `GET /api/v3/bootstrap` | Utilisateur authentifié et actif | Identité vérifiée par D1 et noms des entités connues. |
 | `GET /api/v3/core-data?tables=catalogue,offresVente` | Utilisateur authentifié et actif | Lecture paginée de tables autorisées, sous forme de tableaux indexés par les clés V2 demandées ; `include_revisions=1` ajoute les révisions D1 uniquement pour les administrateurs. |
 | `GET /api/v3/home-data` | Utilisateur authentifié et actif | Projection d'accueil V2 calculée depuis les évènements à venir et le contexte de journées autorisé ; données bornées, sans index complet des transactions. |
+| `GET /api/v3/dashboard-summary?year=2026` | Administrateur authentifié | Agrégats annuels D1 (CA, frais, tickets, références produit, missions stock, quantité préparée et journées clôturées). La date réelle de journée prévaut sur la date d’écriture; les tickets/lignes bruts ne sont pas renvoyés. |
 | `GET /api/v3/vente-rapide-data` | Utilisateur authentifié et actif | Catalogue, offres, contexte de stock/journée autorisé, aperçu agrégé du stock par SKU et résumé des ventes payées de la journée ; aucun historique brut de mouvements n'est renvoyé. |
 | `GET /api/v3/cloture-data?journee_id=…&stock_mission_id=…` | Utilisateur authentifié ; journée explicitement affectée au vendeur | Données bornées à la mission de stock et à la journée : évènements liés, journées, tickets, lignes manquantes dans les détails de ticket, frais, mouvements et clôtures. |
 | `GET /api/v3/frais-data?stock_mission_id=…` | Utilisateur authentifié ; vendeur affecté à une journée de la mission | Mission de stock, journées associées et frais de cette mission, avec compatibilité ciblée des anciens frais. |
@@ -676,3 +677,8 @@ supprimé; `SALES_WRITE_ENABLED` n'a jamais été activé.
 - Le test navigateur couvre deux bouteilles 20 cL dont une convertie en cadeau,
   une vente 50 cL et une remise de 2,99 €; il vérifie brut, net, ligne à 0 € et
   mouvements par SKU dans IndexedDB. Aucun write D1 n'est exécuté par ce test.
+
+
+### Résumé annuel du dashboard
+
+`GET /api/v3/dashboard-summary` accepte `year` entre 2000 et 2100. Sans paramètre, l’année courante de Paris est utilisée. La route est réservée aux administrateurs, renvoie uniquement les agrégats et utilise les dates `journees_vente.date` avant les dates d’écriture des tickets, frais et mouvements. Les paiements MIXTE partiels, annulations, refus et remboursements sont exclus du chiffre d’affaires. Les références produit utilisent `ventes_lignes` et, pour les anciens tickets sans lignes, les compositions de `detail_ticket`. Une erreur D1 renvoie `dashboard_summary_unavailable` sans exposer le SQL ou les lignes.
