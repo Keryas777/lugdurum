@@ -745,3 +745,11 @@ Le prochain lot doit conserver la sémantique V2 de `reapprovisionnement-facture
 - La relation entre `client.upsert` et `pro-order.activity` est une dépendance locale IndexedDB. Les endpoints restent ceux déjà décrits : `POST /api/v3/sync/clients`, puis `POST /api/v3/sync/pro-order-activities`.
 - Le POST de l'activité attend la confirmation du client et prend la révision confirmée courante; ne jamais poster avec `expected_revisions.client=0`. Le gate client reste fermé en développement jusqu'à validation explicite de toute la chaîne métier.
 - Tant que les gates sont fermés, la page et les tests utilisent des données synthétiques et des réponses Worker simulées; aucune écriture client, commande, ligne, document ou opération métier n'est faite dans D1.
+
+
+## Recettes, production et matières premières — état au 7 décembre 2026
+
+- Les alias `core-data` incluent les neuf tables de recettes/cuvées/matières et l'IndexedDB V3 possède les stores correspondants, mais aucun endpoint de synchronisation V3 ne les écrit à ce jour.
+- La relecture en lecture seule de `lugdurum-v3-dev` confirme 0 ligne dans `recettes`, `recettes_ingredients`, `ingredients`, `cuvees`, `cuvees_ingredients_reels`, `matieres_premieres`, `matieres_lots`, `cuvees_matieres_consommees` et `mouvements_matieres`; `rows_written=0`, `changed_db=false`.
+- Le prochain contrat à ajouter doit être un bundle admin explicite, atomique et idempotent, avec révisions optimistes par ligne, historique `change_log`, synchronisation locale IndexedDB et gate serveur fermé par défaut. Aucun endpoint générique arbitraire de table ne doit être exposé.
+- Les pages V2 de référence sont `recettes-dashboard`, `recettes-historique`, `recettes-production` et `matieres-premieres`. La migration doit préserver versions/duplication de recette, calcul des ingrédients au litre, coûts spécifiques, matières par lots, mouvements, consommation de cuvée et archivage.
