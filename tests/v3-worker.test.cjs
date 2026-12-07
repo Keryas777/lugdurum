@@ -2253,3 +2253,167 @@ test('dashboard summary is admin-only and aggregates current business-year metri
   assert.equal(boxProduct.quantite - (baselineBoxProduct?.quantite || 0), 1);
   assert.equal(Object.hasOwn(detailPayload, 'transactions'), false);
 });
+
+function productionMaterialsBundle(suffix = "001") {
+  const timestamp = "2026-12-07T12:00:00.000Z";
+  const materialId = "TEST_MAT_V3_" + suffix;
+  const lotId = "TEST_LOT_V3_" + suffix;
+  const movementId = "TEST_MAT_MOVE_V3_" + suffix;
+  const material = {
+    matiere_id: materialId, nom: "Alcool fixture", categorie: "rhum", unite_stock: "L",
+    actif: true, note: "", created_at: timestamp, updated_at: timestamp
+  };
+  const lot = {
+    lot_id: lotId, matiere_id: materialId, nom_lot: "Lot alcool fixture", categorie: "rhum",
+    fournisseur: "Fournisseur fixture", date_achat: "2026-12-07",
+    quantite_initiale: "10", quantite_restante: "10", unite: "L",
+    cout_total: "100", cout_unitaire: "10", statut: "actif",
+    facture_reference: "", note: "", created_at: timestamp, updated_at: timestamp
+  };
+  const movement = {
+    mouvement_matiere_id: movementId, lot_id: lotId, matiere_id: materialId,
+    type_mouvement: "achat", source_type: "achat_lot", source_id: lotId,
+    quantite: "10", unite: "L", cout_unitaire_snapshot: "10",
+    note: "Entrée synthétique", created_at: timestamp, updated_at: timestamp
+  };
+  return {
+    operation_id: "op:production-materials-" + suffix,
+    bundle_type: "materials",
+    rows: [
+      { table: "matieres_premieres", row: material, expected_revision: 0 },
+      { table: "matieres_lots", row: lot, expected_revision: 0 },
+      { table: "mouvements_matieres", row: movement, expected_revision: 0 }
+    ]
+  };
+}
+
+function productionCuveeBundle(suffix, lot, { lotRevision = 1, quantity = 2, remaining = 8 } = {}) {
+  const timestamp = "2026-12-07T12:30:00.000Z";
+  const cuveeId = "TEST_CUVEE_V3_" + suffix;
+  const cuvee = {
+    cuvee_id: cuveeId, recette_id: "TEST_RECIPE_V3_SOURCE", nom: "Cuvée fixture",
+    parfum_code: "TEST_OC", parfum_nom: "Orange fixture", version: "V1",
+    annee_production: "2026", type_cuvee: "nouvelle", statut: "brouillon",
+    date_lancement: "2026-12-07", volume_rhum_l: "2", volume_final_estime_l: "2",
+    volume_final_reel_l: "2", nombre_bouteilles_50: "4", nombre_bouteilles_20: "0",
+    nombre_bouteilles_total: "4", cout_total: "20", created_at: timestamp, updated_at: timestamp
+  };
+  const actualIngredient = {
+    cuvee_ingredient_id: "TEST_CUVEE_ING_V3_" + suffix, cuvee_id: cuveeId,
+    ingredient_id: "TEST_ING_V3_CINNAMON", nom_ingredient: "Cannelle fixture",
+    categorie: "epice", quantite_prevue: "4", quantite_reelle: "4",
+    unite: "g", cout_total_reel: "0", created_at: timestamp, updated_at: timestamp
+  };
+  const consumption = {
+    conso_id: "TEST_CUVEE_CONSO_V3_" + suffix, cuvee_id: cuveeId,
+    lot_id: lot.lot_id, matiere_id: lot.matiere_id, nom_matiere: lot.nom_lot,
+    categorie: lot.categorie, quantite_consommee: String(quantity), unite: lot.unite,
+    cout_unitaire_snapshot: lot.cout_unitaire, cout_total_impute: String(quantity * Number(lot.cout_unitaire)),
+    created_at: timestamp, updated_at: timestamp
+  };
+  const movement = {
+    mouvement_matiere_id: "TEST_CUVEE_MOVE_V3_" + suffix,
+    lot_id: lot.lot_id, matiere_id: lot.matiere_id,
+    type_mouvement: "consommation_cuvee", source_type: "cuvee", source_id: cuveeId,
+    quantite: String(-quantity), unite: lot.unite, cout_unitaire_snapshot: lot.cout_unitaire,
+    created_at: timestamp, updated_at: timestamp
+  };
+  const updatedLot = {
+    ...lot, quantite_restante: String(remaining), statut: remaining <= 0 ? "epuise" : "actif",
+    updated_at: timestamp
+  };
+  return {
+    operation_id: "op:production-cuvee-" + suffix,
+    bundle_type: "cuvee",
+    rows: [
+      { table: "cuvees", row: cuvee, expected_revision: 0 },
+      { table: "cuvees_ingredients_reels", row: actualIngredient, expected_revision: 0 },
+      { table: "cuvees_matieres_consommees", row: consumption, expected_revision: 0 },
+      { table: "mouvements_matieres", row: movement, expected_revision: 0 },
+      { table: "matieres_lots", row: updatedLot, expected_revision: lotRevision }
+    ]
+  };
+}
+
+test("materials bundles atomically create a purchase lot and reject stale revisions", async () => {
+  const h = await saleHarness({ productionWriteEnabled: true });
+  const body = productionMaterialsBundle("ATOMIC");
+  const response = await adminRequest(h, body, "/api/v3/sync/production");
+  assert.equal(response.status, 200, await response.clone().text());
+  const result = await response.json();
+  assert.equal(result.bundle_type, "materials");
+  assert.equal(result.revisions["matieres_premieres:TEST_MAT_V3_ATOMIC"], 1);
+  assert.equal(result.revisions["matieres_lots:TEST_LOT_V3_ATOMIC"], 1);
+  assert.equal(result.revisions["mouvements_matieres:TEST_MAT_MOVE_V3_ATOMIC"], 1);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM matieres_premieres").get().n, 1);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM matieres_lots").get().n, 1);
+  assert.equal(h.database.prepare("SELECT quantite, source_id, _revision FROM mouvements_matieres WHERE mouvement_matiere_id=?")
+    .get("TEST_MAT_MOVE_V3_ATOMIC").quantite, "10");
+  const replay = await adminRequest(h, body, "/api/v3/sync/production");
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).idempotent, true);
+  const stale = {
+    operation_id: "op:production-materials-stale",
+    bundle_type: "materials",
+    rows: [{ table: "matieres_lots", expected_revision: 0,
+      row: { ...body.rows[1].row, quantite_restante: "9" } }]
+  };
+  const conflict = await adminRequest(h, stale, "/api/v3/sync/production");
+  assert.equal(conflict.status, 409);
+  assert.equal((await conflict.json()).error, "production_revision_conflict");
+  assert.equal(h.database.prepare("SELECT quantite_restante FROM matieres_lots WHERE lot_id=?")
+    .get("TEST_LOT_V3_ATOMIC").quantite_restante, "10");
+});
+
+test("cuvee bundles atomically consume a confirmed lot, increment revisions and replay once", async () => {
+  const h = await saleHarness({ productionWriteEnabled: true });
+  const seed = productionMaterialsBundle("CUVEE");
+  const seedResponse = await adminRequest(h, seed, "/api/v3/sync/production");
+  assert.equal(seedResponse.status, 200, await seedResponse.clone().text());
+  const lot = structuredClone(seed.rows.find((item) => item.table === "matieres_lots").row);
+  const body = productionCuveeBundle("VALID", lot);
+  const response = await adminRequest(h, body, "/api/v3/sync/production");
+  assert.equal(response.status, 200, await response.clone().text());
+  const result = await response.json();
+  assert.equal(result.bundle_type, "cuvee");
+  assert.equal(result.revisions["cuvees:TEST_CUVEE_V3_VALID"], 1);
+  assert.equal(result.revisions["matieres_lots:TEST_LOT_V3_CUVEE"], 2);
+  assert.equal(h.database.prepare("SELECT quantite_restante, _revision FROM matieres_lots WHERE lot_id=?")
+    .get("TEST_LOT_V3_CUVEE").quantite_restante, "8");
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM cuvees_matieres_consommees WHERE cuvee_id=?")
+    .get("TEST_CUVEE_V3_VALID").n, 1);
+  assert.equal(h.database.prepare("SELECT quantite, source_id FROM mouvements_matieres WHERE mouvement_matiere_id=?")
+    .get("TEST_CUVEE_MOVE_V3_VALID").quantite, "-2");
+  const replay = await adminRequest(h, body, "/api/v3/sync/production");
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).idempotent, true);
+  assert.equal(h.database.prepare("SELECT quantite_restante FROM matieres_lots WHERE lot_id=?")
+    .get("TEST_LOT_V3_CUVEE").quantite_restante, "8");
+  const stale = productionCuveeBundle("STALE", { ...lot, quantite_restante: "8" },
+    { lotRevision: 1, quantity: 1, remaining: 7 });
+  const conflict = await adminRequest(h, stale, "/api/v3/sync/production");
+  assert.equal(conflict.status, 409);
+  assert.equal((await conflict.json()).error, "production_revision_conflict");
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM cuvees").get().n, 1);
+  assert.equal(h.database.prepare("SELECT quantite_restante FROM matieres_lots WHERE lot_id=?")
+    .get("TEST_LOT_V3_CUVEE").quantite_restante, "8");
+});
+
+test("production bundles reject mismatched material, lot and cuvee movement relations before writes", async () => {
+  const h = await saleHarness({ productionWriteEnabled: true });
+  const materials = productionMaterialsBundle("BAD");
+  materials.rows[1].row.matiere_id = "TEST_MAT_V3_OTHER";
+  const badMaterials = await adminRequest(h, materials, "/api/v3/sync/production");
+  assert.equal(badMaterials.status, 400);
+  assert.equal((await badMaterials.json()).error, "production_material_relation_mismatch");
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM matieres_lots").get().n, 0);
+
+  const lot = productionMaterialsBundle("REL").rows[1].row;
+  const cuvee = productionCuveeBundle("BADREL", lot);
+  cuvee.rows.find((item) => item.table === "mouvements_matieres").row.lot_id = "TEST_LOT_V3_OTHER";
+  const badCuvee = await adminRequest(h, cuvee, "/api/v3/sync/production");
+  assert.equal(badCuvee.status, 400);
+  assert.equal((await badCuvee.json()).error, "production_cuvee_movement_mismatch");
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM cuvees").get().n, 0);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='production.save'").get().n, 0);
+});

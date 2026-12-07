@@ -3064,10 +3064,75 @@ function validateProductionBundle(body, authUser) {
         byTable("cuvees_matieres_consommees").some((item) => String(item.row.cuvee_id || "") !== cuveeId)) {
       throw new TypeError("production_cuvee_relation_mismatch");
     }
-    if (byTable("mouvements_matieres").some((item) =>
-      String(item.row.source_type || "") !== "cuvee" || String(item.row.source_id || "") !== cuveeId)) {
-      throw new TypeError("production_cuvee_movement_mismatch");
+    const consumptions = byTable("cuvees_matieres_consommees");
+    const movements = byTable("mouvements_matieres");
+    const lotUpdates = byTable("matieres_lots");
+    const consumptionByLot = new Map();
+    for (const item of consumptions) {
+      const lotId = String(item.row.lot_id || "");
+      const quantity = Number(item.row.quantite_consommee);
+      if (!lotId || !String(item.row.matiere_id || "") || !Number.isFinite(quantity) || quantity <= 0 ||
+          consumptionByLot.has(lotId)) {
+        throw new TypeError("production_cuvee_relation_mismatch");
+      }
+      consumptionByLot.set(lotId, item);
     }
+    const movementByLot = new Map();
+    for (const item of movements) {
+      const lotId = String(item.row.lot_id || "");
+      const consumption = consumptionByLot.get(lotId);
+      const movementQuantity = Number(item.row.quantite);
+      if (String(item.row.type_mouvement || "") !== "consommation_cuvee" ||
+          String(item.row.source_type || "") !== "cuvee" || String(item.row.source_id || "") !== cuveeId ||
+          !consumption || String(item.row.matiere_id || "") !== String(consumption.row.matiere_id || "") ||
+          !Number.isFinite(movementQuantity) ||
+          Math.abs(movementQuantity + Number(consumption.row.quantite_consommee)) > 0.000001 ||
+          movementByLot.has(lotId)) {
+        throw new TypeError("production_cuvee_movement_mismatch");
+      }
+      movementByLot.set(lotId, item);
+    }
+    const lotUpdateById = new Map();
+    for (const item of lotUpdates) {
+      const lotId = String(item.row.lot_id || "");
+      if (lotUpdateById.has(lotId)) throw new TypeError("production_cuvee_relation_mismatch");
+      lotUpdateById.set(lotId, item);
+    }
+    if (movementByLot.size !== consumptionByLot.size || lotUpdateById.size !== consumptionByLot.size) {
+      throw new TypeError("production_cuvee_relation_mismatch");
+    }
+    for (const [lotId, consumption] of consumptionByLot) {
+      const lotUpdate = lotUpdateById.get(lotId);
+      const remaining = Number(lotUpdate?.row?.quantite_restante);
+      if (!lotUpdate || String(lotUpdate.row.matiere_id || "") !== String(consumption.row.matiere_id || "")) {
+        throw new TypeError("production_cuvee_relation_mismatch");
+      }
+      if (lotUpdate.expectedRevision < 1) throw new TypeError("production_cuvee_lot_revision_required");
+      if (!Number.isFinite(remaining) || remaining < 0) throw new TypeError("production_cuvee_lot_balance_invalid");
+    }
+  } else if (bundleType === "materials") {
+    const materialsById = new Map(byTable("matieres_premieres").map((item) => [item.id, item]));
+    const lotsById = new Map(byTable("matieres_lots").map((item) => [item.id, item]));
+    const movements = byTable("mouvements_matieres");
+    for (const item of byTable("matieres_lots")) {
+      const materialId = String(item.row.matiere_id || "");
+      if (!materialId || (materialsById.size > 0 && !materialsById.has(materialId))) {
+        throw new TypeError("production_material_relation_mismatch");
+      }
+    }
+    const movementByLot = new Map();
+    for (const item of movements) {
+      const lotId = String(item.row.lot_id || "");
+      const lot = lotsById.get(lotId);
+      if (!lot || String(item.row.matiere_id || "") !== String(lot.row.matiere_id || "") ||
+          String(item.row.type_mouvement || "") !== "achat" ||
+          String(item.row.source_type || "") !== "achat_lot" || String(item.row.source_id || "") !== lotId ||
+          movementByLot.has(lotId)) {
+        throw new TypeError("production_material_relation_mismatch");
+      }
+      movementByLot.set(lotId, item);
+    }
+    if (movementByLot.size !== lotsById.size) throw new TypeError("production_material_relation_mismatch");
   }
   return { operationId, bundleType, rows, now };
 }
@@ -3111,8 +3176,33 @@ async function saveProductionBundle(request, env, authUser) {
     return { sql: "EXISTS (SELECT 1 FROM " + table + " WHERE " + key + " = ? AND \"_revision\" = ?)",
       params: [item.id, item.expectedRevision] };
   });
-  const guardSql = guards.map((guard) => guard.sql).join(" AND ");
-  const guardParams = guards.flatMap((guard) => guard.params);
+  const stockGuards = bundle.bundleType === "cuvee" ? bundle.rows
+    .filter((item) => item.table === "cuvees_matieres_consommees")
+    .map((consumption) => {
+      const lotUpdate = bundle.rows.find((item) => item.table === "matieres_lots" &&
+        item.id === String(consumption.row.lot_id || ""));
+      const quantity = Number(consumption.row.quantite_consommee);
+      const remaining = Number(lotUpdate.row.quantite_restante);
+      return {
+        sql: "EXISTS (SELECT 1 FROM matieres_lots AS current_lot WHERE current_lot.lot_id = ? " +
+          "AND current_lot._revision = ? AND current_lot.matiere_id = ? " +
+          "AND CAST(current_lot.quantite_restante AS REAL) >= ? " +
+          "AND abs(CAST(current_lot.quantite_restante AS REAL) - ? - CAST(? AS REAL)) < 0.000001)",
+        params: [lotUpdate.id, lotUpdate.expectedRevision, String(consumption.row.matiere_id || ""),
+          quantity, quantity, remaining]
+      };
+    }) : [];
+  const existingMaterialGuards = bundle.bundleType === "materials" ? bundle.rows
+    .filter((item) => item.table === "matieres_lots" &&
+      !bundle.rows.some((candidate) => candidate.table === "matieres_premieres" &&
+        candidate.id === String(item.row.matiere_id || "")))
+    .map((item) => ({
+      sql: "EXISTS (SELECT 1 FROM matieres_premieres WHERE matiere_id = ?)",
+      params: [String(item.row.matiere_id || "")]
+    })) : [];
+  const allGuards = [...guards, ...stockGuards, ...existingMaterialGuards];
+  const guardSql = allGuards.map((guard) => guard.sql).join(" AND ");
+  const guardParams = allGuards.flatMap((guard) => guard.params);
   const statements = [env.DB.prepare("INSERT OR IGNORE INTO sync_operations " +
     "(operation_id, operation_type, user_id, payload_json, payload_fingerprint, status, result_json, created_at, updated_at, server_cursor) " +
     "SELECT ?, 'production.save', ?, ?, ?, 'pending', ?, ?, ?, NULL WHERE " + guardSql)
