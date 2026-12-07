@@ -7,6 +7,11 @@ on:
       - work/lugdurum-v3-indexeddb-d1
     paths:
       - "ops/run-v3-preprod-sale-once"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "ops/run-v3-preprod-sale-once"
 
 permissions:
   contents: read
