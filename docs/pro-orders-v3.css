@@ -40,3 +40,31 @@
   .v3ProFormPanel { grid-column: 1; grid-row: 3; }
   .v3ProPendingPanel { grid-column: 2; grid-row: 3; position: sticky; top: 14px; }
 }
+.v3ProOrdersListPanel { min-width: 0; }
+.v3ProOrderFilters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-bottom: 12px; }
+.v3ProOrderList { display: grid; gap: 10px; }
+.v3ProOrderCard { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid rgba(31, 27, 22, .12); border-radius: 14px; background: #fffdf8; }
+.v3ProOrderTop { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.v3ProOrderTop > div { display: grid; gap: 3px; min-width: 0; }
+.v3ProOrderTop strong { color: #1f1b16; overflow-wrap: anywhere; }
+.v3ProOrderMeta { margin: 0; color: #655b4f; font-size: .82rem; line-height: 1.4; overflow-wrap: anywhere; }
+.v3ProOrderStatus { flex: 0 0 auto; padding: 5px 8px; border-radius: 999px; background: #eee7da; color: #5d5344; font-size: .75rem; font-weight: 700; text-transform: capitalize; }
+.v3ProOrderStatus[data-status="en_cours"], .v3ProOrderStatus[data-status="ouverte"], .v3ProOrderStatus[data-status="a_livrer"] { background: #fff2d8; color: #76521d; }
+.v3ProOrderStatus[data-status="facturee"] { background: #e7f0e8; color: #3f6f4f; }
+.v3ProOrderStatus[data-status="annulee"], .v3ProOrderStatus[data-status="annule"] { background: #f8e9e1; color: #8a3f2b; }
+.v3ProLocalBadge { color: #8a3f2b; font-size: .7rem; font-weight: 700; text-transform: none; }
+.v3ProOrderTotal { display: flex; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 10px; background: #f2ead9; color: #51422c; }
+.v3ProOrderTotal strong { color: #1f1b16; font-variant-numeric: tabular-nums; }
+.v3ProOrderLines { display: grid; gap: 5px; }
+.v3ProOrderLine { display: grid; gap: 3px; padding: 7px 0; border-bottom: 1px solid rgba(31, 27, 22, .08); }
+.v3ProOrderLine:last-child { border-bottom: 0; }
+.v3ProOrderLine strong { color: #1f1b16; font-size: .84rem; overflow-wrap: anywhere; }
+.v3ProOrderLine span { color: #655b4f; font-size: .78rem; line-height: 1.4; }
+.v3ProOrderPager { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
+.v3ProOrderPager span { color: #655b4f; font-size: .82rem; text-align: center; }
+@media (min-width: 760px) {
+  .v3ProOrderFilters { grid-template-columns: minmax(0, 1fr) minmax(200px, .4fr); }
+  .v3ProOrdersListPanel { grid-column: 1 / -1; grid-row: 3; }
+  .v3ProFormPanel { grid-column: 1; grid-row: 4; }
+  .v3ProPendingPanel { grid-column: 2; grid-row: 4; }
+}
