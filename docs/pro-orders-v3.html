@@ -12,7 +12,7 @@
   <title>Lugdurum — Saisie professionnelle V3</title>
   <link rel="stylesheet" href="./style.css?v=25" />
   <link rel="stylesheet" href="./vente-rapide-v3.css?v=2" />
-  <link rel="stylesheet" href="./pro-orders-v3.css?v=1" />
+  <link rel="stylesheet" href="./pro-orders-v3.css?v=2" />
   <script>
     (() => {
       if (['localhost', '127.0.0.1'].includes(location.hostname) &&
@@ -31,7 +31,7 @@
       let registrationPromise = null;
       window.registerLugdurumV3ProOrdersServiceWorker = () => {
         if (!registrationPromise) {
-          registrationPromise = navigator.serviceWorker.register('./sw.js?v=v21-v3-shared-shell', {
+          registrationPromise = navigator.serviceWorker.register('./sw.js?v=v22-v3-pro-orders-list', {
             updateViaCache: 'none'
           }).catch(() => null);
         }
@@ -43,7 +43,7 @@
   <script src="./lugdurum-v3-auth.js?v=2" defer></script>
   <script src="./lugdurum-api.js?v=32" defer></script>
   <script src="./lugdurum-sync-v3.js?v=1" defer></script>
-  <script src="./pro-orders-v3.js?v=1" defer></script>
+  <script src="./pro-orders-v3.js?v=2" defer></script>
 </head>
 <body class="page-v3-pro-orders">
   <div class="v3SaleShell">
@@ -80,6 +80,27 @@
         <p id="v3ProSource" role="status" aria-live="polite">Connexion requise.</p>
         <button id="v3ProRefresh" class="v3SaleButton ghost" type="button">Actualiser</button>
       </div>
+
+      <section class="v3SalePanel v3ProOrdersListPanel" aria-labelledby="v3ProOrdersListTitle">
+        <div class="v3SaleSectionHeading">
+          <p class="sectionKicker">Lecture D1 · cache IndexedDB</p>
+          <h2 id="v3ProOrdersListTitle">Commandes professionnelles</h2>
+          <p class="v3SaleMuted">Recherche des commandes, factures associées et quantités déposées, vendues, reprises et facturées. Cet écran est en lecture seule.</p>
+        </div>
+        <div class="v3ProOrderFilters">
+          <label class="v3SaleField"><span>Recherche client, commande, facture, produit</span><input id="proOrderSearch" type="search" autocomplete="off" /></label>
+          <label class="v3SaleField"><span>État de la commande</span><select id="proOrderStatusFilter">
+            <option value="all">Toutes</option><option value="active">En cours</option>
+            <option value="facturee">Facturées</option><option value="annulee">Annulées</option>
+          </select></label>
+        </div>
+        <div id="proOrderList" class="v3ProOrderList" aria-live="polite"><p class="v3ProEmpty">Chargement des commandes…</p></div>
+        <div class="v3ProOrderPager">
+          <button id="proOrderPrev" class="v3SaleButton ghost" type="button" disabled>Précédent</button>
+          <span id="proOrderPage" aria-live="polite">Page 1 sur 1</span>
+          <button id="proOrderNext" class="v3SaleButton ghost" type="button" disabled>Suivant</button>
+        </div>
+      </section>
 
       <section class="v3SalePanel v3ProFormPanel" aria-labelledby="v3ProTitle">
         <div class="v3SaleSectionHeading">
