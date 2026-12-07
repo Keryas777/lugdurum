@@ -76,7 +76,7 @@ const closureCacheKey = (url) => {
 };
 
 const cacheV3ClosureShell = async () => {
-  const cache = await caches.open(shell.cacheName);
+  const cache = await caches.open(V3_CLOSURE_CACHE_NAME);
   const requests = V3_CLOSURE_SHELL_PATHS.map(
     (path) => new Request(new URL(path, self.registration.scope).href, { cache: "reload" })
   );
@@ -162,7 +162,7 @@ self.addEventListener("fetch", (event) => {
       (async () => {
         let cache;
         try {
-          cache = await caches.open(V3_CLOSURE_CACHE_NAME);
+          cache = await caches.open(shell.cacheName);
         } catch {
           return fetch(request);
         }
