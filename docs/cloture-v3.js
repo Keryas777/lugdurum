@@ -135,7 +135,7 @@ async function save(){
   const nextDay={...day,statut:"cloture",cloture_id:closureId,closed_at:now};
   const allDone=rows(data.journees).every(x=>String(x.journee_id||"")===dayId||["cloture","cloturee","annule","annulee","cancelled","canceled"].includes(normalize(x.statut)));
   const previousRevenue=cents(state.closure?.ca_total_ttc??0),previousFees=cents(state.closure?.total_frais_ttc??0);
-  const nextStock={...stock,statut:allDone?"cloture":(stock.statut||"en_cours"),
+  const nextStock={...stock,statut:allDone?"cloture":"en_cours",
     ca_total_ttc:amount(cents(stock.ca_total_ttc??0)-previousRevenue+revenue),
     total_frais_ttc:amount(cents(stock.total_frais_ttc??0)-previousFees+feeTotal),
     stock_initial_total:stockLines.reduce((a,x)=>a+x.stock_initial,0),
