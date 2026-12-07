@@ -68,6 +68,53 @@ function createSync(storage, fetch, getAccessToken = async () => 'synthetic.jwt.
   });
 }
 
+test('sync sends a durable mixed-payment cancellation once and confirms its local journal', async () => {
+  const storage = makeStorage();
+  const attempt = {
+    attempt_id: 'SUMUP_ATTEMPT_SYNC_MIXED_001',
+    transaction_id: 'TEST_TX_SYNC_MIXED_001',
+    foreign_tx_id: 'LUG_1764928800000_123E4567-E89B-12D3-A456-426614174000',
+    user_id: 'TEST_SYNC_USER', mission_id: 'TEST_SYNC_EVENT',
+    journee_id: 'TEST_SYNC_DAY', stock_mission_id: 'TEST_SYNC_STOCK',
+    amount_cents: 2299, payment_mode: 'MIXTE', sale_total_cents: 3299,
+    cash_cents: 1000, cheque_cents: 0, currency: 'EUR',
+    state: 'rejected', server_registered: true, sumup_status: 'FAILED',
+    created_at: FIXED_NOW.toISOString(), updated_at: FIXED_NOW.toISOString()
+  };
+  await storage.persistPaymentAttempt(attempt);
+  const cancellation = {
+    cancellation_id: 'CAN_SUMUP_SYNC_MIXED_001',
+    operation_id: 'OP_CAN_SUMUP_SYNC_MIXED_001',
+    attempt_id: attempt.attempt_id, user_id: attempt.user_id,
+    refund_confirmed: true, created_at: FIXED_NOW.toISOString()
+  };
+  await storage.persistPaymentCancellation(cancellation);
+  let request;
+  const sync = createSync(storage, async (url, options) => {
+    request = { url, options };
+    return new Response(JSON.stringify({
+      ok: true, status: 'confirmed', idempotent: false,
+      cancellation_id: cancellation.cancellation_id,
+      attempt_id: attempt.attempt_id, refunded_cash_cents: 1000, refunded_cheque_cents: 0
+    }), { status: 201, headers: { 'content-type': 'application/json' } });
+  });
+
+  const result = await sync.syncOnce({ operationTypes: ['payment.cancel'] });
+  assert.equal(result.processed, 1);
+  assert.equal(request.url, 'https://v3-dev.example/api/v3/payments/cancellations');
+  assert.equal(request.options.credentials, 'omit');
+  assert.deepEqual(JSON.parse(request.options.body), {
+    operation_id: cancellation.operation_id,
+    cancellation_id: cancellation.cancellation_id,
+    attempt_id: attempt.attempt_id,
+    refund_confirmed: true
+  });
+  assert.equal((await storage.get('payment_cancellations', cancellation.cancellation_id)).state, 'confirmed');
+  assert.equal((await storage.get('pending_operations', cancellation.operation_id)).state, 'confirmed');
+  assert.equal((await storage.get('payment_attempts', attempt.attempt_id)).cancellation_state, 'confirmed');
+  assert.equal((await storage.getAll('transactions')).length, 0);
+});
+
 test('sync posts one sale, then atomically marks its local record confirmed', async () => {
   const storage = makeStorage();
   const bundle = await queueSale(storage, 'OK');
