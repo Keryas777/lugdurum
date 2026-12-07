@@ -271,7 +271,7 @@
       estimateCents += estimatedLineCents;
       lines.push({ sku, product, sold, deposit, returned, estimatedLineCents });
     }
-    if (soldTotal + depositTotal + returnTotal <= 0) return { ok: false, error: 'Aucun mouvement à enregistrer.' };
+    if (soldTotal + depositTotal <= 0) return { ok: false, error: 'Aucune vente ni aucun réassort à enregistrer.' };
     if (q('#proActivityType')?.value === 'depot_vente_reappro' && (soldTotal > 0 || returnTotal > 0)) {
       return { ok: false, error: 'Un réassort seul ne peut contenir ni ventes ni reprises.' };
     }
