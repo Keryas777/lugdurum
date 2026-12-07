@@ -1827,7 +1827,11 @@ test('dashboard summary is admin-only and aggregates current business-year metri
   assert.equal(dayTwo.ticket_count, 1);
   const lineProduct = detailPayload.details.products.find((item) => item.sku_id === 'TEST_DASH_LINE_SKU');
   const legacyProduct = detailPayload.details.products.find((item) => item.sku_id === 'TEST_DASH_TICKET_SKU');
-  assert.equal(lineProduct.quantite, 1);
-  assert.equal(legacyProduct.quantite, 2);
+  const baselineLineProduct = baselineDetails.products.find((item) => item.sku_id === 'TEST_DASH_LINE_SKU');
+  const baselineLegacyProduct = baselineDetails.products.find((item) => item.sku_id === 'TEST_DASH_TICKET_SKU');
+  assert.ok(lineProduct);
+  assert.ok(legacyProduct);
+  assert.equal(lineProduct.quantite - (baselineLineProduct?.quantite || 0), 1);
+  assert.equal(legacyProduct.quantite - (baselineLegacyProduct?.quantite || 0), 2);
   assert.equal(Object.hasOwn(detailPayload, 'transactions'), false);
 });
