@@ -68,3 +68,33 @@
   .v3ProFormPanel { grid-column: 1; grid-row: 4; }
   .v3ProPendingPanel { grid-column: 2; grid-row: 4; }
 }
+
+
+.v3ProActivityPanel { min-width: 0; }
+.v3ProActivityForm { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.v3ProActivitySummary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 11px; border-radius: 12px; background: #f2ead9; color: #51422c; }
+.v3ProActivitySummary span { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: .85rem; }
+.v3ProActivitySummary strong { color: #1f1b16; font-variant-numeric: tabular-nums; }
+.v3ProActivityLines { display: grid; gap: 9px; }
+.v3ActivityRow { display: grid; gap: 10px; padding: 12px; border: 1px solid rgba(31, 27, 22, .12); border-radius: 13px; background: #fffdf8; }
+.v3ActivityRowHead { display: grid; gap: 4px; }
+.v3ActivityRowHead strong { color: #1f1b16; font-size: .92rem; overflow-wrap: anywhere; }
+.v3ActivityRowHead span { color: #655b4f; font-size: .8rem; }
+.v3ActivityQuantities { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.v3ActivityQuantity { display: grid; gap: 5px; min-width: 0; }
+.v3ActivityQuantity span { color: #655b4f; font-size: .77rem; }
+.v3ActivityQuantity input { min-width: 0; width: 100%; box-sizing: border-box; padding: 9px 8px; border: 1px solid rgba(31, 27, 22, .2); border-radius: 9px; background: white; color: #1f1b16; font: inherit; font-variant-numeric: tabular-nums; }
+.v3ProActivityPanel #proActivityInvoiceAmount { font-variant-numeric: tabular-nums; }
+.v3ProActivityPanel #v3ProActivityStatus[data-kind="error"] { color: #8a3f2b; }
+.v3ProActivityPanel #v3ProActivityStatus[data-kind="success"] { color: #3f6f4f; }
+.v3ProActivityPanel #v3ProActivityStatus[data-kind="pending"] { color: #76521d; }
+@media (min-width: 760px) {
+  .v3ProActivityPanel { grid-column: 1 / -1; grid-row: 4; }
+  .v3ProActivityForm { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .v3ProActivityLines { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 390px) {
+  .v3ActivityQuantities { gap: 5px; }
+  .v3ActivityQuantity span { font-size: .7rem; }
+  .v3ActivityQuantity input { padding: 8px 5px; }
+}
