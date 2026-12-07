@@ -170,6 +170,7 @@
       await state.storage.putEntities(all, { preservePending: true });
       await readLocal();
       state.mode = "online";
+      globalThis.registerLugdurumV3ProductionServiceWorker?.();
     }
 
     async function loadData() {

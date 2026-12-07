@@ -26,6 +26,20 @@
       }
     })();
   </script>
+  <script>
+    (() => {
+      if (!window.LugdurumV3Config || !('serviceWorker' in navigator)) return;
+      let registrationPromise = null;
+      window.registerLugdurumV3ProductionServiceWorker = () => {
+        if (!registrationPromise) {
+          registrationPromise = navigator.serviceWorker.register('./sw.js?v=v21-v3-shared-shell', {
+            updateViaCache: 'none'
+          }).catch(() => null);
+        }
+        return registrationPromise;
+      };
+    })();
+  </script>
   <script src="./lugdurum-storage-v3.js?v=3" defer></script>
   <script src="./lugdurum-v3-auth.js?v=2" defer></script>
   <script src="./lugdurum-api.js?v=31" defer></script>

@@ -17,14 +17,14 @@ Bundles atomiques recette/cuvée/matières conservés dans IndexedDB et `pending
 
 ## Lot .46a — interfaces recettes, cuvées et matières
 
-Le candidat ajoute quatre pages V3 parallèles au V2 : vue d’ensemble, recettes/historique/versionnage, création de cuvée/coûts et inventaire des matières/lots. L’accueil préproduction local donne accès à ces pages.
+Le candidat ajoute quatre pages V3 parallèles au V2 : vue d’ensemble, recettes/historique/versionnage, création de cuvée/coûts et inventaire des matières/lots. L’accueil préproduction local donne accès à ces pages. Le shell V3 production est inclus dans le service worker partagé; la lecture Worker réussie l’enregistre pour les reprises hors ligne.
 
 - Lecture Worker/D1 paginée et cache IndexedDB. Le rôle administrateur est contrôlé avant toute lecture du domaine production; aucun fallback Apps Script.
 - Version de recette créée comme nouvel identifiant, avec ingrédients référencés et quantités par litre de rhum. Les nouveaux ingrédients sont inclus atomiquement au bundle recette. Les coûts d’ingrédients restent indicatifs; les unités incompatibles ne sont pas additionnées.
 - Cuvée créée avec ses ingrédients réels, lots consommés, sorties de stock et révisions de lots dans un seul bundle local atomique; format mixte saisi explicitement. Seuls les lots déjà confirmés dans D1 peuvent être débités.
 - Matière, lot d’achat et mouvement positif enregistrés ensemble. Tous les noms de colonnes suivent les sources inventoriées.
 - **Les boutons enregistrent uniquement dans IndexedDB.** L’interface ne déclenche aucun POST d’écriture; la porte Worker production reste fermée. Le lot .46a est en attente de CI sur son commit.
-- Tests ajoutés pour les calculs par litre et les unités, les formats de bouteilles, la limite de 40 lignes, la syntaxe et l’isolation des pages. Un E2E dédié contrôle les quatre pages avant connexion, l’absence de requête Worker non authentifiée et le verrou local sans `?backend=v3`; validation navigateur en cours.
+- Tests ajoutés pour les calculs par litre et les unités, les formats de bouteilles, la limite de 40 lignes, la syntaxe et l’isolation des pages. Un E2E dédié contrôle les quatre pages avant connexion, l’absence de requête Worker non authentifiée, le verrou sans `?backend=v3` et la réouverture du shell hors ligne après installation; validation navigateur en cours.
 
 ## Prochaine reprise
 

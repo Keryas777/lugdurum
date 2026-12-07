@@ -40,6 +40,15 @@ test('production bundle cap rejects too many atomic rows', () => {
   assert.throws(() => math.assertBundleRows(Array.from({ length: 41 }, () => ({}))), /entre 1 et 40/);
 });
 
+test('production V3 shell assets are precached and matched by the shared offline worker', () => {
+  const sw = fs.readFileSync(path.join(root, 'docs', 'sw.js'), 'utf8');
+  for (const asset of ['production-dashboard-v3.html', 'recipes-v3.html', 'cuvees-v3.html', 'materials-v3.html', 'production-v3.js', 'production-v3.css']) {
+    assert.ok(sw.includes('"' + asset + '"'), 'service worker must cache ' + asset);
+  }
+  assert.match(sw, /V3_PRODUCTION_CACHE_NAME/);
+  assert.match(sw, /V3_PRODUCTION_SHELL_PATHS/);
+});
+
 test('every V3 preview page has the same isolated API origin and backend guard', () => {
   const pages = [
     'production-dashboard-v3.html', 'recipes-v3.html', 'materials-v3.html', 'cuvees-v3.html'

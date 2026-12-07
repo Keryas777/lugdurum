@@ -789,3 +789,8 @@ Le prochain lot doit conserver la sémantique V2 de `reapprovisionnement-facture
 Les pages `production-dashboard-v3.html`, `recipes-v3.html`, `cuvees-v3.html` et `materials-v3.html` sont des modules parallèles au V2, réservés à la prévisualisation locale `localhost`/`127.0.0.1?backend=v3`. Elles s'authentifient comme administrateur, lisent les tables via `getCoreDataV3` avec révisions et pagination, puis mettent à jour le cache IndexedDB. Aucun fallback Apps Script n'est prévu.
 
 L'interface crée des bundles locaux `production.save` via `persistProductionBundle`, limitées aux colonnes autorisées des tables recettes, cuvées et matières. Le contrôleur .46a n'appelle pas `syncOnce` et ne fait aucun POST de production. Les enregistrements restent en attente locale jusqu'à validation du Worker et ouverture intentionnelle du gate en environnement contrôlé. Pour la création d'une cuvée, un lot de matière ne peut être débité que si sa révision serveur est confirmée; sa quantité, le mouvement de consommation et la ligne de cuvée partagent le même bundle atomique. Un mixte de bouteilles est entré manuellement. Les calculs de coût ignorent explicitement les unités incompatibles ou les prix absents.
+
+
+## Service worker et cache des pages de production — .46a
+
+Le service worker partagé versionné met en cache le shell public des quatre pages production V3, leurs CSS et modules JavaScript. Il ne met en cache aucune donnée métier ni appel Worker: les API préproduction sont cross-origin et restent réseau uniquement. Le module production n'enregistre le shell qu'après une lecture Worker réussie dans une session admin. Au rechargement hors ligne, l'authentification reste soumise au profil local déjà validé; les données proviennent exclusivement d'IndexedDB.
