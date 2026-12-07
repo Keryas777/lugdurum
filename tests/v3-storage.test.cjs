@@ -66,6 +66,10 @@ function paymentAttempt(overrides = {}) {
     journee_id: 'TEST_DAY_001',
     stock_mission_id: 'TEST_STOCK_001',
     amount_cents: 1899,
+    payment_mode: 'CB',
+    sale_total_cents: 1899,
+    cash_cents: 0,
+    cheque_cents: 0,
     currency: 'EUR',
     state: 'pending',
     created_at: '2026-12-06T10:00:00.000Z',
@@ -96,7 +100,7 @@ test('creates all métier stores and atomically persists an idempotent sale bund
   const db = await storage.open();
   const expectedStores = [
     'transactions', 'ventes_lignes', 'mouvements_stock', 'pending_operations',
-    'payment_attempts', 'legacy_imports', 'migration_state'
+    'payment_attempts', 'payment_cancellations', 'legacy_imports', 'migration_state'
   ];
   const bundle = saleBundle();
   const first = await storage.persistSaleBundle(bundle);
@@ -106,11 +110,64 @@ test('creates all métier stores and atomically persists an idempotent sale bund
       .map(async (store) => [store, (await storage.getAll(store)).length])
   ));
 
-  assert.equal(db.version, 2);
+  assert.equal(db.version, 3);
   assert.ok(expectedStores.every((store) => db.objectStoreNames.contains(store)));
   assert.equal(first.saved, true);
   assert.equal(replay.idempotent, true);
   assert.deepEqual(counts, { transactions: 1, ventes_lignes: 1, mouvements_stock: 1, pending_operations: 1 });
+});
+
+test('persists a mixed payment refund cancellation and confirms it atomically without a sale', async () => {
+  const storage = makeStorage();
+  const attempt = paymentAttempt({
+    attempt_id: 'SUMUP_ATTEMPT_MIXED_STORAGE_001',
+    transaction_id: 'TEST_TX_MIXED_STORAGE_001',
+    amount_cents: 2299, payment_mode: 'MIXTE', sale_total_cents: 3299,
+    cash_cents: 1000, cheque_cents: 0, state: 'rejected',
+    server_registered: true, server_state: 'rejected', sumup_status: 'FAILED'
+  });
+  await storage.persistPaymentAttempt(attempt);
+  await assert.rejects(storage.persistPaymentCancellation({
+    cancellation_id: 'CAN_SUMUP_MIXED_STORAGE_001',
+    operation_id: 'OP_CAN_SUMUP_MIXED_STORAGE_001',
+    attempt_id: attempt.attempt_id, user_id: attempt.user_id,
+    refund_confirmed: false
+  }), /confirmé explicitement/);
+
+  const journal = {
+    cancellation_id: 'CAN_SUMUP_MIXED_STORAGE_001',
+    operation_id: 'OP_CAN_SUMUP_MIXED_STORAGE_001',
+    attempt_id: attempt.attempt_id, user_id: attempt.user_id,
+    refund_confirmed: true, created_at: '2026-12-07T10:00:00.000Z'
+  };
+  const first = await storage.persistPaymentCancellation(journal);
+  const replay = await storage.persistPaymentCancellation(journal);
+  assert.equal(first.saved, true);
+  assert.equal(replay.idempotent, true);
+  const stored = await storage.get('payment_cancellations', journal.cancellation_id);
+  assert.deepEqual({
+    refunded_cash_cents: stored.refunded_cash_cents,
+    refunded_cheque_cents: stored.refunded_cheque_cents,
+    status: stored.status,
+    state: stored.state
+  }, {
+    refunded_cash_cents: 1000, refunded_cheque_cents: 0,
+    status: 'ANNULATION_APRES_ENCAISSEMENT', state: 'pending'
+  });
+  const operation = await storage.get('pending_operations', journal.operation_id);
+  assert.equal(operation.type, 'payment.cancel');
+
+  const confirmed = await storage.confirmPaymentCancellation(journal.operation_id, {
+    status: 'confirmed', cancellation_id: journal.cancellation_id,
+    refunded_cash_cents: 1000, refunded_cheque_cents: 0
+  });
+  assert.equal(confirmed.confirmed, true);
+  assert.equal((await storage.get('payment_cancellations', journal.cancellation_id)).state, 'confirmed');
+  assert.equal((await storage.get('payment_attempts', attempt.attempt_id)).cancellation_state, 'confirmed');
+  assert.equal((await storage.get('pending_operations', journal.operation_id)).state, 'confirmed');
+  assert.equal((await storage.confirmPaymentCancellation(journal.operation_id, {
+    status: 'confirmed', cancellation_id: journal.cancellation_id
+  })).idempotent, true);
 });
 
 test('persists payment attempts durably, idempotently and with one-way verified state transitions', async () => {
