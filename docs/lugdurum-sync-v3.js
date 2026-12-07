@@ -4,7 +4,7 @@
   const MAX_RETRY_MS = 5 * 60 * 1000;
   const RETRYABLE_STATUSES = new Set([408, 425, 429]);
   const CONFIGURATION_ERRORS = new Set([
-    "auth_not_configured", "sale_write_disabled", "business_write_disabled", "user_not_authorized",
+    "auth_not_configured", "sale_write_disabled", "business_write_disabled", "payment_cancellation_write_disabled", "user_not_authorized",
     "authentication_required", "invalid_token", "invalid_token_signature"
   ]);
 
@@ -96,7 +96,7 @@
           continue;
         }
         const operationType = String(operation.type || "");
-        if (!["sale.create", "fee.upsert", "closure.save", "stock-preparation.save", "event-plan.save"].includes(operationType)) {
+        if (!["sale.create", "fee.upsert", "closure.save", "stock-preparation.save", "event-plan.save", "payment.cancel"].includes(operationType)) {
           results.push(await recordIntervention(operation, "operation_type_not_supported"));
           continue;
         }
@@ -154,6 +154,20 @@
             mouvements: movements,
             expected_revisions: operation.payload?.expected_revisions || {}
           };
+        } else if (operationType === "payment.cancel") {
+          const cancellation = operation.payload?.cancellation;
+          if (!cancellation?.cancellation_id || !cancellation?.attempt_id ||
+              cancellation.refund_confirmed !== true || cancellation.payment_mode !== "MIXTE") {
+            results.push(await recordIntervention(operation, "payment_cancellation_payload_incomplete"));
+            continue;
+          }
+          requestPath = "/api/v3/payments/cancellations";
+          requestBody = {
+            operation_id: operation.operation_id,
+            cancellation_id: String(cancellation.cancellation_id),
+            attempt_id: String(cancellation.attempt_id),
+            refund_confirmed: true
+          };
         } else {
           const inscription = operation.payload?.inscription;
           const event = operation.payload?.event || null;
@@ -202,6 +216,8 @@
               await storage.confirmStockPreparationOperation(operation.operation_id, body);
             } else if (operationType === "event-plan.save") {
               await storage.confirmEventPlanOperation(operation.operation_id, body);
+            } else if (operationType === "payment.cancel") {
+              await storage.confirmPaymentCancellation(operation.operation_id, body);
             } else {
               await storage.confirmOperation(operation.operation_id, body);
             }
