@@ -1,14 +1,14 @@
-Dernière mise à jour : 7 décembre 2026. PR #78 est ouverte, en brouillon et non fusionnée. Code applicatif testé : `3651804571663f11e640980aed2b9a21b3a27df8`; le commit `e445ef2db3e4f5d2fe2b8965377e1fd718b02aae` ajoute le contrôle santé dynamique. Les commits suivants `d37533c42e27cefe3817cb432da4603d33a3f9be`, `adda2a274574370f8d71f102d94614452d3908e2`, `a9505c364192cef07bd485c7824f3f54ed04494d` et `5b61711fba475c9e90641944f93fd3fad6f22f9f` sont des checkpoints documentaires; le head exact reste à relire à la reprise. Aucun changement de production, Sheets ou Apps Script.
+ Dernière mise à jour : 7 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée. Le code du lot .36 est validé sur `d6e2f5380e90b7819a96a014883fbd3212bc1ec4`; le dernier HEAD documentaire vérifié avant ce checkpoint est `75edfe386aa59760dfa2d67b728d0944b0a82b8a`. Aucun changement de production, Sheets ou Apps Script.
 
-## Reprise prioritaire — lot .36 (7 décembre 2026)
+## Lot .36 validé — prochaine reprise sur .37 (7 décembre 2026)
 
-La PR #78 reste ouverte, en brouillon et non fusionnée. Le HEAD de code avant ce checkpoint documentaire est d6e2f5380e90b7819a96a014883fbd3212bc1ec4.
+La PR #78 reste ouverte, en brouillon et non fusionnée. Le code testé du lot .36 est `d6e2f5380e90b7819a96a014883fbd3212bc1ec4`.
 
 - Lot .35 : l’API .27 accepte l’affectation vendeur synthétique au format scalaire exact; le fallback n’accepte pas d’autre valeur scalaire. Tests du lot .35 : 372/372.
 - Lot .36, résumé annuel : nouveau GET /api/v3/dashboard-summary?year=YYYY, réservé aux administrateurs. Il agrège dans D1 le CA, les frais, les tickets, les références de produits, les missions de stock, les quantités préparées et les journées clôturées; il privilégie la date métier de journees_vente et ne renvoie pas les tickets/lignes.
 - Aperçu d’interface : docs/dashboard-v3.html?backend=v3 et fichiers associés. L’aperçu est limité à localhost/127.0.0.1, garde le jeton en mémoire, n’écrit pas dans localStorage et masque les indicateurs pour un profil vendeur. L’accueil V3 ouvre cet aperçu à partir du lien Dashboard.
 - Validation du service : commit de code 3f0159c10086a8abdae23982c248c8c7c7a1a463; workflow V3 47778304883 réussi après le déploiement .28, avec 373/373 tests; smoke health vérifie environment=development, Worker .28, D1 0005, database=ready.
-- Validation de l’interface en cours : workflow navigateur 47779512258. À ce checkpoint, les trois étapes de quota/offline/reprise WebKit sont vertes; la suite WebKit/Chromium/desktop est encore en cours. Vente rapide 47779512184 et Apps Script simulé 47779512337 sont verts. Smoke authentifié 47779512168 a réussi son job en sautant le script, car V3_PREPROD_USER_ID et V3_PREPROD_ACCESS_KEY ne sont pas configurés dans Actions.
+- Validation de l’interface terminée : workflow navigateur 47779512258 réussi avec 222/222 tests, incluant le scénario Dashboard admin/vendeur, quota localStorage, offline et reprise sur WebKit iPhone, Chromium mobile et desktop. Vente rapide 47779512184 et Apps Script simulé 47779512337 sont verts. Smoke authentifié 47779512168 a réussi son job en sautant le script, car V3_PREPROD_USER_ID et V3_PREPROD_ACCESS_KEY ne sont pas configurés dans Actions.
 - Préproduction : Worker lugdurum-api-v3-dev .28 à 100 %, déploiement 626055aa-5df7-4bfa-ab33-ca10334bea1d, version 57194d9c-790b-4f58-8c11-7287860aa8af. D1 lugdurum-v3-dev est au schéma 0005; lecture de sqlite_master : 38 tables non internes (40 au total avec _cf_KV et sqlite_sequence). Bindings relus : AUTH_SECRET, CORS_ORIGINS, DB, ENVIRONMENT; la liste des secrets ne contient que AUTH_SECRET.
 - Contrôle D1 après déploiement : aucune ligne TEST_DASH_%, 0 tentative SumUp, 0 annulation; rows_written=0. Les tests du dashboard utilisent une base SQLite locale, pas D1 préproduction. Aucun paiement et aucune dépense.
 - Limitation de vente conservée : le contrôle automatique a rejeté l’activation temporaire de SALES_WRITE_ENABLED=true. Son motif : l’autorisation générale de tester en préproduction ne suffisait pas à lever la barrière d’écriture de vente. L’action n’a pas eu lieu. Ne pas essayer une autre voie pour ouvrir ce gate; continuer avec les tests Worker/SQLite et laisser l’écriture D1 réelle non validée.
@@ -16,8 +16,8 @@ La PR #78 reste ouverte, en brouillon et non fusionnée. Le HEAD de code avant c
 
 ## Reprise suivante
 
-1. Terminer et traiter le résultat du workflow navigateur 47779512258; corriger les éventuels défauts, puis mettre à jour la preuve .36 dans cette matrice et ce journal.
-2. Raccorder les pages d’analyse V3 restant à migrer : statistiques annuelles détaillées, produits, évènements et journées clôturées. Le résumé Dashboard n’est qu’un premier agrégat.
+1. Le lot .36 est clôturé : service Dashboard et aperçu local testés; CI V3 373/373 et navigateur 222/222 réussis. Ne pas refaire ces validations sans changement de code ou indice de régression.
+2. Lot .37 : étendre les statistiques V3 au détail mensuel, par produit et par évènement/journée, en s’appuyant sur les contrats et tables existants, puis ajouter une prévisualisation locale et des tests. Le résumé annuel reste un premier agrégat.
 3. Continuer les modules commandes/facturation, recettes/cuvées/ingrédients, matières premières, diagnostic/PWA, import/réconciliation, offline complet, benchmarks et rollback.
 4. Garder le gate de vente fermé; ne pas répéter la demande rejetée ni contourner sa revue. Ne jamais fusionner dans main ou toucher à la production.
 
