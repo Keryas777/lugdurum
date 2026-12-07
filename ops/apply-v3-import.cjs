@@ -91,9 +91,9 @@ function verifyCounts(plan, status) {
 
 async function run(args) {
   if (args.help) {
-    process.stdout.write('Usage: node ops/apply-v3-import.cjs --plan /chemin/plan.json [--apply --confirm-import <import_id>]\\n');
-    process.stdout.write('Rollback: node ops/apply-v3-import.cjs --rollback --import-id <import_id> --confirm-import <import_id> --reason <motif>\\n');
-    process.stdout.write('Toute écriture exige LUGDURUM_V3_TOKEN et reste limitée au Worker de développement Lugdurum.\\n');
+    process.stdout.write('Usage: node ops/apply-v3-import.cjs --plan /chemin/plan.json [--apply --confirm-import <import_id>]\n');
+    process.stdout.write('Rollback: node ops/apply-v3-import.cjs --rollback --import-id <import_id> --confirm-import <import_id> --reason <motif>\n');
+    process.stdout.write('Toute écriture exige LUGDURUM_V3_TOKEN et reste limitée au Worker de développement Lugdurum.\n');
     return;
   }
   if (args.rollback) {
@@ -112,7 +112,7 @@ async function run(args) {
       rolled_back: true, replayed: result.replayed === true,
       import_id: result.rollback.import_id, rolled_back_at: result.rollback.rolled_back_at,
       rows_deleted: result.rollback.row_counts
-    }, null, 2) + '\\n');
+    }, null, 2) + '\n');
     return;
   }
   if (!args.planPath) throw new Error('--plan est obligatoire.');
