@@ -1,0 +1,135 @@
+.v3DashboardAuth h2,
+.v3DashboardContent h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: clamp(1.35rem, 5vw, 2rem);
+  line-height: 1.08;
+}
+
+.v3DashboardAuth {
+  display: grid;
+  gap: 12px;
+}
+
+.v3DashboardIntro,
+.v3AuthSession {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.v3AuthForm {
+  display: grid;
+  gap: 14px;
+}
+
+.v3AuthForm label,
+.v3DashboardYearForm label {
+  display: grid;
+  gap: 7px;
+  color: var(--text);
+  font-weight: 800;
+}
+
+.v3AuthForm input,
+.v3DashboardYearForm input {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--text);
+  font: inherit;
+}
+
+.v3AuthForm button,
+.v3AuthLogout,
+.v3DashboardYearForm button {
+  min-height: 48px;
+  padding: 11px 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--rum);
+  color: #fff;
+  font: inherit;
+  font-weight: 850;
+}
+
+.v3AuthForm button:disabled,
+.v3DashboardYearForm button:disabled {
+  opacity: .65;
+}
+
+.v3AuthLogout {
+  justify-self: start;
+  background: #eee4d3;
+  color: var(--text);
+}
+
+.v3AuthStatus,
+.v3DashboardStatus {
+  min-height: 1.4em;
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.v3AuthStatus.isError,
+.v3DashboardStatus.isError {
+  color: var(--red);
+  font-weight: 800;
+}
+
+.v3DashboardContent {
+  gap: 16px;
+}
+
+.v3DashboardYearForm {
+  display: grid;
+  gap: 7px;
+  width: min(100%, 230px);
+}
+
+.v3DashboardYearControls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.v3DashboardYearForm button {
+  white-space: nowrap;
+}
+
+.v3DashboardMetrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.v3DashboardMetrics[hidden],
+.v3DashboardContent[hidden],
+.v3DashboardAuth[hidden],
+#v3DashboardOutsideStatus[hidden] {
+  display: none !important;
+}
+
+.v3DashboardMetrics article {
+  min-width: 0;
+}
+
+.v3DashboardMetrics strong {
+  overflow-wrap: anywhere;
+}
+
+.v3DashboardContent .dashboardStatus {
+  grid-column: 1 / -1;
+  margin: 0;
+  text-align: left;
+}
+
+@media (max-width: 370px) {
+  .v3DashboardMetrics {
+    grid-template-columns: 1fr;
+  }
+}

@@ -2486,6 +2486,12 @@
         try { destination = new URL(link.href, window.location.href); }
         catch { return; }
         if (destination.origin !== window.location.origin) return;
+        if (destination.pathname.endsWith("/dashboard.html")) {
+          destination.pathname = destination.pathname.replace(/dashboard\.html$/, "dashboard-v3.html");
+          destination.searchParams.set("backend", "v3");
+          link.href = destination.href;
+          return;
+        }
         if (destination.pathname.endsWith("/frais.html")) {
           destination.searchParams.set("backend", "v3");
           link.href = destination.href;
