@@ -639,6 +639,20 @@
   };
   const setMode = (mode) => {
     state.mode = mode;
+    const routeDayId = String(params.get("journee_id") || "");
+    const routeDay = state.days.find((day) => String(day.journee_id) === routeDayId);
+    if (mode === "carry") {
+      // Carry links only newly chosen days; days already linked to this stock need no second association.
+      state.selectedDays = new Set([...state.selectedDays].filter((id) => {
+        const day = state.days.find((row) => String(row.journee_id) === id);
+        return day && !isClosed(day) && !dayStockId(day);
+      }));
+    } else if (mode === "restock") {
+      const validRouteDay = routeDay && !isClosed(routeDay) &&
+        (!dayStockId(routeDay) || dayStockId(routeDay) === currentMissionId());
+      if (validRouteDay) state.selectedDays = new Set([routeDayId]);
+      else if (state.selectedDays.size !== 1) state.selectedDays.clear();
+    }
     if (mode === "prepare") hydratePreparation(); else state.quantities = new Map();
     document.querySelectorAll("[data-v3-stock-mode]").forEach((button) =>
       button.classList.toggle("isActive", button.dataset.v3StockMode === mode));
