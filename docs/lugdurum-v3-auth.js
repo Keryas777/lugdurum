@@ -66,7 +66,7 @@
     };
 
     const canResumeOffline = async () => Boolean(
-      isLocalPreview() && config.modules?.closure === 'v3' &&
+      isLocalPreview() &&
       window.navigator?.onLine === false && await readOfflineProfile()
     );
 
@@ -194,7 +194,7 @@
     };
 
     const resumeOffline = async () => {
-      if (window.navigator?.onLine !== false || config.modules?.closure !== 'v3' || !isLocalPreview()) return null;
+      if (window.navigator?.onLine !== false || !isLocalPreview()) return null;
       const user = await readOfflineProfile();
       if (!user) return null;
       clearSession('offline_resume', true);
