@@ -65,9 +65,22 @@ async function openProductionPage(page, pagePath, options = {}) {
       expect(request.headers().authorization).toBe('Bearer ' + accessToken);
       const requested = (url.searchParams.get('tables') || '').split(',').filter(Boolean);
       const response = { ok: true, pagination: {} };
+      const fixtureAliases = {
+        recettesIngredients: 'recettes_ingredients',
+        cuveesIngredientsReels: 'cuvees_ingredients_reels',
+        matieresPremieres: 'matieres_premieres',
+        matieresLots: 'matieres_lots',
+        cuveesMatieresConsommees: 'cuvees_matieres_consommees',
+        mouvementsMatieres: 'mouvements_matieres'
+      };
       for (const table of requested) {
-        response[table] = fixture[table] || [];
-        response.pagination[table] = { has_more: false, next_cursor: '' };
+        const fixtureTable = fixtureAliases[table] || table;
+        const rows = fixture[table] || fixture[fixtureTable] || [];
+        const pagination = { has_more: false, next_cursor: '' };
+        response[table] = rows;
+        response[fixtureTable] = rows;
+        response.pagination[table] = pagination;
+        response.pagination[fixtureTable] = pagination;
       }
       await route.fulfill({
         status: 200,
