@@ -5,7 +5,7 @@
   const RETRYABLE_STATUSES = new Set([408, 425, 429]);
   const CONFIGURATION_ERRORS = new Set([
     "auth_not_configured", "sale_write_disabled", "business_write_disabled", "payment_cancellation_write_disabled", "user_not_authorized",
-    "authentication_required", "invalid_token", "invalid_token_signature", "client_write_disabled"
+    "authentication_required", "invalid_token", "invalid_token_signature", "client_write_disabled", "pro_order_write_disabled"
   ]);
 
   function createSync(options = {}) {
@@ -96,7 +96,7 @@
           continue;
         }
         const operationType = String(operation.type || "");
-        if (!["sale.create", "fee.upsert", "closure.save", "stock-preparation.save", "event-plan.save", "payment.cancel", "client.upsert"].includes(operationType)) {
+        if (!["sale.create", "fee.upsert", "closure.save", "stock-preparation.save", "event-plan.save", "payment.cancel", "client.upsert", "pro-order.save"].includes(operationType)) {
           results.push(await recordIntervention(operation, "operation_type_not_supported"));
           continue;
         }
@@ -177,6 +177,22 @@
           }
           requestPath = "/api/v3/sync/clients";
           requestBody = { operation_id: operation.operation_id, client, expected_revision: expectedRevision };
+        } else if (operationType === "pro-order.save") {
+          const commande = operation.payload?.commande;
+          const lignes = operation.payload?.lignes;
+          const document = operation.payload?.document;
+          if (!commande?.commande_id || !Array.isArray(lignes) || !lignes.length || !document?.document_id) {
+            results.push(await recordIntervention(operation, "pro_order_payload_incomplete"));
+            continue;
+          }
+          requestPath = "/api/v3/sync/pro-orders";
+          requestBody = {
+            operation_id: operation.operation_id,
+            commande,
+            lignes,
+            document,
+            expected_revisions: operation.payload?.expected_revisions || {}
+          };
         } else {
           const inscription = operation.payload?.inscription;
           const event = operation.payload?.event || null;
@@ -229,6 +245,8 @@
               await storage.confirmPaymentCancellation(operation.operation_id, body);
             } else if (operationType === "client.upsert") {
               await storage.confirmClientOperation(operation.operation_id, body);
+            } else if (operationType === "pro-order.save") {
+              await storage.confirmProOrderOperation(operation.operation_id, body);
             } else {
               await storage.confirmOperation(operation.operation_id, body);
             }

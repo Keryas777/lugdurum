@@ -1201,6 +1201,94 @@
       return { operationId, rows, payload };
     }
 
+
+    function proOrderCents(value) {
+      if (typeof value !== "number" && typeof value !== "string") return null;
+      let text = String(value).trim().replace(/\\s/g, "");
+      if (text.includes(",") && !text.includes(".")) text = text.replace(",", ".");
+      if (!/^-?(?:0|[1-9]\\d*)(?:\\.\\d{1,2})?$/.test(text)) return null;
+      const negative = text.startsWith("-");
+      const parts = (negative ? text.slice(1) : text).split(".");
+      const cents = Number(parts[0]) * 100 + Number((parts[1] || "").padEnd(2, "0"));
+      return Number.isSafeInteger(cents) ? (negative ? -cents : cents) : null;
+    }
+
+    function validateProOrderBundle(bundle, operation) {
+      const commande = normalizedEntity("commandes_pro", bundle?.commande);
+      const lignes = Array.isArray(bundle?.lignes)
+        ? bundle.lignes.map((row) => normalizedEntity("commandes_pro_lignes", row)) : [];
+      const document = normalizedEntity("documents", bundle?.document);
+      const operationId = String(operation?.operation_id || "").trim();
+      if (!/^[A-Za-z0-9._:-]{8,128}$/.test(operationId) || String(operation?.type || "") !== "pro-order.save") {
+        throw new TypeError("Identifiant et type d'opération de commande professionnelle invalides.");
+      }
+      const commandeId = String(commande.commande_id || "").trim();
+      const clientId = String(commande.client_id || "").trim();
+      const documentId = String(document.document_id || "").trim();
+      if (!commandeId || !clientId || !documentId || !lignes.length || lignes.length > 100) {
+        throw new TypeError("Commande, client, document et lignes obligatoires.");
+      }
+      if (!isIsoCalendarDate(commande.date_commande) ||
+          (commande.date_livraison_prevue && !isIsoCalendarDate(commande.date_livraison_prevue))) {
+        throw new TypeError("Dates de commande ISO invalides.");
+      }
+      if (commande.statut !== "facturee" ||
+          !["commande_ferme", "depot_initial", "reassort_depot", "regularisation_depot"].includes(String(commande.type_operation || "")) ||
+          !["paye", "partiel", "non_paye"].includes(String(commande.paiement_statut || "")) ||
+          !["VIR", "CB", "ESP", "CHQ", "AUTRE"].includes(String(commande.mode_paiement || ""))) {
+        throw new TypeError("Statut ou type de commande professionnelle invalide.");
+      }
+      const invoiceCents = proOrderCents(commande.montant_total_ttc);
+      const orderHtCents = proOrderCents(commande.montant_total_ht);
+      const orderVatCents = proOrderCents(commande.montant_tva);
+      if (!Number.isSafeInteger(invoiceCents) || invoiceCents <= 0 ||
+          orderHtCents !== invoiceCents || proOrderCents(commande.taux_tva) !== 0 || orderVatCents !== 0) {
+        throw new TypeError("Le montant professionnel doit être strictement HT=TTC avec TVA à zéro.");
+      }
+      if (document.type_document !== "facture" || document.prestataire !== "historique" ||
+          !["payee", "facture_creee"].includes(String(document.statut || "")) ||
+          String(document.commande_id || "") !== commandeId || String(document.client_id || "") !== clientId ||
+          proOrderCents(document.montant_ttc) !== invoiceCents ||
+          proOrderCents(document.montant_ht) !== invoiceCents ||
+          proOrderCents(document.taux_tva) !== 0 || proOrderCents(document.montant_tva) !== 0) {
+        throw new TypeError("La référence documentaire ne correspond pas à la commande historique.");
+      }
+      const lineIds = new Set();
+      let lineTotal = 0;
+      for (const line of lignes) {
+        const lineId = String(line.commande_ligne_id || "").trim();
+        const quantity = Number(line.quantite);
+        const total = proOrderCents(line.total_ligne_ttc);
+        if (!lineId || lineIds.has(lineId) || String(line.commande_id || "") !== commandeId ||
+            !String(line.sku_id || "").trim() || !Number.isSafeInteger(quantity) || quantity <= 0 ||
+            Number(line.quantite_facturee) !== quantity || String(line.quantite_deposee || "") !== "" ||
+            String(line.quantite_vendue || "") !== "" || String(line.quantite_reprise || "") !== "" ||
+            !Number.isSafeInteger(total) || total < 0 || proOrderCents(line.total_ligne_ht) !== total ||
+            proOrderCents(line.prix_unitaire_ttc) === null ||
+            proOrderCents(line.prix_unitaire_ht) !== proOrderCents(line.prix_unitaire_ttc) ||
+            proOrderCents(line.taux_tva) !== 0) {
+          throw new TypeError("Ligne de commande professionnelle invalide.");
+        }
+        lineIds.add(lineId);
+        lineTotal += total;
+      }
+      if (lineTotal !== invoiceCents) throw new TypeError("Le total des lignes ne correspond pas au montant facturé.");
+      const expected = bundle.expected_revisions || {};
+      const clientRevision = Number(expected.client ?? bundle.client_revision ?? 0);
+      if (!Number.isSafeInteger(clientRevision) || clientRevision < 1) {
+        throw new TypeError("La révision serveur du client est requise.");
+      }
+      const rows = [
+        { store: "commandes_pro", table: "commandes_pro", key: commandeId, record: commande, revision: 0 },
+        ...lignes.map((line) => ({ store: "commandes_pro_lignes", table: "commandes_pro_lignes",
+          key: String(line.commande_ligne_id), record: line, revision: 0 })),
+        { store: "documents", table: "documents", key: documentId, record: document, revision: 0 }
+      ];
+      const payload = { commande, lignes, document,
+        expected_revisions: { client: clientRevision, commande: 0, document: 0,
+          lignes: Object.fromEntries(lignes.map((line) => [String(line.commande_ligne_id), 0])) } };
+      return { operationId, commandeId, clientId, documentId, clientRevision, rows, payload };
+    }
     async function persistEventPlanBundle(bundle, operation) {
       const validated = validateEventPlanBundle(bundle, operation);
       const fingerprint = stableJson(validated.payload);
@@ -1318,6 +1406,148 @@
         });
         transaction.oncomplete = () => resolve(answer);
         transaction.onabort = () => reject(failure || transaction.error || new Error("Confirmation locale du plan évènement annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+
+    async function persistProOrderBundle(bundle, operation) {
+      const validated = validateProOrderBundle(bundle, operation);
+      const fingerprint = stableJson(validated.payload);
+      const operationRecord = {
+        ...operation,
+        operation_id: validated.operationId,
+        type: "pro-order.save",
+        payload: validated.payload,
+        payload_fingerprint: fingerprint,
+        user_id: String(operation.user_id || ""),
+        state: operation.state || "pending",
+        attempts: Number(operation.attempts) || 0,
+        created_at: String(operation.created_at || nowIso()),
+        next_attempt_at: String(operation.next_attempt_at || nowIso())
+      };
+      const storeNames = [...new Set(["clients", "pending_operations", ...validated.rows.map((row) => row.store)])];
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeNames, "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const operationRequest = operationStore.get(operationRecord.operation_id);
+        const clientRequest = transaction.objectStore("clients").get(validated.clientId);
+        const rowRequests = validated.rows.map((row) => transaction.objectStore(row.store).get(row.key));
+        const results = new Array(rowRequests.length);
+        let remaining = rowRequests.length + 2;
+        let answer;
+        let failure;
+        const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
+        const decide = () => {
+          if (--remaining > 0) return;
+          const priorOperation = results[0];
+          const priorClient = results[1];
+          const priorRows = results.slice(2);
+          if (priorOperation) {
+            if (priorOperation.type === operationRecord.type && priorOperation.payload_fingerprint === fingerprint) {
+              answer = { saved: false, idempotent: true, local: true, operation_id: operationRecord.operation_id };
+              return;
+            }
+            abort(makeError("ConflictError", "operation_id réutilisé avec un contenu différent."));
+            return;
+          }
+          if (!priorClient || Number(priorClient._server_revision || 0) !== validated.clientRevision ||
+              priorClient._v3_sync_state === "pending") {
+            abort(makeError("ConflictError", "Le client doit exister dans le cache D1 avec la révision utilisée."));
+            return;
+          }
+          if (priorRows.some(Boolean)) {
+            abort(makeError("ConstraintError", "Une commande, une ligne ou un document portant cet identifiant existe déjà localement."));
+            return;
+          }
+          try {
+            validated.rows.forEach((row) => transaction.objectStore(row.store).put({
+              ...row.record, _server_revision: 0, _v3_sync_state: "pending"
+            }));
+            operationStore.add(operationRecord);
+            answer = { saved: true, local: true, operation_id: operationRecord.operation_id };
+          } catch (error) { abort(error); }
+        };
+        operationRequest.onsuccess = () => { results[0] = operationRequest.result; decide(); };
+        clientRequest.onsuccess = () => { results[1] = clientRequest.result; decide(); };
+        rowRequests.forEach((request, index) => {
+          request.onsuccess = () => { results[index + 2] = request.result; decide(); };
+          request.onerror = () => abort(request.error || new Error("Lecture du bundle professionnel impossible."));
+        });
+        operationRequest.onerror = () => abort(operationRequest.error || new Error("Lecture de l'opération professionnelle impossible."));
+        clientRequest.onerror = () => abort(clientRequest.error || new Error("Lecture du client professionnel impossible."));
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Écriture locale du bundle professionnel annulée."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
+    async function confirmProOrderOperation(operationId, serverReceipt = {}) {
+      const safeOperationId = String(operationId || "").trim();
+      const queued = await get("pending_operations", safeOperationId);
+      if (!queued || queued.type !== "pro-order.save") throw new Error("Opération locale de commande professionnelle inconnue.");
+      const payload = queued.payload || {};
+      const rows = [
+        ...(payload.commande ? [{ store: "commandes_pro", table: "commande", row: payload.commande }] : []),
+        ...(Array.isArray(payload.lignes) ? payload.lignes.map((row) => ({ store: "commandes_pro_lignes", table: "lignes", row })) : []),
+        ...(payload.document ? [{ store: "documents", table: "document", row: payload.document }] : [])
+      ];
+      if (rows.length < 3) throw new Error("Le bundle professionnel local est incomplet.");
+      const revisions = serverReceipt.revisions || {};
+      const revisionFor = (item) => item.table === "commande" ? Number(revisions.commande) :
+        item.table === "document" ? Number(revisions.document) :
+          Number(revisions.lignes?.[String(item.row.commande_ligne_id)]);
+      const storeNames = [...new Set(["pending_operations", ...rows.map((item) => item.store)])];
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeNames, "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const operationRequest = operationStore.get(safeOperationId);
+        const requests = rows.map((item) => {
+          const keyField = item.store === "commandes_pro" ? "commande_id" :
+            item.store === "documents" ? "document_id" : "commande_ligne_id";
+          return transaction.objectStore(item.store).get(String(item.row[keyField] || ""));
+        });
+        const results = new Array(requests.length);
+        let remaining = requests.length + 1;
+        let operation;
+        let answer;
+        let failure;
+        const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
+        const decide = () => {
+          if (--remaining > 0) return;
+          if (!operation || operation.type !== "pro-order.save") { abort(new Error("Opération professionnelle absente.")); return; }
+          if (operation.state === "confirmed") { answer = { confirmed: true, idempotent: true, operation_id: safeOperationId }; return; }
+          const updatedAt = String(serverReceipt.updated_at || nowIso());
+          for (let index = 0; index < rows.length; index += 1) {
+            const item = rows[index], saved = results[index];
+            const revision = revisionFor(item);
+            if (!saved || !Number.isSafeInteger(revision) || revision < 1) {
+              abort(new Error("Accusé serveur incomplet pour le bundle professionnel."));
+              return;
+            }
+            transaction.objectStore(item.store).put({
+              ...saved, updated_at: updatedAt, _server_revision: revision, _v3_sync_state: "synced"
+            });
+          }
+          const cursor = Number(serverReceipt.server_cursor) || 0;
+          operationStore.put({
+            ...operation, state: "confirmed", claimed_by: "", lease_until: "",
+            confirmed_at: nowIso(), server_cursor: cursor,
+            server_receipt: { status: "confirmed", idempotent: Boolean(serverReceipt.idempotent),
+              revisions: revisions, server_cursor: cursor }, last_error: ""
+          });
+          answer = { confirmed: true, idempotent: false, operation_id: safeOperationId, server_cursor: cursor };
+        };
+        operationRequest.onsuccess = () => { operation = operationRequest.result; decide(); };
+        operationRequest.onerror = () => abort(operationRequest.error || new Error("Lecture de l'opération professionnelle impossible."));
+        requests.forEach((request, index) => {
+          request.onsuccess = () => { results[index] = request.result; decide(); };
+          request.onerror = () => abort(request.error || new Error("Lecture du bundle professionnel impossible."));
+        });
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Confirmation locale professionnelle annulée."));
         transaction.onerror = () => { failure = failure || transaction.error; };
       });
     }
@@ -1871,6 +2101,7 @@
       persistClosureBundle,
       persistStockPreparationBundle,
       persistEventPlanBundle,
+      persistProOrderBundle,
       enqueueOperation,
       updateOperation,
       claimOperation,
@@ -1881,6 +2112,7 @@
       confirmClosureOperation,
       confirmStockPreparationOperation,
       confirmEventPlanOperation,
+      confirmProOrderOperation,
       listPendingOperations,
       migrateLegacyStorage,
       diagnostics
