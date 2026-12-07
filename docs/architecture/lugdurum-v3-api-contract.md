@@ -755,3 +755,10 @@ Le prochain lot doit conserver la sémantique V2 de `reapprovisionnement-facture
 - Les pages V2 de référence sont `recettes-dashboard`, `recettes-historique`, `recettes-production` et `matieres-premieres`. La migration doit préserver versions/duplication de recette, calcul des ingrédients au litre, coûts spécifiques, matières par lots, mouvements, consommation de cuvée et archivage.
 
 - Vérification source le 7 décembre 2026 : les onglets `recettes`, `recettes_ingredients`, `ingredients`, `cuvees`, `cuvees_ingredients_reels`, `matieres_premieres`, `matieres_lots`, `cuvees_matieres_consommees` et `mouvements_matieres` contiennent leurs en-têtes mais aucune ligne métier. L'import source de ces tables n'a donc aucune ligne à reprendre actuellement.
+
+
+## Validation du lot .44c — 7 décembre 2026
+
+- Le parcours de création inline de client, détection SIRET, dépendance locale et reprise offline passe la suite navigateur **273/273** (`47854496068`) sur WebKit iPhone, Chromium Android et desktop. Tests métier/fondations **395/395** (`47854495936`); le health vérifie Worker `.34`, environnement `development` et D1 `0005` prête.
+- Les gates `CLIENTS_WRITE_ENABLED`, `PRO_ORDERS_WRITE_ENABLED` et les autres gates métier restent absents/fermés. Les scénarios vérifient la file locale et les réponses simulées; aucune écriture métier n'a été exécutée dans D1.
+- La vérification de smoke en lecture seule est verte, mais son login synthétique a été ignoré faute de secrets Actions configurés; cela ne constitue pas une preuve de login réel.
