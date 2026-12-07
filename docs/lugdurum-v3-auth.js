@@ -5,6 +5,8 @@
   const ACCESS_KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
   const TOKEN_PATTERN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
   const SESSION_TTL_MAX_MS = 60 * 60 * 1000 + 60 * 1000;
+  const OFFLINE_PROFILE_KEY = 'v3:offline-profile:v1';
+  const OFFLINE_PROFILE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
   const errorWithCode = (code) => Object.assign(new Error(code), { code });
 
@@ -40,9 +42,59 @@
     let session = null;
     let expiryTimer = null;
 
+    const offlineStorage = () => {
+      const storageApi = window.LugdurumStorageV3;
+      if (!storageApi || typeof storageApi.create !== 'function') return null;
+      try { return options.storage || storageApi.create(options.storageOptions || {}); }
+      catch { return null; }
+    };
+
+    const readOfflineProfile = async () => {
+      const storage = offlineStorage();
+      if (!storage || typeof storage.get !== 'function') return null;
+      try {
+        const entry = await storage.get('sync_meta', OFFLINE_PROFILE_KEY);
+        const value = entry?.value;
+        const savedAt = Date.parse(String(value?.saved_at || ''));
+        const userId = String(value?.user_id || '').trim();
+        const role = String(value?.role || '');
+        if (!userId || userId.length > 128 || !['admin', 'vendeur'].includes(role) ||
+            !Number.isFinite(savedAt) || savedAt > now() + 5 * 60 * 1000 ||
+            now() - savedAt > OFFLINE_PROFILE_TTL_MS) return null;
+        return { user_id: userId, nom: String(value.nom || ''), role, saved_at: new Date(savedAt).toISOString() };
+      } catch { return null; }
+    };
+
+    const canResumeOffline = async () => Boolean(
+      isLocalPreview() && config.modules?.closure === 'v3' &&
+      window.navigator?.onLine === false && await readOfflineProfile()
+    );
+
+    const rememberOfflineProfile = async (user) => {
+      const storage = offlineStorage();
+      if (!storage || typeof storage.putMeta !== 'function') return;
+      const value = {
+        user_id: String(user.user_id),
+        nom: String(user.nom || ''),
+        role: String(user.role),
+        saved_at: new Date(now()).toISOString()
+      };
+      try {
+        if (typeof storage.deleteMeta === 'function') await storage.deleteMeta(OFFLINE_PROFILE_KEY);
+        await storage.putMeta(OFFLINE_PROFILE_KEY, value);
+      } catch { /* Online login remains usable if IndexedDB cannot remember an offline profile. */ }
+    };
+
+    const forgetOfflineProfile = async () => {
+      const storage = offlineStorage();
+      if (!storage || typeof storage.deleteMeta !== 'function') return;
+      try { await storage.deleteMeta(OFFLINE_PROFILE_KEY); } catch { /* Best effort on logout. */ }
+    };
+
     const getSession = () => session ? Object.freeze({
       user: Object.freeze({ ...session.user }),
-      expiresAt: session.expiresAt
+      expiresAt: session.expiresAt,
+      offline: Boolean(session.offline)
     }) : null;
 
     const emitChange = (authenticated, reason = '') => {
@@ -63,7 +115,7 @@
     };
 
     const expireSession = () => {
-      if (!session) return;
+      if (!session || session.offline) return;
       if (session.expiresAt > now()) return;
       clearSession('expired');
     };
@@ -127,8 +179,10 @@
           nom: String(user.nom || ''),
           role: String(user.role)
         },
-        expiresAt
+        expiresAt,
+        offline: false
       };
+      await rememberOfflineProfile(session.user);
       scheduleExpiry();
       emitChange(true, 'login');
       return getSession();
@@ -139,13 +193,31 @@
       return token;
     };
 
-    const logout = () => clearSession('logout');
-    const isAuthenticated = () => {
-      expireSession();
-      return Boolean(session && token);
+    const resumeOffline = async () => {
+      if (window.navigator?.onLine !== false || config.modules?.closure !== 'v3' || !isLocalPreview()) return null;
+      const user = await readOfflineProfile();
+      if (!user) return null;
+      clearSession('offline_resume', true);
+      token = '';
+      session = {
+        user: { user_id: user.user_id, nom: user.nom, role: user.role },
+        expiresAt: 0,
+        offline: true
+      };
+      emitChange(true, 'offline_resume');
+      return getSession();
     };
 
-    return Object.freeze({ login, logout, getAccessToken, getSession, isAuthenticated });
+    const logout = async () => {
+      clearSession('logout');
+      await forgetOfflineProfile();
+    };
+    const isAuthenticated = () => {
+      expireSession();
+      return Boolean(session && (session.offline || token));
+    };
+
+    return Object.freeze({ login, logout, getAccessToken, getSession, isAuthenticated, canResumeOffline, resumeOffline });
   }
 
   function mountLoginPanel(auth) {
@@ -155,6 +227,7 @@
     const keyInput = document.getElementById('v3AuthAccessKey');
     const submitButton = document.getElementById('v3AuthSubmit');
     const logoutButton = document.getElementById('v3AuthLogout');
+    const offlineButton = document.getElementById('v3AuthOffline');
     const sessionLine = document.getElementById('v3AuthSession');
     const statusLine = document.getElementById('v3AuthStatus');
     if (!root || !form || !userInput || !keyInput || !submitButton || !logoutButton || !sessionLine || !statusLine) return;
@@ -166,6 +239,7 @@
       statusLine.setAttribute('role', isError ? 'alert' : 'status');
     };
     const errorMessage = (code) => ({
+      offline_profile_missing: 'Aucun profil local de clôture disponible. Connecte-toi en ligne une première fois.',
       invalid_credentials: 'Identifiant ou clé d’accès invalide.',
       auth_not_configured: 'L’authentification de préproduction n’est pas encore configurée.',
       auth_unavailable: 'L’authentification est temporairement indisponible.',
@@ -177,19 +251,30 @@
       login_failed: 'Connexion impossible. Réessaie dans un instant.'
     })[code] || 'Connexion impossible. Vérifie les identifiants puis réessaie.';
 
+    const refreshOfflineButton = async () => {
+      if (!offlineButton) return;
+      offlineButton.hidden = true;
+      if (auth.isAuthenticated()) return;
+      offlineButton.hidden = !(await auth.canResumeOffline());
+    };
+
     const renderSession = () => {
       const current = auth.getSession();
       const signedIn = Boolean(current && auth.isAuthenticated());
       form.hidden = signedIn;
       logoutButton.hidden = !signedIn;
       sessionLine.hidden = !signedIn;
-      if (signedIn) {
+      if (signedIn && current.offline) {
+        const role = current.user.role === 'admin' ? 'administrateur' : 'vendeur';
+        sessionLine.textContent = 'Mode hors ligne : ' + (current.user.nom || current.user.user_id) + ' (' + role + ') · cache et file locale uniquement';
+      } else if (signedIn) {
         const role = current.user.role === 'admin' ? 'administrateur' : 'vendeur';
         const expires = new Date(current.expiresAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
         sessionLine.textContent = `Connecté : ${current.user.nom || current.user.user_id} (${role}) · session jusqu’à ${expires}`;
       } else {
         sessionLine.textContent = '';
       }
+      void refreshOfflineButton();
     };
 
     form.addEventListener('submit', async (event) => {
@@ -212,11 +297,27 @@
       }
     });
 
-    logoutButton.addEventListener('click', () => {
-      auth.logout();
+    logoutButton.addEventListener('click', async () => {
+      await auth.logout();
       renderSession();
-      showStatus('Session fermée dans cette page.');
+      showStatus('Session fermée et profil hors ligne effacé de cet appareil.');
       userInput.focus();
+    });
+
+    offlineButton?.addEventListener('click', async () => {
+      if (offlineButton.disabled) return;
+      offlineButton.disabled = true;
+      try {
+        const resumed = await auth.resumeOffline();
+        if (!resumed) throw errorWithCode('offline_profile_missing');
+        renderSession();
+        showStatus('Mode hors ligne : données en cache et nouvelles opérations restent sur cet appareil. Reconnecte-toi pour synchroniser.', false);
+      } catch (error) {
+        showStatus(errorMessage(error?.code), true);
+      } finally {
+        offlineButton.disabled = false;
+        void refreshOfflineButton();
+      }
     });
 
     window.addEventListener('lugdurum-v3-auth-change', (event) => {
@@ -225,6 +326,8 @@
         showStatus('Session expirée. Connecte-toi de nouveau.', true);
       }
     });
+    window.addEventListener('offline', () => { void refreshOfflineButton(); });
+    window.addEventListener('online', () => { void refreshOfflineButton(); });
     renderSession();
     if (!auth.isAuthenticated()) showStatus('Préproduction V3 active. La clé n’est conservée que pendant la connexion.');
   }
