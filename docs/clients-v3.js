@@ -45,7 +45,7 @@
   const clean = (value) => String(value == null ? '' : value).trim();
   const nowIso = () => new Date().toISOString();
   const randomUuid = () => {
-    if (typeof window.crypto?.randomUUID === 'function') return randomUuid();
+    if (typeof window.crypto?.randomUUID === 'function') return window.crypto.randomUUID();
     if (typeof window.crypto?.getRandomValues !== 'function') throw new Error('Générateur d’identifiants sécurisé indisponible.');
     const bytes = new Uint8Array(16);
     window.crypto.getRandomValues(bytes);
