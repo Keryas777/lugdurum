@@ -1467,7 +1467,7 @@
         lineIds.add(lineId); skuIds.add(skuId);
         lineTotal += total; soldTotal += sold; depositTotal += deposit; movementTotal += quantity;
       }
-      if (movementTotal <= 0 ||
+      if (movementTotal <= 0 || soldTotal + depositTotal <= 0 ||
           soldTotal === 0 && amountCents !== 0 || soldTotal > 0 && amountCents <= 0 ||
           lineTotal !== amountCents || commande.statut !== (soldTotal > 0 ? "a_facturer" : "stock_mis_a_jour")) {
         throw new TypeError("Les quantités, l'état et le montant du dépôt ne correspondent pas.");
