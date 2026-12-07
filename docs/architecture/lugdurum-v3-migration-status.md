@@ -1,4 +1,4 @@
-Dernière mise à jour : 7 décembre 2026. Le code du lot `.26` reste validé sur `710736c3acf566dfccec54969634ee3daece5234` : contrôles V3 366/366, vente rapide 13/13, simulation Apps Script 87/87 et navigateur 204/204. Le checkpoint documentaire `780c717f9e2cf33d1c657354865abd1d1add424a` a relancé CI; trois workflows sont verts, le navigateur `47717728687` a obtenu 201/204, car son scénario d'accueil avait une journée fixe au 6 décembre alors que le runner était déjà au 7 décembre en Europe/Paris; `#todayRevenue` affichait `—`. Un premier correctif avec horloge figée a perturbé l'authentification simulée. Le test utilise maintenant la date courante Europe/Paris, deux journées dynamiques et un fuseau de navigateur explicite. Le rerun de ce correctif reste à inscrire. Les vérifications Cloudflare en lecture seule confirment Worker `lugdurum-api-v3-dev` à 100 % sur `.24`, D1 `lugdurum-v3-dev` au schéma `0004` avec 37 tables applicatives et les bindings `DB`, `ENVIRONMENT`, `CORS_ORIGINS`, `AUTH_SECRET`. Aucun flag d'écriture ni binding SumUp; aucun déploiement Worker/D1 ni vente synthétique D1 pour `.26`; production inchangée et PR #78 en brouillon.
+Dernière mise à jour : 7 décembre 2026. Lot `.26` validé sur le code et tests `1af96c348d759bd70f686b2060d8a9de1f729988` : contrôles V3 366/366 (`47734207336`), vente rapide 13/13 (`47734207362`), simulation Apps Script 87/87 (`47734207383`) et navigateur 204/204 (`47734207415`, WebKit iPhone, Chromium Android et desktop). Le navigateur utilise désormais des dates de journées calculées pour le jour courant et le lendemain en Europe/Paris, avec un fuseau Playwright explicite. Cela a corrigé le test d'accueil figé au 6 décembre qui échouait après le passage au 7 décembre. La PR #78 demeure en brouillon. Les vérifications Cloudflare en lecture seule confirment Worker `lugdurum-api-v3-dev` à 100 % sur `.24`, D1 `lugdurum-v3-dev` au schéma `0004` avec 37 tables applicatives et bindings `DB`, `ENVIRONMENT`, `CORS_ORIGINS`, `AUTH_SECRET`. Aucun flag d'écriture ni binding SumUp; aucun déploiement Worker/D1 ni vente synthétique D1 pour `.26`; production inchangée.
 ## Instructions permanentes de mission
 
 - Terminer la migration complète V2 → V3 vers IndexedDB, Worker et D1, sans perte fonctionnelle, avec un coût mensuel de 0 €.
@@ -189,14 +189,14 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
   navigateur `47710376014`, 204/204. La simulation Apps Script n'a pas écrit
   dans Sheets. L'exécuteur local est hors ligne; les validations proviennent
   de CI.
-- Le checkpoint documentaire `780c717` a ensuite relancé les workflows.
-  V3, vente rapide et Apps Script ont réussi; le navigateur `47717728687` a
-  eu 201/204. Trois échecs de `v3-home-preview` provenaient d'une journée
-  figée au 6 décembre alors que l'exécution était passée au 7 décembre en
-  heure de Paris; l'accueil affichait `—` pour le CA du jour. Une tentative
-  de figer l'horloge navigateur a perturbé le login simulé. Le test choisit
-  maintenant aujourd'hui et demain en `Europe/Paris`, avec un fuseau
-  Playwright explicite. Le rerun reste à inscrire.
+- Le checkpoint documentaire `780c717` a relancé les workflows et
+  exposé la date figée dans le test d'accueil. Une première tentative de
+  figer l'horloge a perturbé le login simulé. Le correctif final
+  `1af96c348d759bd70f686b2060d8a9de1f729988` calcule le jour courant et le
+  lendemain en `Europe/Paris` et fixe le fuseau Playwright. La matrice
+  navigateur `47734207415` réussit ensuite 204/204; les contrôles V3
+  `47734207336` réussissent 366/366, vente rapide `47734207362` 13/13 et
+  simulation Apps Script `47734207383` 87/87, sans écriture Sheets.
 - Suite : valider le chemin réel en développement avec un vendeur et une
   journée synthétiques, en ouvrant temporairement le seul gate de vente si
   nécessaire; vérifier idempotence, stock et absence d'écriture partielle,
