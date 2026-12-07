@@ -288,7 +288,27 @@ test.describe('reprise du shell V3 hors ligne', () => {
   await expect(page.locator('#v3StockPrepStatus')).toContainText('1 opération(s) en attente');
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
   await page.reload();
-  await signIn(page);
+  await expect(page.locator('#v3AuthPanel')).toBeVisible();
+  const userInput = page.locator('#v3AuthUserId');
+  const keyInput = page.locator('#v3AuthAccessKey');
+  await userInput.fill(adminId);
+  await keyInput.fill(accessKey);
+  const loginInputState = await page.evaluate(() => {
+    const userId = document.getElementById('v3AuthUserId')?.value || '';
+    const accessKey = document.getElementById('v3AuthAccessKey')?.value || '';
+    return {
+      userIdLength: userId.length,
+      keyLength: accessKey.length,
+      keyPatternValid: /^[A-Za-z0-9_-]{43}$/.test(accessKey),
+      userIdInputType: document.getElementById('v3AuthUserId')?.type || '',
+      keyInputType: document.getElementById('v3AuthAccessKey')?.type || '',
+      formHidden: document.getElementById('v3AuthForm')?.hidden
+    };
+  });
+  console.log('STOCK_PREPARATION_RELOAD_LOGIN_INPUT=' + JSON.stringify(loginInputState));
+  await expect(userInput).toHaveValue(adminId);
+  await expect(keyInput).toHaveValue(accessKey);
+  await page.locator('#v3AuthSubmit').click();
   try {
     await expect(page.locator('#v3StockPrepApp')).toBeVisible({ timeout: 8000 });
   } catch (error) {
@@ -317,7 +337,7 @@ test.describe('reprise du shell V3 hors ligne', () => {
       };
     });
     console.log('STOCK_PREPARATION_RELOAD_DIAGNOSTIC=' + JSON.stringify({
-      pageState, pageErrors, requests: mock.calls
+      loginInputState, pageState, pageErrors, requests: mock.calls
     }));
     throw error;
   }
