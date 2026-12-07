@@ -25,6 +25,18 @@
   }
 })();
 </script>
+<script>
+(() => {
+  if (!window.LugdurumV3Config || !("serviceWorker" in navigator)) return;
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js?v=v3-closure-shell-1", {
+      updateViaCache: "none"
+    }).catch(() => {
+      // Le parcours en ligne reste disponible si le navigateur refuse le service worker.
+    });
+  }, { once: true });
+})();
+</script>
 <script src="./lugdurum-storage-v3.js?v=2" defer></script>
 <script src="./lugdurum-v3-auth.js?v=2" defer></script>
 <script src="./lugdurum-api.js?v=31" defer></script>
