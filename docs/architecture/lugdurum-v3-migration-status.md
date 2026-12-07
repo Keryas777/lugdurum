@@ -14,7 +14,8 @@ PR #78 est ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-in
 ## Vérifications récentes
 
 - Contrôles de migration run `47812360691` : **377/377 tests**, health HTTP 200, `environment=development`, Worker `.31`, schéma D1 `0005`, base prête.
-- Run navigateur `47812360697` encore **en cours** au dernier contrôle; ne pas déclarer .42 validé avant le résultat. Vente rapide `47812360749` et simulation Apps Script `47812360815` réussies.
+- Run navigateur `47812360697` terminé : **239 réussites, 1 échec** sur 240 scénarios. Les trois scénarios Clients passent sur Chromium Android et desktop; sur WebKit, l'enregistrement local a tenté l'appel Worker après l'installation du service worker, et le token synthétique a été refusé (`invalid_token`). La requête n'a rien écrit; elle n'a pas reçu le mock de test. Correction : limiter `serviceWorkers: allow` au scénario PWA hors ligne; le nouveau run `47813771995` est en cours.
+- Vente rapide `47812360749` et simulation Apps Script `47812360815` de la première exécution étaient réussies.
 - Smoke lecture seule `47812360734` vert; vérifier ses logs avant d'en conclure une authentification réelle (les runs précédents ignoraient le login lorsque les secrets synthétiques n'étaient pas configurés).
 - Cloudflare relu via la connexion `lugdurum@gmail.com` uniquement, compte `e2d01eb15dd9753c10ea381c46421cb6`. Worker `lugdurum-api-v3-dev`, dernier déploiement `9f4e45dc-4218-4bb4-86eb-2fcc38f95252`, 100 %, créé le 7 décembre à 12:23 heure de Paris. Bindings présents : `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT`; aucune variable/gate `CLIENTS_WRITE_ENABLED`.
 - D1 `lugdurum-v3-dev` : 38 tables, version `0005`. SELECT uniquement dans cette reprise : clients = 0, commandes = 0, documents = 0, `rows_written=0`, `changed_db=false`.
