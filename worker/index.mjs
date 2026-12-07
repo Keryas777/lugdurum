@@ -4,7 +4,7 @@ import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
 import { readDashboardSummary, readDashboardDetails } from "./dashboard-summary.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.37";
+const API_VERSION = "lugdurum-api-v3-dev.38";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -19,6 +19,8 @@ const MAX_EVENT_PLAN_BYTES = 256 * 1024;
 const MAX_EVENT_PLAN_DAYS = 100;
 const MAX_PAYMENT_ATTEMPT_BYTES = 8 * 1024;
 const MAX_SUMUP_VERIFICATIONS = 12;
+const MAX_IMPORT_BATCH_BYTES = 256 * 1024;
+const MAX_IMPORT_BATCH_ROWS = 50;
 const TABLE_NAMES = Object.freeze([
   "utilisateurs", "catalogue", "offres_vente", "inscriptions_evenements",
   "missions_vente", "missions_stock", "journees_vente", "mouvements_stock",
@@ -3928,7 +3930,218 @@ async function saveProOrderActivityBundle(request, env, authUser) {
   }
 }
 
-export async function handleRequest(request, env = {}) {
+export 
+function validateImportBatch(body) {
+  const importId = String(body?.import_id || "").trim();
+  const sourceName = String(body?.source_name || "").trim();
+  const sourceRevision = body?.source_revision == null ? null : String(body.source_revision);
+  const tableName = String(body?.table || "");
+  const batchIndex = Number(body?.batch_index);
+  const totalBatches = Number(body?.total_batches);
+  const batchId = String(body?.batch_id || "").trim();
+  const definition = SOURCE_TABLES[tableName];
+  if (!/^[A-Za-z0-9._:-]{1,128}$/.test(importId)) throw new TypeError("invalid_import_id");
+  if (!sourceName || sourceName.length > 100 || /[\u0000-\u001f]/.test(sourceName)) throw new TypeError("invalid_source_name");
+  if (sourceRevision !== null && (sourceRevision.length > 200 || /[\u0000-\u001f]/.test(sourceRevision))) {
+    throw new TypeError("invalid_source_revision");
+  }
+  if (!definition || !Array.isArray(definition.columns) || !definition.columns.length) throw new TypeError("invalid_import_table");
+  if (!Number.isSafeInteger(batchIndex) || batchIndex < 0 || !Number.isSafeInteger(totalBatches) ||
+      totalBatches < 1 || totalBatches > 10000 || batchIndex >= totalBatches) {
+    throw new TypeError("invalid_import_batch_index");
+  }
+  if (batchId !== tableName + ":" + batchIndex || !/^[A-Za-z0-9._:-]{1,128}$/.test(batchId)) {
+    throw new TypeError("invalid_import_batch_id");
+  }
+  if (!Array.isArray(body.records) || body.records.length < 1 || body.records.length > MAX_IMPORT_BATCH_ROWS) {
+    throw new TypeError("invalid_import_batch_rows");
+  }
+  const expectedFields = [...definition.columns];
+  if (!definition.keyField) expectedFields.push("_source_record_key");
+  const expectedKeys = new Set([...expectedFields, "_source_row_number", "_source_values_json"]);
+  const seenKeys = new Set();
+  const seenRows = new Set();
+  const records = body.records.map((entry) => {
+    const rowNumber = Number(entry?.source_row_number);
+    const record = entry?.record;
+    if (!Number.isSafeInteger(rowNumber) || rowNumber < 1 || !record || typeof record !== "object" ||
+        Array.isArray(record)) throw new TypeError("invalid_import_record");
+    const keys = Object.keys(record);
+    if (keys.length !== expectedKeys.size || keys.some((key) => !expectedKeys.has(key))) {
+      throw new TypeError("invalid_import_record_columns");
+    }
+    if (Number(record._source_row_number) !== rowNumber || seenRows.has(rowNumber)) {
+      throw new TypeError("invalid_import_source_row");
+    }
+    seenRows.add(rowNumber);
+    for (const field of expectedFields) {
+      const value = record[field];
+      if (value !== null && value !== undefined &&
+          !["string", "number", "boolean"].includes(typeof value)) throw new TypeError("invalid_import_cell");
+      if (typeof value === "number" && !Number.isFinite(value)) throw new TypeError("invalid_import_cell");
+    }
+    const keyField = definition.keyField || "_source_record_key";
+    const keyValue = String(record[keyField] || "").trim();
+    if (!keyValue || seenKeys.has(keyValue)) throw new TypeError("invalid_import_record_key");
+    seenKeys.add(keyValue);
+    if (typeof record._source_values_json !== "string" || record._source_values_json.length > 64 * 1024) {
+      throw new TypeError("invalid_import_source_values");
+    }
+    let sourceValues;
+    try { sourceValues = JSON.parse(record._source_values_json); }
+    catch { throw new TypeError("invalid_import_source_values"); }
+    if (!sourceValues || !Array.isArray(sourceValues.headers) || !Array.isArray(sourceValues.values) ||
+        sourceValues.headers.length !== sourceValues.values.length || sourceValues.headers.length > 200) {
+      throw new TypeError("invalid_import_source_values");
+    }
+    return { sourceRowNumber: rowNumber, record };
+  });
+  return {
+    importId, sourceName, sourceRevision, tableName, definition,
+    batchId, batchIndex, totalBatches, records
+  };
+}
+
+async function readImportStatus(url, env, authUser) {
+  if (authUser.role !== "admin") return json({ ok: false, error: "admin_required" }, 403);
+  if (!env.DB) return json({ ok: false, error: "d1_binding_unavailable" }, 503);
+  const importId = String(url.searchParams.get("import_id") || "").trim();
+  if (!/^[A-Za-z0-9._:-]{1,128}$/.test(importId)) return json({ ok: false, error: "invalid_import_id" }, 400);
+  try {
+    const run = await env.DB.prepare(
+      "SELECT import_id, source_name, source_revision, status, started_at, completed_at, report_json " +
+      "FROM import_runs WHERE import_id = ? LIMIT 1"
+    ).bind(importId).first();
+    if (!run) return json({ ok: true, import: null, batches: [] });
+    const result = await env.DB.prepare(
+      "SELECT table_name, batch_index, row_count, expected_batch_count, created_at " +
+      "FROM import_batch_receipts WHERE import_id = ? ORDER BY table_name, batch_index"
+    ).bind(importId).all();
+    return json({ ok: true, import: run, batches: result.results || [] });
+  } catch {
+    return json({ ok: false, error: "import_status_unavailable" }, 503);
+  }
+}
+
+async function applyImportBatch(request, env, authUser) {
+  if (env.ENVIRONMENT !== "development" || env.IMPORT_WRITE_ENABLED !== "true") {
+    return json({ ok: false, error: "import_write_disabled" }, 503);
+  }
+  if (authUser.role !== "admin") return json({ ok: false, error: "admin_required" }, 403);
+  if (!env.DB || typeof env.DB.batch !== "function") return json({ ok: false, error: "d1_batch_unavailable" }, 503);
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_IMPORT_BATCH_BYTES) {
+    return json({ ok: false, error: "payload_too_large" }, 413);
+  }
+  let body;
+  try { body = JSON.parse(rawBody); }
+  catch { return json({ ok: false, error: "invalid_json" }, 400); }
+  let batch;
+  try { batch = validateImportBatch(body); }
+  catch (error) { return json({ ok: false, error: String(error?.message || "invalid_import_batch").split(":")[0] }, 400); }
+
+  const manifest = JSON.stringify({ expected_batches: batch.totalBatches });
+  const now = new Date().toISOString();
+  const payloadFingerprint = await sha256(JSON.stringify(canonicalize({
+    import_id: batch.importId, source_name: batch.sourceName, source_revision: batch.sourceRevision,
+    table: batch.tableName, batch_id: batch.batchId, batch_index: batch.batchIndex,
+    total_batches: batch.totalBatches, records: batch.records
+  })));
+  try {
+    const existingReceipt = await env.DB.prepare(
+      "SELECT payload_fingerprint, row_count, expected_batch_count FROM import_batch_receipts " +
+      "WHERE import_id = ? AND batch_id = ? LIMIT 1"
+    ).bind(batch.importId, batch.batchId).first();
+    if (existingReceipt) {
+      if (existingReceipt.payload_fingerprint !== payloadFingerprint ||
+          Number(existingReceipt.row_count) !== batch.records.length ||
+          Number(existingReceipt.expected_batch_count) !== batch.totalBatches) {
+        return json({ ok: false, error: "import_batch_replay_conflict" }, 409);
+      }
+      const run = await env.DB.prepare(
+        "SELECT status FROM import_runs WHERE import_id = ? LIMIT 1"
+      ).bind(batch.importId).first();
+      return json({ ok: true, replayed: true, status: run?.status || "running" });
+    }
+    const run = await env.DB.prepare(
+      "SELECT source_name, source_revision, status, report_json FROM import_runs WHERE import_id = ? LIMIT 1"
+    ).bind(batch.importId).first();
+    if (run && (run.source_name !== batch.sourceName || run.source_revision !== batch.sourceRevision ||
+        run.report_json !== manifest || run.status !== "running")) {
+      return json({ ok: false, error: "import_manifest_conflict" }, 409);
+    }
+
+    const keyField = batch.definition.keyField || "_source_record_key";
+    const ids = batch.records.map((item) => String(item.record[keyField]));
+    const placeholders = ids.map(() => "?").join(", ");
+    const collisions = await env.DB.prepare(
+      "SELECT " + quoteIdentifier(keyField) + " AS record_key FROM " + quoteIdentifier(batch.tableName) +
+      " WHERE " + quoteIdentifier(keyField) + " IN (" + placeholders + ") LIMIT 1"
+    ).bind(...ids).all();
+    if ((collisions.results || []).length) return json({ ok: false, error: "import_key_conflict" }, 409);
+
+    const statements = [env.DB.prepare(
+      "INSERT OR IGNORE INTO import_runs " +
+      "(import_id, source_name, source_revision, status, started_at, report_json) " +
+      "SELECT ?, ?, ?, 'running', ?, ? WHERE NOT EXISTS " +
+      "(SELECT 1 FROM import_runs WHERE import_id = ?)"
+    ).bind(batch.importId, batch.sourceName, batch.sourceRevision, now, manifest, batch.importId)];
+    const runGuard = "EXISTS (SELECT 1 FROM import_runs WHERE import_id = ? AND source_name = ? " +
+      "AND source_revision IS ? AND status = 'running' AND report_json = ?) " +
+      "AND NOT EXISTS (SELECT 1 FROM import_batch_receipts WHERE import_id = ? AND batch_id = ?)";
+    for (const item of batch.records) {
+      const insertFields = [...batch.definition.columns];
+      if (!batch.definition.keyField) insertFields.push("_source_record_key");
+      insertFields.push("_source_row_number", "_source_values_json", "_source_import_id", "_revision");
+      const values = [...batch.definition.columns.map((field) => item.record[field] ?? null)];
+      if (!batch.definition.keyField) values.push(item.record._source_record_key);
+      values.push(item.sourceRowNumber, item.record._source_values_json, batch.importId, 1);
+      const placeholdersForRow = values.map(() => "?").join(", ");
+      statements.push(env.DB.prepare(
+        "INSERT INTO " + quoteIdentifier(batch.tableName) + " (" +
+        insertFields.map(quoteIdentifier).join(", ") + ") SELECT " + placeholdersForRow +
+        " WHERE " + runGuard
+      ).bind(...values, batch.importId, batch.sourceName, batch.sourceRevision, manifest, batch.importId, batch.batchId));
+    }
+    statements.push(env.DB.prepare(
+      "INSERT INTO import_batch_receipts " +
+      "(import_id, batch_id, table_name, batch_index, payload_fingerprint, row_count, expected_batch_count, created_at) " +
+      "SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE " + runGuard
+    ).bind(batch.importId, batch.batchId, batch.tableName, batch.batchIndex, payloadFingerprint,
+      batch.records.length, batch.totalBatches, now, batch.importId, batch.sourceName,
+      batch.sourceRevision, manifest, batch.importId, batch.batchId));
+    statements.push(env.DB.prepare(
+      "UPDATE import_runs SET status = 'complete', completed_at = ?, report_json = json_set(report_json, '$.completed_at', ?) " +
+      "WHERE import_id = ? AND status = 'running' AND " +
+      "(SELECT count(*) FROM import_batch_receipts WHERE import_id = ?) = ?"
+    ).bind(now, now, batch.importId, batch.importId, batch.totalBatches));
+    await env.DB.batch(statements);
+    const receipt = await env.DB.prepare(
+      "SELECT payload_fingerprint, row_count, expected_batch_count FROM import_batch_receipts " +
+      "WHERE import_id = ? AND batch_id = ? LIMIT 1"
+    ).bind(batch.importId, batch.batchId).first();
+    if (!receipt || receipt.payload_fingerprint !== payloadFingerprint) {
+      return json({ ok: false, error: "import_batch_not_applied" }, 409);
+    }
+    const status = await env.DB.prepare(
+      "SELECT status FROM import_runs WHERE import_id = ? LIMIT 1"
+    ).bind(batch.importId).first();
+    const receiptCount = await env.DB.prepare(
+      "SELECT count(*) AS count FROM import_batch_receipts WHERE import_id = ?"
+    ).bind(batch.importId).first();
+    return json({
+      ok: true, replayed: false, status: status?.status || "running",
+      applied_rows: batch.records.length, completed_batches: Number(receiptCount?.count) || 0,
+      expected_batches: batch.totalBatches
+    });
+  } catch (error) {
+    const message = String(error?.message || "");
+    if (/unique|constraint/i.test(message)) return json({ ok: false, error: "import_key_conflict" }, 409);
+    return json({ ok: false, error: "import_batch_write_failed" }, 503);
+  }
+}
+
+async function handleRequest(request, env = {}) {
   const url = new URL(request.url);
   if (request.method === "OPTIONS") {
     return withCors(request, env, new Response(null, { status: 204 }));
@@ -4007,6 +4220,10 @@ export async function handleRequest(request, env = {}) {
     response = await verifySumupPaymentAttempt(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/payments/cancellations") {
     response = await createSumupPaymentCancellation(request, env, databaseUser.user);
+  } else if (request.method === "GET" && url.pathname === "/api/v3/admin/import/status") {
+    response = await readImportStatus(url, env, databaseUser.user);
+  } else if (request.method === "POST" && url.pathname === "/api/v3/admin/import/batches") {
+    response = await applyImportBatch(request, env, databaseUser.user);
   } else {
     response = json({ ok: false, error: "route_not_migrated" }, 501);
   }
