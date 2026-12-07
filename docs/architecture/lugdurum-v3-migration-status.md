@@ -449,8 +449,19 @@ Les seules lectures de production effectuées pour ce jalon sont les métadonné
 - Écart restant de parité .44b : V2 permet la création d'un nouveau client dans ce formulaire. V3 exige encore un client déjà synchronisé. À traiter au prochain lot sans ouvrir les gates; garder la dépendance client → commande explicite et la reprise offline.
 - Aucun changement de production, Google Sheets, Apps Script, main ou D1 métier; aucun paiement ni coût.
 
-## Reprise autonome — prochain jalon
+## Lot .44c — création inline de client et dépendance de synchronisation (code en préparation, validations à exécuter)
 
-1. .44c : permettre la création d'un client depuis le dépôt-vente, avec les colonnes V2 exactes, persistance locale, opérations client/commande séquencées et résolution de révision avant l'envoi de la commande; couvrir doublon SIRET, mode offline, reprise après reload et refus vendeur. Le gate `CLIENTS_WRITE_ENABLED` reste absent.
-2. Continuer les domaines non migrés de la matrice, en priorité recettes/cuvées/ingrédients/matières premières, puis import/réconciliation V2→D1, parcours évènement/journée/missions, écritures de frais/clôture/vente et documents. Conserver les gates métier fermés.
-3. Après chaque lot, mettre à jour la matrice, ce journal, le contrat API et le corps de PR #78. Aucun merge ni publication production; seules la préproduction de développement et les données synthétiques sont autorisées.
+- La page dépôt-vente réutilise les 19 colonnes exactes de `clients`, avec les valeurs `type_client` et `statut` de l'écran Clients V3. L'identifiant frontend suit le format existant `CLI_<UUID>`; un SIRET normalisé détecte un client déjà présent dans le cache et réutilise sa fiche au lieu d'en créer une seconde.
+- Le client neuf est persisté en IndexedDB comme `client.upsert`; l'activité dépôt est écrite avec `depends_on_operation_id` et une révision locale client à 0. Cette dépendance est validée dans une transaction IndexedDB et reste locale au navigateur.
+- Le client n'est pas synchronisé implicitement au moment de l'enregistrement du dépôt. Une reprise explicite tente le client d'abord; tant que celui-ci n'est pas confirmé, aucune requête d'activité dépôt n'est envoyée. Après confirmation, le module de synchronisation prend la révision réellement relue dans IndexedDB au lieu de transmettre le 0 enregistré à l'origine.
+- Les tests ajoutés couvrent la création inline, le SIRET déjà connu, le client en attente de confirmation, la conservation après rechargement hors ligne et le blocage du vendeur. Les suites CI de ce candidat restent à exécuter; aucun résultat de test .44c n'est encore acquis.
+- Vérification réelle avant ce lot : branche à `a5bcd8fdd14e7acfd65a4d3793fd82ab22c5ad17`; Worker `lugdurum-api-v3-dev` .34 actif à 100 % (déploiement `81e4f9be-6cb6-463c-acd3-63a2b0bbb4df`, version `3727cc2e-fba7-47c9-89ec-cd65b2963c81)); `ENVIRONMENT=development`, D1 `lugdurum-v3-dev`, gate client absent. Les lectures D1 `schema_versions` montrent 0001–0005; SQLite contient 38 tables applicatives hors table Cloudflare `_cf_KV`. Les comptes des commandes pro, lignes, documents et opérations `pro-order.activity` sont à 0; les requêtes ont `rows_written=0` et `changed_db=false`.
+- Aucun changement du Worker, du schéma/D1, de `main`, de la production, de Sheets ou d'Apps Script; aucun paiement ni coût. PR #78 reste ouverte, en brouillon.
+
+## Reprise autonome — instruction à la prochaine session
+
+1. Lire ce journal, le contrat API, la matrice et la PR #78. Inspecter la tête réelle de `work/lugdurum-v3-indexeddb-d1`; ne pas repartir du SHA précédent si la branche a avancé.
+2. Exécuter les workflows CI déclenchés par le commit .44c. Corriger les échecs, puis noter le SHA exact et les résultats de suites avant de déclarer le lot validé. Les erreurs de smoke d'authentification ignorées faute de secrets synthétiques ne valent pas preuve de login.
+3. Garder `CLIENTS_WRITE_ENABLED`, `PRO_ORDERS_WRITE_ENABLED` et tous les autres gates métier fermés. Ne pas lancer de mutation métier D1 pour contourner ces garde-fous.
+4. Après .44c, prendre le prochain domaine incomplet de la matrice : recettes/cuvées/ingrédients/matières premières, import/réconciliation V2→D1, événements/journées/missions, frais/clôture/vente et documents. Continuer à couvrir offline, permissions, reprise et cohérence des révisions.
+5. Actualiser régulièrement ce journal, la matrice, le contrat API et le corps de PR #78. La PR reste en brouillon et non fusionnée; ne publier aucune production. Seule la validation humaine de mise en production est conservée.

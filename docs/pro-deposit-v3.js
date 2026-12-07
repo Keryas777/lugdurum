@@ -9,7 +9,7 @@
   const q = (selector) => document.querySelector(selector);
   const state = {
     storage: null, clients: [], products: [], offers: [], orders: [], orderLines: [],
-    inputs: Object.create(null), global20Deposits: Object.create(null), mode20: 'global', amountTouched: false, busy: false
+    inputs: Object.create(null), global20Deposits: Object.create(null), operations: [], mode20: 'global', newClientMode: false, newClientDraftId: '', newClientDraftSignature: '', amountTouched: false, busy: false
   };
   const clean = (value) => String(value == null ? '' : value).trim();
   const nowIso = () => new Date().toISOString();
@@ -59,18 +59,20 @@
     const session = window.LugdurumV3Auth?.getSession?.();
     if (!enabled || !session || session.user?.role !== 'admin' || !state.storage) return;
     try {
-      const [clients, products, offers, orders, orderLines] = await Promise.all([
+      const [clients, products, offers, orders, orderLines, operations] = await Promise.all([
         state.storage.getAll('clients', { limit: 5000 }),
         state.storage.getAll('catalogue', { limit: 5000 }),
         state.storage.getAll('offres_vente', { limit: 1000 }),
         state.storage.getAll('commandes_pro', { limit: 5000 }),
-        state.storage.getAll('commandes_pro_lignes', { limit: 10000 })
+        state.storage.getAll('commandes_pro_lignes', { limit: 10000 }),
+        state.storage.getAll('pending_operations', { limit: 5000 })
       ]);
       state.clients = clients || [];
       state.products = products || [];
       state.offers = offers || [];
       state.orders = orders || [];
       state.orderLines = orderLines || [];
+      state.operations = operations || [];
       if (!state.offers.length && navigator.onLine !== false && !state.offersLoaded) {
         state.offersLoaded = true;
         try {
@@ -85,6 +87,7 @@
         } catch {}
       }
       renderClients();
+      renderPendingActivity();
       renderLines();
       renderTotals();
     } catch (error) {
@@ -109,9 +112,59 @@
       select.append(option);
     });
     if (prior && Array.from(select.options).some((option) => option.value === prior)) select.value = prior;
+    select.disabled = state.newClientMode;
+    select.required = !state.newClientMode;
+    const toggle = q('#proActivityNewClientToggle');
+    if (toggle) {
+      toggle.textContent = state.newClientMode ? 'Choisir un client synchronisé' : 'Créer un nouveau client';
+      toggle.setAttribute('aria-expanded', String(state.newClientMode));
+    }
+    const panel = q('#proActivityNewClientPanel');
+    if (panel) panel.hidden = !state.newClientMode;
+    const commercialName = q('#proActivityClientCommercialName');
+    if (commercialName) commercialName.required = state.newClientMode;
   };
 
-  const selectedClientId = () => clean(q('#proActivityClient')?.value);
+  const clientDraft = () => {
+    const commercial = clean(q('#proActivityClientCommercialName')?.value);
+    const legal = clean(q('#proActivityClientLegalName')?.value);
+    const name = commercial || legal;
+    const rawSiret = clean(q('#proActivityClientSiret')?.value);
+    if (!name) return null;
+    const signature = [
+      rawSiret.replace(/\D/g, ''),
+      commercial.toLocaleLowerCase('fr-FR'),
+      legal.toLocaleLowerCase('fr-FR')
+    ].join('|');
+    if (!state.newClientDraftId || state.newClientDraftSignature !== signature) {
+      state.newClientDraftId = 'CLI_' + randomUuid();
+      state.newClientDraftSignature = signature;
+    }
+    const timestamp = nowIso();
+    return {
+      client_id: state.newClientDraftId,
+      type_client: clean(q('#proActivityClientType')?.value || 'caviste'),
+      nom_commercial: commercial || legal,
+      raison_sociale: legal,
+      siren: clean(q('#proActivityClientSiren')?.value),
+      siret: rawSiret,
+      email: clean(q('#proActivityClientEmail')?.value),
+      telephone: clean(q('#proActivityClientPhone')?.value),
+      adresse: clean(q('#proActivityClientAddress')?.value),
+      code_postal: clean(q('#proActivityClientZip')?.value),
+      ville: clean(q('#proActivityClientCity')?.value),
+      contact_nom: clean(q('#proActivityClientContact')?.value),
+      statut: clean(q('#proActivityClientStatus')?.value || 'client_actif'),
+      conditions_paiement: clean(q('#proActivityClientPaymentTerms')?.value),
+      remise_habituelle: clean(q('#proActivityClientDiscount')?.value),
+      source_contact: clean(q('#proActivityClientSource')?.value),
+      note: clean(q('#proActivityClientNote')?.value),
+      created_at: timestamp,
+      updated_at: timestamp
+    };
+  };
+  const selectedClientId = () => state.newClientMode
+    ? (clientDraft()?.client_id || '__NEW_CLIENT__') : clean(q('#proActivityClient')?.value);
   const clientOrders = () => {
     const id = selectedClientId();
     const validIds = new Set(state.orders.filter((order) => String(order.client_id) === id &&
@@ -396,12 +449,124 @@
     return sync.syncOnce({ operationId });
   };
 
+  const renderPendingActivity = () => {
+    const host = q('#proActivityPending');
+    if (!host) return;
+    host.replaceChildren();
+    const rows = state.operations.filter((operation) => operation.type === 'pro-order.activity' &&
+      operation.state !== 'confirmed').sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+    rows.slice(0, 30).forEach((operation) => {
+      const card = document.createElement('article');
+      card.className = 'v3ProActivityPendingCard';
+      const command = operation.payload?.commande || {};
+      const client = state.clients.find((row) => String(row.client_id) === String(command.client_id));
+      const title = document.createElement('strong');
+      title.textContent = clientName(client || { client_id: command.client_id }) + ' · ' + clean(command.date_commande);
+      const detail = document.createElement('p');
+      detail.textContent = 'Vendu ' + (operation.payload?.lignes || []).reduce((sum, line) => sum + Number(line.quantite_vendue || 0), 0) +
+        ' · Réassorti ' + (operation.payload?.lignes || []).reduce((sum, line) => sum + Number(line.quantite_deposee || 0), 0) +
+        ' · Non confirmé dans D1';
+      const status = document.createElement('p');
+      status.textContent = operation.state === 'needs_intervention'
+        ? 'À reprendre · ' + (clean(operation.last_error) || 'synchronisation en attente')
+        : operation.state === 'retry' ? 'Nouvelle tentative disponible' : 'En attente de synchronisation';
+      card.append(title, detail, status);
+      if (operation.depends_on_operation_id) {
+        const clientPending = state.operations.find((row) => row.operation_id === operation.depends_on_operation_id &&
+          row.type === 'client.upsert' && row.state !== 'confirmed');
+        if (clientPending) {
+          const dependency = document.createElement('p');
+          dependency.textContent = 'La fiche client doit être confirmée avant le dépôt.';
+          card.append(dependency);
+        }
+      }
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'v3SaleButton ghost';
+      button.dataset.retryActivity = operation.operation_id;
+      button.textContent = operation.depends_on_operation_id ? 'Confirmer le client puis réessayer' : 'Réessayer';
+      button.disabled = navigator.onLine === false || Boolean(currentSession()?.offline);
+      card.append(button);
+      host.append(card);
+    });
+  };
+
+  const retryActivity = async (operationId) => {
+    const session = currentSession();
+    if (!session || session.user?.role !== 'admin') throw new Error('Une session administrateur est requise.');
+    if (session.offline || navigator.onLine === false) {
+      setStatus('Reconnecte-toi pour reprendre la synchronisation.', 'pending');
+      return;
+    }
+    const operation = await state.storage.get('pending_operations', operationId);
+    if (!operation || operation.type !== 'pro-order.activity') throw new Error('Opération de dépôt inconnue.');
+    const clientId = String(operation.payload?.commande?.client_id || '');
+    if (operation.depends_on_operation_id) {
+      let client = await state.storage.get('clients', clientId);
+      if (!isSyncedClient(client)) {
+        const clientOperation = await state.storage.get('pending_operations', operation.depends_on_operation_id);
+        if (clientOperation && clientOperation.type === 'client.upsert' && clientOperation.state !== 'confirmed') {
+          await state.storage.updateOperation(clientOperation.operation_id, {
+            state: 'pending', last_error: '', needs_intervention_at: '', claimed_by: '', lease_until: '', next_attempt_at: nowIso()
+          });
+          await syncOne(clientOperation.operation_id);
+          client = await state.storage.get('clients', clientId);
+        }
+      }
+      if (!isSyncedClient(client)) {
+        setStatus('Le client n’est pas encore confirmé dans D1. Le dépôt reste conservé dans IndexedDB.', 'pending');
+        await loadSnapshot();
+        return;
+      }
+    }
+    await state.storage.updateOperation(operationId, {
+      state: 'pending', last_error: '', needs_intervention_at: '', claimed_by: '', lease_until: '', next_attempt_at: nowIso()
+    });
+    const result = await syncOne(operationId);
+    const item = result.results?.find((row) => row.operation_id === operationId);
+    await loadSnapshot();
+    if (item?.state === 'confirmed') setStatus('Opération confirmée par le Worker.', 'success');
+    else setStatus('Opération gardée dans IndexedDB; non confirmée dans D1' +
+      (clean(item?.error) ? ' (' + clean(item.error) + ')' : '') + '.', 'pending');
+  };
+
   const save = async () => {
     const session = window.LugdurumV3Auth?.getSession?.();
     if (!session || session.user?.role !== 'admin') throw new Error('Une session administrateur est requise.');
-    const client = state.clients.find((row) => String(row.client_id) === selectedClientId());
-    if (!client || !isSyncedClient(client)) throw new Error('Choisis un client déjà confirmé dans D1.');
-    const clientRevision = Number(client._server_revision);
+    let client = null, clientOperationId = '', clientPending = false, newClientDraft = null;
+    if (state.newClientMode) {
+      const draft = clientDraft();
+      if (!clean(q('#proActivityClientCommercialName')?.value) || !draft?.nom_commercial) {
+        throw new Error('Indique le nom commercial du nouveau client.');
+      }
+      const siretDigits = draft.siret.replace(/\D/g, '');
+      const existingBySiret = siretDigits
+        ? state.clients.find((row) => String(row.siret || '').replace(/\D/g, '') === siretDigits) : null;
+      const existingById = state.clients.find((row) => String(row.client_id) === draft.client_id);
+      const existing = existingBySiret || existingById;
+      client = existing || draft;
+      if (existing && isSyncedClient(existing)) {
+        state.newClientMode = false;
+        q('#proActivityClient').value = String(existing.client_id);
+        renderClients();
+      } else if (existing) {
+        const pendingClientOperation = state.operations.find((row) => row.type === 'client.upsert' &&
+          String(row.payload?.client?.client_id) === String(existing.client_id) && row.state !== 'confirmed');
+        if (!pendingClientOperation) {
+          throw new Error('La fiche client existe en attente, mais son opération de synchronisation est introuvable.');
+        }
+        clientOperationId = String(pendingClientOperation.operation_id);
+        clientPending = true;
+      } else {
+        newClientDraft = draft;
+      }
+    } else {
+      client = state.clients.find((row) => String(row.client_id) === selectedClientId());
+      if (!client || !isSyncedClient(client)) {
+        throw new Error('Choisis un client déjà confirmé dans D1, ou crée sa fiche dans ce formulaire.');
+      }
+    }
+    if (!client) throw new Error('Choisis un client ou renseigne le nouveau client.');
     const orderDate = clean(q('#proActivityDate').value);
     const deliveryDate = clean(q('#proActivityDeliveryDate').value || orderDate);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(orderDate) || !/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate)) {
@@ -409,6 +574,27 @@
     }
     const result = calculate();
     if (!result.ok) throw new Error(result.error);
+    if (newClientDraft) {
+      const operationId = 'client:' + newClientDraft.client_id + ':' + randomUuid();
+      const clientTimestamp = nowIso();
+      const safeClient = { ...newClientDraft, updated_at: clientTimestamp };
+      const clientOperation = {
+        operation_id: operationId, type: 'client.upsert',
+        payload: { client: safeClient, expected_revision: 0 },
+        user_id: String(session.user.user_id || ''), state: 'pending', attempts: 0,
+        created_at: clientTimestamp, next_attempt_at: clientTimestamp
+      };
+      await state.storage.persistEntityOperation('clients', safeClient, clientOperation);
+      client = { ...safeClient, _server_revision: 0, _v3_sync_state: 'pending' };
+      clientOperationId = operationId;
+      clientPending = true;
+      state.clients.push(client);
+      state.operations.push(clientOperation);
+    }
+    const clientRevision = Number(client._server_revision || 0);
+    if (clientRevision < 1 && !clientOperationId) {
+      throw new Error('Le client doit être confirmé dans D1 avant la synchronisation du dépôt.');
+    }
     const timestamp = nowIso();
     const uuid = randomUuid().replace(/-/g, '').toUpperCase();
     const orderId = 'CP_DEPOT_' + orderDate.replace(/-/g, '') + '_' + uuid;
@@ -458,6 +644,7 @@
     const operationId = 'op:pro-order-activity:' + randomUuid();
     const operation = {
       operation_id: operationId, type: 'pro-order.activity', user_id: String(session.user.user_id || ''),
+      ...(clientPending && clientOperationId ? { depends_on_operation_id: clientOperationId } : {}),
       state: 'pending', attempts: 0, created_at: timestamp, next_attempt_at: timestamp
     };
     await state.storage.persistProOrderActivityBundle({
@@ -466,7 +653,9 @@
     }, operation);
     window.dispatchEvent(new CustomEvent('lugdurum-v3-pro-activity-saved'));
     await loadSnapshot();
-    if (session.offline || navigator.onLine === false) {
+    if (clientPending) {
+      setStatus('Fiche client et opération conservées dans IndexedDB. Le dépôt attend la confirmation du client avant toute synchronisation.', 'pending');
+    } else if (session.offline || navigator.onLine === false) {
       setStatus('Opération enregistrée dans IndexedDB; aucune synchronisation hors ligne n’est tentée.', 'pending');
     } else {
       try {
@@ -499,7 +688,24 @@
     q('#proActivityDate').value = localDate();
     q('#proActivityDeliveryDate').value = localDate();
     q('#proActivityClient').addEventListener('change', () => {
+      state.newClientMode = false;
+      renderClients();
       state.inputs = Object.create(null); state.global20Deposits = Object.create(null); setStatus('', ''); renderLines(); renderTotals();
+    });
+    q('#proActivityNewClientToggle').addEventListener('click', () => {
+      const enteringNewClient = !state.newClientMode;
+      state.newClientMode = enteringNewClient;
+      if (enteringNewClient) q('#proActivityClient').value = '';
+      renderClients();
+      state.inputs = Object.create(null); state.global20Deposits = Object.create(null); setStatus('', ''); renderLines(); renderTotals();
+    });
+    q('#proActivityPending').addEventListener('click', async (event) => {
+      const button = event.target.closest('button[data-retry-activity]');
+      if (!button || button.disabled) return;
+      button.disabled = true;
+      try { await retryActivity(button.dataset.retryActivity); }
+      catch (error) { setStatus(error?.message || 'Nouvelle tentative impossible.', 'error'); }
+      finally { button.disabled = false; }
     });
     q('#proActivityType').addEventListener('change', () => { setStatus('', ''); renderTotals(); });
     q('#proActivity20Mode').addEventListener('change', () => {

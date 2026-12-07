@@ -200,13 +200,23 @@
             results.push(await recordIntervention(operation, "pro_order_activity_payload_incomplete"));
             continue;
           }
+          const client = typeof storage.get === "function"
+            ? await storage.get("clients", String(commande.client_id || "")) : null;
+          const clientRevision = Number(client?._server_revision || 0);
+          if (!client || clientRevision < 1 || client._v3_sync_state === "pending") {
+            results.push(await recordIntervention(operation, "pro_order_client_not_synced"));
+            continue;
+          }
           requestPath = "/api/v3/sync/pro-order-activities";
           requestBody = {
             operation_id: operation.operation_id,
             commande,
             lignes,
             document: operation.payload?.document || null,
-            expected_revisions: operation.payload?.expected_revisions || {}
+            expected_revisions: {
+              ...(operation.payload?.expected_revisions || {}),
+              client: clientRevision
+            }
           };
         } else {
           const inscription = operation.payload?.inscription;

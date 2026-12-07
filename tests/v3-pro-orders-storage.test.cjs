@@ -128,6 +128,42 @@ test('pro-order activity refuses sales exceeding cached customer stock before wr
   assert.equal((await storage.getAll('pending_operations')).length, 0);
 });
 
+test('new-client deposit activity is atomically linked to its pending client upsert', async () => {
+  const storage = makeStorage();
+  const clientId = 'CL_TEST_NEW_ACTIVITY';
+  const clientOperationId = 'client:' + clientId + ':TEST_OPERATION_001';
+  const client = {
+    client_id: clientId, type_client: 'caviste', nom_commercial: 'Cave nouvelle',
+    raison_sociale: '', siren: '', siret: '', email: '', telephone: '', adresse: '',
+    code_postal: '', ville: '', contact_nom: '', statut: 'client_actif',
+    conditions_paiement: '', remise_habituelle: '', source_contact: 'DEPOT_VENTE_REAPPRO',
+    note: '', created_at: '2026-12-07T10:00:00.000Z', updated_at: '2026-12-07T10:00:00.000Z'
+  };
+  const clientOperation = {
+    operation_id: clientOperationId, type: 'client.upsert',
+    payload: { client, expected_revision: 0 }, user_id: 'TEST_ADMIN', state: 'pending',
+    created_at: '2026-12-07T10:00:00.000Z'
+  };
+  await storage.persistEntityOperation('clients', client, clientOperation);
+  const bundle = activityBundle('NEW_CLIENT', { clientId, deposit: 2, amountCents: 0 });
+  bundle.expected_revisions.client = 0;
+  await assert.rejects(storage.persistProOrderActivityBundle(bundle, activityOperation('UNLINKED')),
+    /opération client préalable/i);
+  const operation = { ...activityOperation('NEW_CLIENT'), depends_on_operation_id: clientOperationId };
+  const saved = await storage.persistProOrderActivityBundle(bundle, operation);
+  assert.equal(saved.saved, true);
+  const [orders, lines, pending] = await Promise.all([
+    storage.getAll('commandes_pro'), storage.getAll('commandes_pro_lignes'),
+    storage.getAll('pending_operations')
+  ]);
+  assert.equal(orders.length, 1);
+  assert.equal(orders[0].client_id, clientId);
+  assert.equal(lines[0].quantite_deposee, 2);
+  const activity = pending.find((row) => row.type === 'pro-order.activity');
+  assert.equal(activity.depends_on_operation_id, clientOperationId);
+  assert.equal(activity.payload.expected_revisions.client, 0);
+});
+
 test('pro-order bundle validates its client revision and persists order, lines and document atomically', async () => {
   const storage = makeStorage();
   const bundle = orderBundle('001');

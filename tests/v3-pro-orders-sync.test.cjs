@@ -45,10 +45,13 @@ function makeActivityOperation() {
   };
 }
 
-function activityStorageFor(operation) {
+function activityStorageFor(operation, client = {
+  client_id: 'TEST_CLIENT_001', _server_revision: 4, _v3_sync_state: 'synced'
+}) {
   return {
     listPendingOperations: async () => [operation],
     claimOperation: async () => ({ claimed: true }),
+    get: async (store, key) => store === 'clients' && key === client.client_id ? client : undefined,
     updateOperation: async (id, update) => { operation.lastUpdate = update; },
     confirmOperation: async () => { throw new Error('generic confirmation must not run'); },
     confirmProOrderOperation: async () => { throw new Error('historical confirmation must not run'); },
@@ -79,7 +82,27 @@ test('pro-order activity sync uses its isolated endpoint and confirms a document
   const body = JSON.parse(requests[0].options.body);
   assert.equal(body.operation_id, operation.operation_id);
   assert.equal(body.document, null);
+  assert.equal(body.expected_revisions.client, 4);
   assert.equal(operation.confirmed.receipt.revisions.commande, 1);
+});
+
+test('pro-order activity waits for its pending client and never posts against revision zero', async () => {
+  const operation = makeActivityOperation();
+  operation.depends_on_operation_id = 'client:CL_NEW:TEST_OPERATION_001';
+  const storage = activityStorageFor(operation, {
+    client_id: 'TEST_CLIENT_001', _server_revision: 0, _v3_sync_state: 'pending'
+  });
+  const requests = [];
+  const sync = syncApi.create({
+    storage, baseUrl: 'https://dev.example',
+    getAccessToken: async () => 'synthetic-token',
+    now: () => new Date('2026-12-07T10:00:00.000Z'),
+    fetch: async (...args) => { requests.push(args); throw new Error('should not post'); }
+  });
+  const result = await sync.syncOnce({ operationId: operation.operation_id });
+  assert.equal(result.results[0].state, 'needs_intervention');
+  assert.equal(operation.lastUpdate.last_error, 'pro_order_client_not_synced');
+  assert.equal(requests.length, 0);
 });
 
 test('pro-order activity sync records its closed gate as a local intervention', async () => {

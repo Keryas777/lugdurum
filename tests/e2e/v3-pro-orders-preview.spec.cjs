@@ -54,7 +54,7 @@ const cors = {
   'access-control-max-age': '600', vary: 'Origin'
 };
 
-const mockPageNetwork = async (page, role = 'admin', includeOrders = false) => {
+const mockPageNetwork = async (page, role = 'admin', includeOrders = false, clientOverride = {}) => {
   const calls = [];
   await page.route('**/*', async (route) => {
     const origin = new URL(route.request().url()).origin;
@@ -87,7 +87,7 @@ const mockPageNetwork = async (page, role = 'admin', includeOrders = false) => {
       expect(request.headers().authorization).toBe('Bearer ' + accessToken);
       const table = url.searchParams.get('tables');
       const rowsByTable = {
-        clients: [client], catalogue: products, offresVente: offers,
+        clients: [{ ...client, ...clientOverride }], catalogue: products, offresVente: offers,
         commandesPro: includeOrders ? orders : [],
         commandesLignes: includeOrders ? orderLines : [],
         documents: includeOrders ? orderDocuments : []
@@ -97,6 +97,13 @@ const mockPageNetwork = async (page, role = 'admin', includeOrders = false) => {
       await route.fulfill({
         status: 200, headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'private, no-store' },
         body: JSON.stringify({ ok: true, [table]: rows, pagination: { [table]: { has_more: false, next_cursor: '' } } })
+      });
+      return;
+    }
+    if (url.pathname === '/api/v3/sync/clients') {
+      await route.fulfill({
+        status: 503, headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
+        body: JSON.stringify({ ok: false, error: 'client_write_disabled' })
       });
       return;
     }
@@ -331,6 +338,90 @@ test('pro-orders V3 réassortit les 20 cL par parfum en mode global', async ({ p
     call.pathname === '/api/v3/sync/pro-order-activities')).toHaveLength(1);
 });
 
+test('pro-orders V3 crée un client local et attend sa confirmation avant le dépôt', async ({ page }) => {
+  const calls = await mockPageNetwork(page);
+  await signIn(page);
+  await page.locator('#proActivityNewClientToggle').click();
+  await page.locator('#proActivityClientCommercialName').fill('Cave nouvelle synthétique');
+  await page.locator('#proActivityClientLegalName').fill('SAS Cave nouvelle');
+  await page.locator('#proActivityClientSiren').fill('123456789');
+  await page.locator('#proActivityClientSiret').fill('12345678901234');
+  await page.locator('#proActivityClientEmail').fill('cave@example.test');
+  const row = page.locator('#proActivityLines article.v3ActivityRow[data-sku="TEST_SKU_PRO_A"]');
+  await row.locator('input[data-field="deposit"]').fill('2');
+  await page.locator('#proActivitySave').click();
+  await expect(page.locator('#v3ProActivityStatus')).toContainText('Fiche client et opération conservées dans IndexedDB');
+
+  const local = await page.evaluate(async () => {
+    const storage = window.LugdurumStorageV3.create();
+    const [clients, orders, lines, operations] = await Promise.all([
+      storage.getAll('clients'), storage.getAll('commandes_pro'),
+      storage.getAll('commandes_pro_lignes'), storage.getAll('pending_operations')
+    ]);
+    return {
+      client: clients.find((row) => row.siret === '12345678901234'),
+      orders: orders.filter((row) => row.commande_id.includes('CP_DEPOT_')),
+      lines: lines.filter((row) => row.commande_id.includes('CP_DEPOT_')),
+      operations: operations.filter((row) => ['client.upsert', 'pro-order.activity'].includes(row.type))
+    };
+  });
+  expect(local.client.client_id).toMatch(/^CLI_[0-9a-f-]{36}$/i);
+  expect(local.client).toMatchObject({
+    nom_commercial: 'Cave nouvelle synthétique',
+    raison_sociale: 'SAS Cave nouvelle', siren: '123456789', email: 'cave@example.test',
+    _server_revision: 0, _v3_sync_state: 'pending'
+  });
+  expect(local.orders).toHaveLength(1);
+  expect(local.orders[0].client_id).toBe(local.client.client_id);
+  expect(local.lines).toHaveLength(1);
+  expect(local.lines[0]).toMatchObject({ sku_id: 'TEST_SKU_PRO_A', quantite_deposee: 2 });
+  const clientOperation = local.operations.find((row) => row.type === 'client.upsert');
+  const activity = local.operations.find((row) => row.type === 'pro-order.activity');
+  expect(clientOperation).toBeTruthy();
+  expect(activity.depends_on_operation_id).toBe(clientOperation.operation_id);
+  expect(activity.payload.expected_revisions.client).toBe(0);
+  expect(calls.filter((call) => call.method === 'POST' &&
+    ['/api/v3/sync/clients', '/api/v3/sync/pro-order-activities'].includes(call.pathname))).toHaveLength(0);
+
+  await page.locator('#proActivityPending button[data-retry-activity]').click();
+  await expect(page.locator('#v3ProActivityStatus')).toContainText('Le client n’est pas encore confirmé dans D1');
+  expect(calls.filter((call) => call.pathname === '/api/v3/sync/clients')).toHaveLength(1);
+  expect(calls.filter((call) => call.pathname === '/api/v3/sync/pro-order-activities')).toHaveLength(0);
+});
+
+test('pro-orders V3 réutilise le client synchronisé quand le SIRET existe déjà', async ({ page }) => {
+  const calls = await mockPageNetwork(page, 'admin', false, { siret: '12345678901234' });
+  await signIn(page);
+  await page.locator('#proActivityNewClientToggle').click();
+  await page.locator('#proActivityClientCommercialName').fill('Nouvelle enseigne saisie');
+  await page.locator('#proActivityClientSiret').fill('123 456 789 01234');
+  const row = page.locator('#proActivityLines article.v3ActivityRow[data-sku="TEST_SKU_PRO_A"]');
+  await row.locator('input[data-field="deposit"]').fill('2');
+  await page.locator('#proActivitySave').click();
+  await expect(page.locator('#v3ProActivityStatus')).toContainText('non confirmée dans D1');
+  const local = await page.evaluate(async () => {
+    const storage = window.LugdurumStorageV3.create();
+    const [clients, orders, operations] = await Promise.all([
+      storage.getAll('clients'), storage.getAll('commandes_pro'), storage.getAll('pending_operations')
+    ]);
+    return {
+      clients: clients.filter((row) => String(row.siret || '').replace(/\D/g, '') === '12345678901234'),
+      orders: orders.filter((row) => row.commande_id.includes('CP_DEPOT_')),
+      clientOperations: operations.filter((row) => row.type === 'client.upsert'),
+      activities: operations.filter((row) => row.type === 'pro-order.activity')
+    };
+  });
+  expect(local.clients).toHaveLength(1);
+  expect(local.orders).toHaveLength(1);
+  expect(local.orders[0].client_id).toBe(clientId);
+  expect(local.clientOperations).toHaveLength(0);
+  expect(local.activities).toHaveLength(1);
+  expect(local.activities[0].depends_on_operation_id).toBeUndefined();
+  expect(local.activities[0].payload.expected_revisions.client).toBe(4);
+  expect(calls.filter((call) => call.pathname === '/api/v3/sync/clients')).toHaveLength(0);
+  expect(calls.filter((call) => call.pathname === '/api/v3/sync/pro-order-activities')).toHaveLength(1);
+});
+
 test('pro-orders V3 enregistre un réassort seul sans créer de document', async ({ page }) => {
   const calls = await mockPageNetwork(page);
   await signIn(page);
@@ -408,5 +499,54 @@ test.describe('pro-orders V3 — shell PWA hors ligne', () => {
     expect(queued.operations.some((op) => op.type === 'pro-order.save' && op.state === 'pending')).toBe(true);
     expect(queued.localKeys).toEqual([]);
     expect(calls.filter((call) => call.method === 'POST' && call.pathname !== '/api/v3/auth/login')).toHaveLength(0);
+  });
+  test('garde un nouveau client et son dépôt dans IndexedDB hors ligne après rechargement', async ({ page }) => {
+    const calls = await mockPageNetwork(page);
+    await signIn(page);
+    await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
+    await expect.poll(() => page.evaluate(async () => {
+      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v2');
+      const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
+      return ['pro-orders-v3.html', 'pro-orders-v3.css', 'pro-orders-v3.js', 'pro-deposit-v3.js',
+        'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js', 'lugdurum-sync-v3.js']
+        .every((path) => paths.has(new URL(path, location.href).pathname));
+    })).toBe(true);
+
+    await page.context().setOffline(true);
+    await page.locator('#proActivityNewClientToggle').click();
+    await page.locator('#proActivityClientCommercialName').fill('Cave hors ligne');
+    await page.locator('#proActivityClientSiret').fill('99887766554433');
+    const row = page.locator('#proActivityLines article.v3ActivityRow[data-sku="TEST_SKU_PRO_A"]');
+    await row.locator('input[data-field="deposit"]').fill('2');
+    await page.locator('#proActivitySave').click();
+    await expect(page.locator('#v3ProActivityStatus')).toContainText('conservées dans IndexedDB');
+    expect(calls.filter((call) => call.method === 'POST' &&
+      ['/api/v3/sync/clients', '/api/v3/sync/pro-order-activities'].includes(call.pathname))).toHaveLength(0);
+
+    await page.reload();
+    await expect(page.locator('#v3AuthOffline')).toBeVisible();
+    await page.locator('#v3AuthOffline').click();
+    await expect(page.locator('#v3ProOrdersApp')).toBeVisible();
+    await expect(page.locator('#proActivityPending button[data-retry-activity]')).toHaveCount(1);
+    const queued = await page.evaluate(async () => {
+      const storage = window.LugdurumStorageV3.create();
+      const [clients, orders, lines, operations] = await Promise.all([
+        storage.getAll('clients'), storage.getAll('commandes_pro'),
+        storage.getAll('commandes_pro_lignes'), storage.getAll('pending_operations')
+      ]);
+      return {
+        client: clients.find((row) => row.siret === '99887766554433'),
+        orders: orders.filter((row) => row.commande_id.includes('CP_DEPOT_')),
+        lines: lines.filter((row) => row.commande_id.includes('CP_DEPOT_')),
+        operations: operations.filter((row) => ['client.upsert', 'pro-order.activity'].includes(row.type))
+      };
+    });
+    expect(queued.client?._v3_sync_state).toBe('pending');
+    expect(queued.orders).toHaveLength(1);
+    expect(queued.lines).toHaveLength(1);
+    expect(queued.operations.filter((row) => row.type === 'client.upsert')).toHaveLength(1);
+    expect(queued.operations.filter((row) => row.type === 'pro-order.activity')).toHaveLength(1);
+    expect(calls.filter((call) => call.method === 'POST' &&
+      ['/api/v3/sync/clients', '/api/v3/sync/pro-order-activities'].includes(call.pathname))).toHaveLength(0);
   });
 });

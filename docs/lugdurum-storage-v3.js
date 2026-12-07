@@ -1276,8 +1276,11 @@
       if (lineTotal !== invoiceCents) throw new TypeError("Le total des lignes ne correspond pas au montant facturé.");
       const expected = bundle.expected_revisions || {};
       const clientRevision = Number(expected.client ?? bundle.client_revision ?? 0);
-      if (!Number.isSafeInteger(clientRevision) || clientRevision < 1) {
-        throw new TypeError("La révision serveur du client est requise.");
+      const clientOperationId = String(operation?.depends_on_operation_id || "").trim();
+      if (!Number.isSafeInteger(clientRevision) || clientRevision < 0 ||
+          (clientOperationId && !/^[A-Za-z0-9._:-]{8,128}$/.test(clientOperationId)) ||
+          (clientRevision === 0 && !clientOperationId)) {
+        throw new TypeError("Un client synchronisé ou une opération client préalable est requis.");
       }
       const rows = [
         { store: "commandes_pro", table: "commandes_pro", key: commandeId, record: commande, revision: 0 },
@@ -1489,8 +1492,11 @@
       }
       const expected = bundle.expected_revisions || {};
       const clientRevision = Number(expected.client ?? bundle.client_revision ?? 0);
-      if (!Number.isSafeInteger(clientRevision) || clientRevision < 1) {
-        throw new TypeError("La révision serveur du client est requise.");
+      const clientOperationId = String(operation?.depends_on_operation_id || "").trim();
+      if (!Number.isSafeInteger(clientRevision) || clientRevision < 0 ||
+          (clientOperationId && !/^[A-Za-z0-9._:-]{8,128}$/.test(clientOperationId)) ||
+          (clientRevision === 0 && !clientOperationId)) {
+        throw new TypeError("Un client synchronisé ou une opération client préalable est requis.");
       }
       const rows = [
         { store: "commandes_pro", table: "commandes_pro", key: commandeId, record: commande, revision: 0 },
@@ -1503,7 +1509,7 @@
         expected_revisions: { client: clientRevision, commande: 0,
           ...(document ? { document: 0 } : {}),
           lignes: Object.fromEntries(lignes.map((line) => [String(line.commande_ligne_id), 0])) } };
-      return { operationId, commandeId, clientId, clientRevision,
+      return { operationId, commandeId, clientId, clientRevision, clientOperationId,
         documentId: document ? String(document.document_id || "").trim() : "",
         lignes, lineIds: [...lineIds], rows, payload };
     }
@@ -1627,12 +1633,16 @@
         const operationRequest = operationStore.get(operationRecord.operation_id);
         const clientRequest = transaction.objectStore("clients").get(validated.clientId);
         const rowRequests = validated.rows.map((row) => transaction.objectStore(row.store).get(row.key));
-        const results = new Array(rowRequests.length);
-        let remaining = rowRequests.length + 2, answer, failure;
+        const dependencyRequest = validated.clientOperationId
+          ? operationStore.get(validated.clientOperationId) : null;
+        const results = new Array(rowRequests.length + 2 + (dependencyRequest ? 1 : 0));
+        let remaining = rowRequests.length + 2 + (dependencyRequest ? 1 : 0), answer, failure;
         const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
         const decide = () => {
           if (--remaining > 0) return;
-          const priorOperation = results[0], priorClient = results[1], priorRows = results.slice(2);
+          const priorOperation = results[0], priorClient = results[1];
+          const priorRows = results.slice(2, 2 + rowRequests.length);
+          const dependencyOperation = dependencyRequest ? results[2 + rowRequests.length] : null;
           if (priorOperation) {
             if (priorOperation.type === operationRecord.type && priorOperation.payload_fingerprint === fingerprint) {
               answer = { saved: false, idempotent: true, local: true, operation_id: operationRecord.operation_id };
@@ -1641,9 +1651,17 @@
             abort(makeError("ConflictError", "operation_id réutilisé avec un contenu différent."));
             return;
           }
-          if (!priorClient || Number(priorClient._server_revision || 0) !== validated.clientRevision ||
-              priorClient._v3_sync_state === "pending") {
-            abort(makeError("ConflictError", "Le client doit exister dans le cache D1 avec la révision utilisée."));
+          const syncedClientMatches = priorClient &&
+            Number(priorClient._server_revision || 0) === validated.clientRevision &&
+            priorClient._v3_sync_state !== "pending";
+          const linkedPendingClientMatches = validated.clientRevision === 0 && priorClient &&
+            Number(priorClient._server_revision || 0) === 0 && priorClient._v3_sync_state === "pending" &&
+            dependencyOperation?.type === "client.upsert" &&
+            String(dependencyOperation.payload?.client?.client_id || "") === validated.clientId &&
+            Number(dependencyOperation.payload?.expected_revision) === 0 &&
+            dependencyOperation.state !== "confirmed";
+          if (!syncedClientMatches && !linkedPendingClientMatches) {
+            abort(makeError("ConflictError", "Le client doit être confirmé dans D1 ou lié à une opération client préalable."));
             return;
           }
           if (priorRows.some(Boolean)) {
@@ -1664,6 +1682,10 @@
           request.onsuccess = () => { results[index + 2] = request.result; decide(); };
           request.onerror = () => abort(request.error || new Error("Lecture du bundle dépôt impossible."));
         });
+        if (dependencyRequest) {
+          dependencyRequest.onsuccess = () => { results[2 + rowRequests.length] = dependencyRequest.result; decide(); };
+          dependencyRequest.onerror = () => abort(dependencyRequest.error || new Error("Lecture de l'opération client préalable impossible."));
+        }
         operationRequest.onerror = () => abort(operationRequest.error || new Error("Lecture de l'opération dépôt impossible."));
         clientRequest.onerror = () => abort(clientRequest.error || new Error("Lecture du client dépôt impossible."));
         transaction.oncomplete = () => resolve(answer);

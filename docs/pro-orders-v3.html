@@ -111,7 +111,42 @@
           <p class="v3SaleMuted">Le stock client est recalculé depuis les dépôts, ventes et reprises déjà synchronisés ou en attente dans IndexedDB. Une vente crée uniquement un document au statut « facture à créer »; aucun PDF n’est produit et aucun prestataire n’est appelé.</p>
         </div>
         <form id="v3ProActivityForm" class="v3ProActivityForm">
-          <label class="v3SaleField v3ProWide"><span>Client existant, déjà synchronisé</span><select id="proActivityClient" required><option value="">Chargement du cache client…</option></select></label>
+          <div class="v3ProClientChoice v3ProWide">
+            <label class="v3SaleField"><span>Client existant, déjà synchronisé</span><select id="proActivityClient" required><option value="">Chargement du cache client…</option></select></label>
+            <button id="proActivityNewClientToggle" class="v3SaleButton ghost" type="button" aria-expanded="false" aria-controls="proActivityNewClientPanel">Créer un nouveau client</button>
+          </div>
+          <section id="proActivityNewClientPanel" class="v3ProNewClient v3ProWide" aria-labelledby="proActivityNewClientTitle" hidden>
+            <div class="v3SaleSectionHeading">
+              <p class="sectionKicker">Nouveau client</p>
+              <h3 id="proActivityNewClientTitle">Coordonnées du point de vente</h3>
+              <p class="v3SaleMuted">La fiche et l’opération seront conservées dans IndexedDB. La commande ne sera synchronisable qu’après confirmation du client dans D1.</p>
+            </div>
+            <div class="v3ProNewClientFields">
+              <label class="v3SaleField"><span>Type de client</span><select id="proActivityClientType">
+                <option value="caviste">Caviste</option><option value="epicerie_fine">Épicerie fine</option>
+                <option value="restaurant">Restaurant</option><option value="gite">Gîte / boutique locale</option><option value="revendeur">Revendeur</option><option value="autre">Autre</option>
+              </select></label>
+              <label class="v3SaleField"><span>Statut</span><select id="proActivityClientStatus">
+                <option value="client_actif">Client actif</option><option value="prospect">Prospect</option>
+                <option value="contacte">Contacté</option><option value="interesse">Intéressé</option>
+                <option value="a_relancer">À relancer</option><option value="client_inactif">Client inactif</option>
+              </select></label>
+              <label class="v3SaleField"><span>Nom commercial</span><input id="proActivityClientCommercialName" type="text" autocomplete="organization" maxlength="200" /></label>
+              <label class="v3SaleField"><span>Raison sociale</span><input id="proActivityClientLegalName" type="text" autocomplete="organization" maxlength="200" /></label>
+              <label class="v3SaleField"><span>SIREN</span><input id="proActivityClientSiren" type="text" inputmode="numeric" maxlength="20" autocomplete="off" /></label>
+              <label class="v3SaleField"><span>SIRET</span><input id="proActivityClientSiret" type="text" inputmode="numeric" maxlength="32" autocomplete="off" /></label>
+              <label class="v3SaleField"><span>Email</span><input id="proActivityClientEmail" type="email" autocomplete="email" maxlength="200" /></label>
+              <label class="v3SaleField"><span>Téléphone</span><input id="proActivityClientPhone" type="tel" autocomplete="tel" maxlength="40" /></label>
+              <label class="v3SaleField"><span>Nom du contact</span><input id="proActivityClientContact" type="text" maxlength="200" /></label>
+              <label class="v3SaleField v3ProWide"><span>Adresse</span><input id="proActivityClientAddress" type="text" autocomplete="street-address" maxlength="300" /></label>
+              <label class="v3SaleField"><span>Code postal</span><input id="proActivityClientZip" type="text" autocomplete="postal-code" maxlength="20" /></label>
+              <label class="v3SaleField"><span>Ville</span><input id="proActivityClientCity" type="text" autocomplete="address-level2" maxlength="120" /></label>
+              <label class="v3SaleField"><span>Conditions de paiement</span><input id="proActivityClientPaymentTerms" type="text" maxlength="200" /></label>
+              <label class="v3SaleField"><span>Remise habituelle</span><input id="proActivityClientDiscount" type="text" inputmode="decimal" maxlength="40" /></label>
+              <label class="v3SaleField"><span>Source de contact</span><input id="proActivityClientSource" type="text" maxlength="200" /></label>
+              <label class="v3SaleField v3ProWide"><span>Note client</span><textarea id="proActivityClientNote" rows="2" maxlength="1000"></textarea></label>
+            </div>
+          </section>
           <label class="v3SaleField"><span>Type d’opération</span><select id="proActivityType" required>
             <option value="depot_vente_complet">Passage complet</option>
             <option value="depot_vente_releve">Relevé à distance</option>
@@ -144,6 +179,7 @@
           <div class="v3ProActions v3ProWide">
             <button id="proActivitySave" class="v3SaleButton primary" type="submit">Enregistrer l’opération</button>
           </div>
+          <div id="proActivityPending" class="v3ProActivityPending v3ProWide" aria-live="polite"></div>
           <p id="v3ProActivityStatus" class="v3SaleStatus v3ProWide" role="status" aria-live="polite"></p>
         </form>
       </section>

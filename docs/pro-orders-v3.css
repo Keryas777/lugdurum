@@ -72,6 +72,19 @@
 
 .v3ProActivityPanel { min-width: 0; }
 .v3ProActivityForm { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.v3ProClientChoice { display: grid; grid-template-columns: minmax(0, 1fr); align-items: end; gap: 8px; }
+.v3ProClientChoice .v3SaleField { min-width: 0; }
+.v3ProNewClient { display: grid; gap: 10px; padding: 12px; border: 1px solid rgba(31, 27, 22, .14); border-radius: 13px; background: #fffaf1; }
+.v3ProNewClient[hidden] { display: none; }
+.v3ProNewClient .v3SaleSectionHeading { margin: 0; }
+.v3ProNewClient h3 { margin: 0; color: #1f1b16; font-size: 1rem; }
+.v3ProNewClientFields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
+.v3ProActivityPending { display: grid; gap: 8px; }
+.v3ProActivityPending:empty { display: none; }
+.v3ProActivityPendingCard { display: grid; gap: 7px; padding: 10px; border: 1px solid rgba(31, 27, 22, .12); border-radius: 12px; background: #fffdf8; }
+.v3ProActivityPendingCard strong { overflow-wrap: anywhere; }
+.v3ProActivityPendingCard p { margin: 0; color: #655b4f; font-size: .82rem; }
+.v3ProActivityPendingCard button { justify-self: start; }
 .v3ProActivitySummary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 11px; border-radius: 12px; background: #f2ead9; color: #51422c; }
 .v3ProActivitySummary span { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: .85rem; }
 .v3ProActivitySummary strong { color: #1f1b16; font-variant-numeric: tabular-nums; }
@@ -92,6 +105,10 @@
 @media (min-width: 560px) {
   .v3ActivityQuantities { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .v3ActivityDepositOnly .v3ActivityQuantities { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 560px) {
+  .v3ProClientChoice { grid-template-columns: minmax(0, 1fr) auto; }
+  .v3ProNewClientFields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (min-width: 760px) {
   .v3ProActivityPanel { grid-column: 1 / -1; grid-row: 4; }
