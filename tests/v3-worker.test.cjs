@@ -56,7 +56,7 @@ async function signedToken(secret, claims) {
   return `${message}.${Buffer.from(signature).toString('base64url')}`;
 }
 
-async function saleHarness({ enabled = true, businessWritesEnabled = false, paymentAttemptsEnabled = false,
+async function saleHarness({ enabled = true, businessWritesEnabled = false, clientsWriteEnabled = false, paymentAttemptsEnabled = false,
   paymentCancellationsEnabled = false, sumupVerificationEnabled = false, sumupConfigured = false, sumupFetch } = {}) {
   const database = new DatabaseSync(':memory:');
   database.exec(schemaSql);
@@ -76,6 +76,7 @@ async function saleHarness({ enabled = true, businessWritesEnabled = false, paym
   const DB = d1For(database);
   const env = { DB, AUTH_SECRET: secret, ENVIRONMENT: 'development', SALES_WRITE_ENABLED: enabled ? 'true' : 'false',
     BUSINESS_WRITE_ENABLED: businessWritesEnabled ? 'true' : 'false',
+    CLIENTS_WRITE_ENABLED: clientsWriteEnabled ? 'true' : 'false',
     PAYMENT_ATTEMPTS_WRITE_ENABLED: paymentAttemptsEnabled ? 'true' : 'false',
     PAYMENT_CANCELLATIONS_WRITE_ENABLED: paymentCancellationsEnabled ? 'true' : 'false',
     SUMUP_VERIFICATION_ENABLED: sumupVerificationEnabled ? 'true' : 'false',
@@ -694,6 +695,91 @@ test('fee writes stay disabled unless the isolated business-write gate is explic
   assert.equal((await response.json()).error, 'business_write_disabled');
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM frais WHERE frais_id=?').get('TEST_FEE_DISABLED').n, 0);
   assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='fee.upsert'").get().n, 0);
+});
+
+test('client sync remains disabled by default without changing D1', async () => {
+  const h = await saleHarness();
+  const body = { operation_id: 'op:client-disabled', expected_revision: 0,
+    client: { client_id: 'TEST_CLIENT_DISABLED', nom_commercial: 'Client synthétique' } };
+  const response = await adminRequest(h, body, '/api/v3/sync/clients');
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'client_write_disabled');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM clients WHERE client_id=?').get('TEST_CLIENT_DISABLED').n, 0);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='client.upsert'").get().n, 0);
+});
+
+test('client sync requires an administrator even when its development gate is enabled', async () => {
+  const h = await saleHarness({ clientsWriteEnabled: true });
+  const body = { operation_id: 'op:client-seller', expected_revision: 0,
+    client: { client_id: 'TEST_CLIENT_SELLER', nom_commercial: 'Client synthétique' } };
+  const response = await handleRequest(h.request(body, '/api/v3/sync/clients'), h.env);
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error, 'admin_required');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM clients WHERE client_id=?').get('TEST_CLIENT_SELLER').n, 0);
+});
+
+test('client sync creates and updates atomically with revision checks and idempotent replay', async () => {
+  const h = await saleHarness({ clientsWriteEnabled: true });
+  const base = {
+    type_client: 'professionnel',
+    nom_commercial: 'Café de test',
+    raison_sociale: 'SAS Café de test',
+    siren: '123456789',
+    siret: '12345678901234',
+    email: 'pro@example.test',
+    telephone: '0102030405',
+    adresse: '1 rue du Test',
+    code_postal: '69000',
+    ville: 'Lyon',
+    contact_nom: 'Contact test',
+    statut: 'actif',
+    conditions_paiement: 'comptant',
+    remise_habituelle: '0',
+    source_contact: 'TEST',
+    note: 'Fixture synthétique'
+  };
+  const post = (body) => adminRequest(h, body, '/api/v3/sync/clients');
+  const createBody = { operation_id: 'op:client-create-001', expected_revision: 0,
+    client: { client_id: 'TEST_CLIENT_V3_001', ...base } };
+  const created = await post(createBody);
+  assert.equal(created.status, 200, await created.clone().text());
+  const first = await created.json();
+  assert.equal(first.idempotent, false);
+  assert.equal(first.client_id, 'TEST_CLIENT_V3_001');
+  assert.equal(first.revision, 1);
+  const stored = h.database.prepare('SELECT nom_commercial, raison_sociale, created_at, _revision, _source_row_number, _source_import_id, _source_values_json FROM clients WHERE client_id=?')
+    .get('TEST_CLIENT_V3_001');
+  assert.equal(stored.nom_commercial, 'Café de test');
+  assert.equal(stored.raison_sociale, 'SAS Café de test');
+  assert.equal(stored._revision, 1);
+  assert.equal(stored._source_row_number, 0);
+  assert.equal(stored._source_import_id, 'api-v3');
+  assert.equal(JSON.parse(stored._source_values_json).client_id, 'TEST_CLIENT_V3_001');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?').get(createBody.operation_id).n, 1);
+
+  const replay = await post(createBody);
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).idempotent, true);
+  assert.equal(h.database.prepare('SELECT _revision FROM clients WHERE client_id=?').get('TEST_CLIENT_V3_001')._revision, 1);
+
+  const updateBody = { operation_id: 'op:client-update-001', expected_revision: 1,
+    client: { client_id: 'TEST_CLIENT_V3_001', ...base, raison_sociale: 'SAS Café modifié', created_at: stored.created_at } };
+  const updated = await post(updateBody);
+  assert.equal(updated.status, 200, await updated.clone().text());
+  assert.equal((await updated.json()).revision, 2);
+  const afterUpdate = h.database.prepare('SELECT raison_sociale, created_at, _revision FROM clients WHERE client_id=?')
+    .get('TEST_CLIENT_V3_001');
+  assert.equal(afterUpdate.raison_sociale, 'SAS Café modifié');
+  assert.equal(afterUpdate.created_at, stored.created_at);
+  assert.equal(afterUpdate._revision, 2);
+
+  const conflict = await post({ operation_id: 'op:client-stale-001', expected_revision: 1,
+    client: { client_id: 'TEST_CLIENT_V3_001', ...base, raison_sociale: 'Écrasement interdit', created_at: stored.created_at } });
+  assert.equal(conflict.status, 409);
+  assert.equal((await conflict.json()).error, 'client_revision_conflict');
+  assert.equal(h.database.prepare('SELECT raison_sociale, _revision FROM clients WHERE client_id=?')
+    .get('TEST_CLIENT_V3_001').raison_sociale, 'SAS Café modifié');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE record_id=?').get('TEST_CLIENT_V3_001').n, 2);
 });
 
 test('fee upsert is atomic, revision-checked and idempotent across retries', async () => {
