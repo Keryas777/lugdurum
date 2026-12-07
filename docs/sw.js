@@ -1,13 +1,12 @@
 /*
-  Lugdurum Service Worker V15_STATIC_NETWORK_ONLY
+  Lugdurum Service Worker V17_V3_CLOSURE_SHELL
 
-  Objectif :
-  - Ne pas mettre en cache les fichiers statiques HTML/CSS/JS.
-  - Mettre en cache uniquement les portraits pour les profils hors ligne.
-  - Ne jamais intercepter les appels API Apps Script.
-  - Supprimer les anciens caches PWA Lugdurum.
-  - Garder le service worker actif pour prise de contrôle / mise à jour,
-    mais sans fallback statique susceptible de servir un vieux fichier.
+  - Le shell de clôture V3 est versionné, préchargé et servi réseau d’abord,
+    avec le dernier fichier valide en secours hors ligne.
+  - Les caches du shell précédent sont conservés jusqu’à l’activation réussie
+    du nouveau service worker.
+  - Les portraits gardent leur cache séparé.
+  - Les appels API Apps Script et Worker ne sont jamais mis en cache.
 */
 
 const CACHE_PREFIX = "lugdurum-cache-";
@@ -17,7 +16,22 @@ const AVATAR_PATHS = [
   "assets/avatars/anthony.webp",
   "assets/avatars/jerome.webp"
 ];
-const SW_VERSION = "v16-avatar-offline";
+const SW_VERSION = "v17-v3-closure-shell";
+const V3_CLOSURE_CACHE_PREFIX = "lugdurum-cache-v3-closure-";
+const V3_CLOSURE_CACHE_NAME = "lugdurum-cache-v3-closure-v1";
+const V3_CLOSURE_SHELL_PATHS = [
+  "cloture-v3.html",
+  "style.css",
+  "vente-rapide-v3.css",
+  "cloture-v3.css",
+  "manifest.webmanifest",
+  "assets/icons/icon-180.png",
+  "lugdurum-storage-v3.js",
+  "lugdurum-v3-auth.js",
+  "lugdurum-api.js",
+  "lugdurum-payment.js",
+  "cloture-v3.js"
+];
 
 const isLugdurumPwaCache = (cacheName) =>
   String(cacheName || "")
@@ -36,6 +50,24 @@ const isApiRequest = (url) => {
 
 const isAvatarRequest = (url) =>
   AVATAR_PATHS.some((path) => url.pathname.endsWith(`/${path}`));
+
+const isV3ClosureShellRequest = (url) =>
+  V3_CLOSURE_SHELL_PATHS.some(
+    (path) => url.pathname === new URL(path, self.registration.scope).pathname
+  );
+
+const closureCacheKey = (url) => {
+  const key = new URL(url.pathname, self.location.origin);
+  return key.href;
+};
+
+const cacheV3ClosureShell = async () => {
+  const cache = await caches.open(V3_CLOSURE_CACHE_NAME);
+  const requests = V3_CLOSURE_SHELL_PATHS.map(
+    (path) => new Request(new URL(path, self.registration.scope).href, { cache: "reload" })
+  );
+  await cache.addAll(requests);
+};
 
 const cacheAvatars = async () => {
   try {
@@ -58,16 +90,7 @@ self.addEventListener("install", (event) => {
   self.skipWaiting();
 
   event.waitUntil(
-    Promise.all([
-      caches.keys().then((keys) =>
-        Promise.all(
-          keys
-            .filter(isLugdurumPwaCache)
-            .map((key) => caches.delete(key))
-        )
-      ),
-      cacheAvatars()
-    ])
+    Promise.all([cacheV3ClosureShell(), cacheAvatars()])
   );
 });
 
@@ -78,7 +101,10 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter(isLugdurumPwaCache)
+            .filter((key) =>
+              key.startsWith(V3_CLOSURE_CACHE_PREFIX) &&
+              key !== V3_CLOSURE_CACHE_NAME
+            )
             .map((key) => caches.delete(key))
         )
       )
@@ -97,16 +123,40 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
 
   /*
-    Important :
-    - API Apps Script : non interceptée.
-    - Fichiers statiques : non mis en cache.
-    - Le navigateur fait son fetch normal.
+    Les appels API restent réseau uniquement. Le shell V3 ne contient aucune
+    donnée utilisateur et peut revenir au dernier fichier public en cache.
   */
   if (isApiRequest(url)) {
     return;
   }
 
-  if (request.method !== "GET" || url.origin !== self.location.origin || !isAvatarRequest(url)) {
+  if (request.method !== "GET" || url.origin !== self.location.origin) {
+    return;
+  }
+
+  if (isV3ClosureShellRequest(url)) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(V3_CLOSURE_CACHE_NAME);
+        const cacheKey = closureCacheKey(url);
+        try {
+          const response = await fetch(request);
+          if (response.ok) {
+            await cache.put(cacheKey, response.clone());
+            return response;
+          }
+          return (await cache.match(cacheKey)) || response;
+        } catch {
+          const cached = await cache.match(cacheKey);
+          if (cached) return cached;
+          throw new Error("Ressource V3 indisponible hors ligne");
+        }
+      })()
+    );
+    return;
+  }
+
+  if (!isAvatarRequest(url)) {
     return;
   }
 
