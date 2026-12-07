@@ -57,7 +57,7 @@ function saleBundle(suffix = '001') {
 }
 
 function paymentAttempt(overrides = {}) {
-  return {
+  const attempt = {
     attempt_id: 'SUMUP_ATTEMPT_STORAGE_001',
     transaction_id: 'TEST_TX_SUMUP_STORAGE_001',
     foreign_tx_id: 'LUG_1764928800000_123E4567-E89B-12D3-A456-426614174000',
@@ -76,6 +76,10 @@ function paymentAttempt(overrides = {}) {
     updated_at: '2026-12-06T10:00:00.000Z',
     ...overrides
   };
+  if (!Object.hasOwn(overrides, 'sale_total_cents') && attempt.payment_mode === 'CB') {
+    attempt.sale_total_cents = attempt.amount_cents;
+  }
+  return attempt;
 }
 
 test('stores and deletes user-scoped V3 cache metadata in IndexedDB', async () => {
@@ -179,7 +183,7 @@ test('persists payment attempts durably, idempotently and with one-way verified 
   assert.equal(replay.idempotent, true);
   assert.deepEqual(await storage.get('payment_attempts', attempt.attempt_id), attempt);
 
-  await assert.rejects(storage.persistPaymentAttempt({ ...attempt, amount_cents: 1999 }), { name: 'ConflictError' });
+  await assert.rejects(storage.persistPaymentAttempt({ ...attempt, amount_cents: 1999, sale_total_cents: 1999 }), { name: 'ConflictError' });
   await assert.rejects(storage.persistPaymentAttempt({ ...attempt, attempt_id: 'SUMUP_ATTEMPT_STORAGE_002' }), { name: 'ConflictError' });
   await assert.rejects(storage.updatePaymentAttempt(attempt.attempt_id, { amount_cents: 1 }), /identité.*immuables/i);
 
