@@ -31,6 +31,22 @@ const V3_CLOSURE_SHELL_PATHS = [
   "cloture-v3.js"
 ];
 
+const V3_CLIENTS_CACHE_PREFIX = "lugdurum-cache-v3-clients-";
+const V3_CLIENTS_CACHE_NAME = "lugdurum-cache-v3-clients-v1";
+const V3_CLIENTS_SHELL_PATHS = [
+  "clients-v3.html",
+  "style.css",
+  "vente-rapide-v3.css",
+  "clients-v3.css",
+  "manifest.webmanifest",
+  "assets/icons/icon-180.png",
+  "lugdurum-storage-v3.js",
+  "lugdurum-v3-auth.js",
+  "lugdurum-api.js",
+  "lugdurum-sync-v3.js",
+  "clients-v3.js"
+];
+
 const isApiRequest = (url) => {
   const href = String(url?.href || "");
 
@@ -44,10 +60,15 @@ const isApiRequest = (url) => {
 const isAvatarRequest = (url) =>
   AVATAR_PATHS.some((path) => url.pathname.endsWith(`/${path}`));
 
-const isV3ClosureShellRequest = (url) =>
-  V3_CLOSURE_SHELL_PATHS.some(
+const getV3ShellConfig = (url) => {
+  const shells = [
+    { cacheName: V3_CLOSURE_CACHE_NAME, paths: V3_CLOSURE_SHELL_PATHS },
+    { cacheName: V3_CLIENTS_CACHE_NAME, paths: V3_CLIENTS_SHELL_PATHS }
+  ];
+  return shells.find((shell) => shell.paths.some(
     (path) => url.pathname === new URL(path, self.registration.scope).pathname
-  );
+  )) || null;
+};
 
 const closureCacheKey = (url) => {
   const key = new URL(url.pathname, self.location.origin);
@@ -55,8 +76,16 @@ const closureCacheKey = (url) => {
 };
 
 const cacheV3ClosureShell = async () => {
-  const cache = await caches.open(V3_CLOSURE_CACHE_NAME);
+  const cache = await caches.open(shell.cacheName);
   const requests = V3_CLOSURE_SHELL_PATHS.map(
+    (path) => new Request(new URL(path, self.registration.scope).href, { cache: "reload" })
+  );
+  await cache.addAll(requests);
+};
+
+const cacheV3ClientsShell = async () => {
+  const cache = await caches.open(V3_CLIENTS_CACHE_NAME);
+  const requests = V3_CLIENTS_SHELL_PATHS.map(
     (path) => new Request(new URL(path, self.registration.scope).href, { cache: "reload" })
   );
   await cache.addAll(requests);
@@ -83,7 +112,7 @@ self.addEventListener("install", (event) => {
   self.skipWaiting();
 
   event.waitUntil(
-    Promise.all([cacheV3ClosureShell(), cacheAvatars()])
+    Promise.all([cacheV3ClosureShell(), cacheV3ClientsShell(), cacheAvatars()])
   );
 });
 
@@ -95,8 +124,8 @@ self.addEventListener("activate", (event) => {
         Promise.all(
           keys
             .filter((key) =>
-              key.startsWith(V3_CLOSURE_CACHE_PREFIX) &&
-              key !== V3_CLOSURE_CACHE_NAME
+              (key.startsWith(V3_CLOSURE_CACHE_PREFIX) && key !== V3_CLOSURE_CACHE_NAME) ||
+              (key.startsWith(V3_CLIENTS_CACHE_PREFIX) && key !== V3_CLIENTS_CACHE_NAME)
             )
             .map((key) => caches.delete(key))
         )
@@ -114,6 +143,7 @@ self.addEventListener("message", (event) => {
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
+  const shell = getV3ShellConfig(url);
 
   /*
     Les appels API restent réseau uniquement. Le shell V3 ne contient aucune
@@ -127,7 +157,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (isV3ClosureShellRequest(url)) {
+  if (shell) {
     event.respondWith(
       (async () => {
         let cache;
