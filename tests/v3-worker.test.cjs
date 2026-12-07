@@ -2352,12 +2352,9 @@ test("materials bundles atomically create a purchase lot and reject stale revisi
   const replay = await adminRequest(h, body, "/api/v3/sync/production");
   assert.equal(replay.status, 200);
   assert.equal((await replay.json()).idempotent, true);
-  const stale = {
-    operation_id: "op:production-materials-stale",
-    bundle_type: "materials",
-    rows: [{ table: "matieres_lots", expected_revision: 0,
-      row: { ...body.rows[1].row, quantite_restante: "9" } }]
-  };
+  const stale = structuredClone(body);
+  stale.operation_id = "op:production-materials-stale";
+  stale.rows[1].row.quantite_restante = "9";
   const conflict = await adminRequest(h, stale, "/api/v3/sync/production");
   assert.equal(conflict.status, 409);
   assert.equal((await conflict.json()).error, "production_revision_conflict");
