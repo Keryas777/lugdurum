@@ -24,7 +24,7 @@ Le candidat ajoute quatre pages V3 parallèles au V2 : vue d’ensemble, recette
 - Cuvée créée avec ses ingrédients réels, lots consommés, sorties de stock et révisions de lots dans un seul bundle local atomique; format mixte saisi explicitement. Seuls les lots déjà confirmés dans D1 peuvent être débités.
 - Matière, lot d’achat et mouvement positif enregistrés ensemble. Tous les noms de colonnes suivent les sources inventoriées.
 - **Les boutons enregistrent uniquement dans IndexedDB.** L’interface ne déclenche aucun POST d’écriture; la porte Worker production reste fermée. Le lot .46a est en attente de CI sur son commit.
-- Tests ajoutés pour les calculs par litre et les unités, les formats de bouteilles, la limite de 40 lignes, la syntaxe et l’isolation des pages.
+- Tests ajoutés pour les calculs par litre et les unités, les formats de bouteilles, la limite de 40 lignes, la syntaxe et l’isolation des pages. Un E2E dédié contrôle les quatre pages avant connexion, l’absence de requête Worker non authentifiée et le verrou local sans `?backend=v3`; validation navigateur en cours.
 
 ## Prochaine reprise
 
