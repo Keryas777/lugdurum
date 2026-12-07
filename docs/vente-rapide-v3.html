@@ -92,10 +92,27 @@
           <div id="v3CartLines" class="v3CartLines"><p class="v3SaleMuted">Aucun produit ajouté.</p></div>
           <div class="v3SaleTotal"><span>Total catalogue</span><strong id="v3CartTotal">0,00 €</strong></div>
           <label class="v3SaleField v3PaymentField">
-            <span>Mode de paiement simulé</span>
-            <select id="v3QuickSalePayment"><option value="ESP">Espèces</option><option value="CHQ">Chèque</option></select>
+            <span>Mode de paiement déjà encaissé</span>
+            <select id="v3QuickSalePayment">
+              <option value="ESP">Espèces</option>
+              <option value="CHQ">Chèque</option>
+              <option value="CB_EXT">CB externe déjà encaissée</option>
+              <option value="MIXTE">Paiement mixte</option>
+            </select>
           </label>
-          <p class="v3SaleMuted">CB, paiements mixtes et SumUp restent désactivés dans cette étape.</p>
+          <div id="v3MixedPaymentFields" class="v3MixedPaymentFields" hidden>
+            <p class="v3SaleMuted">Répartis exactement le total entre au moins deux moyens.</p>
+            <label class="v3SaleField"><span>Espèces (€)</span><input id="v3MixedCash" data-v3-payment-input type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" /></label>
+            <label class="v3SaleField"><span>Chèque (€)</span><input id="v3MixedCheque" data-v3-payment-input type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" /></label>
+            <label class="v3SaleField"><span>CB externe (€)</span><input id="v3MixedCard" data-v3-payment-input type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" /></label>
+          </div>
+          <label id="v3ExternalPaymentField" class="v3SaleField v3ExternalPaymentField" hidden>
+            <span>Confirmation de l’encaissement externe</span>
+            <input id="v3ExternalPaymentNote" data-v3-payment-input type="text" maxlength="160" autocomplete="off" placeholder="Déjà payé sur le terminal externe" />
+          </label>
+          <p id="v3PaymentSummary" class="v3PaymentSummary" aria-live="polite">Ajoute des produits pour afficher la répartition.</p>
+          <p id="v3PaymentError" class="v3PaymentError" role="alert" hidden></p>
+          <p class="v3SaleMuted">CB externe et paiements mixtes ne lancent aucun terminal. SumUp et tout paiement dans cette page restent désactivés.</p>
           <button id="v3SaveSale" class="v3SaleButton primary v3SaveSale" type="button" disabled>Enregistrer la vente localement</button>
           <p id="v3SaleStatus" class="v3SaleStatus" role="status" aria-live="polite">Aucune vente locale enregistrée.</p>
         </section>

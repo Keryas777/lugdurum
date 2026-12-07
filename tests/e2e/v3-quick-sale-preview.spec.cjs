@@ -138,7 +138,14 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
 
   await page.locator('[data-add-sku="TEST_VT_50"]').click();
   await expect(page.locator('#v3CartTotal')).toContainText('32,99');
-  await page.locator('#v3QuickSalePayment').selectOption('CHQ');
+  await page.locator('#v3QuickSalePayment').selectOption('MIXTE');
+  await page.locator('#v3MixedCash').fill('20,00');
+  await page.locator('#v3MixedCard').fill('12,98');
+  await expect(page.locator('#v3SaveSale')).toBeDisabled();
+  await page.locator('#v3MixedCard').fill('12,99');
+  await expect(page.locator('#v3SaveSale')).toBeDisabled();
+  await page.locator('#v3ExternalPaymentNote').fill('Déjà encaissé sur terminal externe');
+  await expect(page.locator('#v3SaveSale')).toBeEnabled();
   await page.locator('#v3SaveSale').click();
   await expect(page.locator('#v3SaleStatus')).toContainText('en attente de synchronisation');
   await expect(page.locator('#v3PendingSaleCount')).toContainText('1 vente locale en attente');
@@ -157,7 +164,7 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
   expect(persisted.operations).toHaveLength(1);
   expect(persisted.testTickets).toHaveLength(0);
   const sale = persisted.transactions[0];
-  expect(sale).toMatchObject({ mission_id: eventId, stock_mission_id: stockId, journee_id: dayId, user_id: userId, mode_paiement: 'CHQ', paiement_provider: '', source: 'WEBAPP_CHEQUE', paiement_statut: 'PAYE', statut: 'valide', total_catalogue_ttc: 32.99, sync_status: 'pending' });
+  expect(sale).toMatchObject({ mission_id: eventId, stock_mission_id: stockId, journee_id: dayId, user_id: userId, mode_paiement: 'MIXTE', paiement_provider: 'EXTERNE', montant_esp: 20, montant_chq: 0, montant_cb: 12.99, source: 'WEBAPP_MIXTE', paiement_statut: 'PAYE', statut: 'valide', total_catalogue_ttc: 32.99, note: 'Déjà encaissé sur terminal externe', sync_status: 'pending' });
   expect(persisted.lines[0]).toMatchObject({ transaction_id: sale.transaction_id, mission_id: eventId, stock_mission_id: stockId, journee_id: dayId, quantite: 1 });
   expect(persisted.movements[0]).toMatchObject({ transaction_id: sale.transaction_id, mission_id: eventId, stock_mission_id: stockId, journee_id: dayId, sens: 'SORTIE' });
   expect(persisted.operations[0]).toMatchObject({ type: 'sale.create', state: 'pending', user_id: userId });
@@ -262,6 +269,10 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
   expect(foreignOperation).toMatchObject({ state: 'pending', type: 'sale.create', user_id: 'TEST_OTHER_USER' });
   expect(saleSyncBodies).toHaveLength(2);
   expect(saleSyncBodies[0].operation_id).toBe(persisted.operations[0].operation_id);
+  expect(saleSyncBodies[0].transaction).toMatchObject({
+    mode_paiement: 'MIXTE', paiement_provider: 'EXTERNE', montant_esp: 20,
+    montant_chq: 0, montant_cb: 12.99, source: 'WEBAPP_MIXTE'
+  });
   expect(saleSyncBodies[1].operation_id).toBe(saleSyncBodies[0].operation_id);
   expect(calls.map(call => `${call.method} ${call.pathname}`)).toEqual([
     'POST /api/v3/auth/login', 'GET /api/v3/vente-rapide-data',

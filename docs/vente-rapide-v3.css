@@ -42,6 +42,11 @@
 .v3SaleTotal { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 0; font-size: 1rem; }
 .v3SaleTotal strong { color: var(--rum); font-size: 1.45rem; }
 .v3PaymentField { margin: 4px 0 12px; }
+.v3MixedPaymentFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; margin: 0 0 12px; }
+.v3MixedPaymentFields > p { grid-column: 1 / -1; margin: 0; }
+.v3ExternalPaymentField { margin: 0 0 12px; }
+.v3PaymentSummary { margin: 8px 0; color: var(--text-soft); font-weight: 720; }
+.v3PaymentError { margin: 8px 0; color: var(--red); font-weight: 750; line-height: 1.4; }
 .v3SaveSale { width: 100%; margin-top: 12px; }
 .v3SaleStatus { min-height: 1.3em; margin: 10px 0 0; color: var(--green); font-weight: 740; line-height: 1.45; }
 .v3SaleStatus.error { color: var(--red); }

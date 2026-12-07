@@ -184,6 +184,62 @@
   const cartTotalCents = () => state.items.reduce((sum, item) => sum + item.unit_price_cents * item.quantity, 0);
   const itemKey = (item) => String(item.sku_id || "");
 
+  const parsePaymentCents = (value) => {
+    const raw = String(value ?? "").trim().replace(",", ".");
+    if (!raw) return { valid: true, cents: 0 };
+    if (!/^\\d+(?:\\.\\d{1,2})?$/.test(raw)) return { valid: false, cents: 0 };
+    const [euros, fraction = ""] = raw.split(".");
+    const cents = Number(euros) * 100 + Number(fraction.padEnd(2, "0"));
+    return { valid: Number.isSafeInteger(cents), cents: Number.isSafeInteger(cents) ? cents : 0 };
+  };
+
+  const getPaymentDetails = (totalCents = cartTotalCents()) => {
+    const selected = qs("#v3QuickSalePayment")?.value || "ESP";
+    const note = String(qs("#v3ExternalPaymentNote")?.value || "").trim();
+    if (!Number.isSafeInteger(totalCents) || totalCents < 0) {
+      return { valid: false, error: "Total de vente invalide." };
+    }
+    if (totalCents === 0) {
+      return { valid: true, mode: "ESP", source: "WEBAPP_ESPECES", provider: "",
+        cashCents: 0, chequeCents: 0, cardCents: 0, note: "" };
+    }
+
+    if (selected === "MIXTE") {
+      const cash = parsePaymentCents(qs("#v3MixedCash")?.value);
+      const cheque = parsePaymentCents(qs("#v3MixedCheque")?.value);
+      const card = parsePaymentCents(qs("#v3MixedCard")?.value);
+      if (!cash.valid || !cheque.valid || !card.valid) {
+        return { valid: false, error: "Saisis chaque montant en euros, avec au plus deux décimales." };
+      }
+      const parts = [cash.cents, cheque.cents, card.cents];
+      if (parts.some((amount) => amount < 0) || parts.reduce((sum, amount) => sum + amount, 0) !== totalCents) {
+        return { valid: false, error: "La répartition doit être égale au total de la vente." };
+      }
+      if (parts.filter((amount) => amount > 0).length < 2) {
+        return { valid: false, error: "Un paiement mixte doit contenir au moins deux moyens de paiement." };
+      }
+      if (card.cents > 0 && !note) {
+        return { valid: false, error: "Confirme la CB déjà encaissée sur le terminal externe." };
+      }
+      return { valid: true, mode: "MIXTE", source: "WEBAPP_MIXTE",
+        provider: card.cents > 0 ? "EXTERNE" : "", cashCents: cash.cents,
+        chequeCents: cheque.cents, cardCents: card.cents, note };
+    }
+
+    if (selected === "CB_EXT") {
+      if (!note) return { valid: false, error: "Confirme la CB déjà encaissée sur le terminal externe." };
+      return { valid: true, mode: "CB", source: "WEBAPP_CB_MANUEL", provider: "EXTERNE",
+        cashCents: 0, chequeCents: 0, cardCents: totalCents, note };
+    }
+
+    if (selected === "CHQ") {
+      return { valid: true, mode: "CHQ", source: "WEBAPP_CHEQUE", provider: "",
+        cashCents: 0, chequeCents: totalCents, cardCents: 0, note: "" };
+    }
+    return { valid: true, mode: "ESP", source: "WEBAPP_ESPECES", provider: "",
+      cashCents: totalCents, chequeCents: 0, cardCents: 0, note: "" };
+  };
+
   const renderCatalog = () => {
     const root = qs("#v3ProductGrid");
     if (!root) return;
@@ -231,8 +287,28 @@
     }
     const total = cartTotalCents();
     text("#v3CartTotal", formatCurrency(total));
+    const payment = getPaymentDetails(total);
+    const summary = qs("#v3PaymentSummary");
+    if (summary) {
+      summary.textContent = total <= 0 ? "Ajoute des produits pour afficher la répartition."
+        : payment.mode === "MIXTE"
+          ? `Répartition : espèces ${formatCurrency(payment.cashCents || 0)} · chèque ${formatCurrency(payment.chequeCents || 0)} · CB ${formatCurrency(payment.cardCents || 0)}`
+          : payment.mode === "CB"
+            ? `CB externe : ${formatCurrency(payment.cardCents || 0)}`
+            : `À encaisser : ${formatCurrency(total)}`;
+    }
+    const paymentError = qs("#v3PaymentError");
+    if (paymentError) {
+      paymentError.hidden = !state.items.length || payment.valid;
+      paymentError.textContent = payment.valid ? "" : payment.error;
+    }
     const saveButton = qs("#v3SaveSale");
-    if (saveButton) saveButton.disabled = state.busy || !state.hasContext || !state.items.length || total <= 0;
+    if (saveButton) saveButton.disabled = state.busy || !state.hasContext || !state.items.length || total <= 0 || !payment.valid;
+    const mixedFields = qs("#v3MixedPaymentFields");
+    if (mixedFields) mixedFields.hidden = qs("#v3QuickSalePayment")?.value !== "MIXTE";
+    const externalField = qs("#v3ExternalPaymentField");
+    if (externalField) externalField.hidden = !(qs("#v3QuickSalePayment")?.value === "CB_EXT" ||
+      (qs("#v3QuickSalePayment")?.value === "MIXTE" && Number(payment.cardCents || 0) > 0));
     renderCatalog();
   };
 
@@ -505,8 +581,10 @@
     const transactionId = `TX_${window.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`}`;
     const createdAt = new Date().toISOString();
     const totalCents = cartTotalCents();
-    const paymentMode = qs("#v3QuickSalePayment")?.value === "CHQ" ? "CHQ" : "ESP";
-    const source = paymentMode === "CHQ" ? "WEBAPP_CHEQUE" : "WEBAPP_ESPECES";
+    const payment = getPaymentDetails(totalCents);
+    if (!payment.valid) throw new Error(payment.error || "Répartition du paiement invalide.");
+    const paymentMode = payment.mode;
+    const source = payment.source;
     const transaction = {
       transaction_id: transactionId,
       date_heure: createdAt,
@@ -515,8 +593,11 @@
       journee_id: dayId,
       user_id: state.userId,
       mode_paiement: paymentMode,
-      paiement_provider: "",
+      paiement_provider: payment.provider,
       paiement_statut: "PAYE",
+      montant_esp: fromCents(payment.cashCents),
+      montant_chq: fromCents(payment.chequeCents),
+      montant_cb: fromCents(payment.cardCents),
       source,
       source_id: "",
       total_catalogue_ttc: fromCents(totalCents),
@@ -526,8 +607,8 @@
       remise_totale: 0,
       motif_remise: "",
       statut: "valide",
-      note: "",
-      detail_ticket: JSON.stringify(state.items.map((item) => ({ ...item }))),
+      note: payment.note,
+      detail_ticket: JSON.stringify({ items: state.items.map((item) => ({ ...item })), payment }),
       created_at: createdAt,
       updated_at: createdAt,
       sync_status: "pending"
@@ -606,6 +687,10 @@
       const result = await db.persistSaleBundle(bundle);
       if (!result.saved && !result.idempotent) throw new Error("La vente n’a pas été conservée.");
       state.items = [];
+      ["#v3MixedCash", "#v3MixedCheque", "#v3MixedCard", "#v3ExternalPaymentNote"].forEach((selector) => {
+        const input = qs(selector);
+        if (input) input.value = "";
+      });
       renderCart();
       await refreshPendingSaleCount();
       setStatus(`Vente enregistrée sur cet appareil · ${formatCurrency(toCents(bundle.transaction.total_catalogue_ttc))} · en attente de synchronisation.`);
@@ -660,6 +745,9 @@
       : "La synchronisation n’est pas activée dans cette vue.");
     window.addEventListener("lugdurum-v3-auth-change", (event) => { void handleAuthChange(event.detail || {}); });
     qs("#v3SaleRefresh")?.addEventListener("click", () => { void loadAndRender(); });
+    qs("#v3QuickSalePayment")?.addEventListener("change", () => renderCart());
+    document.querySelectorAll("[data-v3-payment-input]").forEach((input) =>
+      input.addEventListener("input", () => renderCart()));
     qs("#v3SaleLogout")?.addEventListener("click", () => window.LugdurumV3Auth?.logout?.());
     qs("#v3SaveSale")?.addEventListener("click", () => { void saveSaleLocally(); });
     qs("#v3SaleSyncButton")?.addEventListener("click", () => { void syncPendingSales(); });
