@@ -1,28 +1,31 @@
 # État de la migration Lugdurum V3 — 7 décembre 2026
 
-PR #78 reste ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-indexeddb-d1`. La demande de reprise est satisfaite sur le dernier travail enregistré; aucun lot antérieur n'a été recommencé.
+PR #78 reste ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-indexeddb-d1`. HEAD code/test .41 : `7e980b6db7390d00adc6d0be0338b2b8a604a3ef`. Les checkpoints suivants actualisent seulement le journal et la matrice.
 
-## État réel relu
+## État vérifié
 
-- HEAD de code/test du lot .41 : `7e980b6db7390d00adc6d0be0338b2b8a604a3ef`. Il corrige le moment d'enregistrement du service worker de clôture : après l'authentification et la lecture en ligne, puis précache le shell avant le passage hors ligne.
-- Le premier essai de ce correctif avait encore l'ancien ordre (service worker avant login) et échouait sur WebKit. L'itération suivante a introduit par erreur une syntaxe invalide en modifiant le premier scénario E2E. Le fichier a été restauré depuis le commit précédent, puis la séquence a été déplacée dans le second scénario uniquement. La CI du candidat actuel doit confirmer le résultat.
-- CI actuellement observée sur le candidat : fondations V3 run `47806024499` réussi; vente rapide `47806024440` réussie; Apps Script simulé `47806024342` réussi; navigateur `47806024622` en cours. Le run navigateur antérieur `47805569479` s'est arrêté sur cette erreur de syntaxe de test, pas sur le comportement de la clôture. Le smoke `47806024361` est vert mais ne prouve pas le login réel : les secrets synthétiques ne sont pas configurés.
-- Relecture Cloudflare en lecture seule, connexion explicitement `lugdurum@gmail.com` (`e2d01eb15dd9753c10ea381c46421cb6`). Worker `lugdurum-api-v3-dev` présent, dernière version déployée à 100 % (déploiement `e47aad97-127a-4f5f-b3a4-b5ed4ef353f5`, version `24fd89ac-9a5a-40a9-933d-d6e1aee70213`, horodatage 7 décembre 2026 à 08:51:09 UTC). Bindings : `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT`; aucun gate de vente/métier/paiement ni secret SumUp.
-- D1 `lugdurum-v3-dev` (`9d65d0be-1e1b-440a-8c37-fa927956800a`) présente 38 tables applicatives et la dernière version `0005`. Requêtes de lecture uniquement; `rows_written=0`, `changed_db=false`.
-- Aucun changement de production, de Google Sheets ou d'Apps Script. Aucun déploiement Worker/D1 dans cette reprise; aucun paiement ou coût.
+- **Lot .41 terminé** : la clôture V3 enregistre son service worker après le login et la lecture en ligne, précache le shell statique versionné, puis reprend le cache et la file IndexedDB après un reload sans réseau. Les réponses API, données métier, credentials et appels Worker ne sont jamais mis en cache.
+- CI navigateur final run `47806294752` : **231/231 réussis** sur WebKit iPhone, Chromium Android et Chromium desktop. Les trois scénarios de clôture V3 passent sur chaque profil. Les répétitions WebKit dédiées au quota localStorage, au cache offline et à la reprise de la file passent également.
+- Contrôles de migration run `47806294714` : **374/374 tests**, health HTTP 200, `environment=development`, Worker `.30`, schéma `0005`, D1 prête. Vente rapide run `47806294644` et simulation Apps Script sans écriture run `47806294640` réussis.
+- Smoke lecture seule run `47806294689` vert, mais ses logs confirment que le test login a été ignoré faute de secrets synthétiques. Aucune authentification réelle en préproduction n'est démontrée.
+- L'itération précédente du scénario E2E avait une erreur de syntaxe après une modification mal ciblée; le fichier a été restauré depuis le commit précédent, puis corrigé uniquement dans le scénario PWA hors ligne. Le run final ci-dessus passe.
+- **Cloudflare relu en lecture seule** avec la connexion explicitement sélectionnée `lugdurum@gmail.com` (`e2d01eb15dd9753c10ea381c46421cb6`). Worker `lugdurum-api-v3-dev` présent, dernière version déployée à 100 % (déploiement `e47aad97-127a-4f5f-b3a4-b5ed4ef353f5`, version `24fd89ac-9a5a-40a9-933d-d6e1aee70213`, 7 décembre 2026 à 08:51:09 UTC). Bindings : `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT`; aucun gate métier/paiement ni secret SumUp.
+- D1 `lugdurum-v3-dev` présente 38 tables applicatives et `schema_versions=0005`. Les requêtes SQL étaient des `SELECT`; résultat `rows_written=0`, `changed_db=false`.
+- Aucun changement de production, Google Sheets ou Apps Script. Aucun déploiement Worker/D1, write métier ou paiement pour le lot .41.
 
-## Reprise autonome
+## Prochaine reprise autonome
 
-1. Terminer la lecture des workflows sur le HEAD courant. Si WebKit, Chromium Android et desktop sont tous verts, inscrire les nombres et IDs de runs dans la matrice et le corps de PR #78. En cas d'échec, lire les logs complets, corriger le cas réel et relancer uniquement la validation nécessaire.
-2. Poursuivre ensuite la matrice V3 : parcours clients/commandes/documents; recettes/cuvées/matières; import et réconciliation V2→D1; benchmark V2/V3; procédure de retour arrière. Conserver les flags d'écriture fermés; ne pas contourner le rejet antérieur de `SALES_WRITE_ENABLED`.
-3. Actualiser ce journal et la matrice à chaque lot, avant de commencer un lot indépendant. Garder PR #78 en brouillon et non fusionnée.
+1. Commencer le lot .42 par les parcours clients/commandes/documents, en préservant les colonnes et relations V2 et les gates d'écriture fermés.
+2. Continuer avec recettes/cuvées/matières, import et réconciliation V2→D1, benchmark V2/V3 et procédure de retour arrière.
+3. Mettre à jour le journal, la matrice et le corps de PR #78 à chaque lot. Maintenir la PR brouillon non fusionnée.
 
 ## Contraintes permanentes
 
 - Ne pas fusionner dans `main`, publier GitHub Pages ni modifier la production.
 - Ne pas modifier Google Sheets ou redéployer Apps Script.
-- Pas de paiement réel ni de dépense.
-- Utiliser uniquement Cloudflare Lugdurum (`lugdurum@gmail.com`), Worker `lugdurum-api-v3-dev`, D1 `lugdurum-v3-dev`; ne jamais utiliser le compte MSF.
+- Aucun paiement réel et aucune dépense.
+- Cloudflare Lugdurum uniquement (`lugdurum@gmail.com`), Worker `lugdurum-api-v3-dev`, D1 `lugdurum-v3-dev`; ne jamais utiliser le compte MSF.
+- Garder fermés les gates de vente, métier et paiement; ne pas contourner le rejet antérieur de `SALES_WRITE_ENABLED`.
 - La seule validation humaine réservée concerne la mise en production.
 
 ## Lots .36 à .40 validés — migration encore incomplète (7 décembre 2026)
