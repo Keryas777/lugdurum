@@ -475,6 +475,7 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
   expect(localSaleAfterGate).toMatchObject({ sync_status: 'pending' });
   expect(localOperationAfterGate).toMatchObject({ state: 'needs_intervention', last_error: 'sale_write_disabled' });
 
+  await expect(page.locator('#v3SaleSyncRetry')).toBeEnabled();
   await page.locator('#v3SaleSyncRetry').click();
   await expect(page.locator('#v3PendingSaleSyncStatus')).toContainText('vente confirmée par le Worker');
   await expect(page.locator('#v3PendingSaleCount')).toContainText('Aucune vente locale en attente');
