@@ -96,7 +96,7 @@
           continue;
         }
         const operationType = String(operation.type || "");
-        if (!["sale.create", "fee.upsert", "closure.save", "stock-preparation.save", "event-plan.save", "payment.cancel", "client.upsert", "pro-order.save", "pro-order.activity".includes(operationType)) {
+        if (!["sale.create", "fee.upsert", "closure.save", "stock-preparation.save", "event-plan.save", "payment.cancel", "client.upsert", "pro-order.save", "pro-order.activity"].includes(operationType)) {
           results.push(await recordIntervention(operation, "operation_type_not_supported"));
           continue;
         }
