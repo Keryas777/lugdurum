@@ -2232,13 +2232,14 @@ function validateStockPreparationBundle(body, authUser) {
         String(raw.sens || "").trim().toUpperCase() !== "ENTREE" || !skuId) {
       throw new TypeError("invalid_preparation_movement_type");
     }
-    if (movementType === "PREPARATION" && preparedSkuIds.has(skuId)) {
+    const movementStatus = String(raw.statut || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const cancelled = ["annule", "annulee"].includes(movementStatus);
+    if (movementType === "PREPARATION" && !cancelled && preparedSkuIds.has(skuId)) {
       throw new TypeError("duplicate_preparation_sku");
     }
-    if (movementType === "PREPARATION") preparedSkuIds.add(skuId);
+    if (movementType === "PREPARATION" && !cancelled) preparedSkuIds.add(skuId);
     const quantity = Number(String(raw.quantite ?? "").replace(/\s/g, "").replace(",", "."));
-    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > 100000 ||
-        (String(raw.statut || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase() !== "annule" && quantity <= 0)) {
+    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > 100000 || (!cancelled && quantity <= 0)) {
       throw new TypeError("invalid_preparation_quantity");
     }
     if (raw.user_id && String(raw.user_id).trim() !== authUser.user_id) throw new TypeError("user_mismatch");

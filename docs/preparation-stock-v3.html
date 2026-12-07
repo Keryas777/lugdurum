@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#f6f1e8" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Lugdurum" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
+  <title>Lugdurum — Préparation stock V3</title>
+  <link rel="stylesheet" href="./style.css?v=25" />
+  <link rel="stylesheet" href="./vente-rapide-v3.css?v=2" />
+  <link rel="stylesheet" href="./clients-v3.css?v=1" />
+  <link rel="stylesheet" href="./stock-preparation-v3.css?v=1" />
+  <script>
+    (() => {
+      const hosts = new Set(["localhost", "127.0.0.1"]);
+      const params = new URLSearchParams(location.search);
+      if (!hosts.has(location.hostname) || params.get("backend") !== "v3") return;
+      window.LugdurumV3Config = {
+        environment: "development",
+        apiBaseUrl: "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev",
+        modules: { stockPreparation: "v3" }
+      };
+      window.registerLugdurumV3StockPreparationServiceWorker = () => {
+        if (!("serviceWorker" in navigator)) return Promise.resolve(null);
+        return navigator.serviceWorker.register("./sw.js?v=v21-v3-stock-preparation", { scope: "./" });
+      };
+    })();
+  </script>
+  <script src="./lugdurum-storage-v3.js?v=3" defer></script>
+  <script src="./lugdurum-v3-auth.js?v=2" defer></script>
+  <script src="./lugdurum-api.js?v=30" defer></script>
+  <script src="./preparation-stock-v3.js?v=1" defer></script>
+</head>
+<body class="page-v3-stock-preparation">
+  <div class="v3SaleShell">
+    <header class="v3SaleHeader">
+      <a class="v3SaleBack" href="./index.html?backend=v3" aria-label="Retour à l’accueil V3">←</a>
+      <div><p class="sectionKicker">Lugdurum · Préproduction</p><h1>Préparation stock</h1></div>
+    </header>
+
+    <section id="v3AuthPanel" class="v3SalePanel v3AuthPanel" aria-labelledby="v3AuthTitle" hidden>
+      <div class="v3SaleSectionHeading"><p class="sectionKicker">Session temporaire</p><h2 id="v3AuthTitle">Connexion V3</h2></div>
+      <p class="v3AuthIntro">La page lit le Worker de développement. Les préparations restent dans IndexedDB; aucune écriture centrale n’est confirmée pendant cette préproduction.</p>
+      <form id="v3AuthForm" class="v3AuthForm">
+        <label class="v3SaleField"><span>Identifiant utilisateur</span><input id="v3AuthUserId" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required /></label>
+        <label class="v3SaleField"><span>Clé d’accès</span><input id="v3AuthAccessKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" pattern="(?:[A-Za-z0-9_]|-){43}" required /></label>
+        <button id="v3AuthSubmit" class="v3SaleButton primary" type="submit">Se connecter</button>
+      </form>
+      <button id="v3AuthOffline" class="v3SaleButton ghost" type="button" hidden>Reprendre le cache hors ligne</button>
+      <p id="v3AuthSession" class="v3AuthSession" hidden></p>
+      <button id="v3AuthLogout" class="v3SaleButton ghost" type="button" hidden>Se déconnecter</button>
+      <p id="v3AuthStatus" class="v3AuthStatus" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="v3StockPrepLocalError" class="v3SalePanel" hidden>
+      <strong>Aperçu local requis.</strong>
+      <p>Ouvre cette page sur localhost ou 127.0.0.1 avec <code>?backend=v3</code>.</p>
+    </section>
+
+    <section id="v3StockPrepDenied" class="v3SalePanel" hidden>
+      <strong>Accès administrateur requis.</strong>
+      <p>La préparation partagée du stock n’est disponible qu’avec une session administrateur V3.</p>
+      <button id="v3StockPrepDeniedLogout" class="v3SaleButton ghost" type="button">Changer de compte</button>
+    </section>
+
+    <main id="v3StockPrepApp" class="v3StockPrepApp" hidden>
+      <div class="v3StockPrepToolbar">
+        <nav class="v3StockPrepNav" aria-label="Navigation V3">
+          <a href="./index.html?backend=v3">Accueil</a>
+          <a href="./vente-rapide-v3.html?backend=v3">Vente rapide</a>
+          <a href="./cloture-v3.html?backend=v3">Clôture</a>
+        </nav>
+        <button id="v3StockPrepLogout" class="v3SaleButton ghost" type="button">Fermer la session V3</button>
+      </div>
+
+      <section class="v3StockPrepNotice">
+        <strong>Préproduction V3.</strong>
+        Les modifications sont d’abord enregistrées dans IndexedDB. Le Worker conserve son verrou d’écriture; la file locale n’est pas présentée comme confirmée dans D1.
+      </section>
+
+      <p id="v3StockPrepSource" class="v3StockPrepSource" role="status" aria-live="polite">Connexion requise.</p>
+      <p id="v3StockPrepStatus" class="v3StockPrepStatus" role="status" aria-live="polite"></p>
+
+      <section class="v3SalePanel">
+        <div class="v3SaleSectionHeading">
+          <p class="sectionKicker">Mission de stock</p>
+          <h2>Choisir ou créer une mission</h2>
+        </div>
+        <label class="v3SaleField" for="v3StockMissionSelect"><span>Mission</span>
+          <select id="v3StockMissionSelect">
+            <option value="__new__">Créer une nouvelle mission de stock</option>
+          </select>
+        </label>
+        <label id="v3StockMissionNameField" class="v3SaleField"><span>Nom de la mission</span>
+          <input id="v3StockMissionName" maxlength="150" placeholder="Ex. Stock partagé — marchés de décembre" />
+        </label>
+        <div id="v3StockMissionSummary" class="v3StockMissionSummary"></div>
+      </section>
+
+      <section class="v3SalePanel">
+        <div class="v3SaleSectionHeading">
+          <p class="sectionKicker">Journées réelles</p>
+          <h2>Choisir les journées couvertes</h2>
+          <p class="v3SaleMuted">Chaque journée conserve son évènement d’origine. Une mission de stock peut couvrir plusieurs évènements.</p>
+        </div>
+        <div id="v3StockDays" class="v3StockDays"><p class="v3SaleMuted">Chargement des journées…</p></div>
+      </section>
+
+      <section class="v3SalePanel">
+        <div class="v3SaleSectionHeading">
+          <p class="sectionKicker">Action</p>
+          <h2>Que veux-tu faire ?</h2>
+        </div>
+        <div class="v3StockPrepModes" role="group" aria-label="Action de stock">
+          <button type="button" class="v3SaleButton ghost isActive" data-v3-stock-mode="prepare">Préparer / corriger</button>
+          <button type="button" class="v3SaleButton ghost" data-v3-stock-mode="carry">Conserver pour une autre journée</button>
+          <button type="button" class="v3SaleButton ghost" data-v3-stock-mode="restock">Réapprovisionner</button>
+        </div>
+        <p id="v3StockPrepModeHelp" class="v3SaleMuted"></p>
+      </section>
+
+      <section id="v3StockPrepQuantitiesPanel" class="v3SalePanel">
+        <div class="v3SaleSectionHeading">
+          <p class="sectionKicker">Catalogue actif</p>
+          <h2 id="v3StockPrepProductsTitle">Quantités à emporter</h2>
+        </div>
+        <div class="v3StockPrepTotals">
+          <article><span>Total</span><strong id="v3StockPrepTotal">0</strong><small>bouteilles</small></article>
+          <article><span>50 cL</span><strong id="v3StockPrepTotal50">0</strong></article>
+          <article><span>20 cL</span><strong id="v3StockPrepTotal20">0</strong></article>
+        </div>
+        <div id="v3StockPrepProducts" class="v3StockPrepProducts"><p class="v3SaleMuted">Chargement du catalogue…</p></div>
+      </section>
+
+      <section class="v3SalePanel">
+        <label class="v3SaleField"><span>Note</span>
+          <textarea id="v3StockPrepNote" rows="3" maxlength="1000" placeholder="Cartons séparés, préparation la veille…"></textarea>
+        </label>
+        <div class="v3StockPrepActions">
+          <button id="v3StockPrepSaveDraft" class="v3SaleButton ghost" type="button">Enregistrer un brouillon local</button>
+          <button id="v3StockPrepValidate" class="v3SaleButton primary" type="button">Valider la préparation localement</button>
+          <button id="v3StockPrepCarry" class="v3SaleButton primary" type="button" hidden>Associer sans nouveau mouvement</button>
+          <button id="v3StockPrepRestock" class="v3SaleButton primary" type="button" hidden>Enregistrer le réapprovisionnement local</button>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

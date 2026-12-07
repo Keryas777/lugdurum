@@ -1,5 +1,5 @@
 /*
-  Lugdurum Service Worker V20_V3_PRODUCTION_SHELLS
+  Lugdurum Service Worker V21_V3_STOCK_PREPARATION_SHELL
 
   - Les shells de clôture, clients et commandes professionnelles V3 sont versionnés, préchargés et servis réseau d’abord,
     avec le dernier fichier valide en secours hors ligne.
@@ -49,6 +49,22 @@ const V3_CLIENTS_SHELL_PATHS = [
 
 const V3_PRO_ORDERS_CACHE_PREFIX = "lugdurum-cache-v3-pro-orders-";
 const V3_PRO_ORDERS_CACHE_NAME = "lugdurum-cache-v3-pro-orders-v2";
+const V3_STOCK_PREP_CACHE_PREFIX = "lugdurum-cache-v3-stock-prep-";
+const V3_STOCK_PREP_CACHE_NAME = "lugdurum-cache-v3-stock-prep-v1";
+const V3_STOCK_PREP_SHELL_PATHS = [
+  "preparation-stock-v3.html",
+  "style.css",
+  "vente-rapide-v3.css",
+  "clients-v3.css",
+  "stock-preparation-v3.css",
+  "manifest.webmanifest",
+  "assets/icons/icon-180.png",
+  "lugdurum-storage-v3.js",
+  "lugdurum-v3-auth.js",
+  "lugdurum-api.js",
+  "preparation-stock-v3.js"
+];
+
 const V3_PRODUCTION_CACHE_PREFIX = "lugdurum-cache-v3-production-";
 const V3_PRODUCTION_CACHE_NAME = "lugdurum-cache-v3-production-v1";
 const V3_PRODUCTION_SHELL_PATHS = [
@@ -102,7 +118,8 @@ const getV3ShellConfig = (url) => {
     { cacheName: V3_CLOSURE_CACHE_NAME, paths: V3_CLOSURE_SHELL_PATHS },
     { cacheName: V3_CLIENTS_CACHE_NAME, paths: V3_CLIENTS_SHELL_PATHS },
     { cacheName: V3_PRO_ORDERS_CACHE_NAME, paths: V3_PRO_ORDERS_SHELL_PATHS },
-    { cacheName: V3_PRODUCTION_CACHE_NAME, paths: V3_PRODUCTION_SHELL_PATHS }
+    { cacheName: V3_PRODUCTION_CACHE_NAME, paths: V3_PRODUCTION_SHELL_PATHS },
+    { cacheName: V3_STOCK_PREP_CACHE_NAME, paths: V3_STOCK_PREP_SHELL_PATHS }
   ];
   return shells.find((shell) => shell.paths.some(
     (path) => url.pathname === new URL(path, self.registration.scope).pathname
@@ -146,6 +163,14 @@ const cacheV3ProductionShell = async () => {
   await cache.addAll(requests);
 };
 
+const cacheV3StockPreparationShell = async () => {
+  const cache = await caches.open(V3_STOCK_PREP_CACHE_NAME);
+  const requests = V3_STOCK_PREP_SHELL_PATHS.map(
+    (path) => new Request(new URL(path, self.registration.scope).href, { cache: "reload" })
+  );
+  await cache.addAll(requests);
+};
+
 const cacheAvatars = async () => {
   try {
     const cache = await caches.open(AVATAR_CACHE_NAME);
@@ -167,7 +192,7 @@ self.addEventListener("install", (event) => {
   self.skipWaiting();
 
   event.waitUntil(
-    Promise.all([cacheV3ClosureShell(), cacheV3ClientsShell(), cacheV3ProOrdersShell(), cacheV3ProductionShell(), cacheAvatars()])
+    Promise.all([cacheV3ClosureShell(), cacheV3ClientsShell(), cacheV3ProOrdersShell(), cacheV3ProductionShell(), cacheV3StockPreparationShell(), cacheAvatars()])
   );
 });
 
@@ -182,7 +207,8 @@ self.addEventListener("activate", (event) => {
               (key.startsWith(V3_CLOSURE_CACHE_PREFIX) && key !== V3_CLOSURE_CACHE_NAME) ||
               (key.startsWith(V3_CLIENTS_CACHE_PREFIX) && key !== V3_CLIENTS_CACHE_NAME) ||
               (key.startsWith(V3_PRO_ORDERS_CACHE_PREFIX) && key !== V3_PRO_ORDERS_CACHE_NAME) ||
-              (key.startsWith(V3_PRODUCTION_CACHE_PREFIX) && key !== V3_PRODUCTION_CACHE_NAME)
+              (key.startsWith(V3_PRODUCTION_CACHE_PREFIX) && key !== V3_PRODUCTION_CACHE_NAME) ||
+              (key.startsWith(V3_STOCK_PREP_CACHE_PREFIX) && key !== V3_STOCK_PREP_CACHE_NAME)
             )
             .map((key) => caches.delete(key))
         )
