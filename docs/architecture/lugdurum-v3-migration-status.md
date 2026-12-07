@@ -1,33 +1,26 @@
 # État de la migration Lugdurum V3 — 7 décembre 2026
 
-## Checkpoint actuel — parcours V3 de préparation stock en cours de validation
+## Reprise autonome — checkpoint courant
 
-PR #78 reste ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-indexeddb-d1`; candidat de code courant : `1141ee6260565391afe0dec9454203f8cd77b732`. Aucun changement n'a été fait dans `main`.
+PR #78 reste ouverte, en brouillon et non fusionnée. Branche `work/lugdurum-v3-indexeddb-d1`, HEAD vérifié : `bb026a3dcc7b3d1ffffb9ceab03327d3de756b15`. Aucun changement de `main`.
 
-### État réel vérifié
+### État vérifié et portée actuelle
 
-- PR #78 est ouverte, marquée brouillon, non fusionnée.
-- Worker `lugdurum-api-v3-dev.37` vérifié en health CI : HTTP 200, environnement `development`, D1 `0005` prête. Déploiement Cloudflare Lugdurum à 100 % : `08768c55-f70e-4a38-ab0b-03fcff6e5809`, version `2112b61e-e94d-4f31-ab2f-49daad599012`.
-- Version Worker relue par le connecteur Cloudflare : l'unique secret est `AUTH_SECRET`; les bindings sont `AUTH_SECRET`, `CORS_ORIGINS`, `DB` et `ENVIRONMENT`. Aucun gate d'écriture métier ou paiement n'est lié.
-- Connexion Cloudflare relue : `lugdurum@gmail.com`. D1 `lugdurum-v3-dev` vérifiée exclusivement par SELECT : 39 tables au total, dont 38 applicatives et `schema_versions`; migrations `0001` à `0005`. Résultat D1 : `changed_db=false`, `rows_written=0`.
-- CI migration `47897016181` réussie sur le commit précédent : syntaxe, génération déterministe du schéma, tests métier V2/V3 et health Worker. Après le correctif de dédoublonnage, CI `47898379266` est en attente.
-- Vente rapide `47897016172`, Apps Script simulé sans écriture `47897016269` et workflow smoke lecture seule `47897016210` terminés avec succès. Le résultat du smoke ne vaut pas preuve de login réel si les secrets synthétiques ne sont pas configurés.
-- E2E navigateur `47897701741` encore en cours; le nouveau run `47898375427` est en file d'attente après l'ajout du cas de dédoublonnage. Les six scénarios couvrent préparation multi-évènements, report sans mouvement, réapprovisionnement ciblé, correction d'un SKU dupliqué, verrouillage vendeur et reprise hors ligne.
+- Cloudflare est utilisé sous le profil exclusif `lugdurum@gmail.com`. Le Worker `lugdurum-api-v3-dev` est au déploiement .37, à 100 %, et le health CI donne HTTP 200 / `environment=development`. D1 `lugdurum-v3-dev` est en schéma `0005`; la dernière lecture a compté 38 tables applicatives, sans écriture métier pendant cette reprise (`rows_written=0`, `changed_db=false`). Aucun gate métier ou paiement n'est lié au Worker.
+- Les sources du dépôt comprennent désormais l'endpoint allowlisté `POST /api/v3/sync/production` (.45a), la file locale atomique `production.save` (.45b), et les aperçus admin mobile `production-dashboard-v3.html`, `recipes-v3.html`, `cuvees-v3.html`, `materials-v3.html` (.46a). Les pages conservent leurs bundles dans IndexedDB et ne déclenchent pas la synchronisation métier. Le Worker .37 actif n'est pas réputé contenir les changements Worker restés ultérieurs à .37.
+- Les cinq migrations SQL `0001`–`0005` ont été relues. Les neuf tables recettes/cuvées/ingrédients/matières gardent les identifiants et colonnes source; les onglets correspondants et tables D1 étaient vides au dernier relevé. Aucun import métier n'était à exécuter pour ces tables à ce relevé.
+- CI de migration sur .f738 : `47898694702` réussie (syntaxe V3, génération de schéma, suites métier et health Worker). Vente rapide `47898695025` et Apps Script simulé `47898694768` réussis. Le smoke `47898694896` ne vaut pas preuve de login réel si l'authentification synthétique a été ignorée.
+- Le navigateur `47898694751` a échoué dans les deux nouveaux scénarios stock, sur plusieurs profils : la journée déjà liée restait sélectionnée lors du report; le rechargement hors ligne attendait un service worker explicitement bloqué par Playwright.
+- Correctif local versionné : commits `7ff550e9e1f4113d0f1eefc90cd5539d9e7c6924` (report limité aux journées nouvelles; réapprovisionnement ciblé sur le jour de contexte), `a9db50df8e12928b24558a985f693256f391ff04` (scénarios E2E mis à jour; autorisation du service worker limitée au scénario offline), HEAD de formatage `bb026a3dcc7b3d1ffffb9ceab03327d3de756b15`.
+- Runs associés aux corrections : navigateur `47899751487` sur le candidat .a9db et contrôles de migration `47899733340` sur .7ff en attente au dernier relevé; vérifier leur conclusion avant d'annoncer le lot stock comme validé. Le commit .bb026 n'ajoute que le formatage de fermeture du test.
+- Les six scénarios stock couvrent la préparation multi-évènements, report sans mouvement, sélection d'un seul jour au réapprovisionnement, dédoublonnage de SKU, refus vendeur avant lecture et reprise offline IndexedDB/service worker.
 
-### Parcours stock V3 ajouté
+### Prochaine reprise technique
 
-- `preparation-stock-v3.html` est accessible depuis le lien de l'accueil V3 local; la page reste opt-in sur `localhost` ou `127.0.0.1` avec `?backend=v3`.
-- La session doit être administrateur avant toute lecture. La page lit par pagination le catalogue, les missions stock, les journées, les évènements et les mouvements via le Worker, puis garde le cache et les changements dans IndexedDB.
-- Préparation, correction, report et réapprovisionnement sont groupés dans une opération locale `stock-preparation.save`. Aucun POST de synchronisation n'est envoyé par la page; le verrou D1 du Worker reste fermé. Le service worker précache uniquement le shell statique.
-- Correctifs des commits `4bcc71e` et `1141ee6` : la préparation initiale est verrouillée dès qu'une mission ou journée liée a démarré; le réapprovisionnement exige une seule journée et utilise cette journée comme cible; les doublons de préparations actives sont annulés dans le bundle local avant synchronisation.
-- Aucun paiement, dépense, écriture métier D1, changement de Google Sheets, redéploiement Apps Script ou changement de production.
-
-### Reprise exacte
-
-1. Suivre les workflows navigateur `47897701741` et `47898375427` jusqu'à leur terme; vérifier les six cas stock sur WebKit iPhone, Chromium mobile et desktop, corriger toute régression.
-2. Actualiser ce checkpoint et la matrice avec le nombre réel de tests; ne pas présenter les opérations locales comme synchronisées dans D1.
-3. Continuer les domaines non terminés de la matrice : gestion des évènements/journées et conflits, synchronisation synthétique, clients/commandes/documents, recettes/cuvées/matières, import/réconciliation, benchmark V2/V3, installation PWA complète et rollback.
-4. Maintenir les consignes de reprise et les résultats dans ce dépôt après chaque jalon.
+1. Relever les résultats réels des runs `47899751487` et `47899733340`. Si l'E2E échoue encore, corriger le comportement ou le test à partir de la trace avant de mettre à jour la matrice.
+2. Après le stock, terminer le branchement contrôlé production .45b/.46a : état d'attente explicite, reprise/authentification, payload/révision conforme et contrat .45a; ne jamais ouvrir le gate métier dans le cadre actuel. Ajouter les tests Worker/SQLite et E2E pour les pages production.
+3. Poursuivre les lignes partielles de la matrice : évènements/journées et conflits; vente/frais/clôture avec réconciliation; commandes/factures et catalogue; import/réconciliation historique; compatibilité IDB des navigateurs existants; mesures V2/V3 reproductibles et procédure de retour arrière.
+4. Maintenir journal, matrice, contrat API et description PR synchronisés à chaque jalon. Chaque reprise doit commencer par le HEAD réel, l'état PR, les runs CI et le Worker/D1 du compte Lugdurum, puis continuer sans reconstruire le contexte.
 
 ### Contraintes permanentes
 
