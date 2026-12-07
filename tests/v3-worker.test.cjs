@@ -11,6 +11,7 @@ const schemaSql = fs.readFileSync(path.join(root, 'db/migrations/0001_v3_schema.
 const collectiveGoalsSql = fs.readFileSync(path.join(root, 'db/migrations/0002_collective_goals.sql'), 'utf8');
 const authCredentialsSql = fs.readFileSync(path.join(root, 'db/migrations/0003_auth_credentials.sql'), 'utf8');
 const sumupPaymentAttemptsSql = fs.readFileSync(path.join(root, 'db/migrations/0004_sumup_payment_attempts.sql'), 'utf8');
+const sumupPaymentCancellationsSql = fs.readFileSync(path.join(root, 'db/migrations/0005_sumup_partial_cancellations.sql'), 'utf8');
 
 function d1For(database) {
   const prepared = (sql, args = []) => ({
@@ -56,12 +57,13 @@ async function signedToken(secret, claims) {
 }
 
 async function saleHarness({ enabled = true, businessWritesEnabled = false, paymentAttemptsEnabled = false,
-  sumupVerificationEnabled = false, sumupConfigured = false, sumupFetch } = {}) {
+  paymentCancellationsEnabled = false, sumupVerificationEnabled = false, sumupConfigured = false, sumupFetch } = {}) {
   const database = new DatabaseSync(':memory:');
   database.exec(schemaSql);
   database.exec(collectiveGoalsSql);
   database.exec(authCredentialsSql);
   database.exec(sumupPaymentAttemptsSql);
+  database.exec(sumupPaymentCancellationsSql);
   const fixture = JSON.parse(require('node:child_process').execFileSync(process.execPath,
     [path.join(__dirname, 'fixtures/lugdurum-v3-synthetic-export.cjs')], { encoding: 'utf8' }));
   const plan = prepareImport({ input: fixture, importId: 'fixture:worker-test' });
@@ -75,6 +77,7 @@ async function saleHarness({ enabled = true, businessWritesEnabled = false, paym
   const env = { DB, AUTH_SECRET: secret, ENVIRONMENT: 'development', SALES_WRITE_ENABLED: enabled ? 'true' : 'false',
     BUSINESS_WRITE_ENABLED: businessWritesEnabled ? 'true' : 'false',
     PAYMENT_ATTEMPTS_WRITE_ENABLED: paymentAttemptsEnabled ? 'true' : 'false',
+    PAYMENT_CANCELLATIONS_WRITE_ENABLED: paymentCancellationsEnabled ? 'true' : 'false',
     SUMUP_VERIFICATION_ENABLED: sumupVerificationEnabled ? 'true' : 'false',
     ...(sumupConfigured ? { SUMUP_API_KEY: 'sumup-test-api-key', SUMUP_MERCHANT_CODE: 'TESTMERCHANT' } : {}),
     ...(sumupFetch ? { SUMUP_FETCH: sumupFetch } : {}) };
@@ -177,7 +180,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.25');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.26');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 1);
 });
@@ -189,6 +192,20 @@ test('SumUp payment-attempt migration is idempotent and enforces unique referenc
   database.exec(sumupPaymentAttemptsSql);
   assert.equal(database.prepare("SELECT count(*) AS n FROM schema_versions WHERE version='0004'").get().n, 1);
   assert.ok(database.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='sumup_payment_attempts'").get());
+  database.close();
+});
+
+test('mixed SumUp migration extends attempts and creates an append-only cancellation journal', () => {
+  const database = new DatabaseSync(':memory:');
+  database.exec(schemaSql);
+  database.exec(sumupPaymentAttemptsSql);
+  database.exec(sumupPaymentCancellationsSql);
+  assert.equal(database.prepare("SELECT count(*) AS n FROM schema_versions WHERE version='0005'").get().n, 1);
+  assert.ok(database.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='sumup_payment_cancellations'").get());
+  const columns = new Set(database.prepare("PRAGMA table_info(sumup_payment_attempts)").all().map(row => row.name));
+  for (const column of ['payment_mode', 'partial_cash_cents', 'partial_cheque_cents', 'sale_total_cents']) {
+    assert.ok(columns.has(column));
+  }
   database.close();
 });
 
@@ -205,6 +222,54 @@ function sumupAttemptBody(overrides = {}) {
     ...overrides
   };
 }
+
+test('a failed mixed SumUp attempt records one server-side refund cancellation without a sale', async () => {
+  const foreignTxId = 'LUG_1764928800000_123E4567-E89B-12D3-A456-426614174000';
+  const h = await saleHarness({
+    paymentAttemptsEnabled: true, paymentCancellationsEnabled: true,
+    sumupVerificationEnabled: true, sumupConfigured: true,
+    sumupFetch: async () => new Response(JSON.stringify({
+      foreign_transaction_id: foreignTxId, merchant_code: 'TESTMERCHANT',
+      amount: 22.99, currency: 'EUR', status: 'FAILED'
+    }), { status: 200 })
+  });
+  const attempt = sumupAttemptBody({
+    attempt_id: 'SUMUP_MIXED_FAIL_001', transaction_id: 'TEST_SUMUP_MIXED_FAIL_001',
+    amount_cents: 2299, payment_mode: 'MIXTE', sale_total_cents: 3299,
+    cash_cents: 1000, cheque_cents: 0
+  });
+  const created = await h.post(attempt, '/api/v3/payments/attempts');
+  assert.equal(created.status, 201, await created.clone().text());
+  const verification = await h.post({ attempt_id: attempt.attempt_id }, '/api/v3/payments/verify');
+  const verifiedBody = await verification.json();
+  assert.equal(verification.status, 200);
+  assert.equal(verifiedBody.status, 'FAILED');
+  assert.equal(verifiedBody.state, 'rejected');
+
+  const cancellation = {
+    cancellation_id: 'CAN_SUMUP_MIXED_FAIL_001',
+    operation_id: 'OP_CAN_SUMUP_MIXED_FAIL_001',
+    attempt_id: attempt.attempt_id,
+    refund_confirmed: true
+  };
+  const unconfirmed = await h.post({ ...cancellation, refund_confirmed: false }, '/api/v3/payments/cancellations');
+  assert.equal(unconfirmed.status, 400);
+  assert.equal((await unconfirmed.json()).error, 'refund_confirmation_required');
+
+  const response = await h.post(cancellation, '/api/v3/payments/cancellations');
+  assert.equal(response.status, 201, await response.clone().text());
+  const receipt = await response.json();
+  assert.equal(receipt.status, 'confirmed');
+  assert.equal(receipt.refunded_cash_cents, 1000);
+  assert.equal(receipt.refunded_cheque_cents, 0);
+  const replay = await h.post(cancellation, '/api/v3/payments/cancellations');
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).idempotent, true);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM sumup_payment_cancellations').get().n, 1);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?')
+    .get(attempt.transaction_id).n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM mouvements_stock').get().n, 0);
+});
 
 test('creates an authenticated, context-bound SumUp attempt idempotently and verifies it server-side', async () => {
   let fetchCalls = 0;
