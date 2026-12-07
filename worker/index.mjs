@@ -3,7 +3,7 @@ import { buildHomeDataResponse_ } from "./home-data.mjs";
 import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.25";
+const API_VERSION = "lugdurum-api-v3-dev.26";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -2439,7 +2439,8 @@ async function saveSaleBundle(request, env, authUser) {
     let attempt;
     try {
       attempt = await env.DB.prepare(`SELECT attempt_id, transaction_id, foreign_tx_id, user_id, mission_id,
-        journee_id, stock_mission_id, amount_cents, currency, state, verified_at
+        journee_id, stock_mission_id, amount_cents, currency, payment_mode, partial_cash_cents,
+        partial_cheque_cents, sale_total_cents, state, verified_at
         FROM sumup_payment_attempts WHERE attempt_id = ? AND user_id = ?`)
         .bind(sale.paymentAttemptId, authUser.user_id).first();
     } catch { return json({ ok: false, error: "payment_attempt_read_failed" }, 503); }
@@ -2447,9 +2448,16 @@ async function saveSaleBundle(request, env, authUser) {
     if (attempt.state !== "verified" || !attempt.verified_at) {
       return json({ ok: false, error: attempt.state === "consumed" ? "payment_attempt_consumed" : "payment_attempt_not_verified" }, 409);
     }
+    const paymentMode = String(sale.transaction.mode_paiement || "").trim().toUpperCase();
+    const cashCents = moneyToCents(sale.transaction.montant_esp ?? 0, "montant_esp");
+    const chequeCents = moneyToCents(sale.transaction.montant_chq ?? 0, "montant_chq");
+    const saleTotalCents = moneyToCents(sale.transaction.total_encaisse_ttc, "total_encaisse_ttc");
     const matches = attempt.transaction_id === sale.transactionId && attempt.foreign_tx_id === sale.foreignTxId &&
       attempt.user_id === authUser.user_id && attempt.mission_id === sale.eventId && attempt.journee_id === sale.dayId &&
-      attempt.stock_mission_id === sale.stockId && Number(attempt.amount_cents) === sale.sumupAmountCents && attempt.currency === "EUR";
+      attempt.stock_mission_id === sale.stockId && Number(attempt.amount_cents) === sale.sumupAmountCents &&
+      attempt.payment_mode === paymentMode && Number(attempt.partial_cash_cents || 0) === cashCents &&
+      Number(attempt.partial_cheque_cents || 0) === chequeCents &&
+      Number(attempt.sale_total_cents || attempt.amount_cents) === saleTotalCents && attempt.currency === "EUR";
     if (!matches) return json({ ok: false, error: "payment_attempt_mismatch" }, 409);
   }
 
@@ -2458,11 +2466,17 @@ async function saveSaleBundle(request, env, authUser) {
     statements.push(env.DB.prepare(`UPDATE sumup_payment_attempts SET state = 'consumed', consumed_operation_id = ?, updated_at = ?
       WHERE attempt_id = ? AND transaction_id = ? AND foreign_tx_id = ? AND user_id = ? AND mission_id = ?
         AND journee_id = ? AND stock_mission_id = ? AND amount_cents = ? AND currency = 'EUR'
+        AND payment_mode = ? AND partial_cash_cents = ? AND partial_cheque_cents = ? AND sale_total_cents = ?
         AND state = 'verified' AND verified_at IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM sync_operations WHERE operation_id = ?)
         AND ${guard} AND ${stockGuard.sql}`)
       .bind(sale.operationId, now, sale.paymentAttemptId, sale.transactionId, sale.foreignTxId, authUser.user_id,
-        sale.eventId, sale.dayId, sale.stockId, sale.sumupAmountCents, sale.operationId, ...contextParams, ...stockGuard.params));
+        sale.eventId, sale.dayId, sale.stockId, sale.sumupAmountCents,
+        String(sale.transaction.mode_paiement || "").trim().toUpperCase(),
+        moneyToCents(sale.transaction.montant_esp ?? 0, "montant_esp"),
+        moneyToCents(sale.transaction.montant_chq ?? 0, "montant_chq"),
+        moneyToCents(sale.transaction.total_encaisse_ttc, "total_encaisse_ttc"),
+        sale.operationId, ...contextParams, ...stockGuard.params));
   }
   const consumedAttemptClause = sale.paymentAttemptId ? `AND EXISTS (
       SELECT 1 FROM sumup_payment_attempts WHERE attempt_id = ? AND transaction_id = ?
@@ -2549,6 +2563,10 @@ function validatePaymentAttempt(body, authUser) {
   const dayId = String(body?.journee_id || "").trim();
   const stockId = String(body?.stock_mission_id || "").trim();
   const amountCents = Number(body?.amount_cents);
+  const paymentMode = String(body?.payment_mode || "CB").trim().toUpperCase();
+  const cashCents = Number(body?.cash_cents || 0);
+  const chequeCents = Number(body?.cheque_cents || 0);
+  const saleTotalCents = Number(body?.sale_total_cents ?? amountCents);
   if (!/^[A-Za-z0-9._:-]{8,128}$/.test(attemptId)) throw new TypeError("invalid_attempt_id");
   if (!/^[A-Za-z0-9._:-]{8,128}$/.test(transactionId)) throw new TypeError("invalid_transaction_id");
   if (!SUMUP_FOREIGN_TX_ID.test(foreignTxId)) throw new TypeError("invalid_foreign_tx_id");
@@ -2557,7 +2575,21 @@ function validatePaymentAttempt(body, authUser) {
     throw new TypeError("invalid_payment_amount");
   }
   if (String(body?.currency || "").toUpperCase() !== "EUR") throw new TypeError("invalid_currency");
+  if (!["CB", "MIXTE"].includes(paymentMode) ||
+      ![cashCents, chequeCents, saleTotalCents].every(Number.isSafeInteger) ||
+      cashCents < 0 || chequeCents < 0 || saleTotalCents < 1 || saleTotalCents > 1000000) {
+    throw new TypeError("invalid_payment_split");
+  }
+  if (paymentMode === "CB" &&
+      (cashCents !== 0 || chequeCents !== 0 || saleTotalCents !== amountCents)) {
+    throw new TypeError("invalid_payment_split");
+  }
+  if (paymentMode === "MIXTE" &&
+      (cashCents + chequeCents <= 0 || cashCents + chequeCents + amountCents !== saleTotalCents)) {
+    throw new TypeError("invalid_payment_split");
+  }
   return { attemptId, transactionId, foreignTxId, missionId, dayId, stockId, amountCents,
+    paymentMode, cashCents, chequeCents, saleTotalCents,
     currency: "EUR", userId: authUser.user_id, role: authUser.role };
 }
 
@@ -2584,7 +2616,8 @@ async function createSumupPaymentAttempt(request, env, authUser) {
     attempt.userId, attempt.stockId];
   try {
     const existing = await env.DB.prepare(`SELECT attempt_id, transaction_id, foreign_tx_id, user_id,
-      mission_id, journee_id, stock_mission_id, amount_cents, currency, state, expires_at
+      mission_id, journee_id, stock_mission_id, amount_cents, currency, payment_mode, partial_cash_cents,
+      partial_cheque_cents, sale_total_cents, state, expires_at
       FROM sumup_payment_attempts WHERE attempt_id = ? OR transaction_id = ? OR foreign_tx_id = ? LIMIT 1`)
       .bind(attempt.attemptId, attempt.transactionId, attempt.foreignTxId).first();
     if (existing) {
@@ -2592,7 +2625,10 @@ async function createSumupPaymentAttempt(request, env, authUser) {
         existing.foreign_tx_id === attempt.foreignTxId && existing.user_id === attempt.userId &&
         existing.mission_id === attempt.missionId && existing.journee_id === attempt.dayId &&
         existing.stock_mission_id === attempt.stockId && Number(existing.amount_cents) === attempt.amountCents &&
-        existing.currency === attempt.currency;
+        existing.currency === attempt.currency && existing.payment_mode === attempt.paymentMode &&
+        Number(existing.partial_cash_cents || 0) === attempt.cashCents &&
+        Number(existing.partial_cheque_cents || 0) === attempt.chequeCents &&
+        Number(existing.sale_total_cents || existing.amount_cents) === attempt.saleTotalCents;
       if (!same) return json({ ok: false, error: "payment_attempt_conflict" }, 409);
       if (Date.parse(existing.expires_at) <= now.getTime()) return json({ ok: false, error: "payment_attempt_expired" }, 410);
       return json({ ok: true, status: existing.state, idempotent: true,
@@ -2600,11 +2636,13 @@ async function createSumupPaymentAttempt(request, env, authUser) {
     }
     const result = await env.DB.prepare(`INSERT INTO sumup_payment_attempts
       (attempt_id, transaction_id, foreign_tx_id, user_id, mission_id, journee_id, stock_mission_id,
-       amount_cents, currency, state, expires_at, created_at, updated_at)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?
+       amount_cents, currency, payment_mode, partial_cash_cents, partial_cheque_cents, sale_total_cents,
+       state, expires_at, created_at, updated_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?
       WHERE ${guard} AND NOT EXISTS (SELECT 1 FROM transactions WHERE transaction_id = ?)`)
       .bind(attempt.attemptId, attempt.transactionId, attempt.foreignTxId, attempt.userId,
         attempt.missionId, attempt.dayId, attempt.stockId, attempt.amountCents, attempt.currency,
+        attempt.paymentMode, attempt.cashCents, attempt.chequeCents, attempt.saleTotalCents,
         expiresAt, createdAt, createdAt, ...bindings, attempt.transactionId).run();
     if (Number(result?.meta?.changes || 0) !== 1) return json({ ok: false, error: "payment_context_not_valid" }, 409);
     return json({ ok: true, status: "pending", idempotent: false, attempt_id: attempt.attemptId, expires_at: expiresAt }, 201);
@@ -2668,6 +2706,101 @@ async function verifySumupPaymentAttempt(request, env, authUser) {
       .bind(state, check.status, transactionCode, verifiedAt, nowIso, attemptId, authUser.user_id).run();
   } catch { return json({ ok: false, error: "payment_attempt_update_failed" }, 503); }
   return json({ ok: true, ...check, attempt_id: attemptId, state });
+}
+
+async function createSumupPaymentCancellation(request, env, authUser) {
+  if (env.ENVIRONMENT !== "development" || env.PAYMENT_CANCELLATIONS_WRITE_ENABLED !== "true") {
+    return json({ ok: false, error: "payment_cancellation_write_disabled" }, 503);
+  }
+  if (!env.DB || typeof env.DB.prepare !== "function") return json({ ok: false, error: "d1_binding_unavailable" }, 503);
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_PAYMENT_ATTEMPT_BYTES) return json({ ok: false, error: "payload_too_large" }, 413);
+  let body;
+  try { body = JSON.parse(rawBody); }
+  catch { return json({ ok: false, error: "invalid_json" }, 400); }
+  const cancellationId = String(body?.cancellation_id || "").trim();
+  const operationId = String(body?.operation_id || "").trim();
+  const attemptId = String(body?.attempt_id || "").trim();
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(cancellationId)) return json({ ok: false, error: "invalid_cancellation_id" }, 400);
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(operationId)) return json({ ok: false, error: "invalid_operation_id" }, 400);
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(attemptId)) return json({ ok: false, error: "invalid_attempt_id" }, 400);
+  if (body?.refund_confirmed !== true) return json({ ok: false, error: "refund_confirmation_required" }, 400);
+
+  const responseFor = (row, idempotent) => json({
+    ok: true, status: "confirmed", idempotent,
+    cancellation_id: row.cancellation_id, attempt_id: row.attempt_id,
+    refunded_cash_cents: Number(row.refunded_cash_cents || 0),
+    refunded_cheque_cents: Number(row.refunded_cheque_cents || 0)
+  }, idempotent ? 200 : 201);
+  const lookup = async () => env.DB.prepare(`SELECT cancellation_id, operation_id, attempt_id, user_id,
+    refunded_cash_cents, refunded_cheque_cents
+    FROM sumup_payment_cancellations
+    WHERE cancellation_id = ? OR operation_id = ? OR attempt_id = ? LIMIT 1`)
+    .bind(cancellationId, operationId, attemptId).first();
+  const existingResult = async () => {
+    const existing = await lookup();
+    if (!existing) return null;
+    if (existing.cancellation_id !== cancellationId || existing.operation_id !== operationId ||
+        existing.attempt_id !== attemptId || existing.user_id !== authUser.user_id) {
+      return json({ ok: false, error: "payment_cancellation_conflict" }, 409);
+    }
+    return responseFor(existing, true);
+  };
+  try {
+    const replay = await existingResult();
+    if (replay) return replay;
+  } catch { return json({ ok: false, error: "payment_cancellation_read_failed" }, 503); }
+
+  let attempt;
+  try {
+    attempt = await env.DB.prepare(`SELECT attempt_id, transaction_id, user_id, mission_id, journee_id,
+      stock_mission_id, amount_cents, payment_mode, partial_cash_cents, partial_cheque_cents,
+      sale_total_cents, state, sumup_status
+      FROM sumup_payment_attempts WHERE attempt_id = ? AND user_id = ?`)
+      .bind(attemptId, authUser.user_id).first();
+  } catch { return json({ ok: false, error: "payment_attempt_read_failed" }, 503); }
+  if (!attempt) return json({ ok: false, error: "payment_attempt_not_found" }, 404);
+  const safeStatus = String(attempt.sumup_status || "").trim().toUpperCase();
+  const cash = Number(attempt.partial_cash_cents || 0);
+  const cheque = Number(attempt.partial_cheque_cents || 0);
+  const card = Number(attempt.amount_cents || 0);
+  if (attempt.state !== "rejected" || attempt.payment_mode !== "MIXTE" ||
+      !["FAILED", "CANCELLED", "NON_COLLECTION"].includes(safeStatus) ||
+      !Number.isSafeInteger(cash) || !Number.isSafeInteger(cheque) || cash < 0 || cheque < 0 ||
+      cash + cheque <= 0 || cash + cheque + card !== Number(attempt.sale_total_cents)) {
+    return json({ ok: false, error: "payment_attempt_not_cancellable" }, 409);
+  }
+
+  const now = new Date().toISOString();
+  try {
+    const result = await env.DB.prepare(`INSERT INTO sumup_payment_cancellations
+      (cancellation_id, operation_id, attempt_id, transaction_id, user_id, mission_id, journee_id,
+       stock_mission_id, payment_mode, sumup_status, sumup_amount_cents, refunded_cash_cents,
+       refunded_cheque_cents, status, refund_confirmed_at, created_at)
+      SELECT ?, ?, a.attempt_id, a.transaction_id, a.user_id, a.mission_id, a.journee_id,
+       a.stock_mission_id, a.payment_mode, a.sumup_status, a.amount_cents, a.partial_cash_cents,
+       a.partial_cheque_cents, 'ANNULATION_APRES_ENCAISSEMENT', ?, ?
+      FROM sumup_payment_attempts a
+      WHERE a.attempt_id = ? AND a.user_id = ? AND a.state = 'rejected'
+        AND a.payment_mode = 'MIXTE' AND a.sumup_status IN ('FAILED','CANCELLED','NON_COLLECTION')
+        AND a.partial_cash_cents + a.partial_cheque_cents > 0
+        AND a.partial_cash_cents + a.partial_cheque_cents + a.amount_cents = a.sale_total_cents`)
+      .bind(cancellationId, operationId, now, now, attemptId, authUser.user_id).run();
+    if (Number(result?.meta?.changes || 0) === 1) {
+      return responseFor({
+        cancellation_id: cancellationId, attempt_id: attemptId,
+        refunded_cash_cents: cash, refunded_cheque_cents: cheque
+      }, false);
+    }
+    const replay = await existingResult();
+    return replay || json({ ok: false, error: "payment_attempt_not_cancellable" }, 409);
+  } catch {
+    try {
+      const replay = await existingResult();
+      if (replay) return replay;
+    } catch { /* Do not expose SQL or payment records to clients. */ }
+    return json({ ok: false, error: "payment_cancellation_write_failed" }, 503);
+  }
 }
 
 function eventPlanRevision(value, field) {
@@ -2930,6 +3063,8 @@ export async function handleRequest(request, env = {}) {
     response = await createSumupPaymentAttempt(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/payments/verify") {
     response = await verifySumupPaymentAttempt(request, env, databaseUser.user);
+  } else if (request.method === "POST" && url.pathname === "/api/v3/payments/cancellations") {
+    response = await createSumupPaymentCancellation(request, env, databaseUser.user);
   } else {
     response = json({ ok: false, error: "route_not_migrated" }, 501);
   }
