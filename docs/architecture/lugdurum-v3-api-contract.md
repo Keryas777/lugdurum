@@ -712,5 +712,5 @@ supprimé; `SALES_WRITE_ENABLED` n'a jamais été activé.
 
 - Candidat testé : `3f559407a14ac6ffcfd90101d7ccf561151b57dd`; tests métier `47823265283` : 386/386 réussis; navigateur `47823265308` : 249/249 sur WebKit iPhone, Chromium Android et desktop.
 - Worker de développement `lugdurum-api-v3-dev` .33 déployé à 100 %, version `8c3c453d-e462-4111-ac00-9d20dc239d97`. Les seuls bindings sont `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT`; aucun gate de commande/paiement n'est présent.
-- Health CI initial en échec uniquement par désalignement temporel (.31 servi, .33 attendu); job relancé après le déploiement .33. Contrôle D1 en lecture seule : migration 0005, 38 tables, commandes pro, lignes et documents = 0, aucune ligne écrite.
+- Health CI relancé après déploiement : run `47823265283`, job `146651904748` réussi; HTTP 200, `environment=development`, API .33, schéma 0005, D1 prête. Contrôle D1 en lecture seule : migration 0005, 38 tables, commandes pro, lignes et documents = 0, aucune ligne écrite.
 - L'aperçu ne prétend pas valider ni émettre des factures; le lot ne constitue pas une validation de conformité. La route reste verrouillée et aucun essai d'écriture en D1 réelle n'a été fait.
