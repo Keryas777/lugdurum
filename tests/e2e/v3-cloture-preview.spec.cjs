@@ -79,9 +79,7 @@ test.describe('Clôture V3 — shell PWA hors ligne',()=>{
     await route.fulfill({status:404,headers:{...cors,'content-type':'application/json'},body:'{"ok":false,"error":"not_found"}'});
   });
   await page.goto('cloture-v3.html?backend=v3&journee_id='+dayId+'&mission_id='+eventId+'&stock_mission_id='+stockId+'&user_id='+userId);
-  await page.locator('#v3AuthUserId').fill(userId);await page.locator('#v3AuthAccessKey').fill(accessKey);await page.locator('#v3AuthSubmit').click();
-  await expect(page.locator('#v3ClosureTitle')).toHaveText('Marché hors ligne');
-  expect(calls.filter(x=>x.pathname==='/api/v3/cloture-data')).toHaveLength(1);
+  await expect(page.locator('#v3AuthPanel')).toBeVisible();
   await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
   const precachedShell = await page.evaluate(async () => {
     const cache = await caches.open('lugdurum-cache-v3-closure-v1');
@@ -102,6 +100,10 @@ test.describe('Clôture V3 — shell PWA hors ligne',()=>{
     ].every((path) => paths.has(new URL(path, location.href).pathname));
   });
   expect(precachedShell).toBe(true);
+  await page.locator('#v3AuthUserId').fill(userId);await page.locator('#v3AuthAccessKey').fill(accessKey);await page.locator('#v3AuthSubmit').click();
+  await expect.poll(() => calls.filter(x=>x.pathname==='/api/v3/auth/login').length).toBe(1);
+  await expect.poll(() => calls.filter(x=>x.pathname==='/api/v3/cloture-data').length).toBe(1);
+  await expect(page.locator('#v3ClosureTitle')).toHaveText('Marché hors ligne');
   await page.addInitScript(()=>Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>false}));
   offline=true;
   await page.context().setOffline(true);
