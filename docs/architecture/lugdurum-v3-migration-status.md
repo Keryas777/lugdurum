@@ -2,29 +2,27 @@
 
 ## État actuel vérifié
 
-PR #78 reste ouverte, en brouillon et non fusionnée, base `main`. Branche : `work/lugdurum-v3-indexeddb-d1`. HEAD : `2c1067fcef9ee541482a64b12eba317d210fdebc`. Base main vérifiée : `9a006f95ea1820f4b5811ae0e97d9d7e349d4d3e`.
+PR #78 reste ouverte, en brouillon et non fusionnée, base `main`. Branche : `work/lugdurum-v3-indexeddb-d1`. HEAD avant ce checkpoint : `93e8adf2523b3a27694d77ff9cfb87822524e965`. Base main vérifiée : `9a006f95ea1820f4b5811ae0e97d9d7e349d4d3e`.
 
 - Le lot .46a ajoute quatre interfaces V3 parallèles (dashboard production, recettes, cuvées et matières), accessibles en aperçu local opt-in. Les lectures sont authentifiées et paginées; les brouillons et la file restent en IndexedDB; aucun bouton n'envoie de POST et aucun fallback Apps Script n'est utilisé.
-- Sur le commit `708d4aa99692f1f4c4a2ea8aee986cbbabcdc76b`, les contrôles de migration ont réussi **409/409**, ainsi que les workflows vente rapide et simulation Apps Script sans écriture. Le navigateur Playwright `47872183196` est encore en cours d'installation de WebKit; ses scénarios n'ont pas commencé et aucun résultat n'est revendiqué.
-- Le commit `2c1067f` ajuste la version déclarée par le Worker de développement à .35 et le test de santé correspondant. Le contrôle migration `47873326758` est en file d'attente. Aucun déploiement du candidat .35 n'a été effectué; le Worker distant est encore en .34.
-- Cloudflare a été relu avec la connexion Lugdurum `lugdurum@gmail.com`. Worker `lugdurum-api-v3-dev` à 100 %, déploiement `81e4f9be-6cb6-463c-acd3-63a2b0bbb4df`. Bindings : `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT=development`; `PRODUCTION_WRITE_ENABLED` est absent.
-- D1 `lugdurum-v3-dev`, schéma 0005 : les neuf tables recette/ingrédients/cuvée/matières sont à **0 ligne**. Contrôle SQL en lecture seule : `rows_written=0`, `changed_db=false`.
-- L'E2E authentifié reste non démontré : le smoke précédent a été sauté faute de secrets synthétiques GitHub. Les interfaces V3 ne sont pas publiées sur GitHub Pages. Production, Sheets et Apps Script n'ont pas été modifiés.
+- Contrôles du candidat .46a : migration **409/409** au run `47873326758` après déploiement .35; health HTTP 200, `environment=development`, API .35, schéma D1 `0005`, base prête. Vente rapide et simulation Apps Script sans écriture étaient vertes sur le commit .46a précédent.
+- Le navigateur Playwright `47872183196` a terminé l'installation et a démarré les tests WebKit iPhone, Chromium Android et desktop; le job reste en cours. Ne pas revendiquer son résultat avant son achèvement.
+- Worker `lugdurum-api-v3-dev` .35 déployé à 100 % le 7 décembre, déploiement `2039cc2b-8226-4056-a7a0-11a60b322238`, version `d98305d3-236f-436e-803b-aba59f041da1`. Upload du contenu uniquement; settings relus après le déploiement : bindings inchangés `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT=development`. `PRODUCTION_WRITE_ENABLED` reste absent.
+- D1 `lugdurum-v3-dev`, schéma 0005 : les neuf tables recette/ingrédients/cuvée/matières sont à **0 ligne**. Requêtes SELECT seules : `rows_written=0`, `changed_db=false`.
+- L'E2E authentifié réel reste non démontré : le smoke précédent a été sauté faute de secrets synthétiques GitHub. Les interfaces V3 ne sont pas publiées sur GitHub Pages. Production, Sheets et Apps Script n'ont pas été modifiés.
 
 ## Lot .46a — interfaces et shell hors ligne, candidat en validation
 
-Le service worker partagé précache les quatre shells et leurs assets statiques après une lecture Worker réussie. Il ne met en cache ni données métier ni réponses API. Un E2E vérifie le shell après coupure réseau; son run navigateur reste en cours.
+Le service worker partagé précache les quatre shells et leurs assets statiques après une lecture Worker réussie. Il ne met en cache ni données métier ni réponses API. Un E2E vérifie le shell après coupure réseau; son run navigateur est en cours.
 
 Recettes : version par litre, références d'ingrédients, estimation de coûts avec détection d'unités incompatibles. Cuvées : ingrédients réels, bouteilles en formats séparés, lots et sorties de matières regroupés atomiquement. Matières : création locale atomique matière/lot/mouvement d'achat. Les lots non confirmés par le serveur ne peuvent pas être consommés. Toute écriture reste locale et non confirmée côté Worker/D1.
 
 ## Reprise exacte
 
-1. Lire le résultat du navigateur `47872183196`; attendre la fin ou diagnostiquer l'installation WebKit sans prétendre que les tests ont tourné.
-2. Vérifier le run migration `47873326758` et les contrôles associés du commit .35. Corriger tout échec avant déploiement.
-3. Ajouter/compléter les parcours E2E mobile et desktop des créations recette/cuvée/matières, de la persistance IndexedDB, de l'accès admin et de la reprise hors ligne. Tester les bundles d'écriture Worker avec D1/SQLite isolée et des données `TEST_`; ne pas écrire de données métier dans D1 préproduction pour valider l'UI.
-4. Si les contrôles .35 sont verts, déployer uniquement le Worker `lugdurum-api-v3-dev` via l'endpoint de contenu qui préserve configuration et bindings. Relire santé, version, bindings et gates. Ne pas ouvrir de gate métier.
-5. Continuer les domaines restant à la matrice : journées/évènements/missions de stock, clients/commandes/documents, synchro et conflits, import/réconciliation V2→D1, mesures de performance, rollback et vérification de coût nul.
-6. Mettre à jour ce journal, la matrice, le contrat si les routes changent, et le corps de PR à chaque jalon. Garder PR #78 en brouillon.
+1. Lire le résultat du navigateur `47872183196`; corriger toute régression WebKit/Chromium et consigner le nombre réel de tests.
+2. Tester les parcours E2E mobile/desktop des créations recette/cuvée/matières, de la persistance IndexedDB, du rôle admin et de la reprise hors ligne. Tester les bundles Worker sur D1/SQLite isolée avec identifiants `TEST_`; ne pas écrire de données métier dans D1 préproduction pour valider l'UI.
+3. Continuer les domaines restants de la matrice : journées/évènements/missions de stock, clients/commandes/documents, synchro et conflits, import/réconciliation V2→D1, performance et rollback.
+4. Mettre à jour ce journal, la matrice, le contrat si les routes changent, et le corps de PR à chaque jalon. Garder PR #78 en brouillon.
 
 ## Contraintes permanentes
 
