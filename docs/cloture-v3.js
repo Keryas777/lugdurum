@@ -123,7 +123,11 @@ async function load(){
     if(!day||!stock||String(day.stock_mission_id||day.mission_stock_id||"")!==stockId)throw new Error("Le Worker n’a pas confirmé la relation journée / mission de stock.");
     const eventParam=String(params.get("mission_id")||params.get("event_id")||"").trim();if(eventParam&&eventParam!==eventId(day))throw new Error("L’évènement du lien ne correspond pas à la journée confirmée.");
     state.data=result;state.day=day;state.stock=stock;state.closure=rows(result.clotures).find(x=>String(x.salon_id||x.journee_id||"")===dayId)||null;
-    const storage=getStorage(),userId=String(state.user?.user_id||"");state.pending=await getPending(storage,dayId,userId);state.blockingOperations=await getBlockingOperations(storage,dayId,stockId,userId);render();
+    const storage=getStorage(),userId=String(state.user?.user_id||"");state.pending=await getPending(storage,dayId,userId);state.blockingOperations=await getBlockingOperations(storage,dayId,stockId,userId);
+    if(!result?.offline&&result.api_mode==="getClotureData"&&typeof window.registerLugdurumV3ClosureServiceWorker==="function"){
+      try{await window.registerLugdurumV3ClosureServiceWorker();}catch{/* Le shell hors ligne est facultatif pour le chargement en ligne. */}
+    }
+    render();
   }catch(e){qs("#v3ClosureApp").hidden=true;state.data=null;state.day=null;state.stock=null;state.pending=null;state.blockingOperations=[];setStatus(String(e?.message||"Lecture de la clôture impossible."),true);}
   finally{state.busy=false;if(qs("#v3ClosureSave"))qs("#v3ClosureSave").disabled=Boolean(state.pending||state.isServerClosed||!state.hasOpening||state.blockingOperations.length);}
 }
