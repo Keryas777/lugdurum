@@ -50,7 +50,7 @@
         <p class="v3AuthIntro">Cette page lit le Worker et D1 de développement. La clé est effacée après la connexion; la session reste en mémoire dans cet onglet.</p>
         <form id="v3AuthForm" class="v3AuthForm">
           <label class="v3SaleField"><span>Identifiant utilisateur</span><input id="v3AuthUserId" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required /></label>
-          <label class="v3SaleField"><span>Clé d’accès</span><input id="v3AuthAccessKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" pattern="[A-Za-z0-9_-]{43}" required /></label>
+          <label class="v3SaleField"><span>Clé d’accès</span><input id="v3AuthAccessKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" pattern="(?:[A-Za-z0-9_]|-){43}" required /></label>
           <button id="v3AuthSubmit" class="v3SaleButton primary" type="submit">Se connecter</button>
         </form>
         <p id="v3AuthSession" class="v3AuthSession" hidden></p>

@@ -58,7 +58,7 @@
       <p class="v3AuthIntro">Connecte-toi avec un compte administrateur. La clé est effacée après la connexion et le jeton reste en mémoire. Hors ligne, seul le profil déjà utilisé et le cache local sont accessibles.</p>
       <form id="v3AuthForm" class="v3AuthForm">
         <label class="v3SaleField"><span>Identifiant utilisateur</span><input id="v3AuthUserId" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required /></label>
-        <label class="v3SaleField"><span>Clé d’accès</span><input id="v3AuthAccessKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" pattern="[A-Za-z0-9_-]{43}" required /></label>
+        <label class="v3SaleField"><span>Clé d’accès</span><input id="v3AuthAccessKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" pattern="(?:[A-Za-z0-9_]|-){43}" required /></label>
         <button id="v3AuthSubmit" class="v3SaleButton primary" type="submit">Se connecter</button>
       </form>
       <button id="v3AuthOffline" class="v3SaleButton ghost" type="button" hidden>Reprendre le cache hors ligne</button>

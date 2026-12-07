@@ -109,6 +109,8 @@ test('recettes V3 conserve en un seul lot IndexedDB la recette et son nouvel ing
   const calls = await openProductionPage(page, 'recipes-v3.html');
   await expect(page.locator('#v3ProductionApp')).toBeVisible();
 
+  await expect(page.locator('#v3ProductionSource')).toContainText('Lecture Worker/D1');
+  await page.locator('.v3pInlineIngredient summary').click();
   await page.locator('#v3NewIngredientName').fill('Ananas de test');
   await page.locator('#v3NewIngredientCategory').fill('fruit');
   await page.locator('#v3NewIngredientUnit').fill('g');
@@ -234,6 +236,8 @@ test('cuvées V3 calcule les quantités réelles, les formats mixtes et garde un
     }
   });
   await expect(page.locator('#v3ProductionApp')).toBeVisible();
+  await expect(page.locator('#v3ProductionSource')).toContainText('Lecture Worker/D1');
+  await expect(page.locator('#v3CuveeRecipe option[value="' + recipe.recette_id + '"]')).toHaveCount(1);
   await page.locator('#v3CuveeRecipe').selectOption(recipe.recette_id);
   await page.locator('#v3CuveeRumVolume').fill('10');
   const planned = page.locator('.v3pCuveeIngredientRow [data-planned]');
