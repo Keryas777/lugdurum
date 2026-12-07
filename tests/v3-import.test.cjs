@@ -185,6 +185,9 @@ test('normalizes linked event and stock identifiers while preserving raw source 
         journee_id: 'DAY_LINK_TEST', mission_id: 'EVENT_LINK_TEST',
         stock_mission_id: 'STOCK_LINK_TEST', date: 46000
       })]),
+      commandes_pro: tableExport('commandes_pro', [makeRow('commandes_pro', {
+        commande_id: 'ORDER_DATE_TEST', date_commande: 46000
+      })]),
       transactions: tableExport('transactions', [makeRow('transactions', {
         transaction_id: 'TX_LINK_TEST', mission_id: 'STOCK_LINK_TEST',
         journee_id: 'DAY_LINK_TEST', date_heure: 46000.5
@@ -201,7 +204,7 @@ test('normalizes linked event and stock identifiers while preserving raw source 
   };
   const plan = prepareImport({
     input,
-    selectedTables: ['transactions', 'ventes_lignes', 'frais', 'journees_vente'],
+    selectedTables: ['transactions', 'ventes_lignes', 'frais', 'journees_vente', 'commandes_pro'],
     importId: 'normalization:linked-day'
   });
   const records = Object.fromEntries(plan.record_batches.flatMap((batch) => {
@@ -217,6 +220,7 @@ test('normalizes linked event and stock identifiers while preserving raw source 
   assert.equal(records['frais:FEE_LINK_TEST'].mission_id, 'EVENT_LINK_TEST');
   assert.equal(records['frais:FEE_LINK_TEST'].stock_mission_id, 'STOCK_LINK_TEST');
   assert.equal(records['journees_vente:DAY_LINK_TEST'].date, '2025-12-09');
+  assert.equal(records['commandes_pro:ORDER_DATE_TEST'].date_commande, '2025-12-09');
   const original = JSON.parse(records['transactions:TX_LINK_TEST']._source_values_json);
   assert.equal(original.values[input.tables.transactions.headers.indexOf('mission_id')], 'STOCK_LINK_TEST');
   assert.equal(original.values[input.tables.transactions.headers.indexOf('stock_mission_id')], null);
