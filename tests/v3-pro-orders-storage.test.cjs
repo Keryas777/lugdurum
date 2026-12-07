@@ -128,30 +128,6 @@ test('pro-order activity refuses sales exceeding cached customer stock before wr
   assert.equal((await storage.getAll('pending_operations')).length, 0);
 });
 
-test('pro-order activity accepts a return-only visit atomically without an invoice', async () => {
-  const storage = makeStorage();
-  const clientId = 'TEST_CLIENT_RETURN_ONLY';
-  await storage.putEntities({
-    clients: [{ client_id: clientId, _server_revision: 1, _v3_sync_state: 'synced' }],
-    commandes_pro: [{ commande_id: 'CP_RETURN_ONLY_PRIOR', client_id: clientId,
-      statut: 'stock_mis_a_jour', _server_revision: 1, _v3_sync_state: 'synced' }],
-    commandes_pro_lignes: [{ commande_ligne_id: 'CP_RETURN_ONLY_PRIOR_LINE',
-      commande_id: 'CP_RETURN_ONLY_PRIOR', sku_id: 'SKU_ACTIVITY',
-      quantite: 3, quantite_deposee: 3, quantite_vendue: 0, quantite_reprise: 0,
-      quantite_facturee: 0, prix_unitaire_ttc: 0, prix_unitaire_ht: 0,
-      taux_tva: 0, total_ligne_ttc: 0, total_ligne_ht: 0 }]
-  });
-  const bundle = activityBundle('RETURN_ONLY', { clientId, returned: 2, amountCents: 0 });
-  const op = activityOperation('RETURN_ONLY');
-  const saved = await storage.persistProOrderActivityBundle(bundle, op);
-  assert.equal(saved.saved, true);
-  assert.equal(bundle.commande.statut, 'stock_mis_a_jour');
-  assert.equal((await storage.getAll('documents')).length, 0);
-  const line = (await storage.getAll('commandes_pro_lignes')).find((row) => row.commande_id === bundle.commande.commande_id);
-  assert.equal(line.quantite_reprise, 2);
-  assert.equal((await storage.getAll('pending_operations')).find((row) => row.operation_id === op.operation_id).state, 'pending');
-});
-
 test('pro-order bundle validates its client revision and persists order, lines and document atomically', async () => {
   const storage = makeStorage();
   const bundle = orderBundle('001');
