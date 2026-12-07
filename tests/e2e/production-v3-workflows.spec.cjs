@@ -6,7 +6,7 @@ const appOrigin = 'http://127.0.0.1:4173';
 const workerOrigin = 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev';
 const userId = 'TEST_ADMIN_PRODUCTION';
 const accessKey = 'P'.repeat(43);
-const accessToken = 'synthetic.production.preview.signature';
+const accessToken = 'synthetic.production.signature';
 const tables = [
   'recettes', 'recettes_ingredients', 'ingredients', 'cuvees',
   'cuvees_ingredients_reels', 'matieres_premieres', 'matieres_lots',
