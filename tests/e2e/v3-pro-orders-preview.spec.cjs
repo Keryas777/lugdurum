@@ -224,8 +224,8 @@ test('pro-orders V3 enregistre ventes, reprises et réassort avec un placeholder
   await expect(page.locator('#proActivityClient')).toContainText('Cave test pro');
   await page.locator('#proActivityClient').selectOption(clientId);
   const row = page.locator('#proActivityLines article.v3ActivityRow[data-sku="TEST_SKU_PRO_A"]');
-  await expect(row).toContainText('Stock attendu chez le client : 2');
-  await row.locator('input[data-field="sold"]').fill('1');
+  await expect(row).toContainText('Stock actuel estimé : 2');
+  await row.locator('input[data-field="remaining"]').fill('1');
   await row.locator('input[data-field="returned"]').fill('1');
   await row.locator('input[data-field="deposit"]').fill('1');
   await expect(page.locator('#proActivityInvoiceAmount')).toHaveValue('18.00');
@@ -267,14 +267,16 @@ test('pro-orders V3 enregistre ventes, reprises et réassort avec un placeholder
     call.pathname === '/api/v3/sync/pro-order-activities')).toHaveLength(1);
 });
 
-test('pro-orders V3 garde les lignes saisies hors du filtre de recherche', async ({ page }) => {
+test('pro-orders V3 conserve les lignes filtrées et calcule les ventes depuis le comptage', async ({ page }) => {
   const calls = await mockPageNetwork(page, 'admin', true);
   await signIn(page);
   await page.locator('#proActivityClient').selectOption(clientId);
   await page.locator('#proActivity20Mode').selectOption('detail');
-  await page.locator('#proActivityLines [data-sku="TEST_SKU_PRO_A"] input[data-field="sold"]').fill('1');
+  const rowA = page.locator('#proActivityLines article.v3ActivityRow[data-sku="TEST_SKU_PRO_A"]');
+  await rowA.locator('input[data-field="expected"]').fill('3');
+  await rowA.locator('input[data-field="remaining"]').fill('2');
   await page.locator('#proActivitySearch').fill('Vanille Tonka');
-  await page.locator('#proActivityLines [data-sku="TEST_SKU_PRO_B"] input[data-field="deposit"]').fill('2');
+  await page.locator('#proActivityLines article.v3ActivityRow[data-sku="TEST_SKU_PRO_B"] input[data-field="deposit"]').fill('2');
   await expect(page.locator('#proActivityInvoiceAmount')).toHaveValue('18.00');
   await page.locator('#proActivitySave').click();
   await expect(page.locator('#v3ProActivityStatus')).toContainText('non confirmée dans D1');
@@ -290,6 +292,37 @@ test('pro-orders V3 garde les lignes saisies hors du filtre de recherche', async
   expect(lines.find((line) => line.sku_id === 'TEST_SKU_PRO_B')).toMatchObject({
     quantite_vendue: 0, quantite_deposee: 2
   });
+  expect(calls.filter((call) => call.method === 'POST' &&
+    call.pathname === '/api/v3/sync/pro-order-activities')).toHaveLength(1);
+});
+
+test('pro-orders V3 réassortit les 20 cL par parfum en mode global', async ({ page }) => {
+  const calls = await mockPageNetwork(page, 'admin', true);
+  await signIn(page);
+  await page.locator('#proActivityClient').selectOption(clientId);
+  await expect(page.locator('#proActivity20Mode')).toHaveValue('global');
+  const row = page.locator('#proActivityLines article.v3ActivityRow[data-sku="TEST_SKU_PRO_B"]');
+  await row.locator('input[data-global-sku="TEST_SKU_PRO_B"]').fill('2');
+  await page.locator('#proActivitySave').click();
+  await expect(page.locator('#v3ProActivityStatus')).toContainText('non confirmée dans D1');
+
+  const local = await page.evaluate(async () => {
+    const storage = window.LugdurumStorageV3.create();
+    const [orders, lines, documents] = await Promise.all([
+      storage.getAll('commandes_pro'), storage.getAll('commandes_pro_lignes'), storage.getAll('documents')
+    ]);
+    return { orders, lines, documents };
+  });
+  expect(local.orders).toHaveLength(1);
+  expect(local.orders[0]).toMatchObject({
+    type_operation: 'depot_vente_complet', statut: 'stock_mis_a_jour', montant_total_ttc: '0.00'
+  });
+  expect(local.lines).toHaveLength(1);
+  expect(local.lines[0]).toMatchObject({
+    sku_id: 'TEST_SKU_PRO_B', quantite: 2, quantite_deposee: 2,
+    quantite_vendue: 0, quantite_reprise: 0
+  });
+  expect(local.documents).toHaveLength(0);
   expect(calls.filter((call) => call.method === 'POST' &&
     call.pathname === '/api/v3/sync/pro-order-activities')).toHaveLength(1);
 });
