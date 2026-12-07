@@ -390,6 +390,7 @@ function parseArgs(argv) {
     else if (value === '--import-id') args.importId = argv[++index];
     else if (value === '--batch-size') args.batchSize = argv[++index];
     else if (value === '--write-plan') args.outputPath = argv[++index];
+    else if (value === '--preflight-results') args.preflightResultsPath = argv[++index];
     else if (value === '--help') args.help = true;
     else throw new Error(`Option inconnue : ${value}`);
   }
@@ -400,21 +401,38 @@ if (require.main === module) {
   try {
     const args = parseArgs(process.argv.slice(2));
     if (args.help) {
-      process.stdout.write('Usage: npm run prepare:v3:import -- --input export.json --import-id v3-2026-12-05 [--table nom] [--batch-size 50] [--write-plan /tmp/plan.json]\n');
+      process.stdout.write('Usage: npm run prepare:v3:import -- --input export.json --import-id v3-2026-12-05 [--table nom] [--batch-size 50] [--preflight-results results.json] [--write-plan /tmp/plan.json]\n');
       process.exit(0);
     }
     if (!args.inputPath) throw new Error('--input est obligatoire.');
     const input = JSON.parse(fs.readFileSync(path.resolve(args.inputPath), 'utf8'));
     const plan = prepareImport({ input, selectedTables: args.tables, importId: args.importId, batchSize: args.batchSize });
+    if (args.preflightResultsPath) {
+      const queryResults = JSON.parse(fs.readFileSync(path.resolve(args.preflightResultsPath), 'utf8'));
+      if (!Array.isArray(queryResults)) throw new TypeError('--preflight-results doit contenir un tableau de réponses D1.');
+      plan.preflight_report = evaluatePreflight(plan, queryResults);
+    }
     if (args.outputPath) {
       const outputPath = path.resolve(args.outputPath);
       fs.mkdirSync(path.dirname(outputPath), { recursive: true });
       fs.writeFileSync(outputPath, `${JSON.stringify(plan, null, 2)}\n`, { mode: 0o600 });
       fs.chmodSync(outputPath, 0o600);
     }
-    const { batches: _batches, preflight_queries: _preflight, verification_queries: _verification, ...safeSummary } = plan;
-    process.stdout.write(`${JSON.stringify({ ...safeSummary, batches: plan.batches.length, preflight_queries: plan.preflight_queries.length, verification_queries: plan.verification_queries.length, plan_path: args.outputPath ? path.resolve(args.outputPath) : null }, null, 2)}\n`);
-    if (!plan.can_apply) process.exitCode = 2;
+    const {
+      batches: _batches, record_batches: _recordBatches,
+      preflight_queries: _preflight, verification_queries: _verification,
+      ...safeSummary
+    } = plan;
+    process.stdout.write(`${JSON.stringify({
+      ...safeSummary,
+      batches: plan.batches.length,
+      record_batches: plan.total_record_batches,
+      preflight_queries: plan.preflight_queries.length,
+      verification_queries: plan.verification_queries.length,
+      preflight_report: plan.preflight_report || null,
+      plan_path: args.outputPath ? path.resolve(args.outputPath) : null
+    }, null, 2)}\\n`);
+    if (!plan.can_apply || (plan.preflight_report && !plan.preflight_report.ok)) process.exitCode = 2;
   } catch (error) {
     process.stderr.write(`${error.message}\n`);
     process.exitCode = 1;
