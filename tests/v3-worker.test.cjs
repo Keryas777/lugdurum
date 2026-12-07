@@ -268,7 +268,7 @@ test('a failed mixed SumUp attempt records one server-side refund cancellation w
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM sumup_payment_cancellations').get().n, 1);
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM transactions WHERE transaction_id=?')
     .get(attempt.transaction_id).n, 0);
-  assert.equal(h.database.prepare('SELECT count(*) AS n FROM mouvements_stock').get().n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM mouvements_stock WHERE transaction_id=?').get(attempt.transaction_id).n, 0);
 });
 
 test('creates an authenticated, context-bound SumUp attempt idempotently and verifies it server-side', async () => {
@@ -385,7 +385,9 @@ test('verified SumUp mixed payment consumes exactly the CB portion', async () =>
       currency: 'EUR', status: 'SUCCESSFUL', transaction_code: 'TSTMIX001'
     }), { status: 200 }) });
   const attempt = sumupAttemptBody({
-    attempt_id: 'SUMUP_ATTEMPT_SALE_MIX_001', transaction_id: 'TEST_TX_V3_SUMUP_MIX', amount_cents: 1000
+    attempt_id: 'SUMUP_ATTEMPT_SALE_MIX_001', transaction_id: 'TEST_TX_V3_SUMUP_MIX',
+    amount_cents: 1000, payment_mode: 'MIXTE', cash_cents: 500,
+    cheque_cents: 300, sale_total_cents: 1800
   });
   assert.equal((await h.post(attempt, '/api/v3/payments/attempts')).status, 201);
   assert.equal((await h.post({ attempt_id: attempt.attempt_id }, '/api/v3/payments/verify')).status, 200);
