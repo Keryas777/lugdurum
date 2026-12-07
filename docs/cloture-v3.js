@@ -97,7 +97,7 @@ async function getPending(storage,dayId,userId){return rows(await storage.getAll
 async function getBlockingOperations(storage,dayId,stockId,userId){
   const operations=rows(await storage.getAll("pending_operations",{limit:5000}));
   return operations.filter(operation=>{
-    if(operation.state==="confirmed"||operation.type==="closure.save"||String(operation.user_id||"")&&String(operation.user_id)!==userId)return false;
+    if(operation.state==="confirmed"||(String(operation.user_id||"")&&String(operation.user_id)!==userId))return false;
     const p=operation.payload||{},tx=p.transaction||{},fee=p.frais||{},closure=p.cloture||{},mission=p.mission_stock||p.missionStock||{};
     const days=[p.journee,tx,fee,closure,...(Array.isArray(p.journees)?p.journees:[])].filter(Boolean).map(x=>String(x.journee_id||"").trim()).filter(Boolean);
     const stocks=[tx,fee,closure,mission].map(x=>String(x.stock_mission_id||x.mission_id||"").trim()).filter(Boolean);
