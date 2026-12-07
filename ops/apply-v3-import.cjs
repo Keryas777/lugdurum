@@ -87,8 +87,8 @@ function verifyCounts(plan, status) {
 
 async function run(args) {
   if (args.help) {
-    process.stdout.write('Usage: node ops/apply-v3-import.cjs --plan /chemin/plan.json [--apply --confirm-import <import_id>]\\n');
-    process.stdout.write('Pour appliquer : fournir aussi LUGDURUM_V3_TOKEN et un plan avec preflight_report.ok=true.\\n');
+    process.stdout.write('Usage: node ops/apply-v3-import.cjs --plan /chemin/plan.json [--apply --confirm-import <import_id>]\n');
+    process.stdout.write('Pour appliquer : fournir aussi LUGDURUM_V3_TOKEN et un plan avec preflight_report.ok=true.\n');
     return;
   }
   if (!args.planPath) throw new Error('--plan est obligatoire.');
@@ -101,7 +101,7 @@ async function run(args) {
       record_batches: plan.total_record_batches,
       source_name: plan.source_name,
       source_revision: plan.source_revision
-    }, null, 2) + '\\n');
+    }, null, 2) + '\n');
     return;
   }
   if (args.confirmImport !== plan.import_id) throw new Error('--confirm-import doit reprendre exactement l’identifiant du plan.');
@@ -141,7 +141,7 @@ async function run(args) {
       table: batch.table,
       batch_index: batch.batch_index,
       replayed: result.replayed === true
-    }) + '\\n');
+    }) + '\n');
   }
 
   const finalStatus = await requestJson(apiBase, token, statusPath);
@@ -151,12 +151,12 @@ async function run(args) {
     import_id: plan.import_id,
     batches: verified.batches,
     verified_rows: verified.rows
-  }, null, 2) + '\\n');
+  }, null, 2) + '\n');
 }
 
 if (require.main === module) {
   run(parseArgs(process.argv.slice(2))).catch((error) => {
-    process.stderr.write(`${error.message}\\n`);
+    process.stderr.write(`${error.message}\n`);
     process.exitCode = 1;
   });
 }
