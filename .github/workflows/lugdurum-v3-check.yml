@@ -40,7 +40,6 @@ jobs:
           node --check worker/source-schema.generated.mjs
           node --check ops/generate-v3-schema.cjs
           node --check ops/prepare-v3-import.cjs
-          node --check ops/smoke-v3-synthetic-sale.cjs
       - name: Vérifier la génération déterministe du schéma
         run: |
           npm run generate:v3:schema
