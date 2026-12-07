@@ -478,3 +478,5 @@ Les seules lectures de production effectuées pour ce jalon sont les métadonné
 ## Relevé D1 avant migration du domaine production (7 décembre 2026)
 
 Lecture seule du compte Cloudflare Lugdurum (`lugdurum@gmail.com`), base `lugdurum-v3-dev` (`9d65d0be-1e1b-440a-8c37-fa927956800a`) : les neuf tables `recettes`, `recettes_ingredients`, `ingredients`, `cuvees`, `cuvees_ingredients_reels`, `matieres_premieres`, `matieres_lots`, `cuvees_matieres_consommees` et `mouvements_matieres` sont actuellement vides. Réponse D1 : `rows_written=0`, `changed_db=false`. Les tables existent, les noms d'alias/API et les stores IndexedDB sont présents; la synchronisation métier et l'import source restent à construire. Ce relevé n'a modifié aucune donnée.
+
+- Vérification croisée du classeur source en lecture seule : les mêmes neuf onglets ne contiennent que leurs lignes d'en-tête. Le constat `0` dans D1 ne représente donc pas une absence de reprise de lignes existantes; aucun import de données production n'est requis pour l'état observé, mais les écrans, écritures, calculs et tests restent à migrer.
