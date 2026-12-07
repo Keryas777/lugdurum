@@ -38,13 +38,18 @@ const makeFixture = (kind) => {
     { journee_id: 'TEST_DAY_STOCK_B', mission_id: events[1].mission_id,
       stock_mission_id: '', date: '2026-12-08', statut: 'prevu', _server_revision: 3 }
   ];
-  const mouvementsStock = kind === 'create' ? [] : [{
+  const existingPreparation = {
     mouvement_stock_id: 'TEST_PREPARATION_STOCK_50', mission_id: 'TEST_SHARED_STOCK_01',
     stock_mission_id: 'TEST_SHARED_STOCK_01', journee_id: 'TEST_DAY_STOCK_A',
     type_mouvement: 'PREPARATION', sens: 'ENTREE', sku_id: 'TEST_STOCK_SKU_50',
     parfum_code: 'OC', parfum_nom: 'Orange Cannelle', format_cl: 50,
     quantite: 4, statut: 'valide', source: 'PREPARATION_STOCK', _server_revision: 2
-  }];
+  };
+  const mouvementsStock = kind === 'create' ? [] : kind === 'duplicates' ? [
+    { ...existingPreparation, mouvement_stock_id: 'TEST_PREPARATION_CANCELLED', quantite: 0, statut: 'annule', _server_revision: 1 },
+    { ...existingPreparation, mouvement_stock_id: 'TEST_PREPARATION_DUPLICATE_1', quantite: 2, _server_revision: 2 },
+    { ...existingPreparation, mouvement_stock_id: 'TEST_PREPARATION_DUPLICATE_2', quantite: 3, _server_revision: 3 }
+  ] : [existingPreparation];
   return {
     catalogue, missionsStock, journees, missions: events, mouvementsStock
   };
@@ -212,6 +217,33 @@ test('report puis réapprovisionnement reste rattaché au jour choisi sans mouve
   expect(saved.operations[0].payload.mouvements[0]).toMatchObject({
     type_mouvement: 'REAPPROVISIONNEMENT', journee_id: 'TEST_DAY_STOCK_B'
   });
+  expect(calls.filter(call => call.method === 'POST').map(call => call.pathname)).toEqual(['/api/v3/auth/login']);
+});
+
+test('la correction annule les doublons de préparation avant de garder un SKU actif', async ({ page }) => {
+  const { calls } = await mockWorker(page, { kind: 'duplicates' });
+  await openStockPrep(page, '&stock_mission_id=TEST_SHARED_STOCK_01&journee_id=TEST_DAY_STOCK_A');
+  await page.locator('[data-v3-stock-qty="TEST_STOCK_SKU_50"]').fill('5');
+  await page.locator('#v3StockPrepValidate').click();
+  await expect(page.locator('#v3StockPrepStatus')).toContainText('1 opération(s) en attente');
+
+  const saved = await page.evaluate(async () => {
+    const db = window.LugdurumStorageV3.create();
+    const [movements, operations] = await Promise.all([
+      db.getAll('mouvements_stock'), db.getAll('pending_operations')
+    ]);
+    return { movements, operations };
+  });
+  const active = saved.movements.filter(row => row.sku_id === 'TEST_STOCK_SKU_50' &&
+    row.type_mouvement === 'PREPARATION' && !['annule', 'annulee'].includes(String(row.statut).toLowerCase()));
+  expect(active).toHaveLength(1);
+  expect(active[0]).toMatchObject({ mouvement_stock_id: 'TEST_PREPARATION_DUPLICATE_1', quantite: 5, statut: 'valide' });
+  expect(saved.movements.find(row => row.mouvement_stock_id === 'TEST_PREPARATION_DUPLICATE_2')).toMatchObject({
+    quantite: 0, statut: 'annule'
+  });
+  expect(saved.operations).toHaveLength(1);
+  expect(saved.operations[0].payload.mouvements).toHaveLength(2);
+  expect(saved.operations[0].payload.mouvements.filter(row => row.statut === 'annule')).toHaveLength(1);
   expect(calls.filter(call => call.method === 'POST').map(call => call.pathname)).toEqual(['/api/v3/auth/login']);
 });
 

@@ -437,9 +437,18 @@
   const buildMovementRows = (missionId, dayId, action, now, operationId) => {
     const existingPreparation = missionMovements(missionId, ["PREPARATION"]);
     const activeBySku = new Map();
+    const cancelledBySku = new Map();
     existingPreparation.forEach((row) => {
       const sku = String(row.sku_id || "");
-      if (sku && !activeBySku.has(sku)) activeBySku.set(sku, row);
+      if (!sku) return;
+      if (["annule", "annulee"].includes(statusToken(row.statut))) {
+        if (!cancelledBySku.has(sku)) cancelledBySku.set(sku, row);
+      } else if (!activeBySku.has(sku)) {
+        activeBySku.set(sku, row);
+      }
+    });
+    cancelledBySku.forEach((row, sku) => {
+      if (!activeBySku.has(sku)) activeBySku.set(sku, row);
     });
     const result = [];
     if (action === "carry") {
