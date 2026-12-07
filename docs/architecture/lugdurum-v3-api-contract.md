@@ -73,11 +73,11 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 
 ### État préproduction — 7 décembre 2026
 
-Le Worker `lugdurum-api-v3-dev` du compte Cloudflare Lugdurum est sur la version #38 / API .39 à 100 % (`dd636f80-152e-4873-8a95-ba6130e82d1a`). La D1 `lugdurum-v3-dev` est à `0007`; le déploiement conserve les bindings de développement et aucun flag d'écriture import/métier/paiement n'est configuré.
+Le Worker lugdurum-api-v3-dev du compte Cloudflare Lugdurum est sur la version #38 / API .39 à 100 % (dd636f80-152e-4873-8a95-ba6130e82d1a). La D1 lugdurum-v3-dev est à 0007; les bindings de développement sont conservés et aucun flag d'écriture import/métier/paiement n'est configuré.
 
-La suite CI sur le code .39 a validé 428/428 tests et la génération déterministe du schéma. Le premier health échouait parce qu'il vérifiait encore le Worker .38/D1 0006; le job a été relancé après l'application additive 0007 et le déploiement .39. La health de ce rerun est en attente. D1 compte 41 tables (techniques comprises), conserve les seules données synthétiques antérieures, trois `import_runs`, zéro reçu de lot et zéro tombstone de rollback; aucune ligne Sheets réelle ni paiement n'a été utilisée.
+La CI 47912684649 a validé 428/428 tests, la génération déterministe du schéma et la health HTTP 200 : environment=development, API .39, D1 0007 prête. D1 compte 41 tables SQLite, trois import_runs synthétiques, zéro reçu de lot et zéro tombstone de rollback; les données métier présentes sont synthétiques. Aucune donnée Sheets réelle ni paiement n'a été utilisé.
 
-Le smoke d'authentification s'est terminé comme workflow, mais le journal précise que la connexion est ignorée faute d'identifiants synthétiques configurés. Le navigateur stock `47911216308` est encore en cours; l'ancien run `47906275070` avait un échec de reprise après rechargement sous WebKit iPhone.
+Le smoke 47912684628 n'a pas prouvé l'authentification : il ignore le login faute de secrets synthétiques. Le navigateur stock 47912684748 est en cours. Un échec répété sur la reprise stock après rechargement WebKit est suivi par le run de diagnostic 47912873716.
 
 ### Synchronisation d'un client — lot .42
 
