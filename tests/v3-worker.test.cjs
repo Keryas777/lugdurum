@@ -13,6 +13,7 @@ const authCredentialsSql = fs.readFileSync(path.join(root, 'db/migrations/0003_a
 const sumupPaymentAttemptsSql = fs.readFileSync(path.join(root, 'db/migrations/0004_sumup_payment_attempts.sql'), 'utf8');
 const sumupPaymentCancellationsSql = fs.readFileSync(path.join(root, 'db/migrations/0005_sumup_partial_cancellations.sql'), 'utf8');
 const importBatchSql = fs.readFileSync(path.join(root, 'db/migrations/0006_v3_import_batch_receipts.sql'), 'utf8');
+const importRollbackSql = fs.readFileSync(path.join(root, 'db/migrations/0007_v3_import_rollback_receipts.sql'), 'utf8');
 
 function d1For(database) {
   const prepared = (sql, args = []) => ({
@@ -184,7 +185,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.38');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.39');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 1);
 });
@@ -2552,6 +2553,7 @@ function syntheticImportBatch(importId = 'fixture:import-route-test') {
     plan,
     payload: {
       import_id: plan.import_id,
+      confirm_import_id: plan.import_id,
       source_name: plan.source_name,
       source_revision: plan.source_revision,
       table: batch.table,
@@ -2571,6 +2573,7 @@ async function importHarness({ enabled = false, role = 'admin', environment = 'd
   database.exec(sumupPaymentAttemptsSql);
   database.exec(sumupPaymentCancellationsSql);
   database.exec(importBatchSql);
+  database.exec(importRollbackSql);
   const secret = 'worker-import-test-secret';
   for (const userRole of ['admin', 'vendeur']) {
     database.prepare(`INSERT INTO utilisateurs
@@ -2591,11 +2594,12 @@ async function importHarness({ enabled = false, role = 'admin', environment = 'd
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   });
   const post = (body) => handleRequest(request(body), env);
+  const rollback = (body) => handleRequest(request(body, '/api/v3/admin/import/rollback'), env);
   const status = (importId) => handleRequest(
     new Request(`https://dev.example/api/v3/admin/import/status?import_id=${encodeURIComponent(importId)}`,
       { headers: { authorization: `Bearer ${token}` } }), env
   );
-  return { database, env, post, status };
+  return { database, env, post, rollback, status };
 }
 
 
@@ -2654,6 +2658,58 @@ test('admin import batches write atomically, complete their run and replay idemp
   const statusBody = await statusResponse.json();
   assert.equal(statusBody.import.status, 'complete');
   assert.equal(statusBody.batches.length, 1);
+});
+
+test('import rollback migration is idempotent and stores audit tombstones', () => {
+  const database = new DatabaseSync(':memory:');
+  database.exec(schemaSql);
+  database.exec(importRollbackSql);
+  database.exec(importRollbackSql);
+  assert.equal(database.prepare("SELECT count(*) AS n FROM schema_versions WHERE version='0007'").get().n, 1);
+  assert.equal(database.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='import_rollback_receipts'").get().n, 1);
+  database.close();
+});
+
+test('admin import rollback removes only tagged rows, records a tombstone and blocks reapplication', async () => {
+  const harness = await importHarness({ enabled: true });
+  const { payload } = syntheticImportBatch('fixture:import-rollback-test');
+  const applied = await harness.post(payload);
+  assert.equal(applied.status, 200);
+  const record = payload.records[0].record;
+  harness.database.prepare(
+    'INSERT INTO catalogue (sku_id, _source_import_id, _source_row_number, _source_values_json, _revision) VALUES (?, ?, ?, ?, ?)'
+  ).run('KEEP_SYNTHETIC_ROLLBACK', 'fixture:unrelated-import', 2, '{}', 1);
+
+  const mismatch = await harness.rollback({
+    import_id: payload.import_id, confirm_import_id: 'fixture:wrong-import', reason: 'test mismatch'
+  });
+  assert.equal(mismatch.status, 400);
+
+  const rollbackBody = {
+    import_id: payload.import_id, confirm_import_id: payload.import_id, reason: 'synthetic rollback test'
+  };
+  const response = await harness.rollback(rollbackBody);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.ok, true);
+  assert.equal(result.replayed, false);
+  assert.equal(result.rollback.row_counts.catalogue, 1);
+  assert.equal(harness.database.prepare('SELECT count(*) AS n FROM catalogue WHERE sku_id=?').get(record.sku_id).n, 0);
+  assert.equal(harness.database.prepare('SELECT count(*) AS n FROM catalogue WHERE sku_id=?').get('KEEP_SYNTHETIC_ROLLBACK').n, 1);
+  assert.equal(harness.database.prepare('SELECT count(*) AS n FROM import_runs WHERE import_id=?').get(payload.import_id).n, 0);
+  assert.equal(harness.database.prepare('SELECT count(*) AS n FROM import_batch_receipts WHERE import_id=?').get(payload.import_id).n, 0);
+  assert.equal(harness.database.prepare('SELECT count(*) AS n FROM import_rollback_receipts WHERE import_id=?').get(payload.import_id).n, 1);
+
+  const status = await harness.status(payload.import_id);
+  const statusBody = await status.json();
+  assert.equal(statusBody.import, null);
+  assert.equal(statusBody.rollback.import_id, payload.import_id);
+  const replay = await harness.rollback(rollbackBody);
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).replayed, true);
+  const reapply = await harness.post(payload);
+  assert.equal(reapply.status, 409);
+  assert.equal((await reapply.json()).error, 'import_rolled_back');
 });
 
 test('admin import rejects key collisions and altered batch replays without overwriting rows', async () => {
