@@ -1,4 +1,4 @@
-Dernière mise à jour : 6 décembre 2026, lot `.26` validé par CI sur le code `2ffdc2e` et le correctif de test `710736c3acf566dfccec54969634ee3daece5234`. Résultats finaux : contrôles V3 366/366, vente rapide 13/13, simulation Apps Script 87/87 et navigateur 204/204 (WebKit iPhone, Chromium Android et desktop). Le navigateur initial avait 201/204, à cause de trois fois la même assertion de libellé; le test a été corrigé et étendu pour prouver qu'une vente locale d'un autre vendeur reste en attente. L’aperçu localhost active le synchroniseur uniquement avec `?backend=v3&sync=v3`, filtre les ventes sur l’utilisateur authentifié et `sale.create`, conserve les erreurs dans la file IndexedDB et ne présente la vente comme confirmée qu’après accusé serveur. Les réponses et écritures Worker de ce parcours sont simulées dans le navigateur; aucune vente n'a été créée dans D1 et aucun déploiement Cloudflare n'a été effectué pour `.26`. État Cloudflare relu en lecture seule sur le compte Lugdurum : Worker `lugdurum-api-v3-dev` toujours à 100 % sur la version `1eda4fa0-4b9e-40b9-9520-05a0bd3e9c1d` annotée `.24`; D1 `lugdurum-v3-dev`, schéma `0004`, 37 tables applicatives; bindings `DB`, `ENVIRONMENT`, `CORS_ORIGINS`, `AUTH_SECRET`, aucun flag d’écriture ni binding SumUp. La PR #78 reste brouillon, production inchangée.
+Dernière mise à jour : 7 décembre 2026. Le code du lot `.26` reste validé sur `710736c3acf566dfccec54969634ee3daece5234` : contrôles V3 366/366, vente rapide 13/13, simulation Apps Script 87/87 et navigateur 204/204. Le checkpoint documentaire `780c717f9e2cf33d1c657354865abd1d1add424a` a relancé CI; trois workflows sont verts, le navigateur `47717728687` a obtenu 201/204 puis trois échecs dans le test existant de l'accueil V3. Le fixture fixe la journée au 6 décembre, mais le runner a commencé après minuit à Paris le 7 décembre; `#todayRevenue` est resté `—`. Le test reçoit une horloge déterministe au 6 décembre à midi UTC; aucun code de page n'est changé. Les vérifications Cloudflare en lecture seule confirment toujours Worker `lugdurum-api-v3-dev` à 100 % sur `.24`, D1 `lugdurum-v3-dev` au schéma `0004` avec 37 tables applicatives, bindings `DB`, `ENVIRONMENT`, `CORS_ORIGINS`, `AUTH_SECRET`, sans flags d'écriture ni binding SumUp. Aucun déploiement Worker/D1 ni vente synthétique D1 pour `.26`; production inchangée et PR #78 en brouillon.
 ## Instructions permanentes de mission
 
 - Terminer la migration complète V2 → V3 vers IndexedDB, Worker et D1, sans perte fonctionnelle, avec un coût mensuel de 0 €.
@@ -189,6 +189,13 @@ Les limites gratuites consultées dans la documentation Cloudflare au 5 décembr
   navigateur `47710376014`, 204/204. La simulation Apps Script n'a pas écrit
   dans Sheets. L'exécuteur local est hors ligne; les validations proviennent
   de CI.
+- Le checkpoint documentaire `780c717` a ensuite relancé les workflows. V3,
+  vente rapide et Apps Script ont réussi; le navigateur `47717728687` a eu
+  201/204, avec trois échecs de `v3-home-preview`. Le fixture utilise une
+  journée fixe au 6 décembre 2026; le runner était déjà au 7 décembre en
+  heure de Paris, donc l'accueil a affiché `—` pour le CA du jour. Le test
+  fixe maintenant l'horloge navigateur au 6 décembre à midi UTC; le rerun
+  après ce correctif reste à inscrire.
 - Suite : valider le chemin réel en développement avec un vendeur et une
   journée synthétiques, en ouvrant temporairement le seul gate de vente si
   nécessaire; vérifier idempotence, stock et absence d'écriture partielle,

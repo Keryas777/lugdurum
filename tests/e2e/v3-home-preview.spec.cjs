@@ -8,6 +8,7 @@ const userId = 'TEST_USER_JEROME';
 const dayId = 'TEST_DAY_PREPROD_20261206_01';
 
 test('aperçu local accueil V3 authentifié lit Worker et objectif sans toucher aux caches V2', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-06T12:00:00Z') });
   const calls = [];
   const requestedUrls = [];
   page.on('request', request => requestedUrls.push(request.url()));
