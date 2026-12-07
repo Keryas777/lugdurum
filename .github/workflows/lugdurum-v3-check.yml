@@ -7,7 +7,6 @@ on:
       - "docs/lugdurum-api.js"
       - "docs/lugdurum-storage-v3.js"
       - "docs/lugdurum-sync-v3.js"
-      - "docs/architecture/lugdurum-v3-*.md"
       - "docs/vente-rapide-v3.*"
       - "tests/e2e/v3-quick-sale-preview.spec.cjs"
       - "ops/**"

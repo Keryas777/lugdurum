@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "docs/**"
+      - "!docs/architecture/**"
       - "tests/e2e/**"
       - "playwright.config.cjs"
       - "package.json"
