@@ -105,6 +105,6 @@ Mise à jour : 7 décembre 2026. Branche : `work/lugdurum-v3-indexeddb-d1`, PR #
 ## Lot .43 — saisie des historiques professionnels (7 décembre 2026)
 
 - Tests sur le candidat `3f559407a14ac6ffcfd90101d7ccf561151b57dd` : migration V3 **386/386**, navigateur **249/249** sur WebKit iPhone, Chromium Android et desktop; vente rapide et vérification Apps Script simulé réussies.
-- Worker `lugdurum-api-v3-dev` déployé en préproduction en .33 (version `8c3c453d-e462-4111-ac00-9d20dc239d97`, 100 %), bindings limités à `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT`; gates fermés. Le health est relancé après un premier contrôle qui avait vu l’ancienne .31.
+- Worker `lugdurum-api-v3-dev` déployé en préproduction en .33 (version `8c3c453d-e462-4111-ac00-9d20dc239d97`, 100 %), bindings limités à `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT`; gates fermés. Health après déploiement : run `47823265283`, job `146651904748`, HTTP 200, API .33, schéma 0005, D1 prête.
 - D1 relue sans mutation : version 0005, 38 tables applicatives, commandes pro/lignes/documents à 0. Le lot ne démontre pas encore l’écriture métier réelle et la migration est toujours incomplète.
 - Prochain jalon : .44, cycle de vie et consultation complète des commandes professionnelles; aucun gate à ouvrir, aucun paiement, aucune modification de production/Sheets/Apps Script.
