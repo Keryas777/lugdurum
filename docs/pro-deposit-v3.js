@@ -1,0 +1,461 @@
+(() => {
+  'use strict';
+
+  const config = window.LugdurumV3Config || {};
+  const enabled = config.environment === 'development' &&
+    config.modules?.proOrders === 'v3' &&
+    new URLSearchParams(location.search).get('backend') === 'v3' &&
+    ['localhost', '127.0.0.1'].includes(location.hostname);
+  const q = (selector) => document.querySelector(selector);
+  const state = {
+    storage: null, clients: [], products: [], offers: [], orders: [], orderLines: [],
+    inputs: Object.create(null), mode20: 'global', amountTouched: false, busy: false
+  };
+  const clean = (value) => String(value == null ? '' : value).trim();
+  const nowIso = () => new Date().toISOString();
+  const randomUuid = () => {
+    if (typeof window.crypto?.randomUUID === 'function') return window.crypto.randomUUID();
+    if (typeof window.crypto?.getRandomValues !== 'function') throw new Error('Générateur d’identifiants sécurisé indisponible.');
+    const bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  };
+  const localDate = () => {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  };
+  const moneyCents = (value) => {
+    let text = clean(value).replace(/\s/g, '');
+    if (text.includes(',') && !text.includes('.')) text = text.replace(',', '.');
+    if (!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(text)) return null;
+    const parts = text.split('.');
+    const cents = Number(parts[0]) * 100 + Number((parts[1] || '').padEnd(2, '0'));
+    return Number.isSafeInteger(cents) ? cents : null;
+  };
+  const moneyString = (cents) => (cents / 100).toFixed(2);
+  const formatMoney = (cents) => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' }).format(cents / 100);
+  const clientName = (row) => clean(row?.nom_commercial || row?.raison_sociale || row?.client_id);
+  const productName = (row) => {
+    const code = clean(row?.parfum_code);
+    const name = clean(row?.parfum_nom || row?.nom || row?.libelle || row?.sku_id);
+    const format = Number(row?.format_cl);
+    return [code, name, Number.isFinite(format) && format > 0 ? format + ' cL' : '', clean(row?.sku_id)]
+      .filter(Boolean).join(' · ');
+  };
+  const truthy = (value) => value === true || ['1', 'true', 'oui', 'yes'].includes(String(value || '').trim().toLowerCase());
+  const isSyncedClient = (row) => Number(row?._server_revision) >= 1 && row?._v3_sync_state !== 'pending';
+  const normalizeKey = (value) => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  const setStatus = (message, kind) => {
+    const node = q('#v3ProActivityStatus');
+    if (!node) return;
+    node.textContent = message || '';
+    node.dataset.kind = kind || '';
+  };
+
+  const loadSnapshot = async () => {
+    const session = window.LugdurumV3Auth?.getSession?.();
+    if (!enabled || !session || session.user?.role !== 'admin' || !state.storage) return;
+    try {
+      const [clients, products, offers, orders, orderLines] = await Promise.all([
+        state.storage.getAll('clients', { limit: 5000 }),
+        state.storage.getAll('catalogue', { limit: 5000 }),
+        state.storage.getAll('offres_vente', { limit: 1000 }),
+        state.storage.getAll('commandes_pro', { limit: 5000 }),
+        state.storage.getAll('commandes_pro_lignes', { limit: 10000 })
+      ]);
+      state.clients = clients || [];
+      state.products = products || [];
+      state.offers = offers || [];
+      state.orders = orders || [];
+      state.orderLines = orderLines || [];
+      if (!state.offers.length && navigator.onLine !== false && !state.offersLoaded) {
+        state.offersLoaded = true;
+        try {
+          const result = await window.LugdurumAPI.getCoreData(['offresVente'], {
+            backend: 'v3', includeRevisions: true, limit: 500
+          });
+          const remoteOffers = Array.isArray(result?.offresVente) ? result.offresVente : [];
+          if (result?.ok === true) {
+            await state.storage.putEntities({ offres_vente: remoteOffers }, { preservePending: true });
+            state.offers = remoteOffers;
+          }
+        } catch {}
+      }
+      renderClients();
+      renderLines();
+      renderTotals();
+    } catch (error) {
+      setStatus('Lecture du cache professionnel indisponible : ' + (error?.message || 'erreur IndexedDB') + '.', 'error');
+    }
+  };
+
+  const renderClients = () => {
+    const select = q('#proActivityClient');
+    if (!select) return;
+    const prior = select.value;
+    select.replaceChildren();
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    const available = state.clients.filter(isSyncedClient).sort((a, b) => clientName(a).localeCompare(clientName(b), 'fr'));
+    placeholder.textContent = available.length ? 'Choisir un client synchronisé' : 'Aucun client synchronisé en cache';
+    select.append(placeholder);
+    available.forEach((client) => {
+      const option = document.createElement('option');
+      option.value = String(client.client_id);
+      option.textContent = clientName(client) + (client.ville ? ' · ' + client.ville : '');
+      select.append(option);
+    });
+    if (prior && Array.from(select.options).some((option) => option.value === prior)) select.value = prior;
+  };
+
+  const selectedClientId = () => clean(q('#proActivityClient')?.value);
+  const clientOrders = () => {
+    const id = selectedClientId();
+    const validIds = new Set(state.orders.filter((order) => String(order.client_id) === id &&
+      !['annule', 'annulee', 'refuse', 'refusee'].includes(normalizeKey(order.statut || order.paiement_statut || 'valide')))
+      .map((order) => String(order.commande_id)));
+    return state.orderLines.filter((line) => validIds.has(String(line.commande_id)));
+  };
+  const stockBySku = () => {
+    const stock = new Map();
+    clientOrders().forEach((line) => {
+      const sku = String(line.sku_id || '');
+      stock.set(sku, (stock.get(sku) || 0) + Number(line.quantite_deposee || 0) -
+        Number(line.quantite_vendue || 0) - Number(line.quantite_reprise || 0));
+    });
+    return stock;
+  };
+  const availableFor = (sku, stock) => {
+    if (sku === 'VIRT_20CL_MIXTE') {
+      const sku20 = new Set(state.products.filter((p) => Number(p.format_cl) === 20).map((p) => String(p.sku_id)));
+      let sum = Number(stock.get(sku) || 0);
+      sku20.forEach((id) => { sum += Number(stock.get(id) || 0); });
+      return Math.max(0, Math.floor(sum));
+    }
+    return Math.max(0, Math.floor(Number(stock.get(sku) || 0)));
+  };
+  const isAvailableProduct = (product) => {
+    const format = Number(product?.format_cl);
+    return (format === 20 || format === 50) &&
+      (truthy(product.vendable_seul) || truthy(product.composable_coffret)) &&
+      product.sku_id && String(product.actif).toLowerCase() !== 'false';
+  };
+  const visibleProducts = () => {
+    const search = clean(q('#proActivitySearch')?.value).toLocaleLowerCase('fr-FR');
+    const products = state.products.filter(isAvailableProduct).filter((product) =>
+      state.mode20 === 'global' ? Number(product.format_cl) === 50 : Number(product.format_cl) === 50 || Number(product.format_cl) === 20);
+    if (state.mode20 === 'global') {
+      const has20 = state.products.some((product) => isAvailableProduct(product) && Number(product.format_cl) === 20) ||
+        state.orders.some((order) => state.orderLines.some((line) => line.commande_id === order.commande_id && Number(line.format_cl) === 20));
+      if (has20) products.push({ sku_id: 'VIRT_20CL_MIXTE', parfum_code: '20 cL', parfum_nom: 'Mixte · sans détail parfum', format_cl: 20, virtual: true });
+    }
+    const unique = new Map(products.map((product) => [String(product.sku_id), product]));
+    return Array.from(unique.values()).filter((product) => !search || productName(product).toLocaleLowerCase('fr-FR').includes(search))
+      .sort((a, b) => Number(a.format_cl) - Number(b.format_cl) || productName(a).localeCompare(productName(b), 'fr'));
+  };
+
+  const createNumberInput = (sku, field, label, maxValue) => {
+    const wrapper = document.createElement('label');
+    wrapper.className = 'v3ActivityQuantity';
+    const caption = document.createElement('span');
+    caption.textContent = label;
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = '0';
+    input.step = '1';
+    input.inputMode = 'numeric';
+    input.max = String(Math.max(0, maxValue));
+    input.value = String(state.inputs[sku]?.[field] || '');
+    input.dataset.sku = sku;
+    input.dataset.field = field;
+    input.setAttribute('aria-label', label + ' — ' + sku);
+    wrapper.append(caption, input);
+    return wrapper;
+  };
+
+  const renderLines = () => {
+    const host = q('#proActivityLines');
+    if (!host) return;
+    host.replaceChildren();
+    const stock = stockBySku();
+    const products = visibleProducts();
+    if (!selectedClientId()) {
+      const empty = document.createElement('p');
+      empty.className = 'v3ProEmpty';
+      empty.textContent = 'Choisis un client pour consulter son stock disponible.';
+      host.append(empty);
+      return;
+    }
+    if (!products.length) {
+      const empty = document.createElement('p');
+      empty.className = 'v3ProEmpty';
+      empty.textContent = 'Aucun produit correspondant dans le cache catalogue.';
+      host.append(empty);
+      return;
+    }
+    products.forEach((product) => {
+      const sku = String(product.sku_id);
+      const card = document.createElement('article');
+      card.className = 'v3ActivityRow';
+      card.dataset.sku = sku;
+      const head = document.createElement('div');
+      head.className = 'v3ActivityRowHead';
+      const title = document.createElement('strong');
+      title.textContent = productName(product);
+      const remaining = document.createElement('span');
+      const available = availableFor(sku, stock);
+      remaining.textContent = 'Stock attendu chez le client : ' + available;
+      head.append(title, remaining);
+      const quantities = document.createElement('div');
+      quantities.className = 'v3ActivityQuantities';
+      quantities.append(
+        createNumberInput(sku, 'sold', 'Vendu', available),
+        createNumberInput(sku, 'returned', 'Repris', available),
+        createNumberInput(sku, 'deposit', 'Réassorti', 100000)
+      );
+      card.append(head, quantities);
+      host.append(card);
+    });
+    renderTotals();
+  };
+
+  const activeOffer = (offer) => truthy(offer?.actif) && normalizeKey(offer?.statut || '') !== 'inactif';
+  const estimatedUnitCents = (product) => {
+    const format = Number(product?.format_cl);
+    let offer = null;
+    if (format === 50 && product?.virtual !== true) {
+      const gamme = normalizeKey(product.gamme_tarif);
+      offer = state.offers.find((row) => activeOffer(row) && normalizeKey(row.type_offre) === 'bouteille' &&
+        Number(row.format_cl) === 50 && normalizeKey(row.gamme_tarif) === gamme) || null;
+      return offer ? moneyCents(offer.prix_ttc) || 0 : 0;
+    }
+    if (format === 20) {
+      offer = state.offers.find((row) => row.offre_id === 'COFFRET_3_20' && activeOffer(row)) ||
+        state.offers.find((row) => row.offre_id === 'COFFRET_6_20' && activeOffer(row)) ||
+        state.offers.find((row) => activeOffer(row) && normalizeKey(row.type_offre) === 'coffret' && Number(row.format_cl) === 20) || null;
+      const total = offer ? moneyCents(offer.prix_ttc) : null;
+      const quantity = Number(offer?.quantite_bouteilles);
+      return total !== null && Number.isSafeInteger(quantity) && quantity > 0 ? Math.round(total / quantity) : 0;
+    }
+    return 0;
+  };
+
+  const calculate = () => {
+    const stock = stockBySku();
+    const products = new Map(visibleProducts().map((product) => [String(product.sku_id), product]));
+    const lines = [];
+    let soldTotal = 0, depositTotal = 0, returnTotal = 0, estimateCents = 0;
+    for (const [sku, model] of Object.entries(state.inputs)) {
+      if (!products.has(sku)) continue;
+      const soldRaw = clean(model.sold), depositRaw = clean(model.deposit), returnedRaw = clean(model.returned);
+      if (![soldRaw, depositRaw, returnedRaw].every((value) => value === '' || /^\d+$/.test(value))) {
+        return { ok: false, error: 'Saisis des quantités entières positives ou nulles.' };
+      }
+      const sold = Number(soldRaw || 0), deposit = Number(depositRaw || 0), returned = Number(returnedRaw || 0);
+      const available = availableFor(sku, stock);
+      if (sold + returned > available) {
+        return { ok: false, error: 'Ventes et reprises dépassent le stock client attendu pour ' + sku + '.' };
+      }
+      if (sold + deposit + returned <= 0) continue;
+      const product = products.get(sku);
+      const unitCents = estimatedUnitCents(product);
+      const estimatedLineCents = sold * unitCents;
+      soldTotal += sold; depositTotal += deposit; returnTotal += returned;
+      estimateCents += estimatedLineCents;
+      lines.push({ sku, product, sold, deposit, returned, estimatedLineCents });
+    }
+    if (soldTotal + depositTotal <= 0) return { ok: false, error: 'Aucune vente ni aucun réassort à enregistrer.' };
+    if (q('#proActivityType')?.value === 'depot_vente_reappro' && (soldTotal > 0 || returnTotal > 0)) {
+      return { ok: false, error: 'Un réassort seul ne peut contenir ni ventes ni reprises.' };
+    }
+    const amountField = q('#proActivityInvoiceAmount');
+    if (!state.amountTouched) amountField.value = estimateCents > 0 ? moneyString(estimateCents) : '';
+    const amountCents = soldTotal > 0 ? moneyCents(amountField.value) : 0;
+    if (soldTotal > 0 && (!Number.isSafeInteger(amountCents) || amountCents <= 0)) {
+      return { ok: false, error: 'Saisis un montant à facturer supérieur à 0 €.' };
+    }
+    if (!soldTotal && amountField.value.trim()) amountField.value = '0.00';
+    return { ok: true, lines, soldTotal, depositTotal, returnTotal, estimateCents, amountCents: amountCents || 0 };
+  };
+
+  const renderTotals = () => {
+    const result = calculate();
+    const estimate = result.ok ? result.estimateCents : 0;
+    q('#proActivityEstimate').textContent = formatMoney(estimate);
+    q('#proActivitySoldSummary').textContent = result.ok ? String(result.soldTotal) : '—';
+    q('#proActivityDepositSummary').textContent = result.ok ? String(result.depositTotal) : '—';
+    q('#proActivityReturnSummary').textContent = result.ok ? String(result.returnTotal) : '—';
+    const status = q('#v3ProActivityStatus');
+    if (status && !state.busy && !status.dataset.kind) {
+      status.textContent = result.ok ? '' : result.error;
+    }
+  };
+
+  const distributeInvoice = (lines, amountCents) => {
+    const sold = lines.filter((line) => line.sold > 0);
+    if (!sold.length) return lines.map((line) => ({ ...line, billedCents: 0 }));
+    const estimated = sold.reduce((sum, line) => sum + line.estimatedLineCents, 0);
+    const totalSold = sold.reduce((sum, line) => sum + line.sold, 0);
+    let distributed = 0;
+    const values = new Map();
+    sold.forEach((line, index) => {
+      const cents = index === sold.length - 1 ? amountCents - distributed :
+        estimated > 0 ? Math.round(amountCents * line.estimatedLineCents / estimated) :
+          Math.round(amountCents * line.sold / totalSold);
+      values.set(line.sku, cents);
+      distributed += cents;
+    });
+    return lines.map((line) => ({ ...line, billedCents: values.get(line.sku) || 0 }));
+  };
+
+  const syncOne = async (operationId) => {
+    const sync = window.LugdurumSyncV3.create({
+      storage: state.storage,
+      baseUrl: config.apiBaseUrl,
+      getAccessToken: () => window.LugdurumV3Auth.getAccessToken()
+    });
+    return sync.syncOnce({ operationId });
+  };
+
+  const save = async () => {
+    const session = window.LugdurumV3Auth?.getSession?.();
+    if (!session || session.user?.role !== 'admin') throw new Error('Une session administrateur est requise.');
+    const client = state.clients.find((row) => String(row.client_id) === selectedClientId());
+    if (!client || !isSyncedClient(client)) throw new Error('Choisis un client déjà confirmé dans D1.');
+    const clientRevision = Number(client._server_revision);
+    const orderDate = clean(q('#proActivityDate').value);
+    const deliveryDate = clean(q('#proActivityDeliveryDate').value || orderDate);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(orderDate) || !/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate)) {
+      throw new Error('Vérifie les dates de l’opération.');
+    }
+    const result = calculate();
+    if (!result.ok) throw new Error(result.error);
+    const timestamp = nowIso();
+    const uuid = randomUuid().replace(/-/g, '').toUpperCase();
+    const orderId = 'CP_DEPOT_' + orderDate.replace(/-/g, '') + '_' + uuid;
+    const documentId = 'DOC_' + orderId;
+    const billed = distributeInvoice(result.lines, result.amountCents);
+    const orderStatus = result.soldTotal > 0 ? 'a_facturer' : 'stock_mis_a_jour';
+    const order = {
+      commande_id: orderId, client_id: String(client.client_id),
+      type_operation: q('#proActivityType').value, date_commande: orderDate,
+      date_livraison_prevue: deliveryDate, statut: orderStatus,
+      montant_total_ttc: moneyString(result.amountCents), montant_total_ht: moneyString(result.amountCents),
+      taux_tva: '0', montant_tva: '0', mode_paiement: q('#proActivityPaymentMode').value,
+      paiement_statut: q('#proActivityPaymentStatus').value,
+      note: [
+        clean(q('#proActivityNote').value),
+        state.mode20 === 'global' && result.soldTotal > 0 ? '20 cL vendues enregistrées en mixte sans détail parfum' : '',
+        'Vendu : ' + result.soldTotal, 'Réassort : ' + result.depositTotal
+      ].filter(Boolean).join(' · '),
+      created_at: timestamp, updated_at: timestamp
+    };
+    const lines = billed.map((line, index) => {
+      const quantity = line.sold + line.deposit + line.returned;
+      const unitCents = line.sold > 0 ? Math.round(line.billedCents / line.sold) : 0;
+      return {
+        commande_ligne_id: orderId + '_L' + String(index + 1).padStart(3, '0'),
+        commande_id: orderId, sku_id: line.sku,
+        quantite: quantity, quantite_deposee: line.deposit, quantite_vendue: line.sold,
+        quantite_reprise: line.returned, quantite_facturee: line.sold,
+        prix_unitaire_ttc: moneyString(unitCents), prix_unitaire_ht: moneyString(unitCents),
+        taux_tva: '0', total_ligne_ttc: moneyString(line.billedCents),
+        total_ligne_ht: moneyString(line.billedCents),
+        note: line.product.virtual ? '20 cL mixte sans détail parfum' : productName(line.product),
+        created_at: timestamp, updated_at: timestamp
+      };
+    });
+    const document = result.soldTotal > 0 ? {
+      document_id: documentId, type_document: 'facture', client_id: String(client.client_id),
+      commande_id: orderId, numero_document: '', date_document: orderDate, date_echeance: deliveryDate,
+      statut: 'facture_a_creer', prestataire: '', prestataire_document_id: '', pdf_url: '',
+      montant_ttc: moneyString(result.amountCents), montant_ht: moneyString(result.amountCents),
+      taux_tva: '0', montant_tva: '0', email_envoye_at: '',
+      prestataire_payload_json: JSON.stringify({ source: 'DEPOT_VENTE_REAPPRO',
+        page: 'pro-orders-v3.html', mode20: state.mode20 }),
+      note: 'Document à créer ultérieurement depuis le détail dépôt-vente. Lugdurum V3 ne génère ni n’envoie la facture.',
+      created_at: timestamp, updated_at: timestamp
+    } : null;
+    const operationId = 'op:pro-order-activity:' + randomUuid();
+    const operation = {
+      operation_id: operationId, type: 'pro-order.activity', user_id: String(session.user.user_id || ''),
+      state: 'pending', attempts: 0, created_at: timestamp, next_attempt_at: timestamp
+    };
+    await state.storage.persistProOrderActivityBundle({
+      commande: order, lignes: lines, document,
+      expected_revisions: { client: clientRevision }
+    }, operation);
+    window.dispatchEvent(new CustomEvent('lugdurum-v3-pro-activity-saved'));
+    await loadSnapshot();
+    if (session.offline || navigator.onLine === false) {
+      setStatus('Opération enregistrée dans IndexedDB; aucune synchronisation hors ligne n’est tentée.', 'pending');
+    } else {
+      try {
+        const syncResult = await syncOne(operationId);
+        const item = syncResult.results?.find((row) => row.operation_id === operationId);
+        await loadSnapshot();
+        const error = clean(item?.error);
+        if (item?.state === 'confirmed') {
+          setStatus('Opération confirmée par le Worker. ' + (document ? 'Le document reste au statut « à créer ».' : 'Aucune facture n’est à créer.'), 'success');
+        } else {
+          setStatus('Opération gardée dans IndexedDB; non confirmée dans D1' + (error ? ' (' + error + ')' : '') + '.', 'pending');
+        }
+      } catch (error) {
+        setStatus('Opération gardée dans IndexedDB; synchronisation non confirmée : ' +
+          (error?.message || 'erreur réseau') + '.', 'pending');
+      }
+    }
+    state.inputs = Object.create(null);
+    state.amountTouched = false;
+    q('#proActivityInvoiceAmount').value = '';
+    q('#proActivityNote').value = '';
+    renderLines();
+    renderTotals();
+  };
+
+  const bind = () => {
+    if (!enabled || !window.LugdurumStorageV3?.create) return;
+    state.storage = window.LugdurumStorageV3.create();
+    q('#proActivityDate').value = localDate();
+    q('#proActivityDeliveryDate').value = localDate();
+    q('#proActivityClient').addEventListener('change', () => { state.inputs = Object.create(null); renderLines(); renderTotals(); });
+    q('#proActivityType').addEventListener('change', renderTotals);
+    q('#proActivity20Mode').addEventListener('change', () => {
+      state.mode20 = q('#proActivity20Mode').value === 'detail' ? 'detail' : 'global';
+      renderLines();
+      renderTotals();
+    });
+    q('#proActivitySearch').addEventListener('input', renderLines);
+    q('#proActivityLines').addEventListener('input', (event) => {
+      const input = event.target.closest('input[data-sku][data-field]');
+      if (!input) return;
+      const model = state.inputs[input.dataset.sku] || (state.inputs[input.dataset.sku] = {});
+      model[input.dataset.field] = input.value;
+      renderTotals();
+    });
+    q('#proActivityInvoiceAmount').addEventListener('input', () => {
+      state.amountTouched = true;
+      renderTotals();
+    });
+    q('#v3ProActivityForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (state.busy) return;
+      state.busy = true;
+      q('#proActivitySave').disabled = true;
+      setStatus('Enregistrement atomique dans IndexedDB…', '');
+      try { await save(); }
+      catch (error) { setStatus(error?.message || 'Enregistrement local impossible.', 'error'); }
+      finally { state.busy = false; q('#proActivitySave').disabled = false; }
+    });
+    window.addEventListener('lugdurum-v3-pro-orders-data-ready', loadSnapshot);
+    window.addEventListener('lugdurum-v3-auth-change', loadSnapshot);
+    window.addEventListener('online', loadSnapshot);
+    if (window.LugdurumV3Auth?.getSession?.()) loadSnapshot();
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind, { once: true });
+  else bind();
+})();
