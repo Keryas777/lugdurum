@@ -83,7 +83,7 @@ function render(){
   text("#v3ClosurePayments",state.payments.length?state.payments.map(x=>x.label+" "+money(x.total_cents)).join(" · "):"Aucun paiement");
   const warning=qs("#v3ClosureStockWarning");warning.hidden=state.hasOpening;warning.textContent=state.hasOpening?"":"Aucun mouvement de préparation, report ou réapprovisionnement n’a été trouvé pour cette journée. Le stock initial n’est pas vérifiable; la clôture locale est bloquée.";
   state.isServerClosed=["cloture","cloturee","fermee"].includes(normalize(state.closure?.statut||day.statut));
-  qs("#v3ClosureSave").disabled=Boolean(state.pending||state.isServerClosed||!state.hasOpening||state.busy);qs("#v3ClosureNote").disabled=Boolean(state.pending||state.isServerClosed);
+  qs("#v3ClosureSave").disabled=Boolean(state.pending||state.isServerClosed||!state.hasOpening||state.busy||state.blockingOperations.length);qs("#v3ClosureNote").disabled=Boolean(state.pending||state.isServerClosed);
   renderRows();
   if(state.pending)setStatus("Clôture conservée dans IndexedDB · en attente du serveur · non confirmée dans D1.");
   else if(state.isServerClosed)setStatus("Cette journée possède déjà une clôture côté Worker. La prévisualisation reste en lecture seule.");
@@ -124,7 +124,7 @@ async function load(){
     const eventParam=String(params.get("mission_id")||params.get("event_id")||"").trim();if(eventParam&&eventParam!==eventId(day))throw new Error("L’évènement du lien ne correspond pas à la journée confirmée.");
     state.data=result;state.day=day;state.stock=stock;state.closure=rows(result.clotures).find(x=>String(x.salon_id||x.journee_id||"")===dayId)||null;
     const storage=getStorage(),userId=String(state.user?.user_id||"");state.pending=await getPending(storage,dayId,userId);state.blockingOperations=await getBlockingOperations(storage,dayId,stockId,userId);render();
-  }catch(e){qs("#v3ClosureApp").hidden=true;setStatus(String(e?.message||"Lecture de la clôture impossible."),true);}
+  }catch(e){qs("#v3ClosureApp").hidden=true;state.data=null;state.day=null;state.stock=null;state.pending=null;state.blockingOperations=[];setStatus(String(e?.message||"Lecture de la clôture impossible."),true);}
   finally{state.busy=false;if(qs("#v3ClosureSave"))qs("#v3ClosureSave").disabled=Boolean(state.pending||state.isServerClosed||!state.hasOpening||state.blockingOperations.length);}
 }
 
@@ -180,7 +180,7 @@ function bind(){
   if(!enabled){qs("#v3AuthPanel").hidden=true;qs("#v3ClosureLocalOnlyError").hidden=false;return;}
   qs("#v3ClosureSave").addEventListener("click",save);qs("#v3ClosureRefresh").addEventListener("click",load);
   qs("#v3ClosureLogout").addEventListener("click",()=>window.LugdurumV3Auth?.logout?.());
-  window.addEventListener("lugdurum-v3-auth-change",e=>{if(e.detail?.authenticated)load();else{qs("#v3ClosureApp").hidden=true;state.data=null;state.pending=null;}});
+  window.addEventListener("lugdurum-v3-auth-change",e=>{if(e.detail?.authenticated)load();else{qs("#v3ClosureApp").hidden=true;state.data=null;state.day=null;state.stock=null;state.pending=null;state.blockingOperations=[];}});
   if(window.LugdurumV3Auth?.isAuthenticated?.())load();else setStatus("Connecte-toi pour charger les ventes, frais et mouvements de la journée.");
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",bind,{once:true});else bind();
