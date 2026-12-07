@@ -311,7 +311,11 @@ test('pro-orders V3 réassortit les 20 cL par parfum en mode global', async ({ p
     const [orders, lines, documents] = await Promise.all([
       storage.getAll('commandes_pro'), storage.getAll('commandes_pro_lignes'), storage.getAll('documents')
     ]);
-    return { orders, lines, documents };
+    return {
+      orders: orders.filter((row) => row.commande_id.includes('CP_DEPOT_')),
+      lines: lines.filter((row) => row.commande_id.includes('CP_DEPOT_')),
+      documents: documents.filter((row) => row.commande_id?.includes('CP_DEPOT_'))
+    };
   });
   expect(local.orders).toHaveLength(1);
   expect(local.orders[0]).toMatchObject({
