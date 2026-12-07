@@ -76,7 +76,7 @@ function quoteValue(value) {
 }
 
 const DATE_ONLY_HEADERS = new Set([
-  'date', 'date_debut', 'date_fin', 'date_dossier_envoye', 'date_acceptation',
+  'date', 'date_debut', 'date_fin', 'date_commande', 'date_dossier_envoye', 'date_acceptation',
   'date_livraison_prevue', 'date_document', 'date_echeance', 'date_achat',
   'date_lancement', 'date_filtration', 'date_mise_bouteille'
 ]);
