@@ -763,6 +763,122 @@ function seedProOrderClient(database, clientId, revision = 1) {
     .run(clientId, 'Client professionnel synthétique', 'client_actif', '{}', 'test-pro-order', revision);
 }
 
+
+function proOrderActivityBody(suffix, values = {}) {
+  const commandeId = 'TEST_CP_ACTIVITY_' + suffix;
+  const clientId = values.clientId || 'TEST_CLIENT_ACTIVITY';
+  const skuId = values.skuId || 'TEST_SKU_ACTIVITY';
+  const timestamp = '2026-12-07T10:00:00.000Z';
+  const deposit = Number(values.deposit || 0);
+  const sold = Number(values.sold || 0);
+  const returned = Number(values.returned || 0);
+  const unitCents = Number(values.unitCents || 1800);
+  const amountCents = sold > 0 ? Number(values.amountCents ?? sold * unitCents) : 0;
+  const money = (cents) => (cents / 100).toFixed(2);
+  const line = {
+    commande_ligne_id: commandeId + '_L001', commande_id: commandeId, sku_id: skuId,
+    quantite: deposit + sold + returned, quantite_deposee: deposit,
+    quantite_vendue: sold, quantite_reprise: returned, quantite_facturee: sold,
+    prix_unitaire_ttc: sold ? money(unitCents) : '0.00',
+    prix_unitaire_ht: sold ? money(unitCents) : '0.00', taux_tva: '0',
+    total_ligne_ttc: money(amountCents), total_ligne_ht: money(amountCents),
+    note: 'Fixture dépôt-vente', created_at: timestamp, updated_at: timestamp
+  };
+  const commande = {
+    commande_id: commandeId, client_id: clientId, type_operation: values.type || 'depot_vente_complet',
+    date_commande: '2026-12-07', date_livraison_prevue: '2026-12-08',
+    statut: sold > 0 ? 'a_facturer' : 'stock_mis_a_jour',
+    montant_total_ttc: money(amountCents), montant_total_ht: money(amountCents),
+    taux_tva: '0', montant_tva: '0', mode_paiement: 'VIR',
+    paiement_statut: values.paymentStatus || 'a_regler', note: 'Fixture dépôt-vente',
+    created_at: timestamp, updated_at: timestamp
+  };
+  const document = sold > 0 ? {
+    document_id: 'DOC_' + commandeId, type_document: 'facture', client_id: clientId,
+    commande_id: commandeId, numero_document: '', date_document: '2026-12-07',
+    date_echeance: '2026-12-08', statut: 'facture_a_creer', prestataire: '',
+    prestataire_document_id: '', pdf_url: '', montant_ttc: money(amountCents),
+    montant_ht: money(amountCents), taux_tva: '0', montant_tva: '0',
+    email_envoye_at: '', prestataire_payload_json: '{"source":"DEPOT_VENTE_REAPPRO"}',
+    note: 'À créer ultérieurement; aucune facture émise.', created_at: timestamp, updated_at: timestamp
+  } : null;
+  return { operation_id: 'op:pro-order-activity:' + suffix,
+    expected_revisions: { client: 1 }, commande, lignes: [line], document };
+}
+
+function seedProOrderActivitySku(database, skuId = 'TEST_SKU_ACTIVITY') {
+  database.prepare('INSERT INTO catalogue ' +
+    '(sku_id, parfum_code, parfum_nom, format_cl, gamme_tarif, actif, ' +
+    '_source_row_number, _source_values_json, _source_import_id, _revision) ' +
+    "VALUES (?, 'TEST', 'Fixture dépôt', '50', 'standard', 'true', 0, '{}', 'test-pro-order-activity', 1)")
+    .run(skuId);
+}
+
+test('professional order activity sync stays closed by default without writing business rows', async () => {
+  const h = await saleHarness();
+  const body = proOrderActivityBody('GATE', { deposit: 5 });
+  seedProOrderClient(h.database, body.commande.client_id);
+  seedProOrderActivitySku(h.database);
+  const response = await adminRequest(h, body, '/api/v3/sync/pro-order-activities');
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'pro_order_activity_write_disabled');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM commandes_pro').get().n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM commandes_pro_lignes').get().n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM documents').get().n, 0);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='pro-order.activity'").get().n, 0);
+});
+
+test('professional order activities preserve V2 stock arithmetic, placeholders and idempotency', async () => {
+  const h = await saleHarness({ proOrdersWriteEnabled: true });
+  const clientId = 'TEST_CLIENT_ACTIVITY_FLOW';
+  seedProOrderClient(h.database, clientId);
+  seedProOrderActivitySku(h.database);
+  const deposit = proOrderActivityBody('DEPOSIT', { clientId, deposit: 5 });
+  const first = await adminRequest(h, deposit, '/api/v3/sync/pro-order-activities');
+  assert.equal(first.status, 200, await first.clone().text());
+  assert.equal((await first.json()).document_id, undefined);
+  const replay = await adminRequest(h, deposit, '/api/v3/sync/pro-order-activities');
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).idempotent, true);
+  const saleAndReturn = proOrderActivityBody('SETTLE', { clientId, sold: 2, returned: 1, deposit: 2, amountCents: 3600 });
+  const second = await adminRequest(h, saleAndReturn, '/api/v3/sync/pro-order-activities');
+  assert.equal(second.status, 200, await second.clone().text());
+  const receipt = await second.json();
+  assert.equal(receipt.status, 'confirmed');
+  assert.equal(receipt.document_id, saleAndReturn.document.document_id);
+  assert.equal(h.database.prepare('SELECT statut FROM commandes_pro WHERE commande_id=?').get(saleAndReturn.commande.commande_id).statut, 'a_facturer');
+  const doc = h.database.prepare('SELECT statut, numero_document, prestataire FROM documents WHERE document_id=?')
+    .get(saleAndReturn.document.document_id);
+  assert.equal(doc.statut, 'facture_a_creer');
+  assert.equal(doc.numero_document, '');
+  assert.equal(doc.prestataire, '');
+  const net = h.database.prepare('SELECT sum(cast(quantite_deposee AS REAL) - cast(quantite_vendue AS REAL) - ' +
+      'cast(quantite_reprise AS REAL)) AS quantity FROM commandes_pro c ' +
+      'JOIN commandes_pro_lignes l ON l.commande_id=c.commande_id WHERE c.client_id=? AND l.sku_id=?')
+    .get(clientId, 'TEST_SKU_ACTIVITY').quantity;
+  assert.equal(net, 4);
+  const tooMuch = proOrderActivityBody('OVERSELL', { clientId, sold: 5, amountCents: 9000 });
+  const rejected = await adminRequest(h, tooMuch, '/api/v3/sync/pro-order-activities');
+  assert.equal(rejected.status, 409);
+  assert.equal((await rejected.json()).error, 'pro_order_insufficient_stock');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM commandes_pro').get().n, 2);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM commandes_pro_lignes').get().n, 2);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM documents').get().n, 1);
+});
+
+test('professional order activity rejects mismatched billed totals before writing', async () => {
+  const h = await saleHarness({ proOrdersWriteEnabled: true });
+  const body = proOrderActivityBody('BAD_TOTAL', { sold: 2, amountCents: 3500 });
+  seedProOrderClient(h.database, body.commande.client_id);
+  seedProOrderActivitySku(h.database);
+  const response = await adminRequest(h, body, '/api/v3/sync/pro-order-activities');
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, 'pro_order_line_total_mismatch');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM commandes_pro').get().n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM commandes_pro_lignes').get().n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM documents').get().n, 0);
+});
+
 test('professional order sync stays closed by default and writes nothing', async () => {
   const h = await saleHarness();
   const body = proOrderBody('GATE');
