@@ -3280,6 +3280,7 @@ function validateProOrderActivityBundle(body, authUser) {
   const skuIds = new Set();
   let lineCents = 0;
   let soldTotal = 0;
+  let depositTotal = 0;
   let movementTotal = 0;
   for (const line of lignes) {
     const lineId = String(line.commande_ligne_id || "").trim();
@@ -3309,9 +3310,10 @@ function validateProOrderActivityBundle(body, authUser) {
     skuIds.add(skuId);
     lineCents += total;
     soldTotal += sold;
+    depositTotal += deposit;
     movementTotal += deposit + sold + returned;
   }
-  if (movementTotal <= 0 || soldTotal <= 0 && amountCents !== 0 ||
+  if (movementTotal <= 0 || soldTotal + depositTotal <= 0 || soldTotal <= 0 && amountCents !== 0 ||
       soldTotal > 0 && amountCents <= 0 || lineCents !== amountCents) {
     throw new TypeError("pro_order_line_total_mismatch");
   }
@@ -3615,10 +3617,13 @@ async function saveProOrderActivityBundle(request, env, authUser) {
       linePlaceholders + ")) AS found")
       .bind(bundle.commandeId, bundle.documentId || "__none__", bundle.commandeId, ...bundle.lineIds).first();
     if (Number(duplicate?.found || 0)) return json({ ok: false, error: "pro_order_duplicate" }, 409);
-    const unknown = await env.DB.prepare("SELECT sku_id FROM catalogue WHERE sku_id = ?")
-      .bind(bundle.lignes.find((line) => String(line.sku_id) !== "VIRT_20CL_MIXTE" &&
-        !catalogueChecks.some((item) => item.params[0] === String(line.sku_id)) || false).first();
-    if (unknown) return json({ ok: false, error: "pro_order_unknown_sku" }, 409);
+    for (const line of bundle.lignes) {
+      const skuId = String(line.sku_id);
+      if (skuId === "VIRT_20CL_MIXTE") continue;
+      const product = await env.DB.prepare("SELECT sku_id FROM catalogue WHERE sku_id = ?")
+        .bind(skuId).first();
+      if (!product) return json({ ok: false, error: "pro_order_unknown_sku", sku_id: skuId }, 409);
+    }
     for (const line of bundle.lignes) {
       const remaining = await env.DB.prepare("SELECT coalesce(sum(" +
         "coalesce(cast(nullif(trim(l.quantite_deposee), '') AS REAL), 0) - " +
