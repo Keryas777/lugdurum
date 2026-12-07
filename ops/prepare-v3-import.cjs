@@ -268,6 +268,7 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
         preflightQueries.push({
           kind: 'conflict',
           table: tableName,
+          expected: predicateChunk.length,
           sql: `SELECT ${quoteIdentifier(keyColumn)} AS record_key FROM ${quoteIdentifier(tableName)} WHERE ${predicateChunk.join(' OR ')};`
         });
       }
