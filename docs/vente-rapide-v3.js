@@ -183,6 +183,7 @@
   const getCurrentPrice = (product) => productPriceCents(product, state.offers);
   const cartTotalCents = () => state.items.reduce((sum, item) => sum + item.unit_price_cents * item.quantity, 0);
   const itemKey = (item) => String(item.sku_id || "");
+  const formatPriceInput = (cents) => (Number(cents || 0) / 100).toFixed(2).replace(".", ",");
 
   const parsePaymentCents = (value) => {
     const raw = String(value ?? "").trim().replace(",", ".");
@@ -276,14 +277,19 @@
       if (!state.items.length) {
         root.innerHTML = '<p class="v3SaleMuted">Aucun produit ajouté.</p>';
       } else {
-        root.innerHTML = state.items.map((item) => `<article class="v3CartLine">
-          <div class="v3CartLineName"><strong>${escapeHtml(item.parfum_code)} · ${escapeHtml(item.parfum_nom)}</strong><span>${item.format_cl} cL · ${formatCurrency(item.unit_price_cents)} / bouteille</span></div>
+        root.innerHTML = state.items.map((item) => {
+          const priceDisplay = Number(item.format_cl) === 20
+            ? `<label class="v3CartEditablePrice"><span>Prix unitaire (€)</span><input type="text" inputmode="decimal" autocomplete="off" data-unit-price-sku="${escapeHtml(item.sku_id)}" aria-label="Prix unitaire ${escapeHtml(item.parfum_code)}" value="${formatPriceInput(item.unit_price_cents)}" /></label>`
+            : `<span>${item.format_cl} cL · ${formatCurrency(item.unit_price_cents)} / bouteille</span>`;
+          return `<article class="v3CartLine">
+          <div class="v3CartLineName"><strong>${escapeHtml(item.parfum_code)} · ${escapeHtml(item.parfum_nom)}</strong>${priceDisplay}</div>
           <div class="v3QtyControls" aria-label="Quantité ${escapeHtml(item.parfum_code)}">
             <button type="button" data-quantity="-1" data-item-sku="${escapeHtml(item.sku_id)}" aria-label="Retirer une bouteille">−</button>
             <strong>${item.quantity}</strong>
             <button type="button" data-quantity="1" data-item-sku="${escapeHtml(item.sku_id)}" aria-label="Ajouter une bouteille">+</button>
           </div>
-        </article>`).join("");
+        </article>`;
+        }).join("");
       }
     }
     const total = cartTotalCents();
@@ -306,7 +312,8 @@
     if (paymentError) {
       paymentError.hidden = !state.items.length || payment.valid;
       paymentError.textContent = payment.valid ? "" : payment.error;
-    }    const saveButton = qs("#v3SaveSale");
+    }
+    const saveButton = qs("#v3SaveSale");
     if (saveButton) saveButton.disabled = state.busy || !state.hasContext || !state.items.length || total <= 0 || !payment.valid;
     const mixedFields = qs("#v3MixedPaymentFields");
     if (mixedFields) mixedFields.hidden = qs("#v3QuickSalePayment")?.value !== "MIXTE";
@@ -767,6 +774,21 @@
     qs("#v3CartLines")?.addEventListener("click", (event) => {
       const button = event.target?.closest?.("[data-quantity][data-item-sku]");
       if (button) updateQuantity(button.dataset.itemSku, Number(button.dataset.quantity));
+    });
+    qs("#v3CartLines")?.addEventListener("change", (event) => {
+      const input = event.target?.closest?.("[data-unit-price-sku]");
+      if (!input) return;
+      const item = state.items.find((entry) => itemKey(entry) === input.dataset.unitPriceSku);
+      if (!item) return;
+      const parsed = parsePaymentCents(input.value);
+      if (!parsed.valid || parsed.cents <= 0) {
+        setStatus("Le prix unitaire doit être supérieur à zéro et comporter au plus deux décimales.", true);
+        renderCart();
+        return;
+      }
+      item.unit_price_cents = parsed.cents;
+      setStatus("");
+      renderCart();
     });
     document.querySelectorAll("[data-format]").forEach((button) => button.addEventListener("click", () => {
       state.formatCl = Number(button.dataset.format) === 20 ? 20 : 50;

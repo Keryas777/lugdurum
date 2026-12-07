@@ -35,7 +35,9 @@
 .v3ProductCard button { grid-column: 2; grid-row: 1 / span 3; width: 46px; height: 46px; border: 0; border-radius: 14px; background: var(--amber-soft); color: var(--rum); font-size: 1.5rem; font-weight: 800; }
 .v3CartLines { display: grid; gap: 8px; }
 .v3CartLine { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--border); }
-.v3CartLineName { display: grid; gap: 3px; }
+.v3CartLineName { display: grid; gap: 6px; }
+.v3CartEditablePrice { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .8rem; }
+.v3CartEditablePrice input { width: 92px; min-height: 38px; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fffdf8; color: var(--text); font: inherit; font-weight: 760; text-align: right; }
 .v3CartLineName span { color: var(--muted); font-size: .83rem; }
 .v3QtyControls { display: flex; align-items: center; gap: 9px; }
 .v3QtyControls button { width: 38px; height: 38px; border: 1px solid var(--border); border-radius: 12px; background: #fffaf1; color: var(--text); font-size: 1.2rem; font-weight: 750; }

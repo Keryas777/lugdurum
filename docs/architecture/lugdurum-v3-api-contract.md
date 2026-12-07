@@ -179,13 +179,16 @@ et le vendeur doit les resynchroniser après retour du réseau.
   via `GET /api/v3/vente-rapide-data`. L'instantané est borné au contexte,
   propre à l'utilisateur, conservé dans `sync_meta` et expiré après sept jours;
   un cache d'une autre journée ou mission ne remplace pas le contexte demandé.
-- La page propose actuellement des bouteilles vendables à l'unité avec tarifs
-  connus. Elle accepte espèces, chèques, CB externe déjà encaissée et paiement
-  mixte sans SumUp. Le mixte valide au centime la somme des espèces, chèques et
-  CB; une part CB exige la confirmation explicite d'encaissement externe.
-  Aucun terminal n'est lancé et aucune tentative SumUp n'est créée. Après
-  confirmation locale, une transaction, ses lignes, ses mouvements de sortie
-  et l'opération `sale.create` sont
+- La page propose actuellement des bouteilles vendables à l'unité. Les bouteilles
+  20 cL reprennent le tarif V2 de 15 € (16 € pour PE), indépendant des offres
+  bouteille D1, puis le vendeur peut ajuster le prix unitaire dans le ticket;
+  le montant est validé au centime et propagé aux lignes et au total.
+- Elle accepte espèces, chèques, CB externe déjà encaissée et paiement mixte
+  sans SumUp. Le mixte valide au centime la somme des espèces, chèques et CB;
+  une part CB exige la confirmation explicite d'encaissement externe. Aucun
+  terminal n'est lancé et aucune tentative SumUp n'est créée. Après confirmation
+  locale, une transaction, ses lignes, ses mouvements de sortie et l'opération
+  `sale.create` sont
   ajoutés dans une seule transaction IndexedDB via `persistSaleBundle()`.
   L'opération et la vente portent l'état local `pending`; l'identifiant
   d'opération est stable pour les tentatives de rejeu.
@@ -210,10 +213,10 @@ et le vendeur doit les resynchroniser après retour du réseau.
   il protège aussi les chemins Apps Script V2, frais, SumUp et stockage V2.
   Ces mocks ne constituent pas une écriture D1 réelle; aucune vente n'a été
   créée dans D1 par le lot `.26`.
-- Coffrets, remises, cadeaux, prix manuel 20 cL, annulation et le parcours
-  SumUp vérifié restent à migrer. La CB est disponible uniquement en saisie
-  externe manuelle, déjà encaissée; le paiement mixte n'appelle pas de terminal.
-  Aucun paiement réel n'est lancé.
+- Coffrets, remises, cadeaux, annulation et le parcours SumUp vérifié restent à
+  migrer. La CB est disponible uniquement en saisie externe manuelle, déjà
+  encaissée; le paiement mixte n'appelle pas de terminal. Aucun paiement réel
+  n'est lancé.
 
 ### Tentatives et vérification SumUp V3 (`.22`)
 

@@ -100,6 +100,10 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
             format_cl: 50, gamme_tarif: 'CLASSIQUE', vendable_seul: true,
             composable_coffret: false, actif: true, visible_webapp: true, ordre_affichage: 1
           }, {
+            sku_id: 'TEST_VT_20', parfum_code: 'VT', parfum_nom: 'Vanille Tonka',
+            format_cl: 20, gamme_tarif: 'CLASSIQUE', vendable_seul: true,
+            composable_coffret: true, actif: true, visible_webapp: true, ordre_affichage: 3
+          }, {
             sku_id: 'TEST_CF_50', parfum_code: 'CF', parfum_nom: 'Coffret uniquement',
             format_cl: 50, gamme_tarif: 'CLASSIQUE', vendable_seul: false,
             composable_coffret: true, actif: true, visible_webapp: true, ordre_affichage: 2
@@ -109,6 +113,10 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
           offresVente: [{
             offre_id: 'TEST_BTL_50', libelle: 'Bouteille 50 cL', type_offre: 'bouteille',
             format_cl: 50, gamme_tarif: 'CLASSIQUE', prix_ttc: 32.99, prix_ht: 32.99,
+            taux_tva: 0, actif: true
+          }, {
+            offre_id: 'TEST_BTL_20', libelle: 'Bouteille 20 cL', type_offre: 'bouteille',
+            format_cl: 20, gamme_tarif: 'CLASSIQUE', prix_ttc: 19.50, prix_ht: 19.50,
             taux_tva: 0, actif: true
           }],
           transactions: [],
@@ -135,6 +143,18 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
   await expect(page.locator('[data-add-sku="TEST_VT_50"]').locator('xpath=..')).toContainText('Stock indicatif : 7 bouteilles');
   await expect(page.locator('[data-add-sku="TEST_CF_50"]')).toHaveCount(0);
   await expect(page.locator('#v3CartTotal')).toContainText('0,00');
+
+  await page.locator('[data-format="20"]').click();
+  await expect(page.locator('[data-add-sku="TEST_VT_20"]').locator('xpath=..')).toContainText('15,00');
+  await page.locator('[data-add-sku="TEST_VT_20"]').click();
+  await expect(page.locator('#v3CartTotal')).toContainText('15,00');
+  const unitPrice = page.locator('[data-unit-price-sku="TEST_VT_20"]');
+  await unitPrice.fill('17,50');
+  await unitPrice.press('Tab');
+  await expect(page.locator('#v3CartTotal')).toContainText('17,50');
+  await page.locator('[data-quantity="-1"][data-item-sku="TEST_VT_20"]').click();
+  await expect(page.locator('#v3CartTotal')).toContainText('0,00');
+  await page.locator('[data-format="50"]').click();
 
   await page.locator('[data-add-sku="TEST_VT_50"]').click();
   await expect(page.locator('#v3CartTotal')).toContainText('32,99');
