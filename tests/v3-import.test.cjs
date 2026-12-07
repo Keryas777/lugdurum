@@ -130,3 +130,46 @@ test('escapes apostrophes as data, and reports unknown or malformed rows without
   assert.equal(malformed.errors[0].code, 'unknown_table');
   assert.equal(JSON.stringify(malformed.errors).includes('Marché'), false);
 });
+
+
+test('validates in-import and existing D1 references before producing an import plan', () => {
+  const input = readInputFixture();
+  const days = input.tables.journees_vente;
+  days.rows[0][days.headers.indexOf('stock_mission_id')] = 'MISSING_STOCK';
+  const invalid = prepareImport({ input, importId: 'refs:broken' });
+  assert.equal(invalid.can_apply, false);
+  assert.equal(invalid.batches.length, 0);
+  assert.ok(invalid.errors.some((error) => error.code === 'missing_source_reference'
+    && error.table === 'journees_vente' && error.field === 'stock_mission_id'));
+
+  const external = prepareImport({
+    input: readInputFixture(),
+    selectedTables: ['transactions'],
+    importId: 'refs:external'
+  });
+  const referenceQueries = external.preflight_queries.filter((query) => query.kind === 'reference');
+  assert.equal(referenceQueries.length, 4);
+  const preflight = evaluatePreflight(external, external.preflight_queries.map(() => []));
+  assert.equal(preflight.ok, false);
+  assert.equal(preflight.missing_references.length, 4);
+  assert.ok(preflight.missing_references.every((reference) => reference.table === 'transactions'));
+});
+
+test('chunks large conflict and verification checks below SQLite expression limits', () => {
+  const headers = schema.get('transactions').columns.map((column) => column.header);
+  const rows = Array.from({ length: 510 }, (_, index) => headers.map((header) => (
+    header === 'transaction_id' ? `TX_CHUNK_${index + 1}` : null
+  )));
+  const plan = prepareImport({
+    input: { tables: { transactions: { headers, rows } } },
+    selectedTables: ['transactions'],
+    importId: 'chunk:510',
+    batchSize: 100
+  });
+  assert.equal(plan.can_apply, true);
+  assert.deepEqual(
+    plan.preflight_queries.filter((query) => query.kind === 'conflict').map((query) => query.expected),
+    [250, 250, 10]
+  );
+  assert.deepEqual(plan.verification_queries.map((query) => query.expected), [250, 250, 10]);
+});
