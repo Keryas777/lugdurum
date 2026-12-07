@@ -4,7 +4,7 @@ import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
 import { readDashboardSummary, readDashboardDetails } from "./dashboard-summary.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.33";
+const API_VERSION = "lugdurum-api-v3-dev.34";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -3228,6 +3228,118 @@ function validateProOrderBundle(body, authUser) {
     documentId, commande, lignes, document, lineIds: [...lineIds], now };
 }
 
+
+function validateProOrderActivityBundle(body, authUser) {
+  if (authUser.role !== "admin") throw new TypeError("pro_order_admin_required");
+  const operationId = String(body?.operation_id || "").trim();
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(operationId)) throw new TypeError("invalid_operation_id");
+  const rawOrder = body?.commande;
+  const rawLines = body?.lignes;
+  const rawDocument = body?.document || null;
+  if (!rawOrder || typeof rawOrder !== "object" || Array.isArray(rawOrder)) throw new TypeError("invalid_pro_order");
+  if (!Array.isArray(rawLines) || !rawLines.length || rawLines.length > MAX_SALE_LINES) throw new TypeError("invalid_pro_order_lines");
+  if (rawDocument && (typeof rawDocument !== "object" || Array.isArray(rawDocument))) throw new TypeError("invalid_pro_order_document");
+
+  const now = new Date().toISOString();
+  const commande = prepareSourceRow("commandes_pro", rawOrder, {
+    created_at: String(rawOrder.created_at || now), updated_at: now
+  });
+  const lignes = rawLines.map((row) => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) throw new TypeError("invalid_pro_order_line");
+    return prepareSourceRow("commandes_pro_lignes", row, {
+      created_at: String(row.created_at || now), updated_at: now
+    });
+  });
+  const document = rawDocument ? prepareSourceRow("documents", rawDocument, {
+    created_at: String(rawDocument.created_at || now), updated_at: now
+  }) : null;
+  const commandeId = String(commande.commande_id || "").trim();
+  const clientId = String(commande.client_id || "").trim();
+  if (!commandeId || !clientId) throw new TypeError("pro_order_identity_required");
+  const expectedClientRevision = Number(body.expected_revisions?.client);
+  if (!Number.isSafeInteger(expectedClientRevision) || expectedClientRevision < 1 || expectedClientRevision > 1000000000) {
+    throw new TypeError("invalid_pro_order_client_revision");
+  }
+  if (!isIsoCalendarDate(commande.date_commande) ||
+      (commande.date_livraison_prevue && !isIsoCalendarDate(commande.date_livraison_prevue))) {
+    throw new TypeError("invalid_pro_order_date");
+  }
+  if (!["depot_vente_complet", "depot_vente_releve", "depot_vente_reappro"].includes(String(commande.type_operation || "")) ||
+      !["a_facturer", "stock_mis_a_jour"].includes(String(commande.statut || "")) ||
+      !["a_regler", "paye", "attente"].includes(String(commande.paiement_statut || "")) ||
+      !["VIR", "CB", "ESP", "CHQ", "AUTRE"].includes(String(commande.mode_paiement || ""))) {
+    throw new TypeError("invalid_pro_order_status");
+  }
+  const amountCents = moneyToCents(commande.montant_total_ttc, "montant_total_ttc");
+  if (amountCents < 0 || moneyToCents(commande.montant_total_ht, "montant_total_ht") !== amountCents ||
+      moneyToCents(commande.taux_tva, "taux_tva") !== 0 ||
+      moneyToCents(commande.montant_tva, "montant_tva") !== 0) {
+    throw new TypeError("pro_order_amount_mismatch");
+  }
+  const lineIds = new Set();
+  const skuIds = new Set();
+  let lineCents = 0;
+  let soldTotal = 0;
+  let movementTotal = 0;
+  for (const line of lignes) {
+    const lineId = String(line.commande_ligne_id || "").trim();
+    const skuId = String(line.sku_id || "").trim();
+    const quantity = Number(line.quantite);
+    const deposit = Number(line.quantite_deposee);
+    const sold = Number(line.quantite_vendue);
+    const returned = Number(line.quantite_reprise);
+    const billed = Number(line.quantite_facturee);
+    const total = moneyToCents(line.total_ligne_ttc, "total_ligne_ttc");
+    const totalHt = moneyToCents(line.total_ligne_ht, "total_ligne_ht");
+    const unit = moneyToCents(line.prix_unitaire_ttc, "prix_unitaire_ttc");
+    const unitHt = moneyToCents(line.prix_unitaire_ht, "prix_unitaire_ht");
+    const tva = moneyToCents(line.taux_tva, "ligne_taux_tva");
+    const quantities = [quantity, deposit, sold, returned, billed];
+    if (!lineId || lineIds.has(lineId) || !skuId || skuIds.has(skuId) ||
+        String(line.commande_id || "") !== commandeId ||
+        quantities.some((value) => !Number.isSafeInteger(value) || value < 0) ||
+        deposit + sold + returned !== quantity || billed !== sold ||
+        quantity <= 0 || !Number.isSafeInteger(total) || total < 0 || totalHt !== total ||
+        !Number.isSafeInteger(unit) || unit < 0 || unitHt !== unit || tva !== 0 ||
+        (sold === 0 && (total !== 0 || unit !== 0)) ||
+        (sold > 0 && total <= 0)) {
+      throw new TypeError("invalid_pro_order_line");
+    }
+    lineIds.add(lineId);
+    skuIds.add(skuId);
+    lineCents += total;
+    soldTotal += sold;
+    movementTotal += deposit + sold + returned;
+  }
+  if (movementTotal <= 0 || soldTotal <= 0 && amountCents !== 0 ||
+      soldTotal > 0 && amountCents <= 0 || lineCents !== amountCents) {
+    throw new TypeError("pro_order_line_total_mismatch");
+  }
+  if (commande.statut !== (soldTotal > 0 ? "a_facturer" : "stock_mis_a_jour")) {
+    throw new TypeError("invalid_pro_order_status");
+  }
+  if (document) {
+    if (soldTotal <= 0 || document.type_document !== "facture" ||
+        document.statut !== "facture_a_creer" || String(document.prestataire || "") !== "" ||
+        String(document.numero_document || "") !== "" ||
+        String(document.prestataire_document_id || "") !== "" || String(document.pdf_url || "") !== "" ||
+        String(document.commande_id || "") !== commandeId || String(document.client_id || "") !== clientId ||
+        !isIsoCalendarDate(document.date_document) ||
+        (document.date_echeance && !isIsoCalendarDate(document.date_echeance)) ||
+        moneyToCents(document.montant_ttc, "document_montant_ttc") !== amountCents ||
+        moneyToCents(document.montant_ht, "document_montant_ht") !== amountCents ||
+        moneyToCents(document.taux_tva, "document_taux_tva") !== 0 ||
+        moneyToCents(document.montant_tva, "document_montant_tva") !== 0) {
+      throw new TypeError("pro_order_document_mismatch");
+    }
+  } else if (soldTotal > 0) {
+    throw new TypeError("pro_order_document_required");
+  }
+  return { operationId, commandeId, clientId, clientRevision: expectedClientRevision,
+    documentId: document ? String(document.document_id || "").trim() : "",
+    commande, lignes, document, lineIds: [...lineIds], now, soldTotal };
+}
+
 function makeProOrderInsert(tableName, row, operationId, fingerprint) {
   const fields = Object.keys(row);
   const insertFields = [...fields, "_source_row_number", "_source_values_json", "_source_import_id", "_revision"];
@@ -3367,6 +3479,166 @@ async function saveProOrderBundle(request, env, authUser) {
   }
 }
 
+
+async function saveProOrderActivityBundle(request, env, authUser) {
+  if (env.ENVIRONMENT !== "development" || env.PRO_ORDERS_WRITE_ENABLED !== "true") {
+    return json({ ok: false, error: "pro_order_activity_write_disabled" }, 503);
+  }
+  if (authUser.role !== "admin") return json({ ok: false, error: "admin_required" }, 403);
+  if (!env.DB || typeof env.DB.batch !== "function") return json({ ok: false, error: "d1_batch_unavailable" }, 503);
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_PRO_ORDER_WRITE_BYTES) {
+    return json({ ok: false, error: "payload_too_large" }, 413);
+  }
+  let body;
+  try { body = JSON.parse(rawBody); }
+  catch { return json({ ok: false, error: "invalid_json" }, 400); }
+
+  let bundle;
+  try { bundle = validateProOrderActivityBundle(body, authUser); }
+  catch (error) {
+    const code = String(error?.message || "invalid_pro_order").split(":")[0];
+    return json({ ok: false, error: code }, code === "pro_order_admin_required" ? 403 : 400);
+  }
+
+  const stableCommande = { ...bundle.commande, updated_at: "" };
+  const stableLignes = bundle.lignes.map((row) => ({ ...row, updated_at: "" }));
+  const stableDocument = bundle.document ? { ...bundle.document, updated_at: "" } : null;
+  const fingerprintPayload = {
+    commande: stableCommande, lignes: stableLignes, document: stableDocument,
+    expected_revisions: { client: bundle.clientRevision, commande: 0,
+      document: 0, lignes: Object.fromEntries(bundle.lineIds.map((id) => [id, 0])) }
+  };
+  const fingerprint = await sha256(JSON.stringify(canonicalize(fingerprintPayload)));
+  const payloadJson = JSON.stringify(canonicalize(fingerprintPayload));
+  const revisions = { commande: 1, lignes: Object.fromEntries(bundle.lineIds.map((id) => [id, 1])),
+    ...(bundle.document ? { document: 1 } : {}) };
+  const resultValue = {
+    commande_id: bundle.commandeId,
+    ...(bundle.documentId ? { document_id: bundle.documentId } : {}),
+    revisions, created_at: bundle.commande.created_at, updated_at: bundle.now
+  };
+  const resultJson = JSON.stringify(resultValue);
+  const linePlaceholders = bundle.lineIds.map(() => "?").join(", ");
+  const statusExpr = "lower(trim(coalesce(nullif(c.statut, ''), nullif(c.paiement_statut, ''), 'valide')))";
+  const stockChecks = bundle.lignes.map((line) => ({
+    sql: "AND ? <= coalesce((SELECT sum(" +
+      "coalesce(cast(nullif(trim(l.quantite_deposee), '') AS REAL), 0) - " +
+      "coalesce(cast(nullif(trim(l.quantite_vendue), '') AS REAL), 0) - " +
+      "coalesce(cast(nullif(trim(l.quantite_reprise), '') AS REAL), 0)) " +
+      "FROM commandes_pro c JOIN commandes_pro_lignes l ON l.commande_id = c.commande_id " +
+      "WHERE c.client_id = ? AND " + statusExpr + " NOT IN ('annule', 'annulee', 'refuse', 'refusee') " +
+      "AND l.sku_id = ?), 0)",
+    params: [Number(line.quantite_vendue) + Number(line.quantite_reprise), bundle.clientId, String(line.sku_id)]
+  }));
+  const catalogueChecks = bundle.lignes.filter((line) => String(line.sku_id) !== "VIRT_20CL_MIXTE")
+    .map((line) => ({ sql: "AND EXISTS (SELECT 1 FROM catalogue WHERE sku_id = ?)",
+      params: [String(line.sku_id)] }));
+  const revisionGuard = {
+    sql: "EXISTS (SELECT 1 FROM clients WHERE client_id = ? AND _revision = ?) " +
+      "AND NOT EXISTS (SELECT 1 FROM commandes_pro WHERE commande_id = ?) " +
+      "AND NOT EXISTS (SELECT 1 FROM documents WHERE document_id = ?) " +
+      "AND NOT EXISTS (SELECT 1 FROM commandes_pro_lignes WHERE commande_id = ? " +
+      "OR commande_ligne_id IN (" + linePlaceholders + ")) " +
+      catalogueChecks.map((item) => item.sql).join(" ") +
+      stockChecks.map((item) => item.sql).join(" "),
+    params: [bundle.clientId, bundle.clientRevision, bundle.commandeId, bundle.documentId,
+      bundle.commandeId, ...bundle.lineIds,
+      ...catalogueChecks.flatMap((item) => item.params),
+      ...stockChecks.flatMap((item) => item.params)]
+  };
+  const statements = [
+    env.DB.prepare("INSERT OR IGNORE INTO sync_operations " +
+      "(operation_id, operation_type, user_id, payload_json, payload_fingerprint, status, result_json, created_at, updated_at, server_cursor) " +
+      "SELECT ?, 'pro-order.activity', ?, ?, ?, 'pending', ?, ?, ?, NULL WHERE " + revisionGuard.sql)
+      .bind(bundle.operationId, authUser.user_id, payloadJson, fingerprint, resultJson,
+        bundle.now, bundle.now, ...revisionGuard.params)
+  ];
+  for (const [tableName, rows] of [
+    ["commandes_pro", [bundle.commande]],
+    ["commandes_pro_lignes", bundle.lignes],
+    ...(bundle.document ? [["documents", [bundle.document]]] : [])
+  ]) {
+    for (const row of rows) {
+      const insert = makeProOrderInsert(tableName, row, bundle.operationId, fingerprint);
+      statements.push(env.DB.prepare(insert.sql).bind(...insert.params));
+    }
+  }
+  const auditRows = [
+    { table: "commandes_pro", id: bundle.commandeId },
+    ...bundle.lineIds.map((id) => ({ table: "commandes_pro_lignes", id })),
+    ...(bundle.document ? [{ table: "documents", id: bundle.documentId }] : [])
+  ];
+  for (const row of auditRows) {
+    statements.push(env.DB.prepare("INSERT INTO change_log " +
+      "(entity_type, record_id, change_type, revision, changed_at, operation_id) " +
+      "SELECT ?, ?, 'create', 1, ?, ? WHERE EXISTS " +
+      "(SELECT 1 FROM sync_operations WHERE operation_id = ? AND payload_fingerprint = ? AND status = 'pending')")
+      .bind(row.table, row.id, bundle.now, bundle.operationId, bundle.operationId, fingerprint));
+  }
+  statements.push(env.DB.prepare("UPDATE sync_operations SET status = 'confirmed', result_json = ?, " +
+    "server_cursor = (SELECT max(cursor) FROM change_log WHERE operation_id = ?), updated_at = ? " +
+    "WHERE operation_id = ? AND payload_fingerprint = ? AND status = 'pending' " +
+    "AND EXISTS (SELECT 1 FROM change_log WHERE operation_id = ?)")
+    .bind(resultJson, bundle.operationId, bundle.now, bundle.operationId, fingerprint, bundle.operationId));
+  statements.push(env.DB.prepare("DELETE FROM sync_operations WHERE operation_id = ? AND status = 'pending' " +
+    "AND NOT EXISTS (SELECT 1 FROM change_log WHERE operation_id = ?)")
+    .bind(bundle.operationId, bundle.operationId));
+
+  let batchResults;
+  try { batchResults = await env.DB.batch(statements); }
+  catch { return json({ ok: false, error: "pro_order_activity_write_failed" }, 503); }
+  try {
+    const existing = await env.DB.prepare("SELECT operation_type, user_id, payload_fingerprint, status, result_json, server_cursor " +
+      "FROM sync_operations WHERE operation_id = ?").bind(bundle.operationId).first();
+    if (existing) {
+      if (existing.operation_type !== "pro-order.activity" || existing.user_id !== authUser.user_id ||
+          existing.payload_fingerprint !== fingerprint || existing.status !== "confirmed") {
+        return json({ ok: false, error: "idempotency_conflict" }, 409);
+      }
+      return json({ ok: true, status: "confirmed",
+        idempotent: Number(batchResults?.[0]?.meta?.changes || 0) === 0,
+        ...(existing.result_json ? JSON.parse(existing.result_json) : {}),
+        server_cursor: Number(existing.server_cursor || 0) });
+    }
+    const client = await env.DB.prepare("SELECT _revision FROM clients WHERE client_id = ?")
+      .bind(bundle.clientId).first();
+    if (!client) return json({ ok: false, error: "pro_order_client_not_found" }, 409);
+    if (Number(client._revision || 0) !== bundle.clientRevision) {
+      return json({ ok: false, error: "pro_order_client_revision_conflict",
+        current_revision: Number(client._revision || 0) }, 409);
+    }
+    const duplicate = await env.DB.prepare("SELECT " +
+      "EXISTS (SELECT 1 FROM commandes_pro WHERE commande_id = ?) OR " +
+      "EXISTS (SELECT 1 FROM documents WHERE document_id = ?) OR " +
+      "EXISTS (SELECT 1 FROM commandes_pro_lignes WHERE commande_id = ? OR commande_ligne_id IN (" +
+      linePlaceholders + ")) AS found")
+      .bind(bundle.commandeId, bundle.documentId || "__none__", bundle.commandeId, ...bundle.lineIds).first();
+    if (Number(duplicate?.found || 0)) return json({ ok: false, error: "pro_order_duplicate" }, 409);
+    const unknown = await env.DB.prepare("SELECT sku_id FROM catalogue WHERE sku_id = ?")
+      .bind(bundle.lignes.find((line) => String(line.sku_id) !== "VIRT_20CL_MIXTE" &&
+        !catalogueChecks.some((item) => item.params[0] === String(line.sku_id)) || false).first();
+    if (unknown) return json({ ok: false, error: "pro_order_unknown_sku" }, 409);
+    for (const line of bundle.lignes) {
+      const remaining = await env.DB.prepare("SELECT coalesce(sum(" +
+        "coalesce(cast(nullif(trim(l.quantite_deposee), '') AS REAL), 0) - " +
+        "coalesce(cast(nullif(trim(l.quantite_vendue), '') AS REAL), 0) - " +
+        "coalesce(cast(nullif(trim(l.quantite_reprise), '') AS REAL), 0)), 0) AS quantity " +
+        "FROM commandes_pro c JOIN commandes_pro_lignes l ON l.commande_id = c.commande_id " +
+        "WHERE c.client_id = ? AND " + statusExpr + " NOT IN ('annule', 'annulee', 'refuse', 'refusee') " +
+        "AND l.sku_id = ?").bind(bundle.clientId, String(line.sku_id)).first();
+      const requested = Number(line.quantite_vendue) + Number(line.quantite_reprise);
+      if (requested > Number(remaining?.quantity || 0)) {
+        return json({ ok: false, error: "pro_order_insufficient_stock",
+          sku_id: String(line.sku_id), available: Number(remaining?.quantity || 0) }, 409);
+      }
+    }
+    return json({ ok: false, error: "pro_order_activity_write_failed" }, 503);
+  } catch {
+    return json({ ok: false, error: "pro_order_activity_write_unavailable" }, 503);
+  }
+}
+
 export async function handleRequest(request, env = {}) {
   const url = new URL(request.url);
   if (request.method === "OPTIONS") {
@@ -3426,6 +3698,8 @@ export async function handleRequest(request, env = {}) {
     response = await saveClientBundle(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/pro-orders") {
     response = await saveProOrderBundle(request, env, databaseUser.user);
+  } else if (request.method === "POST" && url.pathname === "/api/v3/sync/pro-order-activities") {
+    response = await saveProOrderActivityBundle(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/fees") {
     response = await saveFeeBundle(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/closures") {
