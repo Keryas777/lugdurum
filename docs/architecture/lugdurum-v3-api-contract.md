@@ -714,3 +714,12 @@ supprimé; `SALES_WRITE_ENABLED` n'a jamais été activé.
 - Worker de développement `lugdurum-api-v3-dev` .33 déployé à 100 %, version `8c3c453d-e462-4111-ac00-9d20dc239d97`. Les seuls bindings sont `AUTH_SECRET`, `CORS_ORIGINS`, `DB`, `ENVIRONMENT`; aucun gate de commande/paiement n'est présent.
 - Health CI relancé après déploiement : run `47823265283`, job `146651904748` réussi; HTTP 200, `environment=development`, API .33, schéma 0005, D1 prête. Contrôle D1 en lecture seule : migration 0005, 38 tables, commandes pro, lignes et documents = 0, aucune ligne écrite.
 - L'aperçu ne prétend pas valider ni émettre des factures; le lot ne constitue pas une validation de conformité. La route reste verrouillée et aucun essai d'écriture en D1 réelle n'a été fait.
+
+
+### Consultation admin des commandes professionnelles — lot .44a
+
+- La page `pro-orders-v3.html?backend=v3` récupère les collections `commandes_pro`, `commandes_pro_lignes` et `documents` par `LugdurumAPI.getCoreData`, avec `include_revisions=1`, limite de 500 par requête et curseur keyset jusqu'à 5 000 lignes par collection.
+- Le Worker `GET /api/v3/core-data` autorise ces tables à l'administrateur; `SELLER_READ_TABLES` ne les contient pas et le Worker renvoie 403 à un vendeur. Aucune nouvelle route backend n'est nécessaire.
+- Après lecture complète, les entités sont mises en cache dans les stores IndexedDB correspondants avec `preservePending: true`; le profil hors ligne relit le cache sans requête Worker. La page n'utilise pas Apps Script.
+- L'écran permet recherche par client, identifiant de commande, numéro/type de document, note ou SKU; filtre d'état; pagination d'écran; affichage des quantités source exactes `quantite_deposee`, `quantite_vendue`, `quantite_reprise`, `quantite_facturee`. La consultation reste sans écriture.
+- Tests E2E synthétiques ajoutés pour 12 commandes, pagination, recherche, filtre actif, détails de ligne et cache IDB; données `TEST_*` uniquement. Le run navigateur de .44a est en cours à ce checkpoint.
