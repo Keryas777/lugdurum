@@ -319,7 +319,10 @@
         row.commande_id, row.client_id, row.type_operation, row.date_commande,
         row.date_livraison_prevue, row.statut, row.paiement_statut, row.mode_paiement,
         row.note, client ? clientName(client) : '',
-        ...lines.map((line) => [line.sku_id, line.note].join(' ')),
+        ...lines.map((line) => {
+          const product = (state.products || []).find((item) => String(item.sku_id) === String(line.sku_id));
+          return [line.sku_id, product ? productName(product) : '', line.note].join(' ');
+        }),
         ...documents.map((doc) => [doc.numero_document, doc.type_document, doc.statut].join(' '))
       ].join(' ').toLocaleLowerCase('fr-FR');
       return haystack.includes(query);
