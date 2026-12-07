@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -72,12 +73,48 @@ async function requestJson(apiBase, token, pathname, body) {
   return payload;
 }
 
+function canonicalize(value) {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalize(value[key])]));
+}
+
+function createBatchFingerprint(plan, batch) {
+  const payload = {
+    import_id: plan.import_id,
+    source_name: plan.source_name,
+    source_revision: plan.source_revision,
+    table: batch.table,
+    batch_id: batch.table + ':' + batch.batch_index,
+    batch_index: batch.batch_index,
+    total_batches: plan.total_record_batches,
+    records: batch.records
+  };
+  return crypto.createHash('sha256')
+    .update(JSON.stringify(canonicalize(payload)))
+    .digest('hex');
+}
+
 function verifyCounts(plan, status) {
   if (!status.import || status.import.status !== 'complete') {
     throw new Error('L’import n’est pas marqué complet dans D1.');
   }
-  if (!Array.isArray(status.batches) || status.batches.length !== plan.total_record_batches) {
+  const batches = plan.record_batches || [];
+  if (!Array.isArray(status.batches) || status.batches.length !== plan.total_record_batches ||
+      batches.length !== plan.total_record_batches) {
     throw new Error('Le nombre de reçus de lots ne correspond pas au plan.');
+  }
+  const receipts = new Map(status.batches.map((item) => [
+    String(item.table_name) + ':' + Number(item.batch_index), item
+  ]));
+  for (const batch of batches) {
+    const batchId = batch.table + ':' + batch.batch_index;
+    const receipt = receipts.get(batchId);
+    if (!receipt || Number(receipt.row_count) !== batch.records.length ||
+        Number(receipt.expected_batch_count) !== plan.total_record_batches ||
+        receipt.payload_fingerprint !== createBatchFingerprint(plan, batch)) {
+      throw new Error('Vérification D1 des empreintes de lots en échec.');
+    }
   }
   const actual = new Map((status.tables || []).map((item) => [item.table_name, Number(item.row_count) || 0]));
   const mismatches = (plan.table_reports || []).filter((item) =>
@@ -186,4 +223,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, readPlan, verifyCounts };
+module.exports = { parseArgs, readPlan, verifyCounts, createBatchFingerprint };
