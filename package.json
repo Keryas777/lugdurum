@@ -9,6 +9,7 @@
     "test:v3:import": "node --test tests/v3-import.test.cjs",
     "prepare:v3:import": "node ops/prepare-v3-import.cjs",
     "apply:v3:import": "node ops/apply-v3-import.cjs",
+    "rollback:v3:import": "node ops/apply-v3-import.cjs --rollback",
     "generate:v3:schema": "node ops/generate-v3-schema.cjs"
   },
   "devDependencies": {
