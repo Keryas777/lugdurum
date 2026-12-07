@@ -14,7 +14,7 @@
     - Garde window.LugdurumDataState comme point d’entrée global.
   */
 
-  const PWA_VERSION = "v19-v3-clients-shell";
+  const PWA_VERSION = "v20-v3-shared-shell";
   const V3_CACHE_PREFIXES = ["lugdurum-cache-v3-closure-", "lugdurum-cache-v3-clients-"];
   const SW_URL = `./sw.js?v=${encodeURIComponent(PWA_VERSION)}`;
 
