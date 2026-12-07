@@ -290,7 +290,9 @@
     q('#proActivityReturnSummary').textContent = result.ok ? String(result.returnTotal) : '—';
     const status = q('#v3ProActivityStatus');
     if (status && !state.busy && !status.dataset.kind) {
-      status.textContent = result.ok ? '' : result.error;
+      const hasInput = Object.values(state.inputs).some((model) =>
+        Object.values(model || {}).some((value) => clean(value) !== ''));
+      status.textContent = result.ok || !hasInput ? '' : result.error;
     }
   };
 
@@ -421,23 +423,28 @@
     state.storage = window.LugdurumStorageV3.create();
     q('#proActivityDate').value = localDate();
     q('#proActivityDeliveryDate').value = localDate();
-    q('#proActivityClient').addEventListener('change', () => { state.inputs = Object.create(null); renderLines(); renderTotals(); });
-    q('#proActivityType').addEventListener('change', renderTotals);
+    q('#proActivityClient').addEventListener('change', () => {
+      state.inputs = Object.create(null); setStatus('', ''); renderLines(); renderTotals();
+    });
+    q('#proActivityType').addEventListener('change', () => { setStatus('', ''); renderTotals(); });
     q('#proActivity20Mode').addEventListener('change', () => {
       state.mode20 = q('#proActivity20Mode').value === 'detail' ? 'detail' : 'global';
+      setStatus('', '');
       renderLines();
       renderTotals();
     });
-    q('#proActivitySearch').addEventListener('input', renderLines);
+    q('#proActivitySearch').addEventListener('input', () => { setStatus('', ''); renderLines(); });
     q('#proActivityLines').addEventListener('input', (event) => {
       const input = event.target.closest('input[data-sku][data-field]');
       if (!input) return;
       const model = state.inputs[input.dataset.sku] || (state.inputs[input.dataset.sku] = {});
       model[input.dataset.field] = input.value;
+      setStatus('', '');
       renderTotals();
     });
     q('#proActivityInvoiceAmount').addEventListener('input', () => {
       state.amountTouched = true;
+      setStatus('', '');
       renderTotals();
     });
     q('#v3ProActivityForm').addEventListener('submit', async (event) => {
