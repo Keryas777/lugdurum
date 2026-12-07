@@ -56,7 +56,7 @@ async function signedToken(secret, claims) {
   return `${message}.${Buffer.from(signature).toString('base64url')}`;
 }
 
-async function saleHarness({ enabled = true, businessWritesEnabled = false, clientsWriteEnabled = false, paymentAttemptsEnabled = false,
+async function saleHarness({ enabled = true, businessWritesEnabled = false, clientsWriteEnabled = false, proOrdersWriteEnabled = false, paymentAttemptsEnabled = false,
   paymentCancellationsEnabled = false, sumupVerificationEnabled = false, sumupConfigured = false, sumupFetch } = {}) {
   const database = new DatabaseSync(':memory:');
   database.exec(schemaSql);
@@ -77,6 +77,7 @@ async function saleHarness({ enabled = true, businessWritesEnabled = false, clie
   const env = { DB, AUTH_SECRET: secret, ENVIRONMENT: 'development', SALES_WRITE_ENABLED: enabled ? 'true' : 'false',
     BUSINESS_WRITE_ENABLED: businessWritesEnabled ? 'true' : 'false',
     CLIENTS_WRITE_ENABLED: clientsWriteEnabled ? 'true' : 'false',
+    PRO_ORDERS_WRITE_ENABLED: proOrdersWriteEnabled ? 'true' : 'false',
     PAYMENT_ATTEMPTS_WRITE_ENABLED: paymentAttemptsEnabled ? 'true' : 'false',
     PAYMENT_CANCELLATIONS_WRITE_ENABLED: paymentCancellationsEnabled ? 'true' : 'false',
     SUMUP_VERIFICATION_ENABLED: sumupVerificationEnabled ? 'true' : 'false',
@@ -716,6 +717,102 @@ test('client sync requires an administrator even when its development gate is en
   assert.equal(response.status, 403);
   assert.equal((await response.json()).error, 'admin_required');
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM clients WHERE client_id=?').get('TEST_CLIENT_SELLER').n, 0);
+});
+
+
+function proOrderBody(suffix = '001') {
+  const commandeId = 'TEST_CP_V3_' + suffix;
+  const clientId = 'TEST_CLIENT_PRO_' + suffix;
+  const timestamp = '2026-12-06T10:00:00.000Z';
+  return {
+    operation_id: 'op:pro-order-' + suffix,
+    expected_revisions: { client: 1 },
+    commande: {
+      commande_id: commandeId, client_id: clientId, type_operation: 'commande_ferme',
+      date_commande: '2026-12-06', date_livraison_prevue: '2026-12-06', statut: 'facturee',
+      montant_total_ttc: '40.00', montant_total_ht: '40.00', taux_tva: '0', montant_tva: '0',
+      mode_paiement: 'VIR', paiement_statut: 'paye', note: 'SAISIE_HISTORIQUE_PRO',
+      created_at: timestamp, updated_at: timestamp
+    },
+    lignes: [
+      { commande_ligne_id: commandeId + '_SKU_A', commande_id: commandeId, sku_id: 'SKU_A',
+        quantite: 1, quantite_deposee: '', quantite_vendue: '', quantite_reprise: '',
+        quantite_facturee: 1, prix_unitaire_ttc: '25.00', prix_unitaire_ht: '25.00',
+        taux_tva: '0', total_ligne_ttc: '25.00', total_ligne_ht: '25.00',
+        note: 'Ligne A', created_at: timestamp, updated_at: timestamp },
+      { commande_ligne_id: commandeId + '_SKU_B', commande_id: commandeId, sku_id: 'SKU_B',
+        quantite: 1, quantite_deposee: '', quantite_vendue: '', quantite_reprise: '',
+        quantite_facturee: 1, prix_unitaire_ttc: '15.00', prix_unitaire_ht: '15.00',
+        taux_tva: '0', total_ligne_ttc: '15.00', total_ligne_ht: '15.00',
+        note: 'Ligne B', created_at: timestamp, updated_at: timestamp }
+    ],
+    document: {
+      document_id: 'DOC_' + commandeId, type_document: 'facture', client_id: clientId,
+      commande_id: commandeId, numero_document: 'F-TEST-' + suffix, date_document: '2026-12-06',
+      date_echeance: '2026-12-06', statut: 'payee', prestataire: 'historique',
+      prestataire_document_id: '', pdf_url: '', montant_ttc: '40.00', montant_ht: '40.00',
+      taux_tva: '0', montant_tva: '0', email_envoye_at: '',
+      prestataire_payload_json: '{"source":"SAISIE_HISTORIQUE_PRO","saisie":"revenus-v3.html"}',
+      note: 'Facture historique existante', created_at: timestamp, updated_at: timestamp
+    }
+  };
+}
+
+function seedProOrderClient(database, clientId, revision = 1) {
+  database.prepare('INSERT INTO clients (client_id, nom_commercial, statut, _source_row_number, _source_values_json, _source_import_id, _revision) VALUES (?, ?, ?, 0, ?, ?, ?)')
+    .run(clientId, 'Client professionnel synthétique', 'client_actif', '{}', 'test-pro-order', revision);
+}
+
+test('professional order sync stays closed by default and writes nothing', async () => {
+  const h = await saleHarness();
+  const body = proOrderBody('GATE');
+  seedProOrderClient(h.database, body.commande.client_id);
+  const response = await adminRequest(h, body, '/api/v3/sync/pro-orders');
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'pro_order_write_disabled');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM commandes_pro').get().n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM commandes_pro_lignes').get().n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM documents').get().n, 0);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM sync_operations WHERE operation_type='pro-order.save'").get().n, 0);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM change_log WHERE entity_type IN ('commandes_pro','commandes_pro_lignes','documents')").get().n, 0);
+});
+
+test('professional order sync writes command, lines and historical document atomically with idempotent replay', async () => {
+  const h = await saleHarness({ proOrdersWriteEnabled: true });
+  const body = proOrderBody('OK');
+  seedProOrderClient(h.database, body.commande.client_id);
+  const response = await adminRequest(h, body, '/api/v3/sync/pro-orders');
+  assert.equal(response.status, 200, await response.clone().text());
+  const result = await response.json();
+  assert.equal(result.status, 'confirmed');
+  assert.equal(result.commande_id, body.commande.commande_id);
+  assert.equal(result.document_id, body.document.document_id);
+  assert.deepEqual(result.revisions.lignes, Object.fromEntries(body.lignes.map((line) => [line.commande_ligne_id, 1])));
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM commandes_pro WHERE commande_id=?').get(body.commande.commande_id).n, 1);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM commandes_pro_lignes WHERE commande_id=?').get(body.commande.commande_id).n, 2);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM documents WHERE document_id=?').get(body.document.document_id).n, 1);
+  assert.equal(h.database.prepare('SELECT sum(_total_ligne_ttc_centimes) AS cents FROM commandes_pro_lignes WHERE commande_id=?').get(body.commande.commande_id).cents, 4000);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?').get(body.operation_id).n, 4);
+  const replay = await adminRequest(h, body, '/api/v3/sync/pro-orders');
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).idempotent, true);
+  const duplicate = await adminRequest(h, { ...body, operation_id: 'op:pro-order-duplicate' }, '/api/v3/sync/pro-orders');
+  assert.equal(duplicate.status, 409);
+  assert.equal((await duplicate.json()).error, 'pro_order_duplicate');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM commandes_pro WHERE commande_id=?').get(body.commande.commande_id).n, 1);
+});
+
+test('professional order sync rejects amount mismatches before writing any row', async () => {
+  const h = await saleHarness({ proOrdersWriteEnabled: true });
+  const body = proOrderBody('BAD');
+  seedProOrderClient(h.database, body.commande.client_id);
+  body.document.montant_ttc = '39.99';
+  const response = await adminRequest(h, body, '/api/v3/sync/pro-orders');
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, 'pro_order_document_mismatch');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM commandes_pro').get().n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM commandes_pro_lignes').get().n, 0);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM documents').get().n, 0);
 });
 
 test('client sync creates and updates atomically with revision checks and idempotent replay', async () => {
