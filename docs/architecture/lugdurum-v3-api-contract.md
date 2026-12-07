@@ -762,3 +762,12 @@ Le prochain lot doit conserver la sémantique V2 de `reapprovisionnement-facture
 - Le parcours de création inline de client, détection SIRET, dépendance locale et reprise offline passe la suite navigateur **273/273** (`47854496068`) sur WebKit iPhone, Chromium Android et desktop. Tests métier/fondations **395/395** (`47854495936`); le health vérifie Worker `.34`, environnement `development` et D1 `0005` prête.
 - Les gates `CLIENTS_WRITE_ENABLED`, `PRO_ORDERS_WRITE_ENABLED` et les autres gates métier restent absents/fermés. Les scénarios vérifient la file locale et les réponses simulées; aucune écriture métier n'a été exécutée dans D1.
 - La vérification de smoke en lecture seule est verte, mais son login synthétique a été ignoré faute de secrets Actions configurés; cela ne constitue pas une preuve de login réel.
+
+
+## .45a — endpoint de synchronisation production (backend en préproduction)
+
+- Route ajoutée : `POST /api/v3/sync/production`. Accès admin uniquement, développement uniquement, gate `PRODUCTION_WRITE_ENABLED=true` requis; gate absent par défaut et Worker .34 non redéployé.
+- Le corps contient `operation_id`, `bundle_type` (`recipe`, `cuvee`, `materials`) et 1 à 40 entrées `rows` au format `{ table, row, expected_revision }`. Chaque type dispose d'une allowlist fixe des tables source; les colonnes sont validées par `SOURCE_TABLES`. Toute écriture conserve les identifiants/colonnes V2.
+- Une transaction D1 vérifie toutes les révisions avant insertion, écrit le bundle, les opérations idempotentes et les entrées `change_log`; les conflits renvoient HTTP 409 et les bundles invalides sont rejetés avant insertion. Taille maximale 192 Kio. Pas de suppression physique; les pages archivent par statut.
+- tests SQLite simulés sur données synthétiques : gate fermé, bundle recette atomique, rejeu idempotent, conflit de révision et incohérence recette/ingrédient; **398/398 tests métier** sur `47859373981`.
+- Le contrat de transport existe maintenant, mais la persistance atomique de bundle dans IndexedDB, l'enqueue/sync frontend et les pages recette/cuvée/matières restent à implémenter. Aucun POST de ce type n'a été envoyé au Worker déployé ou à D1 Cloudflare.
