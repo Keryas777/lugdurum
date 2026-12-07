@@ -5,7 +5,7 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { prepareImport, evaluatePreflight, evaluateVerification } = require('../ops/prepare-v3-import.cjs');
 const { parseInventory } = require('../ops/generate-v3-schema.cjs');
-const { parseArgs } = require('../ops/apply-v3-import.cjs');
+const { parseArgs, verifyCounts, createBatchFingerprint } = require('../ops/apply-v3-import.cjs');
 
 const root = path.resolve(__dirname, '..');
 const schema = new Map(parseInventory(fs.readFileSync(path.join(root, 'docs/architecture/lugdurum-v3-sheets-inventory.md'), 'utf8'))
@@ -173,6 +173,22 @@ test('validates in-import and existing D1 references before producing an import 
   assert.equal(preflight.ok, false);
   assert.equal(preflight.missing_references.length, 4);
   assert.ok(preflight.missing_references.every((reference) => reference.table === 'transactions'));
+
+  const exactExisting = prepareImport({
+    input: readInputFixture(),
+    selectedTables: ['transactions'],
+    importId: 'refs:existing-source-row'
+  });
+  const collisionQuery = exactExisting.preflight_queries.find((query) => query.kind === 'conflict');
+  assert.match(collisionQuery.sql, /"_source_import_id" != 'refs:existing-source-row'/);
+  const collisionResults = exactExisting.preflight_queries.map((query) =>
+    query.kind === 'conflict'
+      ? [{ record_key: 'TEST_TX_20261205_001' }]
+      : query.expected_values.map((record_key) => ({ record_key })));
+  const collisionReport = evaluatePreflight(exactExisting, collisionResults);
+  assert.equal(collisionReport.ok, false);
+  assert.deepEqual(collisionReport.conflicts, [{ table: 'transactions', count: 1 }]);
+  assert.equal(collisionReport.missing_references.length, 0);
 });
 
 test('normalizes linked event and stock identifiers while preserving raw source cells', () => {
@@ -301,6 +317,48 @@ test('chunks large conflict and verification checks below SQLite expression limi
     [250, 250, 10]
   );
   assert.deepEqual(plan.verification_queries.map((query) => query.expected), [250, 250, 10]);
+});
+
+test('import verification matches D1 batch fingerprints, counts and source ownership', () => {
+  const batch = {
+    table: 'transactions',
+    batch_index: 0,
+    records: [{
+      source_row_number: 2,
+      record: {
+        transaction_id: 'TX_VERIFY_TEST',
+        _source_row_number: 2,
+        _source_values_json: JSON.stringify({ headers: ['transaction_id'], values: ['TX_VERIFY_TEST'] })
+      }
+    }]
+  };
+  const plan = {
+    import_id: 'verify:fingerprint',
+    source_name: 'fixture',
+    source_revision: 'fixture-v1',
+    total_record_batches: 1,
+    record_batches: [batch],
+    table_reports: [{ table: 'transactions', prepared_rows: 1 }]
+  };
+  const status = {
+    import: { status: 'complete' },
+    batches: [{
+      table_name: batch.table,
+      batch_index: batch.batch_index,
+      row_count: batch.records.length,
+      expected_batch_count: plan.total_record_batches,
+      payload_fingerprint: createBatchFingerprint(plan, batch)
+    }],
+    tables: [{ table_name: 'transactions', row_count: 1 }]
+  };
+  assert.deepEqual(verifyCounts(plan, status), { batches: 1, rows: 1 });
+  assert.throws(() => verifyCounts(plan, {
+    ...status,
+    batches: status.batches.map((receipt) => ({ ...receipt, payload_fingerprint: '0'.repeat(64) }))
+  }), /empreintes/);
+  assert.throws(() => verifyCounts(plan, {
+    ...status, tables: [{ table_name: 'transactions', row_count: 0 }]
+  }), /transactions/);
 });
 
 test('preflight fails closed when any D1 query result is missing or unsuccessful', () => {
