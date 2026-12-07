@@ -1003,7 +1003,7 @@
       resume.hidden = !(attempt?.state === "pending" && attempt.server_registered);
       resume.disabled = state.paymentRequestBusy || state.busy;
     }
-    const locked = Boolean(attempt);
+    const locked = Boolean(attempt || state.paymentRequestBusy);
     const selectors = "#v3SaleDiscount, #v3QuickSalePayment, #v3MixedCash, #v3MixedCheque, " +
       "#v3MixedCard, #v3ExternalPaymentConfirmed, [data-product-mode], [data-box-size], [data-format], " +
       "#v3ProductGrid [data-add-sku], #v3ProductGrid [data-add-box-sku], " +
