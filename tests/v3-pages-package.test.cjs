@@ -18,6 +18,11 @@ test("le paquet Pages V3 est reproductible, autonome et sans données internes s
   assert.ok(fs.existsSync(path.join(output, "index.html")));
   assert.ok(fs.existsSync(path.join(output, "sw-v3-preprod.js")));
 
+  const generalPlaywrightConfig = fs.readFileSync(path.join(root, "playwright.config.cjs"), "utf8");
+  const packagePlaywrightConfig = fs.readFileSync(path.join(root, "playwright.v3-package.config.cjs"), "utf8");
+  assert.match(generalPlaywrightConfig, /testIgnore:\s*['"]v3-preprod-package\.spec\.cjs['"]/);
+  assert.match(packagePlaywrightConfig, /testMatch:\s*['"]v3-preprod-package\.spec\.cjs['"]/);
+
   const allFiles = [];
   const visit = (directory) => {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
