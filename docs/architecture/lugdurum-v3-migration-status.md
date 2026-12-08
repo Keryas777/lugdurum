@@ -2,13 +2,14 @@
 
 ## Reprise autonome — checkpoint actuel
 
-Dernier code .60 : `43fda3668fa58b786fa428a997e3a8ba43486520`. Run navigateur #545 (`47995671383`) : **347/357**; les attentes périmées de devise/cache ont été corrigées. #546 (`47997727463`) : **354/357**, avec trois échecs issus d’une attente E2E trop stricte sur le type de navigation initiale. #547 (`47999817582`) : **356/357**; le détail facture enrichi passe sur les trois moteurs. Un seul échec WebKit iPhone reste dans le scénario offline, où la session admin ne termine pas son chargement après un rechargement avant connexion. Le test est restructuré pour préchauffer le cache service worker sur une page, fermer celle-ci, puis se connecter depuis une nouvelle page, avant le vrai passage hors ligne. Nouveau run complet à suivre. Foundation #418 (`47999817510`) : **444/444**; health HTTP 200 / `development` / API .44 / D1 `0008`. Vente rapide #566 et simulation Apps Script #524 réussies. Smoke #301 saute l’authentification faute de secrets GitHub et ne constitue pas un login Worker live. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`.
+Dernier code métier .60 : `43fda3668fa58b786fa428a997e3a8ba43486520`; correctif de test préparé depuis `7e05f973d068f5dd03ed861758b80115b1e0c503`. Run navigateur #545 (`47995671383`) : **347/357**; #546 (`47997727463`) : **354/357**; #547 (`47999817582`) : **356/357**; #548 (`48002041978`) : **356/357**. L’unique échec reste le test offline des documents pro sur WebKit iPhone, désormais dès l’affichage de la liste après connexion; les 356 autres passent. Le correctif en cours conserve le shell PWA préchauffé, mais remplace la route réseau Playwright par une réponse Worker synthétique au niveau de `window.fetch`, car une page déjà contrôlée par le service worker ne laisse pas le mock réseau intercepter de manière fiable. Nouveau run navigateur #549 à suivre. Foundation #419 (`48002042192`) : **444/444** et health HTTP 200 / `development` / Worker API .44 / D1 `0008`. Vente rapide #567 et simulation Apps Script #525 réussies. Smoke #302 saute l’authentification faute de secrets synthétiques; aucun login live n’est prouvé. PR #78 reste ouverte, en brouillon et non fusionnée.
+
 
 ### Préproduction vérifiée
 
 - Connecteur Cloudflare : profil `lugdurum@gmail.com`, compte Lugdurum `e2d01eb15dd9753c10ea381c46421cb6`.
 - Worker `lugdurum-api-v3-dev` API `.44`, déploiement `47fc63a1-8a5a-4e10-a8e1-52ac424c3bef`, version `b2f35347-66e7-4635-b59c-137541c6ab29`, 100 %. Le health check #418 (`47999817510`) retourne HTTP 200, `development`, API `.44`, D1 `0008` prête.
-- Relecture Cloudflare via le profil Lugdurum : aucun projet Pages n’est actuellement créé dans ce compte. Le frontend V3 reste donc une prévisualisation locale; son hébergement sur une origine préproduction isolée reste à mettre en place.
+- Projet Pages `lugdurum-v3-preprod` créé le 8 décembre (ID `c2458c9b-f9b7-454a-aa71-bf6572d7644e`), domaine `lugdurum-v3-preprod.pages.dev`; aucun déploiement n’est encore publié. Le raccordement GitHub a renvoyé HTTP 401 / erreur Cloudflare 8000011 (installation Pages interne); le projet reste en Direct Upload. L’API de jeton d’upload et l’upload d’un asset de sonde fonctionnent; aucun manifeste ni déploiement n’a été créé. Le frontend V3 n’est donc pas encore hébergé.
 - D1 `lugdurum-v3-dev`, UUID `9d65d0be-1e1b-440a-8c37-fa927956800a`, version `0008` confirmée par `schema_versions` (appliquée le 8 décembre à 00:17 UTC). L’API D1 annonce 40 tables; le SELECT de `sqlite_master` renvoie 42 noms, dont les 40 tables de base et les tables internes `_cf_KV` (Cloudflare) et `sqlite_sequence` (SQLite). Les lectures de `schema_versions`, reçus d’import et tentatives/annulations affichent `rows_written=0`, `changed_db=false`; compteurs tentatives/annulations : 0 / 0. La FK SumUp vise `missions_stock(mission_id)`.
 - Relecture GET des paramètres Worker après le lot .55 : bindings `DB` (D1), `AUTH_SECRET` (secret), `CORS_ORIGINS` et `ENVIRONMENT`; aucun binding de gate métier n’est présent. Les valeurs secrètes n’ont pas été lues. Le smoke GitHub #286 est vert uniquement par saut conditionnel : ses logs confirment que les secrets d’authentification synthétique ne sont pas configurés.
 - `auth_credentials` contient deux credentials de test. Celui de `TEST_IMPORT_ADMIN_20261207` a expiré le 7 décembre à 23:30 UTC et n’est pas révoqué; aucune valeur de clé n’a été lue.
@@ -83,12 +84,13 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 
 ## Instructions précises de reprise
 
-1. Relire l’état réel de PR #78 et son HEAD; garder la PR ouverte, en brouillon, sans fusion ni déploiement de production.
-2. Vérifier uniquement avec le compte Cloudflare Lugdurum le déploiement Worker courant, la santé, la dernière migration D1 et les gates absents.
-3. Réutiliser les validations déjà acquises. L’authentification au Worker et le rollback synthétique restent à prouver; les secrets des workflows GitHub sont actuellement vides et le connecteur Cloudflare ne peut pas appeler `workers.dev`. Ne pas solliciter une connexion manuelle au navigateur.
-4. Ne pas supprimer directement dans D1 le reçu, la ligne synthétique ou le run. Ne pas importer de données Sheets avant preuve du rollback/rejeu/tombstone et nettoyage via Worker.
-5. Poursuivre les domaines partiels de la matrice, leurs parcours offline, permissions, révisions et conflits. Établir ensuite un benchmark V2/V3 reproductible et une procédure de retour arrière.
-6. Actualiser régulièrement ce journal, la matrice, le contrat API et la PR. La mise en production seule attend une validation humaine.
+1. Relire l’état réel de PR #78 et son HEAD; garder la PR ouverte, en brouillon, sans fusion ni déploiement sur le site de production.
+2. Consulter le run navigateur #549 déclenché par le mock Worker au niveau `window.fetch`; s’il échoue, lire le job/trace et corriger le scénario avant de changer le code métier.
+3. Maintenir l’isolation Cloudflare : uniquement le profil `lugdurum@gmail.com`, Worker `lugdurum-api-v3-dev`, D1 `lugdurum-v3-dev`. Le projet Pages `lugdurum-v3-preprod` existe sans déploiement; la liaison GitHub a échoué avec Cloudflare 8000011. Poursuivre par Direct Upload, publier seulement les fichiers de préproduction V3 et vérifier l’alias de branche. Ne jamais publier de fichier V2 susceptible d’appeler la production, ni déployer la branche `main`.
+4. Autoriser le nouvel hôte Pages dans les gates V3 et le CORS du Worker de développement uniquement, en conservant toutes les liaisons existantes, notamment le secret `AUTH_SECRET`. Ne pas modifier les bindings du Worker avant d’avoir confirmé une méthode qui préserve ce secret.
+5. Réutiliser les validations déjà acquises (#419 : 444/444; #548 : 356/357). Le login Worker live et le rollback/tombstone/rejeu/nettoyage de l’import synthétique restent à prouver; aucun lot Sheets ne doit être appliqué avant cela.
+6. Continuer les domaines partiels de la matrice : évènements/stock, ventes/frais/clôtures, commandes/documents, recettes/cuvées/matières et référentiels. Établir ensuite un benchmark V2/V3 reproductible et une procédure de retour arrière.
+7. Actualiser régulièrement ce journal, la matrice, le contrat API et la PR. La mise en production seule attend une validation humaine.
 
 
 

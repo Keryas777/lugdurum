@@ -108,6 +108,54 @@ const mockWorker = async (page, role = 'admin') => {
   return calls;
 };
 
+const mockWorkerInPage = async (page, role = 'admin') => {
+  const calls = [];
+  await page.exposeFunction('__v3RecordWorkerRequest', (call) => calls.push(call));
+  await page.addInitScript(({ workerOrigin, accessToken, rowsByTable, role }) => {
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = async (input, init = {}) => {
+      const requestUrl = typeof input === 'string' ? input : (input?.url || String(input));
+      const url = new URL(requestUrl, window.location.href);
+      if (url.origin !== workerOrigin) return nativeFetch(input, init);
+      const method = String(init.method || input?.method || 'GET').toUpperCase();
+      await window.__v3RecordWorkerRequest({ method, pathname: url.pathname, tables: url.searchParams.get('tables') });
+      if (method === 'OPTIONS') return new Response(null, { status: 204 });
+      if (url.pathname === '/api/v3/auth/login' && method === 'POST') {
+        const bodyText = typeof init.body === 'string' ? init.body : (typeof input?.clone === 'function' ? await input.clone().text() : '{}');
+        const login = JSON.parse(bodyText || '{}');
+        return new Response(JSON.stringify({
+          ok: true, access_token: accessToken, token_type: 'Bearer',
+          expires_at: new Date(Date.now() + 3600000).toISOString(),
+          authenticated_user: { user_id: login.user_id, nom: 'Compte de test', role }
+        }), { status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+      }
+      if (url.pathname === '/api/v3/core-data' && method === 'GET') {
+        const authorization = new Headers(init.headers || input?.headers || {}).get('authorization');
+        if (authorization !== 'Bearer ' + accessToken) {
+          return new Response(JSON.stringify({ ok: false, error: 'unauthorized' }), { status: 401, headers: { 'content-type': 'application/json' } });
+        }
+        const table = url.searchParams.get('tables');
+        if (!Object.prototype.hasOwnProperty.call(rowsByTable, table)) {
+          return new Response(JSON.stringify({ ok: false, error: 'unexpected_table' }), { status: 500, headers: { 'content-type': 'application/json' } });
+        }
+        return new Response(JSON.stringify({ ok: true, [table]: rowsByTable[table], pagination: { [table]: { has_more: false, next_cursor: '' } } }), {
+          status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'private, no-store' }
+        });
+      }
+      return new Response(JSON.stringify({ ok: false, error: 'unexpected_worker_request' }), { status: 500, headers: { 'content-type': 'application/json' } });
+    };
+  }, { workerOrigin, accessToken, rowsByTable, role });
+  await page.route('**/*', async (route) => {
+    const origin = new URL(route.request().url()).origin;
+    if (origin !== appOrigin && origin !== workerOrigin) {
+      await route.abort('blockedbyclient');
+      return;
+    }
+    await route.fallback();
+  });
+  return calls;
+};
+
 const signIn = async (page, userId = 'TEST_ADMIN_PRO_DOCUMENTS') => {
   await page.goto('factures-pro.html?backend=v3');
   await page.locator('#v3AuthUserId').fill(userId);
@@ -162,53 +210,51 @@ test('factures pro V3 lit D1, ouvre le détail dans la même session et ne gén�
 test.describe('factures pro V3 — shell PWA hors ligne', () => {
   test.use({ serviceWorkers: 'allow' });
 
-  test('garde ses documents dans IndexedDB après reprise hors ligne', async ({ context }) => {
-    const calls = await mockWorker(context);
-    const warmupPage = await context.newPage();
-    await warmupPage.goto('factures-pro.html?backend=v3');
-    await warmupPage.waitForFunction(
-      () => Boolean(navigator.serviceWorker?.controller),
-      null,
-      { timeout: 15000 }
-    );
-    await expect.poll(() => warmupPage.evaluate(async () => {
-      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v6');
-      const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
-      return ['factures-pro.html', 'factures-pro.css', 'factures-pro.js', 'pwa.js',
-        'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js']
-        .every((path) => paths.has(new URL(path, location.href).pathname));
-    })).toBe(true);
-    await warmupPage.close();
+  test('garde ses documents dans IndexedDB après reprise hors ligne', async ({ context, page }) => {
+  const calls = await mockWorkerInPage(page);
+  const warmupPage = await context.newPage();
+  await warmupPage.goto('factures-pro.html?backend=v3');
+  await warmupPage.waitForFunction(
+    () => Boolean(navigator.serviceWorker?.controller),
+    null,
+    { timeout: 15000 }
+  );
+  await expect.poll(() => warmupPage.evaluate(async () => {
+    const cache = await caches.open('lugdurum-cache-v3-pro-orders-v6');
+    const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
+    return ['factures-pro.html', 'factures-pro.css', 'factures-pro.js', 'pwa.js',
+      'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js']
+      .every((path) => paths.has(new URL(path, location.href).pathname));
+  })).toBe(true);
+  await warmupPage.close();
 
-    const page = await context.newPage();
-    await page.goto('factures-pro.html?backend=v3');
-    await page.waitForFunction(
-      () => Boolean(navigator.serviceWorker?.controller),
-      null,
-      { timeout: 15000 }
-    );
-    await expect(page.locator('#v3AuthSubmit')).toBeVisible();
-    await page.locator('#v3AuthUserId').fill('TEST_ADMIN_PRO_DOCUMENTS');
-    await page.locator('#v3AuthAccessKey').fill(accessKey);
-    await page.locator('#v3AuthSubmit').click();
-    await expect(page.locator('#invoicesTableBody .invoiceRow')).toHaveCount(1);
-    const beforeOffline = calls.length;
+  await page.goto('factures-pro.html?backend=v3');
+  await page.waitForFunction(
+    () => Boolean(navigator.serviceWorker?.controller),
+    null,
+    { timeout: 15000 }
+  );
+  await expect(page.locator('#v3AuthSubmit')).toBeVisible();
+  await page.locator('#v3AuthUserId').fill('TEST_ADMIN_PRO_DOCUMENTS');
+  await page.locator('#v3AuthAccessKey').fill(accessKey);
+  await page.locator('#v3AuthSubmit').click();
+  await expect(page.locator('#invoicesTableBody .invoiceRow')).toHaveCount(1);
+  const beforeOffline = calls.length;
 
-    await context.setOffline(true);
-    await page.reload();
-    await expect(page.locator('#v3AuthOffline')).toBeVisible();
-    await page.locator('#v3AuthOffline').click();
-    await expect(page.locator('#v3FacturesApp')).toBeVisible();
-    await expect(page.locator('#invoicesTableBody .invoiceRow')).toHaveCount(1);
-    await page.locator('#invoicesTableBody .invoiceRow').click();
-    await expect(page.locator('#v3InvoiceDetail')).toBeVisible();
-    await expect(page.locator('#invoiceDetailContent')).toContainText('Poire vanillée');
-    expect(calls).toHaveLength(beforeOffline);
-    await page.locator('#invoiceDetailBack').click();
-    await expect(page.locator('#v3FacturesList')).toBeVisible();
-  });
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.locator('#v3AuthOffline')).toBeVisible();
+  await page.locator('#v3AuthOffline').click();
+  await expect(page.locator('#v3FacturesApp')).toBeVisible();
+  await expect(page.locator('#invoicesTableBody .invoiceRow')).toHaveCount(1);
+  await page.locator('#invoicesTableBody .invoiceRow').click();
+  await expect(page.locator('#v3InvoiceDetail')).toBeVisible();
+  await expect(page.locator('#invoiceDetailContent')).toContainText('Poire vanillée');
+  expect(calls).toHaveLength(beforeOffline);
+  await page.locator('#invoiceDetailBack').click();
+  await expect(page.locator('#v3FacturesList')).toBeVisible();
 });
-
+});
 test('factures pro V3 refuse un vendeur sans appeler core-data', async ({ page }) => {
   const calls = await mockWorker(page, 'vendeur');
   await signIn(page, 'TEST_VENDEUR_PRO_DOCUMENTS');
