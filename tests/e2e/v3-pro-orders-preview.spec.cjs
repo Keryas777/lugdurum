@@ -144,6 +144,9 @@ const signIn = async (page, userId = adminId) => {
   await expect(page.locator('#v3ProOrdersApp')).toBeVisible();
   await expect(page.locator('#proClient')).toContainText('Cave test pro');
   await expect(page.locator('#proActivityClientType option[value="cave_independante"]')).toHaveText('Cave independante');
+  await expect(page.locator('#proActivityPaymentStatus option')).toHaveCount(3);
+  await expect(page.locator('#proActivityPaymentStatus option[value="a_regler"]')).toHaveText('À régler');
+  await expect(page.locator('#proActivityPaymentStatus option[value="attente"]')).toHaveText('En attente');
 };
 
 test('pro-orders V3 enregistre facture existante et lignes atomiquement avant le gate Worker', async ({ page }) => {

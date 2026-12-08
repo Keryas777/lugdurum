@@ -59,7 +59,7 @@
     client_type: ['caviste', 'epicerie_fine', 'restaurant', 'gite', 'revendeur', 'autre'],
     client_statut: ['client_actif', 'prospect', 'contacte', 'interesse', 'a_relancer', 'client_inactif'],
     commande_type_operation: ['commande_ferme', 'depot_initial', 'reassort_depot', 'regularisation_depot'],
-    paiement_statut: ['paye', 'partiel', 'non_paye', 'a_regler', 'attente']
+    paiement_statut: ['paye', 'partiel', 'non_paye']
   });
   const REFERENTIAL_LABELS = Object.freeze({
     caviste: 'Caviste', epicerie_fine: 'Épicerie fine', restaurant: 'Restaurant',
@@ -74,8 +74,7 @@
   });
   const REFERENTIAL_ALLOWED = Object.freeze({
     commande_type_operation: new Set(['commande_ferme', 'depot_initial', 'reassort_depot', 'regularisation_depot']),
-    pro_paiement: new Set(['paye', 'partiel', 'non_paye']),
-    activity_paiement: new Set(['a_regler', 'paye', 'attente'])
+    pro_paiement: new Set(['paye', 'partiel', 'non_paye'])
   });
   const referentialEntities = (rows) => {
     if (!Array.isArray(rows) || rows.length === 0) return [];
@@ -113,7 +112,7 @@
     setReferenceOptions(q('#proActivityClientStatus'), referenceChoices('client_statut'));
     setReferenceOptions(q('#proType'), referenceChoices('commande_type_operation', REFERENTIAL_ALLOWED.commande_type_operation));
     setReferenceOptions(q('#proPaymentStatus'), referenceChoices('paiement_statut', REFERENTIAL_ALLOWED.pro_paiement));
-    setReferenceOptions(q('#proActivityPaymentStatus'), referenceChoices('paiement_statut', REFERENTIAL_ALLOWED.activity_paiement));
+    setReferenceOptions(q('#proActivityPaymentStatus'), ['a_regler', 'paye', 'attente']);
   };
 
   const refreshLocalState = async () => {

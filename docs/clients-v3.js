@@ -200,8 +200,9 @@
       const tags = document.createElement('div');
       tags.className = 'v3ClientCardMeta';
       const status = String(client.statut || '');
-      tags.append(makeTag(CLIENT_TYPES[client.type_client] || client.type_client || 'Type non défini'));
-      tags.append(makeTag(CLIENT_STATUSES[status] || status || 'Statut non défini', status === 'client_inactif' ? 'isInactive' : ''));
+      tags.append(makeTag(CLIENT_TYPES[client.type_client] || referenceLabel(client.type_client, CLIENT_TYPES) || 'Type non défini'));
+      tags.append(makeTag(CLIENT_STATUSES[status] || referenceLabel(status, CLIENT_STATUSES) || 'Statut non défini',
+        status === 'client_inactif' ? 'isInactive' : ''));
       const pending = getPendingOperation(client.client_id);
       if (pending) {
         const label = pending.state === 'needs_intervention'
@@ -339,8 +340,12 @@
       q(selector).value = client ? escapeText(client[field]) : '';
     }
     if (!client) {
-      q('#v3ClientType').value = 'caviste';
-      q('#v3ClientStatus').value = 'client_actif';
+      const typeSelect = q('#v3ClientType');
+      const statusSelect = q('#v3ClientStatus');
+      typeSelect.value = Array.from(typeSelect.options).some((option) => option.value === 'caviste')
+        ? 'caviste' : (typeSelect.options[0]?.value || '');
+      statusSelect.value = Array.from(statusSelect.options).some((option) => option.value === 'client_actif')
+        ? 'client_actif' : (statusSelect.options[0]?.value || '');
     }
     q('#v3ClientSave').textContent = client ? 'Enregistrer les modifications' : 'Enregistrer le client';
     setMessage('', '');
