@@ -10,6 +10,75 @@
     new Intl.DateTimeFormat("fr-FR", { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2026, index, 1))));
   let activeRequest = 0;
 
+  const DASHBOARD_CACHE_PREFIX = "v3:dashboard-cache:v1:";
+
+  const getDashboardStorage = () => {
+    const storageApi = window.LugdurumStorageV3;
+    if (!storageApi || typeof storageApi.create !== "function") return null;
+    try { return storageApi.create(); } catch { return null; }
+  };
+
+  const dashboardCacheKey = (userId, year) =>
+    DASHBOARD_CACHE_PREFIX + encodeURIComponent(String(userId || "")) + ":" + String(year || "");
+
+  const isDashboardSnapshot = (snapshot, userId, year) => Boolean(
+    snapshot &&
+    snapshot.user_id === String(userId) &&
+    String(snapshot.year) === String(year) &&
+    Number.isFinite(Date.parse(String(snapshot.cached_at || ""))) &&
+    snapshot.summary && typeof snapshot.summary === "object" && !Array.isArray(snapshot.summary) &&
+    snapshot.details && typeof snapshot.details === "object" &&
+    Array.isArray(snapshot.details.monthly) &&
+    Array.isArray(snapshot.details.days) &&
+    Array.isArray(snapshot.details.products)
+  );
+
+  const readDashboardSnapshot = async (userId, year) => {
+    const storage = getDashboardStorage();
+    if (!storage || typeof storage.get !== "function") return null;
+    try {
+      const row = await storage.get("sync_meta", dashboardCacheKey(userId, year));
+      const snapshot = row?.value;
+      return isDashboardSnapshot(snapshot, userId, year) ? snapshot : null;
+    } catch { return null; }
+  };
+
+  const writeDashboardSnapshot = async (userId, year, summary, details) => {
+    const storage = getDashboardStorage();
+    if (!storage || typeof storage.putMeta !== "function") return;
+    const safeUserId = String(userId || "").trim();
+    const safeYear = String(year || "").trim();
+    if (!safeUserId || !/^\d{4}$/.test(safeYear) || !summary || typeof summary !== "object" ||
+        !details || !Array.isArray(details.monthly) || !Array.isArray(details.days) ||
+        !Array.isArray(details.products)) return;
+    const key = dashboardCacheKey(safeUserId, safeYear);
+    const snapshot = {
+      user_id: safeUserId,
+      year: Number(safeYear),
+      cached_at: new Date().toISOString(),
+      summary,
+      details
+    };
+    await storage.putMeta(key, snapshot);
+
+    if (typeof storage.getAll !== "function" || typeof storage.deleteMeta !== "function") return;
+    try {
+      const userPrefix = DASHBOARD_CACHE_PREFIX + encodeURIComponent(safeUserId) + ":";
+      const savedRows = (await storage.getAll("sync_meta"))
+        .filter((row) => String(row?.key || "").startsWith(userPrefix))
+        .sort((a, b) => Date.parse(String(b?.value?.cached_at || "")) - Date.parse(String(a?.value?.cached_at || "")));
+      await Promise.all(savedRows.slice(5).map((row) => storage.deleteMeta(row.key)));
+    } catch { /* Cache pruning is best effort; the current aggregate is already saved. */ }
+  };
+
+  const formatDashboardCacheTime = (cachedAt) => {
+    const timestamp = Date.parse(String(cachedAt || ""));
+    return Number.isFinite(timestamp)
+      ? new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short" }).format(timestamp)
+      : "date inconnue";
+  };
+
+
   const showStatus = (element, message, isError = false) => {
     if (!element) return;
     element.textContent = message;
@@ -95,6 +164,14 @@
     byId("v3DashboardDaysSection").hidden = false;
   };
 
+  const renderCachedDashboard = (snapshot, message) => {
+    byId("v3DashboardContent").hidden = false;
+    byId("v3DashboardMetrics").hidden = false;
+    renderSummary(snapshot.summary);
+    renderDetails(snapshot.details);
+    showStatus(byId("v3DashboardStatus"), message);
+  };
+
   const loadSummary = async () => {
     const session = auth()?.getSession?.();
     if (!auth()?.isAuthenticated?.() || !session) return;
@@ -127,6 +204,20 @@
     clearMetrics();
     clearDetails();
     byId("v3DashboardRefresh").disabled = true;
+    const cached = await readDashboardSnapshot(session.user.user_id, year);
+    if (requestId !== activeRequest) return;
+    if (session.offline || navigator.onLine === false) {
+      if (cached) {
+        renderCachedDashboard(cached, "Cache IndexedDB · dernière actualisation " + formatDashboardCacheTime(cached.cached_at) + ". Les agrégats peuvent être périmés.");
+      } else {
+        metrics.hidden = true;
+        clearMetrics();
+        clearDetails();
+        showStatus(status, "Aucun agrégat annuel n’est en cache sur cet appareil. Reconnecte-toi pour charger cette année.", true);
+      }
+      byId("v3DashboardRefresh").disabled = false;
+      return;
+    }
     showStatus(status, "Lecture des agrégats dans D1…");
     try {
       const token = await auth().getAccessToken();
@@ -169,6 +260,10 @@
           detailsPayload.details && Array.isArray(detailsPayload.details.monthly) &&
           Array.isArray(detailsPayload.details.days) && Array.isArray(detailsPayload.details.products)) {
         renderDetails(detailsPayload.details);
+        try {
+          await writeDashboardSnapshot(session.user.user_id, year, summaryPayload.summary, detailsPayload.details);
+        } catch { /* Dashboard D1 stays available if local cache storage is unavailable. */ }
+        if (requestId !== activeRequest) return;
         showStatus(status, "Données D1 · année métier " + year + ". Les lignes affichées sont agrégées; aucun ticket individuel n’est chargé.");
       } else {
         clearDetails();
@@ -176,9 +271,13 @@
       }
     } catch {
       if (requestId !== activeRequest) return;
-      content.hidden = true;
-      clearDetails();
-      showStatus(status, "Worker inaccessible. Vérifie la connexion puis réessaie.", true);
+      if (cached) {
+        renderCachedDashboard(cached, "Worker inaccessible · cache IndexedDB actualisé le " + formatDashboardCacheTime(cached.cached_at) + ".");
+      } else {
+        content.hidden = true;
+        clearDetails();
+        showStatus(status, "Worker inaccessible et aucun agrégat local disponible. Vérifie la connexion puis réessaie.", true);
+      }
     } finally {
       if (requestId === activeRequest) byId("v3DashboardRefresh").disabled = false;
     }
