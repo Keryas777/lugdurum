@@ -869,7 +869,11 @@
       setStatus('Enregistrement atomique dans IndexedDB…', '');
       try { await save(); }
       catch (error) { setStatus(error?.message || 'Enregistrement local impossible.', 'error'); }
-      finally { state.busy = false; q('#proActivitySave').disabled = false; }
+      finally {
+        state.busy = false;
+        q('#proActivitySave').disabled = false;
+        renderPendingActivity();
+      }
     });
     window.addEventListener('lugdurum-v3-pro-orders-data-ready', loadSnapshot);
     window.addEventListener('lugdurum-v3-auth-change', loadSnapshot);

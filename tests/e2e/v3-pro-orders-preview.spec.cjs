@@ -440,6 +440,7 @@ test('pro-orders V3 reprend un conflit de révision du dépôt après relecture 
   await expect(page.locator('#v3ProActivityStatus')).toContainText('pro_order_client_revision_conflict');
   const conflict = page.locator('#proActivityPending [data-state="conflict"]');
   await expect(conflict).toContainText('D1 indique la révision 5');
+  await expect(page.locator('#proActivityPending button[data-retry-activity]')).toHaveCount(0);
   const before = await page.evaluate(async () => {
     const operations = await window.LugdurumStorageV3.create().getAll('pending_operations');
     return operations.find((operation) => operation.type === 'pro-order.activity');
