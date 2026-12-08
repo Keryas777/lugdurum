@@ -33,6 +33,7 @@ jobs:
           npx playwright test
           tests/e2e/event-plans-v3.spec.cjs
           tests/e2e/stock-preparation-v3.spec.cjs
+          tests/e2e/v3-event-offline-shell.spec.cjs
           --workers=1
           --reporter=line
       - name: Reproduire un quota localStorage réel sur WebKit iPhone
