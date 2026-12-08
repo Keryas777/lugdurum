@@ -894,3 +894,14 @@ Après cette action explicite, le client est relu via `GET /api/v3/core-data?tab
 ## Correction UI dépôt — activation après retour 409 (.58.1)
 
 Après la réponse de conflit, l’interface ne permet l’arbitrage qu’une fois l’opération initiale terminée et `state.busy` remis à faux. Le rendu est rafraîchi dans le `finally` du formulaire; il n’y a toujours aucun retry automatique. L’E2E vérifie le bouton actif et l’absence du retry générique.
+
+
+## Aperçu local des documents professionnels — .59
+
+La page `factures-pro.html?backend=v3` n’active le parcours V3 que sur `localhost` ou `127.0.0.1`, avec configuration de développement explicite. Avant toute requête Worker, le rôle de session doit être `admin`; un vendeur voit l’écran d’accès restreint et aucun GET `core-data` n’est effectué.
+
+Une session admin lit par `GET /api/v3/core-data` les alias API `clients`, `commandesPro`, `documents`, `commandesLignes` et `catalogue`, avec pagination, limite de lignes et révisions. Le cache IndexedDB utilise les stores canoniques `clients`, `commandes_pro`, `documents`, `commandes_pro_lignes` et `catalogue`; la mise à jour conserve les écritures pendantes avec `preservePending: true`. Hors ligne, la page ne contacte pas le Worker et lit uniquement les lignes déjà présentes dans IndexedDB après reprise du profil offline. Le jeton reste dans la mémoire de la page; le détail est inline pour éviter une navigation qui détruirait cette session.
+
+L’aperçu restitue les champs existants du document et du client, les lignes de commande et le PDF existant lorsque `pdf_url` est une URL absolue HTTPS. Il n’invente pas de numéro, ne génère pas de document, ne met pas à jour un statut, n’envoie aucun e-mail, n’appelle aucun prestataire et ne poste aucune écriture métier. La production V2 garde son chemin existant; l’activation locale est conditionnée par le hostname/configuration V3. Le shell PWA pro v6 précache les fichiers HTML/CSS/JS locaux; les API restent réseau uniquement.
+
+Tests ajoutés dans `tests/e2e/v3-pro-documents-preview.spec.cjs` : lecture admin, affichage inline des lignes/PDF existants, absence de POST métier, vendeur refusé avant GET, reprise de la liste/détail depuis IndexedDB après reload hors ligne et navigation retour. Les tests sont en attente d’exécution CI.
