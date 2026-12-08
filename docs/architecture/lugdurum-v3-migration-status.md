@@ -79,3 +79,13 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 5. Poursuivre les domaines partiels de la matrice, leurs parcours offline, permissions, révisions et conflits. Établir ensuite un benchmark V2/V3 reproductible et une procédure de retour arrière.
 6. Actualiser régulièrement ce journal, la matrice, le contrat API et la PR. La mise en production seule attend une validation humaine.
 
+
+
+## Lot .48 — shell hors ligne du parcours évènement (8 décembre 2026)
+
+- Code au checkpoint : `ccd3b70ce4920512f66db85cbc3779609b4d9405`; la PR inclut les commits ultérieurs de ce lot. Le run navigateur `47961450579` vérifie l’état final; relever sa conclusion avant de considérer le lot validé.
+- `docs/sw.js` précache désormais la page d’inscriptions et ses ressources IndexedDB, auth, API, synchronisation et PWA dans `lugdurum-cache-v3-events-v1`. Les réponses API restent réseau uniquement.
+- Le bouton « Reprendre le cache hors ligne » réutilise le profil non secret de sept jours déjà conservé dans IndexedDB. Aucun JWT ni clé d’accès n’est stocké.
+- La version PWA est passée à v22; le nettoyage à changement de version conserve désormais les caches clôture, clients, commandes, stock, production et évènements.
+- `tests/e2e/v3-event-offline-shell.spec.cjs` vérifie le shell, la conservation des caches stock/production, puis la reprise après reload hors ligne. Au premier run, Playwright s’est arrêté sur une erreur de syntaxe du test avant d’exécuter le scénario; le correctif est dans le commit `ccd3b70ce4920512f66db85cbc3779609b4d9405`.
+- Reprise : inspecter le run `47961450579`; corriger le test si nécessaire, relancer la suite ciblée, puis remplacer ce checkpoint provisoire par le résultat observé. Production inchangée.
