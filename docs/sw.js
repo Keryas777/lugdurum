@@ -1,5 +1,5 @@
 /*
-  Lugdurum Service Worker V25_V3_HOME_OFFLINE
+  Lugdurum Service Worker V26_V3_HOME_OFFLINE_SNAPSHOT
 
   - Les shells de clôture, clients, commandes professionnelles, préparation du stock et inscriptions V3 sont versionnés, préchargés et servis réseau d’abord,
     avec le dernier fichier valide en secours hors ligne.
