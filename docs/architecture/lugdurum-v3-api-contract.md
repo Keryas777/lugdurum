@@ -856,3 +856,11 @@ Le lot synthétique `TEST_V3_IMPORT_20261207` reste à annuler par le Worker : u
 
 - En mode report, la page retire de la sélection les journées déjà associées à la mission de stock; seules les nouvelles journées ouvertes sont incluses dans le bundle. Le report n'ajoute aucun mouvement.
 - En mode réapprovisionnement, la journée présente dans le contexte d'entrée est présélectionnée. Une seule journée doit rester sélectionnée; le mouvement `REAPPROVISIONNEMENT` est lié à cette journée. Les opérations déjà pending sont coalescées dans IndexedDB uniquement si leur type et leur état autorisent le remplacement.
+
+
+## Navigation V3 — évènement vers préparation du stock (.47)
+
+Après la création locale d’un évènement accepté, la page `inscriptions-evenements.html?backend=v3` expose le lien `preparation-stock-v3.html?backend=v3&event_mission_id=<mission_id>`. La valeur transmise est `missions_vente.mission_id`, c’est-à-dire l’évènement, et non une mission de stock.
+
+À l’ouverture, la page de préparation garde « nouvelle mission de stock » sélectionnée et présélectionne toutes les lignes `journees_vente` dont `mission_id` correspond à `event_mission_id`, qui ne sont ni clôturées ni déjà rattachées à un `stock_mission_id`. Elle ne poste aucune écriture au chargement. L’utilisateur peut ajuster la sélection et associer ces journées à une mission de stock multi-évènement; la synchronisation demeure une opération distincte, en file IndexedDB et soumise aux gates Worker.
+

@@ -2,26 +2,28 @@
 
 ## Reprise autonome — checkpoint actuel
 
-La mission reste active sur la PR #78, branche `work/lugdurum-v3-indexeddb-d1`, ouverte en brouillon. Le code vérifié est au commit `a037e371789213c67d7012fe698415c7f3446df1`; les commits documentaires peuvent avancer le HEAD. À toute reprise, lire le HEAD réel et ne jamais réinitialiser la branche sur un ancien SHA.
+Vérification effectuée le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. HEAD de branche avant ce commit de documentation : `49d787564e4bf7f82924cb04795306de3d72ff35`. Le dernier commit de code fonctionnel testé est `b718873529a78127dd614958fb73f66be57091b7`; les commits documentaires peuvent avancer le HEAD.
 
 ### Préproduction vérifiée
 
-- Compte Cloudflare utilisé exclusivement : `lugdurum@gmail.com`. Worker `lugdurum-api-v3-dev` API `.44`, déploiement `47fc63a1-8a5a-4e10-a8e1-52ac424c3bef`, version `b2f35347-66e7-4635-b59c-137541c6ab29`, trafic 100 %.
-- Workflow de migration relancé `47947030398` : HTTP 200, `environment=development`, API `.44`, D1 schéma `0007`, base prête. La liste des secrets ne contient que `AUTH_SECRET`; `IMPORT_WRITE_ENABLED` et les autres gates de vente, métier, production et paiement sont absents.
-- D1 `lugdurum-v3-dev` comporte 41 tables au dernier relevé. Le lot strictement synthétique `TEST_V3_IMPORT_20261207` est toujours présent : run terminé, un reçu de lot et une ligne synthétique dans `ingredients`. Aucun tombstone de rollback n’est confirmé.
-- Aucun enregistrement réel de Sheets n’a été écrit dans D1. Production, GitHub Pages, Google Sheets et Apps Script n’ont pas été modifiés.
+- Connecteur Cloudflare : profil `lugdurum@gmail.com`, compte Lugdurum `e2d01eb15dd9753c10ea381c46421cb6`.
+- Worker `lugdurum-api-v3-dev` API `.44`, déploiement `47fc63a1-8a5a-4e10-a8e1-52ac424c3bef`, version `b2f35347-66e7-4635-b59c-137541c6ab29`, 100 %.
+- D1 `lugdurum-v3-dev`, UUID `9d65d0be-1e1b-440a-8c37-fa927956800a`, version `0008` vérifiée dans `schema_versions` (appliquée le 8 décembre à 00:17 UTC). La FK SumUp vise `missions_stock(mission_id)`; les colonnes Worker requises sont présentes. Tentatives et annulations : 0 / 0.
+- Lecture des bindings : uniquement `DB`, `AUTH_SECRET`, `CORS_ORIGINS` et `ENVIRONMENT=development`; aucun gate de vente, métier, import, production, commande ou paiement n’est défini.
+- `auth_credentials` contient deux credentials de test. Celui de `TEST_IMPORT_ADMIN_20261207` a expiré le 7 décembre à 23:30 UTC et n’est pas révoqué; aucune valeur de clé n’a été lue.
+- Import synthétique `TEST_V3_IMPORT_20261207` : statut `complete`, un reçu de lot et une ligne `ingredients`; zéro tombstone de rollback. Aucun enregistrement source de Sheets n’a été écrit dans D1.
 
 ### Préflight Sheets — lecture seule
 
-Export du classeur `Lugdurum WebApp` : 27 onglets, 3 287 lignes, 75 lots de 50 lignes au plus, 27/27 en-têtes conformes, 599 dates numériques normalisées. Aucun doublon, identifiant source manquant, date invalide, colonne hors contrat, collision D1 ou lien inter-table bloquant. Sept orphelins historiques sont consignés : un `inscriptions_evenements.responsable_user_id` et six `commandes_pro_lignes.commande_id`. Aucun lot source n’est appliqué.
+Export du classeur `Lugdurum WebApp` : 27 onglets, 3 287 lignes, 75 lots de 50 lignes au plus, 27/27 en-têtes conformes, 599 dates numériques normalisées. Sept orphelins historiques sont consignés : un `inscriptions_evenements.responsable_user_id` et six `commandes_pro_lignes.commande_id`. Aucun lot source n’est appliqué.
 
 ### Validations acquises
 
-- CI fondations `47947030398` après relance : **433/433 tests**, génération déterministe et health Worker `.44` réussies. Le premier essai avait interrogé `.43` pendant la propagation du déploiement `.44`; la relance a supprimé cette course.
-- E2E navigateur `47947030507` : **312/312** sur WebKit iPhone, Chromium Android et desktop. Les scénarios incluent la saturation quota, cinq répétitions hors ligne et cinq reprises de file après réouverture.
-- Vente rapide `47947030375` et simulation Apps Script sans écriture `47947030369` réussies.
-- Smoke `47947030485` vert sans preuve de login réel si les secrets synthétiques Actions sont absents. Le credential admin temporaire d’une session précédente a expiré et doit être renouvelé uniquement pour le test synthétique, puis supprimé.
-- Tests ciblés Worker/import antérieurs : **100/100**; aucun paiement réel ni écriture métier source n’a été réalisé.
+- Run fondations V3 `47956713520` sur le code `b7188735…` : **438/438 tests**; health Worker HTTP 200, `development`, API `.44`, D1 `0008` prête.
+- Vente rapide `47956713614` et simulation Apps Script `47956713644` vertes. La production et Apps Script n’ont pas été modifiés.
+- Smoke `47956713626` vert par saut conditionnel : les logs confirment que `V3_PREPROD_USER_ID` et `V3_PREPROD_ACCESS_KEY` sont vides. Ce run ne prouve pas le login authentifié.
+- Le smoke lit maintenant les versions attendues depuis `worker/index.mjs` et `db/migrations`; ses deux tests unitaires sont inclus dans les 438 tests.
+- Le lien V3 évènement → préparation de stock et la présélection de toutes les journées libres de l’évènement sont implémentés. Les E2E correspondants sont ajoutés au workflow navigateur; leur résultat doit encore être relevé après le dernier changement du workflow.
 
 ## Objectif et règles métier
 
@@ -37,13 +39,12 @@ Parcours métier : inscription évènement → évènement confirmé → journé
 
 ## Dernier blocage — rollback de l’import synthétique
 
-Le schéma live D1 avait une FK invalide : `sumup_payment_attempts.stock_mission_id` référençait `missions_stock.stock_mission_id`, qui n’existe pas comme clé; la PK parent est `mission_id`. Le schéma live manquait aussi `sumup_status`, `transaction_code`, `verify_count`, `last_checked_at` attendus par le Worker.
+La migration `0008_sumup_attempt_schema_alignment.sql` est appliquée et vérifiée sur la D1 de développement. Le blocage restant est l’appel authentifié du Worker pour le rollback, le rejeu bloqué par tombstone et le nettoyage du lot synthétique.
 
-Migration `0008_sumup_attempt_schema_alignment.sql` appliquée atomiquement au compte Cloudflare Lugdurum, base dev seulement. Le batch comporte un garde qui exige zéro tentative et annulation; préflight de compte : 0 et 0. Lecture après migration : schema version `0008`, FK corrigée vers `missions_stock(mission_id)`, colonnes attendues présentes, aucune tentative/annulation créée. Aucun changement de production, Sheets, Apps Script ou `main`.
+Le connecteur natif Cloudflare permet les lectures du compte, du Worker et de D1, mais n’accepte que les URL de l’API Cloudflare; l’appel direct au domaine `workers.dev` est refusé par le connecteur. Le smoke GitHub est configuré avec deux secrets d’accès, mais les logs du run `47956713626` confirment qu’ils sont absents et que l’étape a été ignorée. Le credential admin D1 du lot synthétique est expiré. Aucune tentative de suppression métier directe dans D1 ne doit remplacer le rollback Worker.
 
-Validation après migration : commit de code `a0bed89d7d765b5b4cbe3ea374317d5c65418dce`; run `47951726866` **436/436 tests** et health Worker `.44`/D1 `0008`; navigateur `47951726920` **312/312**.
+Garder `IMPORT_WRITE_ENABLED` absent et ne pas appliquer les 75 lots réels tant que rollback, tombstone, rejeu et nettoyage ne sont pas prouvés. Continuer les autres domaines V3 en préproduction locale et avec les tests SQLite/Worker tant que la chaîne authentifiée ne peut pas être appelée.
 
-Le run synthétique `TEST_V3_IMPORT_20261207` reste présent dans D1 avec un reçu et une ligne marquée `ingredients`; aucun tombstone n’est confirmé. La cause de schéma a été corrigée mais le rollback/rejeu Worker restent à prouver. Gate `IMPORT_WRITE_ENABLED` fermé. Le credential précédent a expiré; renouveler un credential temporaire pour `TEST_IMPORT_ADMIN_20261207`, tester rollback/rejeu/tombstone via Worker, refermer immédiatement le gate puis supprimer le lot, l’admin et le credential. Si l’auth ne peut être exécutée par connecteur natif ou Actions configurées, poursuivre les autres domaines V3 sans ouvrir l’import réel.
 ## Décisions techniques et contraintes permanentes
 
 - Google Sheets demeure la source V2 jusqu’à migration explicitement prouvée; l’export et le préflight restent en lecture seule avant l’application contrôlée.
@@ -70,9 +71,10 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 
 ## Instructions précises de reprise
 
-1. Lire la PR #78 et vérifier son HEAD actuel, l’état ouvert/brouillon et l’absence de fusion. Continuer sur `work/lugdurum-v3-indexeddb-d1`; le code vérifié ici est `a037e371789213c67d7012fe698415c7f3446df1` avant les commits de documentation.
-2. Lire ce journal, la matrice, le contrat API, l’inventaire Sheets, toutes les migrations `0001…0007` et les tests existants sur la branche. Relever le Worker et le schéma D1 réellement déployés.
-3. Traiter le rollback synthétique `.44` comme le prochain jalon. Réutiliser les validations déjà acquises sauf nécessité technique; après chaque déploiement, vérifier la health distante et la version.
-4. Après preuve du rollback/rejeu/tombstone et nettoyage synthétique, appliquer le plan source uniquement via `ops/apply-v3-import.cjs` et le Worker dev fixe; vérifier chaque reçu, fingerprint et compte. Refaire le préflight si Sheets a changé.
-5. Compléter chaque domaine partiel de la matrice, les parcours Safari iOS/PWA offline, permissions, révisions et conflits. Produire un benchmark V2/V3 reproductible et une procédure de retour arrière.
-6. Mettre à jour régulièrement ce journal, la matrice, le contrat API et le corps de PR. Si l’environnement d’exécution reste hors ligne, poursuivre avec les connecteurs GitHub et Cloudflare natifs; ne pas attendre une connexion manuelle au navigateur cloud.
+1. Relire l’état réel de PR #78 et son HEAD; garder la PR ouverte, en brouillon, sans fusion ni déploiement de production.
+2. Vérifier uniquement avec le compte Cloudflare Lugdurum le déploiement Worker courant, la santé, la dernière migration D1 et les gates absents.
+3. Réutiliser les validations déjà acquises. L’authentification au Worker et le rollback synthétique restent à prouver; les secrets des workflows GitHub sont actuellement vides et le connecteur Cloudflare ne peut pas appeler `workers.dev`. Ne pas solliciter une connexion manuelle au navigateur.
+4. Ne pas supprimer directement dans D1 le reçu, la ligne synthétique ou le run. Ne pas importer de données Sheets avant preuve du rollback/rejeu/tombstone et nettoyage via Worker.
+5. Poursuivre les domaines partiels de la matrice, leurs parcours offline, permissions, révisions et conflits. Faire tourner les E2E ciblés pour chaque nouveau parcours; établir ensuite un benchmark V2/V3 reproductible et une procédure de retour arrière.
+6. Actualiser régulièrement ce journal, la matrice, le contrat API et la PR. La mise en production seule attend une validation humaine.
+
