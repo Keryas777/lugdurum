@@ -1306,6 +1306,84 @@
     return data;
   };
 
+
+  const V3_HOME_SNAPSHOT_KEY_PREFIX = "v3:home-snapshot:v1:";
+
+  const getV3HomeSnapshotKey = (userId) =>
+    V3_HOME_SNAPSHOT_KEY_PREFIX + encodeURIComponent(String(userId || "").trim());
+
+  const getV3HomeDayId = () => {
+    const active = state.runtime?.active || {};
+    const context = state.runtime?.workContext || active.work_context || active.workContext || {};
+    const day = active.journee || active.activeJournee || active.active_journee || {};
+    return String(state.selectedDayId || context.journee_id || day.journee_id || "").trim();
+  };
+
+  const cacheV3HomeSnapshot = async () => {
+    if (!V3_HOME_PREVIEW || !CURRENT_USER.user_id || !state.lastHomePayload) return false;
+    const storageApi = window.LugdurumStorageV3;
+    if (typeof storageApi?.create !== "function") return false;
+    const compacted = window.LugdurumHomeCacheOptimizer?.compact?.(
+      state.lastHomePayload,
+      { serverConfirmedMovements: true }
+    );
+    if (!compacted || typeof compacted !== "object") return false;
+    try {
+      const storage = storageApi.create();
+      await storage.putMeta(getV3HomeSnapshotKey(CURRENT_USER.user_id), {
+        user_id: CURRENT_USER.user_id,
+        day_id: getV3HomeDayId(),
+        saved_at: new Date().toISOString(),
+        payload: compacted
+      });
+      return true;
+    } catch (error) {
+      console.warn("Cache IndexedDB de l’accueil V3 indisponible.", error);
+      return false;
+    }
+  };
+
+  const restoreV3HomeSnapshot = async (userId) => {
+    const safeUserId = String(userId || "").trim();
+    const storageApi = window.LugdurumStorageV3;
+    if (!V3_HOME_PREVIEW || !safeUserId || typeof storageApi?.create !== "function") return false;
+    try {
+      const storage = storageApi.create();
+      const entry = await storage.get("sync_meta", getV3HomeSnapshotKey(safeUserId));
+      const snapshot = entry?.value;
+      const savedAt = Date.parse(String(snapshot?.saved_at || ""));
+      if (String(snapshot?.user_id || "") !== safeUserId || !snapshot?.payload ||
+          !Number.isFinite(savedAt) || savedAt > Date.now() + 5 * 60 * 1000 ||
+          Date.now() - savedAt > 7 * 24 * 60 * 60 * 1000 ||
+          (state.selectedDayId && String(snapshot.day_id || "") !== state.selectedDayId)) return false;
+
+      const normalized = normalizeHomeDataPayload(snapshot.payload);
+      state.remoteTransactionIds = normalized.transactionIds.length ? new Set(normalized.transactionIds) : null;
+      state.remoteTransactionIndexComplete = normalized.transactionIndexComplete;
+      state.lastHomePayload = normalized.homePayload;
+      state.runtime = normalized.runtime;
+      state.cacheSavedAt = new Date(savedAt).toISOString();
+      state.apiMode = "cache accueil V3 · " + formatShortDateTime(state.cacheSavedAt);
+      state.apiFetchedAt = "";
+      state.apiGeneratedAt = "";
+      state.apiDurationMs = null;
+      const data = normalized.data;
+      data.__rawCounts = normalized.rawCounts;
+      updateRawCounts(data, normalized.rawCounts);
+      state.data = data;
+      state.dataSource = "cache";
+      state.loadError = "";
+      state.pendingWritesCount = 0;
+      state.legacyPendingTransactionsCount = 0;
+      setDataState("local", "Hors connexion · cache IndexedDB du " + formatShortDateTime(state.cacheSavedAt));
+      renderHome();
+      return true;
+    } catch (error) {
+      console.warn("Cache IndexedDB de l’accueil V3 illisible.", error);
+      return false;
+    }
+  };
+
   const loadRemoteDataWithCoreData = async (isCurrent = () => true) => {
     if (!hasApi() || typeof api().getCoreData !== "function") {
       throw new Error("LugdurumAPI.getCoreData() est indisponible.");
