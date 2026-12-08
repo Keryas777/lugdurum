@@ -65,7 +65,7 @@ const V3_DASHBOARD_SHELL_PATHS = [
 ];
 
 const V3_HOME_CACHE_PREFIX = "lugdurum-cache-v3-home-";
-const V3_HOME_CACHE_NAME = "lugdurum-cache-v3-home-v1";
+const V3_HOME_CACHE_NAME = "lugdurum-cache-v3-home-v2";
 const V3_HOME_SHELL_PATHS = [
   "index.html",
   "style.css",
