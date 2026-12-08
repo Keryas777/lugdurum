@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#a88f68" />
     <title>Lugdurum — Dashboard V3</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
     <link rel="stylesheet" href="./style.css?v=25" />
     <link rel="stylesheet" href="./dashboard.css?v=3" />
     <link rel="stylesheet" href="./dashboard-v3.css?v=2" />
@@ -22,8 +24,10 @@
         }
       })();
     </script>
+    <script src="./lugdurum-storage-v3.js?v=2" defer></script>
     <script src="./lugdurum-v3-auth.js?v=1" defer></script>
-    <script src="./dashboard-v3.js?v=2" defer></script>
+    <script src="./dashboard-v3.js?v=3" defer></script>
+    <script src="./pwa.js?v=10" defer></script>
   </head>
   <body class="page-dashboard">
     <div class="appShell dashboardShell">
@@ -54,6 +58,7 @@
             </label>
             <button id="v3AuthSubmit" type="submit">Se connecter</button>
           </form>
+          <button id="v3AuthOffline" class="v3AuthLogout" type="button" hidden>Reprendre le cache hors ligne</button>
           <p id="v3AuthSession" class="v3AuthSession" hidden></p>
           <button id="v3AuthLogout" class="v3AuthLogout" type="button" hidden>Fermer la session</button>
           <p id="v3AuthStatus" class="v3AuthStatus" role="status"></p>
