@@ -164,7 +164,7 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 - Pour `pro_order_client_revision_conflict`, l’aperçu affiche désormais un état de conflit explicite, la révision D1 et l’absence de nouvelle tentative automatique. L’opération et la commande restent dans IndexedDB; aucun arbitrage ni write métier D1 n’est déclenché.
 - Le shell Commandes passe à `lugdurum-cache-v3-pro-orders-v3`; les URL CSS/JS sont versionnées. Test unitaire/fondations **441/441**; navigateur #534 (`47985423802`) **342/342**, dont le conflit de révision exécuté sur WebKit iPhone, Chromium Android et desktop.
 - Vente rapide #553 (`47985423863`) et simulation Apps Script #511 (`47985423789`) réussies. Smoke #288 (`47985423823`) sauté faute de secrets de connexion synthétique; il ne prouve pas d’authentification live.
-- Suite : ajouter un parcours d’arbitrage explicite pour le conflit de révision client des commandes pro, puis poursuivre les domaines incomplets de la matrice. Les gates restent fermés.
+- Suite : compléter l’arbitrage explicite sur les activités de dépôt pro puis poursuivre les domaines incomplets de la matrice. Les gates restent fermés.
 
 
 ## Lot .57/.57.1 — arbitrage du conflit client des commandes pro (8 décembre 2026)
@@ -175,3 +175,14 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 - Fondations #408 : **443/443**; health Worker HTTP 200, `development`, API `.44`, D1 `0008`. Vente rapide #556 et Apps Script #514 réussis. Smoke #291 sauté car les secrets de connexion synthétique ne sont pas configurés; aucune authentification live n’est prouvée.
 - Aucun write métier D1, déploiement, import source, paiement, modification Sheets, Apps Script ou production n’a eu lieu.
 - Suite : arbitrage explicite équivalent sur les conflits des activités de dépôt pro; garder les gates fermés et ne pas relancer l’import tant que rollback/tombstone/nettoyage synthétiques n’ont pas été prouvés.
+
+
+## Lot .58 — arbitrage des conflits de révision des dépôts pro (8 décembre 2026, CI en cours)
+
+- Commit code : `5b0d0c15264f232b348b998763b1d301fe79427c`; PR #78 toujours ouverte, brouillon et non fusionnée.
+- Le conflit `pro_order_client_revision_conflict` des activités/dépôts n’affiche plus le retry générique. L’administrateur en ligne peut relire toutes les pages client depuis D1, vérifier l’avancement de révision et l’absence de modifications locales pendantes, puis créer atomiquement une nouvelle opération `pro-order.activity` avec nouvelle clé d’idempotence. L’opération précédente est archivée comme `superseded`; les identifiants de commande, lignes et document sont préservés. Une unique tentative Worker suit le choix explicite.
+- Le résolveur IndexedDB partagé accepte maintenant `pro-order.save` et `pro-order.activity`; un test unitaire vérifie la reprise atomique d’un dépôt sans duplication. L’E2E vérifie les deux POST, la relecture paginée D1, le nouvel identifiant, la révision attendue et l’absence de doublons. Shell pro : cache `lugdurum-cache-v3-pro-orders-v5`, JS/CSS versionnés.
+- Fondations #410 (`47991053434`) réussies : **444/444** tests, génération déterministe du schéma, health HTTP 200 / `development` / Worker API `.44` / D1 `0008`. Vente rapide #558 et simulation Apps Script #516 réussies.
+- Navigateur #539 (`47991053416`) en cours; le run .57 #537 avait réussi 344/345 au premier passage, avec un timeout isolé du contrôleur service worker dans le test préexistant des portraits WebKit hors ligne. Une relance ciblée est en cours.
+- Smoke #293 réussi uniquement par saut faute de secrets d’auth synthétique. Aucun login live, write D1, déploiement, import, paiement, mutation Sheets, Apps Script ou production n’est démontré ou effectué.
+- Reprise : attendre les deux résultats navigateur, corriger uniquement les échecs reproductibles, actualiser le checkpoint et continuer les domaines partiels, d’abord documents/facturation et administration des référentiels. Garder les gates fermés; rollback/tombstone/nettoyage du lot synthétique restent à prouver avant import source.
