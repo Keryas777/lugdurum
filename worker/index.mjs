@@ -4,7 +4,7 @@ import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
 import { readDashboardSummary, readDashboardDetails } from "./dashboard-summary.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.44";
+const API_VERSION = "lugdurum-api-v3-dev.45";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -118,10 +118,33 @@ function allowedOrigins(env) {
     .filter(Boolean);
 }
 
+function isAllowedOrigin(origin, env) {
+  const configured = allowedOrigins(env);
+  if (configured.includes(origin)) return true;
+
+  let parsedOrigin;
+  try { parsedOrigin = new URL(origin); }
+  catch { return false; }
+  if (parsedOrigin.protocol !== "https:" || parsedOrigin.username || parsedOrigin.password ||
+    parsedOrigin.port || parsedOrigin.pathname !== "/" || parsedOrigin.search || parsedOrigin.hash) {
+    return false;
+  }
+
+  return configured.some((candidate) => {
+    const wildcard = candidate.match(/^https:\/\/\*\.([a-z0-9.-]+)$/i);
+    if (!wildcard) return false;
+    const suffix = "." + wildcard[1].toLowerCase();
+    const hostname = parsedOrigin.hostname.toLowerCase();
+    if (!hostname.endsWith(suffix)) return false;
+    const label = hostname.slice(0, -suffix.length);
+    return /^[a-z0-9-]+$/.test(label);
+  });
+}
+
 function withCors(request, env, response) {
   const origin = request.headers.get("Origin");
   if (!origin) return response;
-  if (!allowedOrigins(env).includes(origin)) {
+  if (!isAllowedOrigin(origin, env)) {
     return json({ ok: false, error: "origin_not_allowed" }, 403, { "vary": "Origin" });
   }
   const headers = new Headers(response.headers);

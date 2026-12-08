@@ -1996,24 +1996,46 @@ test('core-data requires an active D1 user whose role matches the signed identit
   assert.equal((await response.json()).error, 'user_not_authorized');
 });
 
-test('CORS only reflects an explicitly configured origin', async () => {
-  const accepted = await handleRequest(new Request('https://dev.example/api/v3/health', {
-    headers: { Origin: 'https://lugdurum-test.example' }
-  }), {
+test('CORS reflects only exact origins and one-label Pages preview subdomains', async () => {
+  const env = {
     DB: { prepare: (sql) => ({ first: async () => sql.includes('schema_versions')
       ? { version: '0001' } : { ready: 1 } }) },
-    CORS_ORIGINS: 'https://lugdurum-test.example'
-  });
+    CORS_ORIGINS: [
+      'https://lugdurum-test.example',
+      'https://lugdurum-v3-preprod.pages.dev',
+      'https://*.lugdurum-v3-preprod.pages.dev'
+    ].join(',')
+  };
+
+  const accepted = await handleRequest(new Request('https://dev.example/api/v3/health', {
+    headers: { Origin: 'https://lugdurum-test.example' }
+  }), env);
   assert.equal(accepted.headers.get('access-control-allow-origin'), 'https://lugdurum-test.example');
 
-  const rejected = await handleRequest(new Request('https://dev.example/api/v3/health', {
-    headers: { Origin: 'https://unrelated.example' }
-  }), {
-    DB: { prepare: () => ({ first: async () => ({ version: '0001' }) }) },
-    CORS_ORIGINS: 'https://lugdurum-test.example'
-  });
-  assert.equal(rejected.status, 403);
-  assert.equal((await rejected.json()).error, 'origin_not_allowed');
+  for (const origin of [
+    'https://lugdurum-v3-preprod.pages.dev',
+    'https://v3-preprod.lugdurum-v3-preprod.pages.dev',
+    'https://a1b2c3d4.lugdurum-v3-preprod.pages.dev'
+  ]) {
+    const preflight = await handleRequest(new Request('https://dev.example/api/v3/health', {
+      method: 'OPTIONS',
+      headers: { Origin: origin, 'Access-Control-Request-Method': 'POST' }
+    }), env);
+    assert.equal(preflight.status, 204, origin);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), origin);
+  }
+
+  for (const origin of [
+    'https://lugdurum-v3-preprod.pages.dev.evil.example',
+    'https://nested.a1b2c3d4.lugdurum-v3-preprod.pages.dev',
+    'http://a1b2c3d4.lugdurum-v3-preprod.pages.dev'
+  ]) {
+    const rejected = await handleRequest(new Request('https://dev.example/api/v3/health', {
+      headers: { Origin: origin }
+    }), env);
+    assert.equal(rejected.status, 403, origin);
+    assert.equal((await rejected.json()).error, 'origin_not_allowed');
+  }
 });
 
 test('sale write route stays disabled unless the isolated development gate is enabled', async () => {
