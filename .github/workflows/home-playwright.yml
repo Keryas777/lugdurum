@@ -28,6 +28,13 @@ jobs:
       - run: npm ci
       - name: Installer les navigateurs
         run: npx playwright install --with-deps chromium webkit
+      - name: Valider le lien évènement V3 → préparation du stock
+        run: >-
+          npx playwright test
+          tests/e2e/event-plans-v3.spec.cjs
+          tests/e2e/stock-preparation-v3.spec.cjs
+          --workers=1
+          --reporter=line
       - name: Reproduire un quota localStorage réel sur WebKit iPhone
         run: >-
           npx playwright test tests/e2e/sales-storage-quota.spec.cjs
