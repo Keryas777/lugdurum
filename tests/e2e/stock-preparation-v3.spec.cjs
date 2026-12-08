@@ -147,6 +147,38 @@ test('le lien depuis un évènement présélectionne toutes ses journées libres
   expect(calls.filter(call => call.method === 'POST').map(call => call.pathname)).toEqual(['/api/v3/auth/login']);
 });
 
+test('un évènement en attente IndexedDB reste visible après une lecture Worker en ligne', async ({ page }) => {
+  const { calls } = await mockWorker(page, { kind: 'create' });
+  await page.goto('inscriptions-evenements.html?backend=v3');
+  await page.evaluate(async () => {
+    const storage = window.LugdurumStorageV3.create();
+    await storage.putEntities({
+      missions_vente: [{
+        mission_id: 'TEST_EVENT_LOCAL_PENDING', nom: 'Salon local en attente',
+        statut: 'CONFIRME', _server_revision: 0, _v3_sync_state: 'pending'
+      }],
+      journees_vente: [{
+        journee_id: 'TEST_DAY_LOCAL_PENDING', mission_id: 'TEST_EVENT_LOCAL_PENDING',
+        date: '2026-12-14', statut: 'prevu', stock_mission_id: '',
+        _server_revision: 0, _v3_sync_state: 'pending'
+      }]
+    }, { preserveExisting: true });
+  });
+
+  await openStockPrep(page, '&event_mission_id=TEST_EVENT_LOCAL_PENDING');
+  await expect(page.locator('[data-v3-stock-day="TEST_DAY_LOCAL_PENDING"]')).toBeChecked();
+  const saved = await page.evaluate(async () => {
+    const storage = window.LugdurumStorageV3.create();
+    return {
+      event: await storage.get('missions_vente', 'TEST_EVENT_LOCAL_PENDING'),
+      day: await storage.get('journees_vente', 'TEST_DAY_LOCAL_PENDING')
+    };
+  });
+  expect(saved.event._v3_sync_state).toBe('pending');
+  expect(saved.day._v3_sync_state).toBe('pending');
+  expect(calls.filter(call => call.method === 'POST').map(call => call.pathname)).toEqual(['/api/v3/auth/login']);
+});
+
 test('préparation V3 crée une mission partagée multi-évènements dans IndexedDB sans POST métier', async ({ page }) => {
   const { calls } = await mockWorker(page, { kind: 'create' });
   await openStockPrep(page, '&journee_id=TEST_DAY_STOCK_A');

@@ -119,6 +119,18 @@
     state.events = cache.events || [];
     state.movements = cache.movements || [];
   };
+  const mergePendingRows = (remoteRows, localRows, keyField) => {
+    const merged = new Map();
+    (remoteRows || []).forEach((row) => {
+      const key = String(row?.[keyField] || "").trim();
+      if (key) merged.set(key, row);
+    });
+    (localRows || []).filter((row) => row?._v3_sync_state === "pending").forEach((row) => {
+      const key = String(row?.[keyField] || "").trim();
+      if (key) merged.set(key, row);
+    });
+    return [...merged.values()];
+  };
   const readRemote = async () => {
     const definitions = [
       ["catalogue", "catalogue"], ["missionsStock", "missions_stock"],
@@ -128,9 +140,13 @@
     const values = await Promise.all(definitions.map(([key]) => fetchTable(key)));
     const rowsByStore = Object.fromEntries(definitions.map(([key, store], index) => [store, values[index]]));
     await state.storage.putEntities(rowsByStore, { preservePending: true });
+    const cached = await readCache();
     return {
-      catalogue: rowsByStore.catalogue, missionsStock: rowsByStore.missions_stock,
-      days: rowsByStore.journees_vente, events: rowsByStore.missions_vente, movements: rowsByStore.mouvements_stock
+      catalogue: rowsByStore.catalogue,
+      missionsStock: mergePendingRows(rowsByStore.missions_stock, cached.missionsStock, "mission_id"),
+      days: mergePendingRows(rowsByStore.journees_vente, cached.days, "journee_id"),
+      events: mergePendingRows(rowsByStore.missions_vente, cached.events, "mission_id"),
+      movements: mergePendingRows(rowsByStore.mouvements_stock, cached.movements, "mouvement_stock_id")
     };
   };
   const getOpenMissions = () => state.missionsStock.filter((row) => !isClosed(row))
