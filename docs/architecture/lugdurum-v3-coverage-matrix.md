@@ -1,3 +1,10 @@
+## Checkpoint vérifié — 8 décembre 2026
+
+- Code SHA navigateur `1c4ad22b13f601f1ea606b8aecfe898346bfcaa2`; PR #78 reste brouillon/non fusionnée.
+- Suite #556 `48013542862` : **357/357**; évènement→stock **45/45**, quota iPhone **1/1**, offline **5/5**, reprise de file **5/5**. Foundation #426 : **449/449**, health Worker .44 / D1 `0008`.
+- Pages `lugdurum-v3-preprod` n’a aucun déploiement. Direct Upload est suspendu après refus automatique de scripts contenant des données internes de vendeurs (identifiants/noms, rôles/capacités, objectifs commerciaux). Aucun manifeste n’a été soumis. Cloudflare Access renvoie `403 access.api.error.not_enabled`.
+- Statut de préproduction : **bloquée avant publication** jusqu’à activation d’Access sur l’origine preview ou production d’un bundle V3 assaini et vérifié. Ne pas publier les fichiers refusés tels quels.
+
 ## Checkpoint réel de la préproduction — 8 décembre 2026
 
 PR #78 reste en brouillon. Worker .44 et D1 `0008` sont présents; Foundation #423 passe **449/449**. Navigateur #552 : **356/357**, avec un unique `ERR_ABORTED` de `page.reload()` sur Chromium Android au premier contrôle du service worker du dashboard; correction de test dans `cb1f887c16e308bb71279eedf436c2ac3b636fea`, résultat suivant à confirmer.
