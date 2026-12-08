@@ -2,7 +2,7 @@
 
 ## Reprise autonome — checkpoint actuel
 
-Checkpoint du lot .56 vérifié le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. Dernier commit fonctionnel : `ccd756d4e6fe02489a7e6724203d11a7b4c1ac0d`. Run navigateur #534 (`47985423802`) vert : évènement-stock **45/45**, quota WebKit **1/1**, offline **5/5**, reprise de file **5/5**, suite complète **342/342** sur WebKit iPhone, Chromium Android et desktop. Run fondations #405 (`47985423847`) : **441/441** tests et health HTTP 200 / `development` / API `.44` / D1 `0008`. Le lot .56 n’a fait aucune écriture D1 ni aucun déploiement.
+Checkpoint du lot .57.1 vérifié le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. Dernier commit de code : `a3214259ecaaa82967d72626379150b3261bd236`. Run navigateur #537 (`47989523551`) : premier passage **344/345**; seul échec, délai intermittent dans le test préexistant des portraits hors ligne sur WebKit iPhone. Relance ciblée du job échoué en cours. Run fondations #408 (`47989523557`) : **443/443** tests; health HTTP 200 / `development` / API `.44` / D1 `0008`. Le correctif de disponibilité du bouton de reprise a aussi passé les contrôles de vente rapide #556 et Apps Script #514.
 
 ### Préproduction vérifiée
 
@@ -165,3 +165,13 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 - Le shell Commandes passe à `lugdurum-cache-v3-pro-orders-v3`; les URL CSS/JS sont versionnées. Test unitaire/fondations **441/441**; navigateur #534 (`47985423802`) **342/342**, dont le conflit de révision exécuté sur WebKit iPhone, Chromium Android et desktop.
 - Vente rapide #553 (`47985423863`) et simulation Apps Script #511 (`47985423789`) réussies. Smoke #288 (`47985423823`) sauté faute de secrets de connexion synthétique; il ne prouve pas d’authentification live.
 - Suite : ajouter un parcours d’arbitrage explicite pour le conflit de révision client des commandes pro, puis poursuivre les domaines incomplets de la matrice. Les gates restent fermés.
+
+
+## Lot .57/.57.1 — arbitrage du conflit client des commandes pro (8 décembre 2026)
+
+- Commit fonctionnel initial : `e9869fabc49706b32b2e70af321b752e19567d17`; correction UI/E2E : `a3214259ecaaa82967d72626379150b3261bd236`.
+- Sur `pro_order_client_revision_conflict`, l’administrateur peut relire la révision client complète dans D1, puis reprendre la commande explicitement. La reprise vérifie l’absence de changements locaux du client, met à jour son cache IndexedDB, archive l’ancienne opération en `superseded`, et crée atomiquement une nouvelle opération avec une clé d’idempotence et une révision attendue distinctes. Une seule tentative Worker est déclenchée après ce choix.
+- Le shell pro passe à `lugdurum-cache-v3-pro-orders-v4`. E2E ajouté sur WebKit iPhone, Chromium Android et desktop. Le run #537 a réussi les parcours événement/stock **45/45**, quota WebKit **1/1**, scénarios offline/reprise de file **5/5 + 5/5**, et **344/345** tests de suite; l’unique échec était un timeout d’attente du contrôleur dans le test préexistant des portraits hors ligne sur WebKit. La relance ciblée du job est en cours.
+- Fondations #408 : **443/443**; health Worker HTTP 200, `development`, API `.44`, D1 `0008`. Vente rapide #556 et Apps Script #514 réussis. Smoke #291 sauté car les secrets de connexion synthétique ne sont pas configurés; aucune authentification live n’est prouvée.
+- Aucun write métier D1, déploiement, import source, paiement, modification Sheets, Apps Script ou production n’a eu lieu.
+- Suite : arbitrage explicite équivalent sur les conflits des activités de dépôt pro; garder les gates fermés et ne pas relancer l’import tant que rollback/tombstone/nettoyage synthétiques n’ont pas été prouvés.

@@ -875,3 +875,10 @@ Après la création locale d’un évènement accepté, la page `inscriptions-ev
 
 La lecture ne poste aucune écriture. L’utilisateur peut ajuster la sélection et associer ces journées à une mission de stock multi-évènement; la synchronisation demeure une opération distincte, en file IndexedDB et soumise aux gates Worker. E2E : 30/30 sur WebKit iPhone, Chromium Android et desktop dans le run `47958498698`.
 
+
+
+## Arbitrage des conflits de révision client — commandes professionnelles (.57)
+
+Lorsqu’une synchronisation `pro-order.save` renvoie `409 pro_order_client_revision_conflict`, l’opération passe en état `conflict`. Le client peut ensuite être relu explicitement par `GET /api/v3/core-data?tables=clients&include_revisions=1` (pagination incluse). La résolution vérifie que la révision D1 est entière et supérieure à la révision de l’opération, et qu’aucune modification client locale n’est pendante.
+
+L’arbitrage IndexedDB met à jour le cache client, marque l’ancienne opération `superseded`, puis ajoute dans la même transaction une nouvelle opération `pro-order.save` avec un nouvel `operation_id`/clé d’idempotence et `expected_revisions.client` actualisée. Commande, document et lignes conservent leurs identifiants. Le Worker ne reçoit une tentative unique qu’après le choix explicite de l’administrateur. Un autre 409 reste un conflit; aucun retry automatique n’est fait. Le même contrat doit être porté sur `pro-order.activity` avant d’exposer son bouton de reprise.
