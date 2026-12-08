@@ -1,5 +1,5 @@
 /*
-  Lugdurum Service Worker V23_V3_FIELD_SHELLS
+  Lugdurum Service Worker V24_V3_DASHBOARD_OFFLINE
 
   - Les shells de clôture, clients, commandes professionnelles, préparation du stock et inscriptions V3 sont versionnés, préchargés et servis réseau d’abord,
     avec le dernier fichier valide en secours hors ligne.
@@ -49,6 +49,21 @@ const V3_CLIENTS_SHELL_PATHS = [
 
 const V3_PRO_ORDERS_CACHE_PREFIX = "lugdurum-cache-v3-pro-orders-";
 const V3_PRO_ORDERS_CACHE_NAME = "lugdurum-cache-v3-pro-orders-v2";
+const V3_DASHBOARD_CACHE_PREFIX = "lugdurum-cache-v3-dashboard-";
+const V3_DASHBOARD_CACHE_NAME = "lugdurum-cache-v3-dashboard-v1";
+const V3_DASHBOARD_SHELL_PATHS = [
+  "dashboard-v3.html",
+  "style.css",
+  "dashboard.css",
+  "dashboard-v3.css",
+  "manifest.webmanifest",
+  "assets/icons/icon-180.png",
+  "lugdurum-storage-v3.js",
+  "lugdurum-v3-auth.js",
+  "dashboard-v3.js",
+  "pwa.js"
+];
+
 const V3_SALES_CACHE_PREFIX = "lugdurum-cache-v3-sales-";
 const V3_SALES_CACHE_NAME = "lugdurum-cache-v3-sales-v1";
 const V3_SALES_SHELL_PATHS = [
@@ -171,7 +186,8 @@ const getV3ShellConfig = (url) => {
     { cacheName: V3_STOCK_PREP_CACHE_NAME, paths: V3_STOCK_PREP_SHELL_PATHS },
     { cacheName: V3_EVENTS_CACHE_NAME, paths: V3_EVENTS_SHELL_PATHS },
     { cacheName: V3_SALES_CACHE_NAME, paths: V3_SALES_SHELL_PATHS },
-    { cacheName: V3_FEES_CACHE_NAME, paths: V3_FEES_SHELL_PATHS }
+    { cacheName: V3_FEES_CACHE_NAME, paths: V3_FEES_SHELL_PATHS },
+    { cacheName: V3_DASHBOARD_CACHE_NAME, paths: V3_DASHBOARD_SHELL_PATHS }
   ];
   return shells.find((shell) => shell.paths.some(
     (path) => url.pathname === new URL(path, self.registration.scope).pathname
@@ -231,6 +247,14 @@ const cacheV3EventsShell = async () => {
   await cache.addAll(requests);
 };
 
+const cacheV3DashboardShell = async () => {
+  const cache = await caches.open(V3_DASHBOARD_CACHE_NAME);
+  const requests = V3_DASHBOARD_SHELL_PATHS.map(
+    (path) => new Request(new URL(path, self.registration.scope).href, { cache: "reload" })
+  );
+  await cache.addAll(requests);
+};
+
 const cacheV3SalesShell = async () => {
   const cache = await caches.open(V3_SALES_CACHE_NAME);
   const requests = V3_SALES_SHELL_PATHS.map(
@@ -268,7 +292,7 @@ self.addEventListener("install", (event) => {
   self.skipWaiting();
 
   event.waitUntil(
-    Promise.all([cacheV3ClosureShell(), cacheV3ClientsShell(), cacheV3ProOrdersShell(), cacheV3ProductionShell(), cacheV3StockPreparationShell(), cacheV3EventsShell(), cacheV3SalesShell(), cacheV3FeesShell(), cacheAvatars()])
+    Promise.all([cacheV3ClosureShell(), cacheV3ClientsShell(), cacheV3ProOrdersShell(), cacheV3ProductionShell(), cacheV3StockPreparationShell(), cacheV3EventsShell(), cacheV3SalesShell(), cacheV3FeesShell(), cacheV3DashboardShell(), cacheAvatars()])
   );
 });
 
@@ -287,7 +311,8 @@ self.addEventListener("activate", (event) => {
               (key.startsWith(V3_STOCK_PREP_CACHE_PREFIX) && key !== V3_STOCK_PREP_CACHE_NAME) ||
               (key.startsWith(V3_EVENTS_CACHE_PREFIX) && key !== V3_EVENTS_CACHE_NAME) ||
               (key.startsWith(V3_SALES_CACHE_PREFIX) && key !== V3_SALES_CACHE_NAME) ||
-              (key.startsWith(V3_FEES_CACHE_PREFIX) && key !== V3_FEES_CACHE_NAME)
+              (key.startsWith(V3_FEES_CACHE_PREFIX) && key !== V3_FEES_CACHE_NAME) ||
+              (key.startsWith(V3_DASHBOARD_CACHE_PREFIX) && key !== V3_DASHBOARD_CACHE_NAME)
             )
             .map((key) => caches.delete(key))
         )
