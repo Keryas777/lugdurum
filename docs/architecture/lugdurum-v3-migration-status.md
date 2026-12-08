@@ -2,8 +2,7 @@
 
 ## Reprise autonome — checkpoint actuel
 
-Dernier code métier .60 : `43fda3668fa58b786fa428a997e3a8ba43486520`; correctif de test préparé depuis `7e05f973d068f5dd03ed861758b80115b1e0c503`. Run navigateur #545 (`47995671383`) : **347/357**; #546 (`47997727463`) : **354/357**; #547 (`47999817582`) : **356/357**; #548 (`48002041978`) : **356/357**. L’unique échec reste le test offline des documents pro sur WebKit iPhone, désormais dès l’affichage de la liste après connexion; les 356 autres passent. Le correctif en cours conserve le shell PWA préchauffé, mais remplace la route réseau Playwright par une réponse Worker synthétique au niveau de `window.fetch`, car une page déjà contrôlée par le service worker ne laisse pas le mock réseau intercepter de manière fiable. Nouveau run navigateur #549 à suivre. Foundation #419 (`48002042192`) : **444/444** et health HTTP 200 / `development` / Worker API .44 / D1 `0008`. Vente rapide #567 et simulation Apps Script #525 réussies. Smoke #302 saute l’authentification faute de secrets synthétiques; aucun login live n’est prouvé. PR #78 reste ouverte, en brouillon et non fusionnée.
-
+Dernier code métier .60 : `43fda3668fa58b786fa428a997e3a8ba43486520`; correctif de test/documentation au HEAD `481cad5518dd8219664b32208f1094e90cefc21d`. Navigateur #549 (`48004663673`) : **357/357** tests réussis; évènement→stock **45/45**, quota WebKit **1/1**, répétition offline **5/5** et reprise de file **5/5**. Le mock Worker au niveau `window.fetch` corrige le scénario documents hors ligne WebKit tout en gardant le vrai service worker. Foundation #420 (`48004663503`) : **444/444**, health HTTP 200 / `development` / Worker API .44 / D1 `0008`. Vente rapide #567 et simulation Apps Script #525 réussies. Smoke #303 saute l’authentification faute de secrets synthétiques; aucun login live n’est prouvé. PR #78 reste ouverte, en brouillon et non fusionnée.
 
 ### Préproduction vérifiée
 
@@ -85,10 +84,10 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 ## Instructions précises de reprise
 
 1. Relire l’état réel de PR #78 et son HEAD; garder la PR ouverte, en brouillon, sans fusion ni déploiement sur le site de production.
-2. Consulter le run navigateur #549 déclenché par le mock Worker au niveau `window.fetch`; s’il échoue, lire le job/trace et corriger le scénario avant de changer le code métier.
+2. Le run navigateur #549 (`48004663673`) est validé à 357/357. Ne pas refaire ces validations; avancer sur l’hébergement Direct Upload et l’ouverture de l’origine exacte dans les gates V3.
 3. Maintenir l’isolation Cloudflare : uniquement le profil `lugdurum@gmail.com`, Worker `lugdurum-api-v3-dev`, D1 `lugdurum-v3-dev`. Le projet Pages `lugdurum-v3-preprod` existe sans déploiement; la liaison GitHub a échoué avec Cloudflare 8000011. Poursuivre par Direct Upload, publier seulement les fichiers de préproduction V3 et vérifier l’alias de branche. Ne jamais publier de fichier V2 susceptible d’appeler la production, ni déployer la branche `main`.
 4. Autoriser le nouvel hôte Pages dans les gates V3 et le CORS du Worker de développement uniquement, en conservant toutes les liaisons existantes, notamment le secret `AUTH_SECRET`. Ne pas modifier les bindings du Worker avant d’avoir confirmé une méthode qui préserve ce secret.
-5. Réutiliser les validations déjà acquises (#419 : 444/444; #548 : 356/357). Le login Worker live et le rollback/tombstone/rejeu/nettoyage de l’import synthétique restent à prouver; aucun lot Sheets ne doit être appliqué avant cela.
+5. Réutiliser les validations déjà acquises (#420 : 444/444; #549 : 357/357). Le login Worker live et le rollback/tombstone/rejeu/nettoyage de l’import synthétique restent à prouver; aucun lot Sheets ne doit être appliqué avant cela.
 6. Continuer les domaines partiels de la matrice : évènements/stock, ventes/frais/clôtures, commandes/documents, recettes/cuvées/matières et référentiels. Établir ensuite un benchmark V2/V3 reproductible et une procédure de retour arrière.
 7. Actualiser régulièrement ce journal, la matrice, le contrat API et la PR. La mise en production seule attend une validation humaine.
 
@@ -207,5 +206,13 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 - Les données sont mises en cache dans les object stores IndexedDB correspondants avec `preservePending`. Hors ligne, la page relit le cache existant; le détail inline conserve le JWT en mémoire.
 - Aucun document n’est créé, facturé ou envoyé; aucun prestataire ni POST métier n’est appelé. Les liens PDF existants sont limités aux URL HTTPS.
 - .60 restitue les informations présentes en V2 : échéance avec repli sur la date de livraison prévue, mode de paiement, prestataire et référence, HT/TVA/TTC, SKU, libellés produit, aliases historiques de quantités/prix, TVA par ligne et identifiants techniques dans un panneau repliable.
-- Run #547 : **356/357**; le seul échec est l’authentification dans le scénario hors ligne WebKit après un rechargement préalable. Le test préchauffe désormais le cache sur une page distincte, puis se connecte depuis une nouvelle page contrôlée; validation complète encore nécessaire.
+- Run #549 : **357/357**. Le test préchauffe le cache sur une page distincte, se connecte depuis une nouvelle page contrôlée, puis remplace le Worker synthétique uniquement dans `window.fetch`; le shell PWA et la reprise réellement hors ligne restent testés.
 - Le shell PWA pro v6 contient la page factures; version générale PWA v27. Aucun changement Worker, D1, Sheets, Apps Script ou Pages de production. L’hébergement V3 préproduction n’existe pas encore dans Cloudflare Lugdurum.
+
+## Lot .60.1 — test du shell documents hors ligne validé (8 décembre 2026)
+
+- HEAD de test/documentation : `481cad5518dd8219664b32208f1094e90cefc21d`; PR #78 reste ouverte et en brouillon.
+- Le run navigateur #549 (`48004663673`) passe **357/357**, dont les documents pro sous WebKit iPhone, Chromium mobile et desktop. Contrôles ciblés : évènement-stock **45/45**, quota WebKit **1/1**, scénarios offline **5/5**, reprise de file **5/5**.
+- Le mock Worker du test est limité à `window.fetch`; la préchauffe, l’auth de test, le service worker réel et le rechargement hors ligne restent couverts.
+- Aucun changement Worker, D1, Sheets, Apps Script, Pages ou site de production n’a été fait pour ce run. Le projet Pages préproduction est toujours sans déploiement.
+- Reprise immédiate : autoriser le hostname exact de préproduction dans les pages V3 et le Worker de développement, préserver `AUTH_SECRET`, publier le shell statique par Direct Upload avec les routes V2 remplacées par une page neutre, puis vérifier l’alias et l’isolation avant tout accès métier.
