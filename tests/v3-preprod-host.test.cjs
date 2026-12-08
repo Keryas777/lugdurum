@@ -72,3 +72,12 @@ test('le service worker précache la garde dans chaque shell V3', () => {
   const count = sw.split('"lugdurum-v3-preprod-host.js"').length - 1;
   assert.equal(count, 10);
 });
+
+
+test('la page neutre reste autonome et ne charge aucun script ou hôte externe', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'docs/v3-preprod-landing.html'), 'utf8');
+  assert.doesNotMatch(html, /<script\b/i);
+  assert.doesNotMatch(html, /(?:src|href)=["']https?:\/\//i);
+  assert.match(html, /background:\s*#f6f1e8/i);
+  assert.match(html, /href="\.\/index\.html\?backend=v3"/);
+});
