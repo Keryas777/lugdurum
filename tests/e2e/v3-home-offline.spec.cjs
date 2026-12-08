@@ -140,8 +140,8 @@ test('accueil V3 reprend journée et objectif depuis IndexedDB sans appeler le W
   await expect(page.locator('#v3AuthSession')).toContainText('Mode hors ligne : Admin local (administrateur)');
   await expect(page.locator('.mainContent')).toBeVisible();
   await expect(page.locator('#missionTitle')).toContainText('Marché en cache');
-  await expect(page.locator('#todayRevenue')).toContainText(/126\\s*€/);
-  await expect(page.locator('#collectiveGoalAmount')).toContainText('1\\u202f589,54');
+  await expect(page.locator('#todayRevenue')).toContainText(/126\s*€/);
+  await expect(page.locator('#collectiveGoalAmount')).toContainText('1\u202f589,54');
   await expect(page.locator('.lugdurumDataStateBadgeText')).toContainText('cache IndexedDB');
   expect(workerRequests).toEqual([]);
 });
