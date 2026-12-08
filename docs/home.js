@@ -1334,14 +1334,24 @@
         pendingTransactionIds: new Set()
       }
     );
-    if (!compacted || typeof compacted !== "object") return false;
+    // Le Worker borne déjà le contexte de l’accueil. Si l’optimiseur refuse
+    // une réponse pourtant exploitable, garder cette projection V3 telle quelle
+    // plutôt que de faire dépendre le cache de l’état localStorage V2.
+    const snapshotPayload = compacted && typeof compacted === "object"
+      ? compacted
+      : state.lastHomePayload;
+    if (!snapshotPayload || typeof snapshotPayload !== "object") return false;
+    let serializedPayload = "";
+    try { serializedPayload = JSON.stringify(snapshotPayload); }
+    catch { return false; }
+    if (serializedPayload.length > 1024 * 1024) return false;
     try {
       const storage = storageApi.create();
       await storage.putMeta(getV3HomeSnapshotKey(CURRENT_USER.user_id), {
         user_id: CURRENT_USER.user_id,
         day_id: getV3HomeDayId(),
         saved_at: new Date().toISOString(),
-        payload: compacted
+        payload: JSON.parse(serializedPayload)
       });
       return true;
     } catch (error) {
