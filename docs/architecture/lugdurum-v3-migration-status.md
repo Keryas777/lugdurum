@@ -2,7 +2,7 @@
 
 ## Reprise autonome — checkpoint actuel
 
-Checkpoint du lot .58 vérifié le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. Dernier commit de code : `5b0d0c15264f232b348b998763b1d301fe79427c`. Run navigateur #537 (`47989523551`) : premier passage **344/345**, relance ciblée réussie **345/345** sur les trois moteurs; parcours événement/stock **45/45**, quota **1/1**, offline/file **5/5 + 5/5**. Foundation #410 (`47991053434`) : **444/444** tests; health HTTP 200 / `development` / API `.44` / D1 `0008`. Navigateur du lot .58 #539 (`47991053416`) encore en cours.
+Checkpoint du lot .58.1 vérifié le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. Dernier commit de code : `8eb49db24f51628aaeff726ca790375c1888559b`; dernier checkpoint documentaire : `ca56aa110d0385b413a1847d924eb0f4b6c85ac3`. Run navigateur #537 (`47989523551`) : premier passage **344/345**, relance ciblée réussie **345/345** sur les trois moteurs; parcours événement/stock **45/45**, quota **1/1**, offline/file **5/5 + 5/5**. Foundation #410 (`47991053434`) : **444/444** tests; health HTTP 200 / `development` / API `.44` / D1 `0008`. Le run navigateur .58 #539 (`47991053416`) a fini à **345/348** : le nouveau test de reprise était désactivé dans le rendu de fin de formulaire sur les trois moteurs. Correction .58.1 engagée; navigateur #542 (`47992393597`) en cours.
 
 ### Préproduction vérifiée
 
@@ -186,3 +186,11 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 - Navigateur #539 (`47991053416`) en cours; le run .57 #537 avait réussi 344/345 au premier passage; la relance ciblée #537 a réussi **345/345** sur WebKit iPhone, Chromium Android et desktop, dont le test de portraits hors ligne.
 - Smoke #293 réussi uniquement par saut faute de secrets d’auth synthétique. Aucun login live, write D1, déploiement, import, paiement, mutation Sheets, Apps Script ou production n’est démontré ou effectué.
 - Reprise : attendre les deux résultats navigateur, corriger uniquement les échecs reproductibles, actualiser le checkpoint et continuer les domaines partiels, d’abord documents/facturation et administration des référentiels. Garder les gates fermés; rollback/tombstone/nettoyage du lot synthétique restent à prouver avant import source.
+
+
+## Lot .58.1 — réactivation du bouton de reprise dépôt (8 décembre 2026)
+
+- Le run #539 a confirmé **345/348**; les trois échecs identiques provenaient du bouton de résolution de conflit rendu pendant que le formulaire était occupé, puis resté désactivé après le retour du 409.
+- Le `finally` du formulaire rend maintenant à nouveau la carte des opérations après la remise à zéro de `state.busy`. L’E2E vérifie le bouton activé et l’absence du retry générique sur un conflit de révision.
+- Commit de correction : `8eb49db24f51628aaeff726ca790375c1888559b`. Nouveau navigateur #542 en cours; foundation #413, vente rapide #561 et Apps Script #519 en cours. Aucun changement D1, Worker, Sheets, Apps Script ou production.
+- Suite : confirmer la reprise des E2E .58.1; poursuivre ensuite l’aperçu V3 en lecture/cache des factures professionnelles, sans génération ni envoi de document.

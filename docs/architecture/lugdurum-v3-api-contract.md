@@ -889,3 +889,8 @@ L’arbitrage IndexedDB met à jour le cache client, marque l’ancienne opérat
 Le traitement du conflit `409 pro_order_client_revision_conflict` s’applique aussi aux opérations `pro-order.activity` envoyées vers `POST /api/v3/sync/pro-order-activities`. Une réponse 409 reste en état `conflict`; le bouton générique de retry est masqué pour tous les conflits. Seul le conflit de révision client propose « Relire le client dans D1 et reprendre ».
 
 Après cette action explicite, le client est relu via `GET /api/v3/core-data?tables=clients&include_revisions=1`, avec pagination. La révision doit avoir avancé et le client local ne doit pas porter de modifications en attente. Dans une transaction IndexedDB, l’ancienne opération `pro-order.activity` passe à `superseded`, le cache reçoit la version D1 et une nouvelle opération reçoit un identifiant d’idempotence distinct et la révision client actuelle. Les identifiants de commande, lignes et document ne changent pas. Le Worker ne reçoit qu’une tentative ponctuelle après validation utilisateur; tout nouveau conflit demeure explicite. Les gates Worker et D1 restent fermés.
+
+
+## Correction UI dépôt — activation après retour 409 (.58.1)
+
+Après la réponse de conflit, l’interface ne permet l’arbitrage qu’une fois l’opération initiale terminée et `state.busy` remis à faux. Le rendu est rafraîchi dans le `finally` du formulaire; il n’y a toujours aucun retry automatique. L’E2E vérifie le bouton actif et l’absence du retry générique.
