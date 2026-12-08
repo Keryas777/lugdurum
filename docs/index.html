@@ -41,6 +41,7 @@
 .v3HomeAuthPanel .v3AuthForm label { display:grid; gap:6px; font-weight:700; }
 .v3HomeAuthPanel .v3AuthForm input { width:100%; min-height:48px; padding:12px; border:1px solid #c7b79e; border-radius:10px; background:#fff; color:#1f1b16; font:inherit; }
 .v3HomeAuthPanel .v3AuthForm button,.v3HomeAuthPanel .v3AuthLogout { min-height:48px; padding:12px 16px; border:0; border-radius:10px; background:#8a5a2b; color:#fff; font:inherit; font-weight:800; }
+.v3HomeAuthPanel .v3AuthOffline { min-height:48px; padding:12px 16px; border:1px solid #c7b79e; border-radius:10px; background:#eee4d3; color:#1f1b16; font:inherit; font-weight:800; }
 .v3HomeAuthPanel .v3AuthLogout { background:#eee4d3; color:#1f1b16; }
 .v3HomeAuthPanel .v3AuthStatus { min-height:1.5em; margin:0; }
 .v3HomeAuthPanel .v3AuthStatus.isError { color:#9b3f2a; }
@@ -76,9 +77,9 @@ html.v3-home-preview.v3-home-auth-ready .v3PreviewLogout { display:inline-flex; 
     <script src="./lugdurum-storage-v3.js?v=1" defer></script>
     <script src="./lugdurum-sync-v3.js?v=1" defer></script>
     <script src="./lugdurum-v3-auth.js?v=2" defer></script>
-    <script src="./collective-goal.js?v=3" defer></script>
-    <script src="./home.js?v=49" defer></script>
-    <script src="./pwa.js?v=16" defer></script>
+    <script src="./collective-goal.js?v=4" defer></script>
+    <script src="./home.js?v=50" defer></script>
+    <script src="./pwa.js?v=17" defer></script>
   </head>
 
   <body class="page-home">
@@ -124,7 +125,7 @@ html.v3-home-preview.v3-home-auth-ready .v3PreviewLogout { display:inline-flex; 
             <h2 id="v3AuthTitle">Connexion V3</h2>
           </div>
         </div>
-        <p class="v3AuthIntro">Cet aperçu lit l’accueil et l’objectif collectif depuis le Worker de développement. Les données restent en mémoire pendant cette page; le mode hors ligne et les actions métier ne sont pas encore activés dans cet aperçu.</p>
+        <p class="v3AuthIntro">L’accueil et l’objectif collectif sont lus depuis le Worker de développement. Après une lecture en ligne, un résumé est conservé dans IndexedDB pour permettre la consultation hors ligne sur cet appareil. Les actions métier restent en lecture seule.</p>
         <form id="v3AuthForm" class="v3AuthForm">
           <label>
             <span>Identifiant utilisateur</span>
@@ -136,6 +137,7 @@ html.v3-home-preview.v3-home-auth-ready .v3PreviewLogout { display:inline-flex; 
           </label>
           <button id="v3AuthSubmit" type="submit">Se connecter au Worker</button>
         </form>
+        <button id="v3AuthOffline" class="v3AuthOffline" type="button" hidden>Reprendre le cache hors ligne</button>
         <p id="v3AuthSession" class="v3AuthSession" hidden></p>
         <button id="v3AuthLogout" class="v3AuthLogout" type="button" hidden>Fermer la session</button>
         <p id="v3AuthStatus" class="v3AuthStatus" role="status" aria-live="polite"></p>
