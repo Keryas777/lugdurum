@@ -28,6 +28,10 @@ jobs:
       - run: npm ci
       - name: Installer les navigateurs
         run: npx playwright install --with-deps chromium webkit
+      - name: Construire le paquet de préproduction V3
+        run: npm run build:v3:preprod
+      - name: Vérifier la PWA V3 mobile et desktop hors ligne
+        run: npx playwright test --config playwright.v3-package.config.cjs
       - name: Valider le lien évènement V3 → préparation du stock
         run: >-
           npx playwright test

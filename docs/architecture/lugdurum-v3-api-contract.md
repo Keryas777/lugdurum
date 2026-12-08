@@ -73,9 +73,11 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 
 ### Préproduction vérifiée — 8 décembre 2026
 
-Le Worker `lugdurum-api-v3-dev` du compte Cloudflare Lugdurum est en API `.44` à 100 % sur le déploiement `47fc63a1-8a5a-4e10-a8e1-52ac424c3bef`. Le run fondations #418 (`47999817510`) vérifie HTTP 200, environnement `development`, API `.44`, schéma D1 `0008` et base prête. Profil confirmé : `lugdurum@gmail.com`. La seule valeur de secret listée est `AUTH_SECRET`; les gates d’import, vente, métier et paiement restent absents.
+Le Worker `lugdurum-api-v3-dev` du compte Cloudflare Lugdurum répond en API `.44` à 100 % sur le déploiement `47fc63a1-8a5a-4e10-a8e1-52ac424c3bef`. D1 est au schéma `0008`; le health du Worker confirme `development` et `database=ready`. La source de la PR #78 attend désormais `.45`; le workflow de santé échoue tant que la différence n'est pas résolue par un déploiement contrôlé. La connexion Cloudflare est celle de `lugdurum@gmail.com`. La seule valeur de secret listée est `AUTH_SECRET`; les gates d’import, vente, métier et paiement restent absents.
 
-Une lecture seule de la liste des projets Pages du compte Lugdurum ne trouve aucun projet. Le Worker API est disponible en préproduction; l’interface V3 demeure locale tant qu’une origine statique de préproduction isolée n’est pas créée.
+Le projet Pages `lugdurum-v3-preprod` existe, mais sa liste de déploiements est vide. Zero Trust Access protège la racine `lugdurum-v3-preprod.pages.dev` et le wildcard `*.lugdurum-v3-preprod.pages.dev` par OTP e-mail; l'accès anonyme a été redirigé vers le challenge. L'accès authentifié et les ressources statiques restent à vérifier après un déploiement protégé.
+
+Le paquet statique V3 est construit séparément par `npm run build:v3:preprod`. Il copie une liste blanche de modules V3 dédiés, remplace le service worker par une shell isolée et utilise un accueil neutre; les scripts V2 de l’accueil, des inscriptions et des frais ne sont pas publiés. Le scan local vérifie les identifiants/noms/objectifs internes, les références de fichiers et la reproductibilité du build. Les onze parcours inclus ne signifient pas que tous les parcours V2 ont été transposés.
 
 L’import réel Sheets n’a pas commencé. Le préflight lecture seule du 7 décembre prépare 3 287 lignes en 75 lots; aucune donnée source n’a été écrite dans D1. Le lot synthétique `TEST_V3_IMPORT_20261207` reste à annuler après diagnostic.
 ### Synchronisation d'un client — lot .42

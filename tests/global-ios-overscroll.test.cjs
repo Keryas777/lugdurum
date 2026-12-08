@@ -21,8 +21,8 @@ test("Toutes les pages HTML utilisent le correctif anti-rebond", () => {
   let shared = 0;
   for (const name of pages) {
     const html = fs.readFileSync(path.join(docs, name), "utf8");
-    // Les fragments et la page statique neutre de préproduction ne font pas partie du shell métier.
-    if (name === "v3-preprod-landing.html" || !/<!doctype html/i.test(html)) continue;
+    // Les fragments et les pages statiques neutres de préproduction ont leur propre shell.
+    if (["v3-preprod-landing.html", "v3-preprod-hub.html"].includes(name) || !/<!doctype html/i.test(html)) continue;
     if (name === "diagnostic-sync.html") {
       assert.match(html, /href="\.\/diagnostic-sync\.css\?v=6"/);
     } else if (name === "api-test.html") {

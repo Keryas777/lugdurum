@@ -1,10 +1,19 @@
-## Checkpoint courant — 8 décembre 2026 — sécurité préproduction
+## État de couverture — 8 décembre 2026 — PR #78
 
-- PR #78 est ouverte en brouillon/non fusionnée, HEAD `ea8a3b35d40707faabb1b59e71879f73ea20cc11`; 449/449 fondations et 357/357 navigateurs déjà validés. Cinq workflows du SHA sont verts; aucun login live n'est prouvé.
-- Cloudflare Access est configuré par deux applications exactes: racine `lugdurum-v3-preprod.pages.dev` et motif de previews `*.lugdurum-v3-preprod.pages.dev`. OTP e-mail, liste Allow limitée à `lugdurum@gmail.com` et `deliriousfan7@gmail.com`, session 8 h; aucune autre méthode IdP autorisée par les applications.
-- Le challenge anonyme a été observé sur racine, alias `v3-preprod` et un sous-domaine de preview. Le projet reste sans déploiement; aucune donnée interne n'est publiée. L'authentification après OTP, les fichiers statiques et le service Worker restent à vérifier.
-- Le compte Cloudflare ne donne pas Billing Read/Write au connecteur (403); aucune facturation n'a été modifiée. Les limites Free officielles sont consignées dans le journal. Aucune alerte gratuite à 70% pour D1 ni à 10 utilisateurs Access n'est exposée par l'API Alerting; D1 n'alerte qu'au franchissement de la limite. Aucun plafond absolu de dépense n'est démontré.
-- Prochain jalon: assainissement reproductible du frontend et test statique, puis CORS, sonde Pages synthétique, accès authentifié, test de la preview réellement générée et reprise des synchronisations métier sans ouvrir les gates.
+- PR #78 demeure ouverte en brouillon/non fusionnée. HEAD vérifié avant le paquet : `ea6eef80fa47d18300582cd4be5f3501b1ed5bad`. Le contrôle CI de santé échoue parce que le Worker déployé répond `.44`, alors que la source de branche attend `.45`; tests de code et schéma du workflow passent. Localement, après le nouveau contrôle du paquet, la suite Node est **450/450**.
+- Le nouveau build `npm run build:v3:preprod` produit un répertoire isolé avec une page d’entrée neutre, onze pages V3 dédiées et leur shell statique; il n’inclut pas les scripts V2 de l’accueil, des inscriptions ou des frais. Le test vérifie l’absence d’identifiants/noms/objectifs codés en dur, la complétude des références locales et l’égalité octet par octet de deux builds.
+- Le CORS source accepte la racine Pages, l’alias configuré et un sous-domaine de preview à un seul label; les autres origines sont couvertes par les tests de rejet. La validation live reste liée au déploiement Worker `.45`.
+- Access est configuré en OTP sur la racine Pages et les previews, adresses autorisées limitées et session 8 h. Les challenges anonymes sont confirmés; le projet Pages existe mais ne possède aucun déploiement. L’authentification après OTP et la livraison de fichiers protégés restent à prouver.
+- Le test navigateur du paquet couvre l’accueil neutre et l’installation/reprise offline sur trois profils. Il est ajouté au workflow Playwright; le test n’a pas pu être lancé localement, les binaires Playwright étant refusés par le CDN (HTTP 403).
+- Aucun contenu du paquet n’est publié, aucune donnée réelle n’est importée; les gates d’écriture et de paiement demeurent fermés. La lecture Billing renvoie 403 et aucune limite applicative ne constitue un plafond de dépense.
+
+### Points de couverture restants
+
+- Aligner le Worker `.45`, valider HTTP/CORS et garder les bindings/gates à l’identique.
+- Publier le paquet de sondage Pages après CI verte; vérifier challenge anonyme et authentifié, ressources et hôtes alternatifs.
+- Valider PWA/service worker/IndexedDB/API en préproduction protégée avec données synthétiques.
+- Ajouter progressivement les parcours absents du paquet après retrait des données internes statiques et tests d’accès authentifiés.
+- Continuer la synchronisation, conflits, idempotence, import/rollback/rejeu synthétiques, lecture seule Sheets, réconciliation et benchmarks sans toucher aux données réelles.
 
 ---
 

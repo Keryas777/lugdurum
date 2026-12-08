@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "db/migrations/**"
+      - "docs/**"
       - "docs/lugdurum-api.js"
       - "docs/lugdurum-storage-v3.js"
       - "docs/lugdurum-sync-v3.js"
@@ -13,6 +14,7 @@ on:
       - "tests/e2e/v3-quick-sale-preview.spec.cjs"
       - "tests/e2e/stock-preparation-v3.spec.cjs"
       - "ops/**"
+      - "tests/v3-pages-package.test.cjs"
       - "worker/**"
       - "tests/v3-*.test.cjs"
       - "package.json"
@@ -34,6 +36,10 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Construire et contrôler le paquet statique de préproduction
+        run: |
+          npm run build:v3:preprod
+          npm run test:v3:pages
       - name: Vérifier la syntaxe des modules V3
         run: |
           node --check docs/lugdurum-api.js
