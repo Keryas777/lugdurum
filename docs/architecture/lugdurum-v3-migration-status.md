@@ -105,8 +105,8 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 
 ## Lot .50 — dashboard agrégé V3 hors ligne (8 décembre 2026)
 
-- Code fonctionnel au checkpoint : `4aafb1724bf270c94d351db18a923aabd644a18f`; le run navigateur `47965639095` (#500) valide l’état final; résultat encore en cours à ce checkpoint.
+- Code fonctionnel du lot : `4aafb1724bf270c94d351db18a923aabd644a18f`; run navigateur `47965639095` (#500) terminé avec succès.
 - Après une lecture en ligne réussie, `dashboard-v3.js` stocke dans IndexedDB les agrégats et détails autorisés, indexés par utilisateur administrateur et année. La rétention locale est bornée aux cinq années consultées les plus récentes pour cet utilisateur; aucune ligne de ticket, clé d’accès ou JWT n’est caché.
 - Le dashboard dispose désormais de son shell PWA, inclut le store IndexedDB et propose « Reprendre le cache hors ligne ». Hors réseau, il n’appelle pas le Worker et montre la date de dernière actualisation; si aucun snapshot n’existe, il indique qu’une connexion est nécessaire.
-- Tests ajoutés : assertion de persistance sans secrets dans `tests/e2e/v3-dashboard-preview.spec.cjs`; nouveau parcours reload offline `tests/e2e/v3-dashboard-offline.spec.cjs`. Le workflow #500 est en cours; remplacer ce checkpoint provisoire par les comptes exacts après sa conclusion.
-- Reprise : relever le run `47965639095`, corriger si nécessaire, puis poursuivre la synchronisation et les autres domaines partiels. Gates et production inchangés.
+- Tests ajoutés : assertion de persistance sans secrets dans `tests/e2e/v3-dashboard-preview.spec.cjs`; parcours reload offline `tests/e2e/v3-dashboard-offline.spec.cjs`. Résultats : **42/42** E2E ciblés, **330/330** suite complète, quota **1/1**, répétitions offline/file **5/5 + 5/5**.
+- Reprise : poursuivre les domaines partiels de synchronisation, documents/référentiels, comparaison fonctionnelle à V2, benchmark et retour arrière. Gates et production inchangés.
