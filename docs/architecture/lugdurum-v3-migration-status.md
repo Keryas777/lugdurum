@@ -1,5 +1,24 @@
 # État de la migration Lugdurum V3 — 8 décembre 2026
 
+## Checkpoint réel de reprise — 8 décembre 2026
+
+- PR #78 est toujours ouverte, en brouillon et non fusionnée. HEAD observé avant ce checkpoint : `cb1f887c16e308bb71279eedf436c2ac3b636fea`; dernier code produit reste celui de la branche, sans changement de production.
+- Le constat antérieur « Worker .13 / 35 tables » est dépassé : le Worker de développement lu sur le compte Lugdurum est en API **.44** et la base `lugdurum-v3-dev` annonce **40 tables**. Le schéma `0008` reste prêt. Foundation #423 (`48009292415`) réussit **449/449**, avec health HTTP 200 / environnement `development`.
+- La suite navigateur #552 (`48009292487`) a terminé à **356/357**. Le seul échec est `v3-dashboard-offline.spec.cjs` sur Chromium Android : `page.reload()` retourne `ERR_ABORTED` pendant la première navigation de prise en main du service worker. Le commit `cb1f887c16e308bb71279eedf436c2ac3b636fea` remplace uniquement cette navigation de préparation par un second `page.goto()`; le prochain run doit confirmer la correction. Les 356 autres cas, dont les parcours ciblés, quota iPhone et reprises offline, ont réussi.
+- Le contrôle de la branche confirme que la version PWA et les ressources de préproduction ne sont pas encore hébergées. Le projet Pages isolé `lugdurum-v3-preprod` (`c2458c9b-f9b7-454a-aa71-bf6572d7644e`) a `latest_deployment=null`; aucun manifeste ni déploiement n’a été créé.
+- Le profil Cloudflare utilisé est bien Lugdurum (`lugdurum@gmail.com`, compte `e2d01eb15dd9753c10ea381c46421cb6`). Le Worker `lugdurum-api-v3-dev` conserve `AUTH_SECRET` comme secret, D1 `lugdurum-v3-dev` comme binding, `ENVIRONMENT=development` et le CORS exact `https://v3-preprod.lugdurum-v3-preprod.pages.dev` en plus des deux origines locales. Aucune valeur secrète n’a été lue.
+- La première tentative Direct Upload a été stoppée avant publication. La revue automatique a refusé certains scripts qui embarquent en clair des données internes de vendeurs (identifiants, noms, rôles/capacités) et des objectifs commerciaux. Aucun manifest/deployment n’a été soumis. Ne pas retenter ces actifs sur une origine Pages publique tels quels.
+- La lecture Cloudflare Access renvoie `403 access.api.error.not_enabled`. Aucune application Access n’existe/peut être créée tant que le service n’est pas activé dans le compte. Une préproduction publique sans Access ni actifs assainis n’est donc pas autorisée par les contrôles actuels.
+
+### Reprise immédiate
+
+1. Vérifier le résultat du run navigateur déclenché par `cb1f887c16e308bb71279eedf436c2ac3b636fea`; ne pas relancer les suites déjà vertes sans nécessité.
+2. Garder PR #78 ouverte/brouillon et toutes les contraintes de production, Sheets, Apps Script, paiement et compte MSF inchangées.
+3. Ne créer aucun déploiement Pages tant que l’origine n’est pas protégée par Cloudflare Access ou que le bundle V3 n’a pas été reconstruit sans les données statiques signalées. Le refus automatique n’est pas une autorisation à contourner le contrôle.
+4. Après activation d’Access par l’administrateur du compte, configurer une application limitée à l’hôte preview et une liste d’adresses autorisées; sinon, produire un paquet V3 assaini et reproductible, avec tests vérifiant l’absence de données personnelles/commerciales embarquées, avant Direct Upload.
+5. Mettre à jour ce journal, la matrice et le corps de PR après le prochain résultat CI et avant toute reprise de déploiement.
+
+
 ## Reprise autonome — checkpoint actuel
 
 Dernier code métier .60 : `43fda3668fa58b786fa428a997e3a8ba43486520`; correctif de test/documentation au HEAD `481cad5518dd8219664b32208f1094e90cefc21d`. Navigateur #549 (`48004663673`) : **357/357** tests réussis; évènement→stock **45/45**, quota WebKit **1/1**, répétition offline **5/5** et reprise de file **5/5**. Le mock Worker au niveau `window.fetch` corrige le scénario documents hors ligne WebKit tout en gardant le vrai service worker. Foundation #420 (`48004663503`) : **444/444**, health HTTP 200 / `development` / Worker API .44 / D1 `0008`. Vente rapide #567 et simulation Apps Script #525 réussies. Smoke #303 saute l’authentification faute de secrets synthétiques; aucun login live n’est prouvé. PR #78 reste ouverte, en brouillon et non fusionnée.
