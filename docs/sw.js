@@ -1,5 +1,5 @@
 /*
-  Lugdurum Service Worker V22_V3_EVENT_OFFLINE_SHELL
+  Lugdurum Service Worker V23_V3_FIELD_SHELLS
 
   - Les shells de clôture, clients, commandes professionnelles, préparation du stock et inscriptions V3 sont versionnés, préchargés et servis réseau d’abord,
     avec le dernier fichier valide en secours hors ligne.
