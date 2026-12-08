@@ -1,3 +1,9 @@
+## Checkpoint réel de la préproduction — 8 décembre 2026
+
+PR #78 reste en brouillon. Worker .44 et D1 `0008` sont présents; Foundation #423 passe **449/449**. Navigateur #552 : **356/357**, avec un unique `ERR_ABORTED` de `page.reload()` sur Chromium Android au premier contrôle du service worker du dashboard; correction de test dans `cb1f887c16e308bb71279eedf436c2ac3b636fea`, résultat suivant à confirmer.
+
+Le projet Pages `lugdurum-v3-preprod` n’a aucun déploiement. L’upload Direct Upload a été arrêté après refus automatique de scripts contenant en clair des identifiants/noms de vendeurs, rôles/capacités et objectifs commerciaux. Cloudflare Access n’est pas activé (`403 access.api.error.not_enabled`). Ne pas publier ces fichiers sans protection d’accès ou sans paquet statique assaini, reproductible et contrôlé. Aucun manifeste n’a été soumis; le Worker, la D1, la production, Sheets et Apps Script n’ont pas été modifiés pour cette tentative.
+
 ## Dernier checkpoint vérifié — 8 décembre 2026
 
 PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. Code métier .60 `43fda3668fa58b786fa428a997e3a8ba43486520`; HEAD de test/documentation `481cad5518dd8219664b32208f1094e90cefc21d`. Foundation #420 (`48004663503`) : **444/444**, health Worker HTTP 200 / `development` / API .44 / D1 `0008`. Navigateur #549 (`48004663673`) : **357/357**; E2E évènement-stock **45/45**, quota WebKit **1/1**, répétitions hors ligne **5/5** et reprise de file **5/5**. L’échec documents pro sous WebKit des runs #547/#548 est corrigé par un mock Worker au niveau `window.fetch`; le vrai service worker reste dans le test. Smoke #303 saute l’auth faute de secrets et ne prouve aucun login live.
