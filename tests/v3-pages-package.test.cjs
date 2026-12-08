@@ -42,6 +42,13 @@ test("le paquet Pages V3 est reproductible, autonome et sans données internes s
   ]) assert.equal(text.includes(forbidden), false, `Donnée interne statique détectée : ${forbidden}`);
   assert.doesNotMatch(text, /\[(?:\s*15000\s*,\s*16000\s*,\s*17500|\s*15000\s*,\s*16000\s*,\s*17500)\]/);
   assert.doesNotMatch(text, /(?:vendeur|utilisateur)[_-]?(?:id|nom|role|capabilit(?:y|ies))\s*[:=]\s*["'][^"']+["']/i);
+  assert.doesNotMatch(text, /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i, "Adresse e-mail embarquée dans le paquet V3");
+  assert.doesNotMatch(text, /(?:api[_-]?key|access[_-]?token|client[_-]?secret|auth[_-]?secret|password)\s*[:=]\s*["'][^"']{8,}["']/i,
+    "Identifiant ou secret codé en dur dans le paquet V3");
+  assert.doesNotMatch(text, /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
+    "Clé privée embarquée dans le paquet V3");
+  assert.doesNotMatch(text, /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
+    "Jeton JWT embarqué dans le paquet V3");
 
   for (const page of ["index.html", ...allFiles.filter((file) => file.endsWith(".html")).map((file) => path.relative(output, file))]) {
     const html = fs.readFileSync(path.join(output, page), "utf8");
