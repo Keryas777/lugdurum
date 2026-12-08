@@ -333,7 +333,8 @@
   function renderPending() {
     const host = q('#proPending');
     host.replaceChildren();
-    const rows = state.operations.filter((operation) => operation.type === 'pro-order.save' && operation.state !== 'confirmed')
+    const rows = state.operations.filter((operation) => operation.type === 'pro-order.save' &&
+      !['confirmed', 'resolved', 'superseded'].includes(String(operation.state || '')))
       .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
     if (!rows.length) {
       const empty = document.createElement('p');
@@ -364,6 +365,19 @@
           : operation.state === 'retry' ? 'En attente d’une nouvelle tentative'
             : 'En attente de synchronisation · non confirmée dans D1';
       card.append(title, detail, status);
+      if (operation.state === 'conflict' && error === 'pro_order_client_revision_conflict') {
+        const actions = document.createElement('div');
+        actions.className = 'v3ProPendingActions';
+        const rebase = document.createElement('button');
+        rebase.type = 'button';
+        rebase.className = 'v3SaleButton ghost';
+        rebase.dataset.action = 'rebase-client-revision';
+        rebase.dataset.operationId = String(operation.operation_id || '');
+        rebase.disabled = state.busy;
+        rebase.textContent = 'Relire le client dans D1 et reprendre';
+        actions.append(rebase);
+        card.append(actions);
+      }
       host.append(card);
     });
   }
@@ -526,6 +540,71 @@
     return sync.syncOnce({ operationId });
   };
 
+  const resolveProOrderClientConflict = async (operationId, button) => {
+    if (state.busy) return;
+    state.busy = true;
+    button.disabled = true;
+    q('#proSave').disabled = true;
+    try {
+      const session = currentSession();
+      if (!session || session.user?.role !== 'admin') throw new Error('Une session administrateur est requise.');
+      if (session.offline || navigator.onLine === false) {
+        throw new Error('Une connexion est nécessaire pour relire le client courant dans D1.');
+      }
+      const operation = await state.storage.get('pending_operations', operationId);
+      if (!operation || operation.type !== 'pro-order.save' || operation.state !== 'conflict' ||
+          operation.last_error !== 'pro_order_client_revision_conflict') {
+        throw new Error('Ce conflit n’est plus disponible pour arbitrage.');
+      }
+      const clientId = String(operation.payload?.commande?.client_id || '').trim();
+      const priorRevision = Number(operation.payload?.expected_revisions?.client);
+      if (!clientId || !Number.isSafeInteger(priorRevision) || priorRevision < 1) {
+        throw new Error('La commande ou sa révision client attendue est invalide.');
+      }
+      setMessage('Relecture du client courant dans D1…', 'pending');
+      const remoteClients = await readRemoteTable('clients');
+      const remoteClient = remoteClients.find((row) => String(row.client_id || '') === clientId);
+      if (!remoteClient) throw new Error('Le client est introuvable dans D1. La commande reste en conflit.');
+      const remoteRevision = Number(remoteClient._server_revision);
+      if (!Number.isSafeInteger(remoteRevision) || remoteRevision <= priorRevision) {
+        throw new Error('La révision relue dans D1 n’a pas avancé. La commande reste en conflit.');
+      }
+      const cachedClient = await state.storage.get('clients', clientId);
+      if (cachedClient?._v3_sync_state === 'pending') {
+        throw new Error('Le client a aussi des changements locaux en attente. Synchronise-les avant de reprendre la commande.');
+      }
+      const now = nowIso();
+      const newOperationId = 'op:pro-order:' + randomUuid();
+      const resolved = await state.storage.resolveProOrderClientConflict(operationId, remoteClient, {
+        operation_id: newOperationId, type: 'pro-order.save',
+        user_id: String(session.user.user_id || ''), state: 'pending',
+        attempts: 0, created_at: now, next_attempt_at: now
+      });
+      await refreshLocalState();
+      setMessage('Nouvelle opération créée avec la révision ' + resolved.remote_revision +
+        ' de D1. Vérification ponctuelle du Worker…', 'pending');
+      const syncResult = await syncOne(resolved.operation_id);
+      const result = syncResult.results?.find((row) => row.operation_id === resolved.operation_id);
+      await refreshLocalState();
+      if (result?.state === 'confirmed') {
+        setMessage('Commande confirmée par le Worker et enregistrée dans D1.', 'success');
+      } else if (result?.state === 'conflict') {
+        setMessage('D1 a de nouveau changé pendant la reprise. La commande reste en conflit et attend un nouvel arbitrage explicite.', 'pending');
+      } else if (result?.state === 'needs_intervention') {
+        setMessage('Le Worker n’a pas confirmé la nouvelle opération (' + (result.error || 'à vérifier') +
+          '). La saisie reste dans IndexedDB.', 'pending');
+      } else {
+        setMessage('Nouvelle opération conservée dans IndexedDB; aucune confirmation D1 reçue.', 'pending');
+      }
+    } catch (error) {
+      setMessage(error?.message || 'Impossible d’arbitrer ce conflit.', 'error');
+      try { await refreshLocalState(); } catch {}
+    } finally {
+      state.busy = false;
+      q('#proSave').disabled = false;
+    }
+  };
+
   const saveOrder = async () => {
     const session = currentSession();
     if (!session || session.user?.role !== 'admin') throw new Error('Une session administrateur est requise.');
@@ -644,6 +723,11 @@
     q('#proInvoiceDate').value = localDate();
     renderLines();
     q('#v3ProRefresh').addEventListener('click', loadData);
+    q('#proPending').addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-action="rebase-client-revision"]');
+      if (!button) return;
+      resolveProOrderClientConflict(button.dataset.operationId, button);
+    });
     window.addEventListener('lugdurum-v3-pro-activity-saved', refreshLocalState);
     q('#proOrderSearch').addEventListener('input', () => { state.orderPage = 0; renderOrders(); });
     q('#proOrderStatusFilter').addEventListener('change', () => { state.orderPage = 0; renderOrders(); });

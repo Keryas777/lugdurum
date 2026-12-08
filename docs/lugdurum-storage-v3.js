@@ -2486,6 +2486,115 @@
       });
     }
 
+    async function resolveProOrderClientConflict(operationId, remoteClient, replacementOperation = {}) {
+      const safeOperationId = String(operationId || "").trim();
+      const queued = await get("pending_operations", safeOperationId);
+      if (!queued || queued.type !== "pro-order.save" || queued.state !== "conflict" ||
+          queued.last_error !== "pro_order_client_revision_conflict") {
+        throw new Error("Le conflit de révision de la commande n’est plus disponible.");
+      }
+      const clientId = String(queued.payload?.commande?.client_id || "").trim();
+      const priorRevision = Number(queued.payload?.expected_revisions?.client);
+      if (!clientId || !Number.isSafeInteger(priorRevision) || priorRevision < 1) {
+        throw new TypeError("Identifiant ou révision client de la commande invalide.");
+      }
+      const remote = normalizedEntity("clients", remoteClient);
+      if (String(remote.client_id || "").trim() !== clientId) {
+        throw new TypeError("La version D1 ne correspond pas au client de la commande.");
+      }
+      const remoteRevision = Number(remote._server_revision);
+      if (!Number.isSafeInteger(remoteRevision) || remoteRevision <= priorRevision) {
+        throw new TypeError("La révision du client D1 doit avoir avancé.");
+      }
+      const nextId = String(replacementOperation?.operation_id || "").trim();
+      if (!/^[A-Za-z0-9._:-]{8,128}$/.test(nextId) || nextId === safeOperationId) {
+        throw new TypeError("Une nouvelle clé d’idempotence est requise pour reprendre la commande.");
+      }
+      const timestamp = nowIso();
+      const payload = {
+        ...queued.payload,
+        expected_revisions: { ...(queued.payload.expected_revisions || {}), client: remoteRevision }
+      };
+      const nextOperation = {
+        ...replacementOperation,
+        operation_id: nextId,
+        type: "pro-order.save",
+        payload,
+        payload_fingerprint: stableJson(payload),
+        user_id: String(queued.user_id || replacementOperation.user_id || ""),
+        state: "pending",
+        attempts: 0,
+        last_error: "",
+        needs_intervention_at: "",
+        claimed_by: "",
+        lease_until: "",
+        created_at: String(replacementOperation.created_at || timestamp),
+        next_attempt_at: String(replacementOperation.next_attempt_at || timestamp)
+      };
+      delete nextOperation.conflict_details;
+
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["pending_operations", "clients"], "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const clientStore = transaction.objectStore("clients");
+        const operationRequest = operationStore.get(safeOperationId);
+        const clientRequest = clientStore.get(clientId);
+        let currentOperation;
+        let cachedClient;
+        let remaining = 2;
+        let answer;
+        let failure;
+        const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
+        const decide = () => {
+          if (--remaining > 0) return;
+          if (!currentOperation || currentOperation.type !== "pro-order.save" ||
+              currentOperation.state !== "conflict" ||
+              currentOperation.last_error !== "pro_order_client_revision_conflict" ||
+              currentOperation.payload_fingerprint !== queued.payload_fingerprint) {
+            abort(new Error("L’opération de commande a changé depuis le chargement du conflit."));
+            return;
+          }
+          if (cachedClient?._v3_sync_state === "pending") {
+            abort(new Error("Le client possède des changements locaux en attente."));
+            return;
+          }
+          const updatedRemote = {
+            ...remote,
+            _server_revision: remoteRevision,
+            _v3_sync_state: "synced"
+          };
+          delete updatedRemote._v3_operation_id;
+          clientStore.put(updatedRemote);
+          operationStore.put({
+            ...currentOperation,
+            state: "superseded",
+            superseded_at: timestamp,
+            superseded_by: nextOperation.operation_id,
+            resolution: "reapply_with_current_client_revision",
+            conflict_current_revision: remoteRevision,
+            claimed_by: "",
+            lease_until: ""
+          });
+          const addRequest = operationStore.add(nextOperation);
+          addRequest.onerror = () => abort(addRequest.error || new Error("Création de la nouvelle opération impossible."));
+          answer = {
+            resolved: true,
+            remote_revision: remoteRevision,
+            operation_id: nextOperation.operation_id,
+            superseded_operation_id: safeOperationId
+          };
+        };
+        operationRequest.onsuccess = () => { currentOperation = operationRequest.result; decide(); };
+        operationRequest.onerror = () => abort(operationRequest.error || new Error("Lecture du conflit professionnel impossible."));
+        clientRequest.onsuccess = () => { cachedClient = clientRequest.result; decide(); };
+        clientRequest.onerror = () => abort(clientRequest.error || new Error("Lecture du client local impossible."));
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Arbitrage de la commande annulé."));
+        transaction.onerror = () => { failure = failure || transaction.error; };
+      });
+    }
+
     async function confirmClientOperation(operationId, serverReceipt = {}) {
       const safeOperationId = String(operationId || "").trim();
       if (!safeOperationId) throw new TypeError("operation_id manquant pour confirmer le client.");
@@ -2769,6 +2878,7 @@
       confirmPaymentCancellation,
       confirmClientOperation,
       resolveClientConflict,
+      resolveProOrderClientConflict,
       confirmFeeOperation,
       confirmProductionOperation,
       confirmClosureOperation,

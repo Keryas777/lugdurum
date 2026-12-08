@@ -63,6 +63,8 @@ const cors = {
 
 const mockPageNetwork = async (page, role = 'admin', includeOrders = false, clientOverride = {}, syncOverrides = {}) => {
   const calls = [];
+  let proOrderPostIndex = 0;
+  let conflictRevisionPending = false;
   await page.route('**/*', async (route) => {
     const origin = new URL(route.request().url()).origin;
     if (origin !== appOrigin && origin !== workerOrigin) {
@@ -78,7 +80,8 @@ const mockPageNetwork = async (page, role = 'admin', includeOrders = false, clie
       await route.fulfill({ status: 204, headers: cors });
       return;
     }
-    calls.push({ method: request.method(), pathname: url.pathname, body: request.postData(), tables: url.searchParams.get('tables') });
+    calls.push({ method: request.method(), pathname: url.pathname, body: request.postData(),
+      tables: url.searchParams.get('tables'), includeRevisions: url.searchParams.get('include_revisions') });
     if (url.pathname === '/api/v3/auth/login') {
       const login = JSON.parse(request.postData() || '{}');
       await route.fulfill({
@@ -93,8 +96,12 @@ const mockPageNetwork = async (page, role = 'admin', includeOrders = false, clie
       expect(request.method()).toBe('GET');
       expect(request.headers().authorization).toBe('Bearer ' + accessToken);
       const table = url.searchParams.get('tables');
+      const clientRow = { ...client, ...clientOverride };
+      if (conflictRevisionPending && Number.isSafeInteger(Number(syncOverrides.freshClientRevision))) {
+        clientRow._server_revision = Number(syncOverrides.freshClientRevision);
+      }
       const rowsByTable = {
-        clients: [{ ...client, ...clientOverride }], catalogue: products, offresVente: offers,
+        clients: [clientRow], catalogue: products, offresVente: offers,
         commandesPro: includeOrders ? orders : [],
         commandesLignes: includeOrders ? orderLines : [],
         documents: includeOrders ? orderDocuments : [], referentiels: referentials
@@ -115,7 +122,13 @@ const mockPageNetwork = async (page, role = 'admin', includeOrders = false, clie
       return;
     }
     if (url.pathname === '/api/v3/sync/pro-orders') {
-      const response = syncOverrides.proOrderResponse || { status: 503, error: 'pro_order_write_disabled' };
+      const responses = Array.isArray(syncOverrides.proOrderResponses) ? syncOverrides.proOrderResponses : [];
+      const response = responses[proOrderPostIndex] || syncOverrides.proOrderResponse ||
+        { status: 503, error: 'pro_order_write_disabled' };
+      proOrderPostIndex += 1;
+      if (response.status === 409 && response.error === 'pro_order_client_revision_conflict') {
+        conflictRevisionPending = true;
+      }
       await route.fulfill({
         status: response.status,
         headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
@@ -241,6 +254,70 @@ test('pro-orders V3 expose le conflit de révision sans le présenter comme une 
   const posts = calls.filter((call) => call.pathname === '/api/v3/sync/pro-orders');
   expect(posts).toHaveLength(1);
   expect(JSON.parse(posts[0].body).expected_revisions.client).toBe(4);
+});
+
+test('pro-orders V3 reprend le conflit client après relecture D1 avec une nouvelle opération', async ({ page }) => {
+  const calls = await mockPageNetwork(page, 'admin', false, {}, {
+    freshClientRevision: 5,
+    proOrderResponses: [
+      { status: 409, error: 'pro_order_client_revision_conflict', current_revision: 5 },
+      { status: 503, error: 'pro_order_write_disabled' }
+    ]
+  });
+  await signIn(page);
+  await page.locator('#proClient').selectOption(clientId);
+  await page.locator('#proType').selectOption('commande_ferme');
+  await page.locator('#proPaymentMethod').selectOption('VIR');
+  await page.locator('#proPaymentStatus').selectOption('paye');
+  await page.locator('#proInvoiceNumber').fill('F-TEST-REBASE-001');
+  await page.locator('#proLines .proSku').nth(0).selectOption('TEST_SKU_PRO_A');
+  await page.locator('#proLines .proQuantity').nth(0).fill('1');
+  await page.locator('#proLines .proUnitPrice').nth(0).fill('25.00');
+  await page.locator('#proSave').click();
+  await expect(page.locator('#proPending [data-state="conflict"]')).toContainText('D1 indique la révision 5');
+
+  const before = await page.evaluate(async () => {
+    const operations = await window.LugdurumStorageV3.create().getAll('pending_operations');
+    return operations.find((operation) => operation.type === 'pro-order.save');
+  });
+  await page.locator('#proPending button[data-action="rebase-client-revision"]').click();
+  await expect(page.locator('#v3ProFormStatus')).toContainText('pro_order_write_disabled');
+  await expect(page.locator('#proPending [data-state="needs_intervention"]')).toContainText('pro_order_write_disabled');
+
+  const reads = calls.filter((call) => call.pathname === '/api/v3/core-data' && call.tables === 'clients');
+  expect(reads).toHaveLength(2);
+  expect(reads[1].includeRevisions).toBe('1');
+  const posts = calls.filter((call) => call.pathname === '/api/v3/sync/pro-orders');
+  expect(posts).toHaveLength(2);
+  const firstPayload = JSON.parse(posts[0].body);
+  const secondPayload = JSON.parse(posts[1].body);
+  expect(firstPayload.operation_id).toBe(before.operation_id);
+  expect(secondPayload.operation_id).not.toBe(firstPayload.operation_id);
+  expect(firstPayload.expected_revisions.client).toBe(4);
+  expect(secondPayload.expected_revisions.client).toBe(5);
+  expect(secondPayload.document.numero_document).toBe('F-TEST-REBASE-001');
+  expect(secondPayload.commande.commande_id).toBe(firstPayload.commande.commande_id);
+
+  const local = await page.evaluate(async () => {
+    const storage = window.LugdurumStorageV3.create();
+    const [operations, orders, lines, documents, client] = await Promise.all([
+      storage.getAll('pending_operations'), storage.getAll('commandes_pro'),
+      storage.getAll('commandes_pro_lignes'), storage.getAll('documents'),
+      storage.get('clients', clientId)
+    ]);
+    return { operations, orders, lines, documents, client };
+  });
+  const previous = local.operations.find((operation) => operation.operation_id === firstPayload.operation_id);
+  const next = local.operations.find((operation) => operation.operation_id === secondPayload.operation_id);
+  expect(previous).toMatchObject({ state: 'superseded', superseded_by: secondPayload.operation_id });
+  expect(next).toMatchObject({
+    state: 'needs_intervention', payload: { expected_revisions: { client: 5 } },
+    last_error: 'pro_order_write_disabled'
+  });
+  expect(local.orders).toHaveLength(1);
+  expect(local.lines).toHaveLength(1);
+  expect(local.documents).toHaveLength(1);
+  expect(local.client._server_revision).toBe(5);
 });
 
 test('pro-orders V3 affiche le cycle et les quantités depuis le cache IDB avec recherche et pagination', async ({ page }) => {
@@ -526,7 +603,7 @@ test.describe('pro-orders V3 — shell PWA hors ligne', () => {
     await signIn(page);
     await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
     await expect.poll(() => page.evaluate(async () => {
-      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v3');
+      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v4');
       const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
       return ['pro-orders-v3.html', 'pro-orders-v3.css', 'pro-orders-v3.js', 'pro-deposit-v3.js',
         'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js', 'lugdurum-sync-v3.js']
@@ -563,7 +640,7 @@ test.describe('pro-orders V3 — shell PWA hors ligne', () => {
     await signIn(page);
     await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
     await expect.poll(() => page.evaluate(async () => {
-      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v3');
+      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v4');
       const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
       return ['pro-orders-v3.html', 'pro-orders-v3.css', 'pro-orders-v3.js', 'pro-deposit-v3.js',
         'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js', 'lugdurum-sync-v3.js']
