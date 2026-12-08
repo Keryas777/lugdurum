@@ -2,14 +2,14 @@
 
 ## Reprise autonome — checkpoint actuel
 
-Vérification effectuée le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. HEAD de branche avant ce checkpoint documentaire : `4aafb1724bf270c94d351db18a923aabd644a18f`, dernier commit fonctionnel du lot .50.
+Vérification effectuée le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. HEAD de code vérifié après le lot .51 : `5f90e8b06e53c9b0d88854aed91314c19890119f`; le journal .51 et les fichiers ci-dessous sont en cours d’actualisation sur la même branche.
 
 ### Préproduction vérifiée
 
 - Connecteur Cloudflare : profil `lugdurum@gmail.com`, compte Lugdurum `e2d01eb15dd9753c10ea381c46421cb6`.
 - Worker `lugdurum-api-v3-dev` API `.44`, déploiement `47fc63a1-8a5a-4e10-a8e1-52ac424c3bef`, version `b2f35347-66e7-4635-b59c-137541c6ab29`, 100 %.
 - D1 `lugdurum-v3-dev`, UUID `9d65d0be-1e1b-440a-8c37-fa927956800a`, version `0008` vérifiée dans `schema_versions` (appliquée le 8 décembre à 00:17 UTC). La FK SumUp vise `missions_stock(mission_id)`; les colonnes Worker requises sont présentes. Tentatives et annulations : 0 / 0.
-- Bindings relus : `DB`, `AUTH_SECRET`, `CORS_ORIGINS`, `ENVIRONMENT=development`; aucun gate de vente, métier, import, production, commande ou paiement n’est défini.
+- Dernière lecture des bindings consignée au checkpoint précédent : `DB`, `AUTH_SECRET`, `CORS_ORIGINS`, `ENVIRONMENT=development`, sans gate métier déclaré. Les valeurs de secrets et le contenu complet des paramètres n’ont pas été relus pendant cette reprise; le smoke GitHub le plus récent saute l’authentification car ses secrets de test ne sont pas configurés.
 - `auth_credentials` contient deux credentials de test. Celui de `TEST_IMPORT_ADMIN_20261207` a expiré le 7 décembre à 23:30 UTC et n’est pas révoqué; aucune valeur de clé n’a été lue.
 - Import synthétique `TEST_V3_IMPORT_20261207` : statut `complete`, un reçu de lot et une ligne `ingredients`; zéro tombstone de rollback. Aucun enregistrement source Sheets n’a été écrit dans D1.
 
@@ -112,12 +112,14 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 - Reprise : poursuivre les domaines partiels de synchronisation, documents/référentiels, comparaison fonctionnelle à V2, benchmark et retour arrière. Gates et production inchangés.
 
 
-## Lot .51 — cache hors ligne de l’accueil V3 (8 décembre 2026, tests en cours)
+## Lot .51 — cache hors ligne de l’accueil V3 (8 décembre 2026, validé)
 
-- Reprise depuis le HEAD documentaire `4fca274cc6dc40016186dc8d52eb1869f7f5f37d`; aucun jalon antérieur n’a été recommencé.
-- Ajout d’un shell PWA distinct pour `index.html` et ses ressources, version PWA v25; les caches métier V3 existants restent conservés. Les routes Worker demeurent hors CacheStorage.
-- L’accueil compresse la réponse confirmée avec `LugdurumHomeCacheOptimizer`, conserve un seul instantané IndexedDB par utilisateur, identifie la journée, refuse les snapshots âgés de plus de sept jours et vérifie l’identité/journée avant affichage.
-- L’objectif collectif est également mis en cache dans `sync_meta`, par utilisateur et sans clé/JWT. La reprise par profil offline ne lance pas de requête Worker; les actions métier restent en lecture seule.
-- Tests modifiés/ajoutés : `v3-home-preview.spec.cjs` vérifie la persistance et l’absence de secrets; `v3-home-offline.spec.cjs` vérifie shell, reprise IDB de la journée et de l’objectif sans requête Worker. Le workflow navigateur inclut ce test.
-- **État à ce checkpoint : implémentation poussée; run CI de validation en attente.** Aucun Worker, D1, Pages, Google Sheets ou Apps Script modifié; aucun import ni écriture métier.
-- Reprise immédiate : examiner les runs Actions déclenchés par la branche, corriger les échecs, relancer si nécessaire, puis actualiser ce lot avec preuves de tests et le SHA exact. Maintenir la PR en brouillon et les contraintes permanentes.
+- HEAD fonctionnel validé : `5f90e8b06e53c9b0d88854aed91314c19890119f`; PR #78 reste ouverte, en brouillon et non fusionnée.
+- L’accueil écrit désormais dans IndexedDB un instantané autorisé par utilisateur et journée, avec expiration après sept jours. Il utilise le résultat compact du cacheur commun s’il est disponible; sinon il conserve la projection Worker elle-même, bornée à 1 Mio. Le cache ne contient ni clé d’accès, ni JWT, ni secret.
+- Le shell de l’accueil utilise le cache PWA `lugdurum-cache-v3-home-v2`; les appels Worker restent réseau uniquement. Hors ligne, le parcours vérifie le profil et la journée, relit l’instantané sans appeler le Worker et reste en lecture seule.
+- Le Worker a renvoyé des projections bornées; aucune modification du Worker, de D1, de Pages, de Google Sheets ou d’Apps Script n’a été faite pour ce lot. Le cache fallback évite de perdre l’accueil lorsque le compacteur partagé refuse une réponse.
+- Run navigateur final `47973002733` (#524), sur le SHA ci-dessus : évènement-stock-vente-frais **45/45**, quota WebKit **1/1**, répétition hors ligne **5/5**, reprise de file **5/5**, suite complète WebKit iPhone / Chromium Android / desktop **333/333**.
+- Run fondations `47973002648` (#395) : **438/438 tests**, santé Worker HTTP 200, environnement `development`, API `.44`, schéma D1 `0008`, base prête. Contrôle vente rapide `47973002662` (#543) et vérification Apps Script `47973002754` (#501) réussis. Smoke `47973002606` (#278) réussit par saut conditionnel, faute des secrets GitHub nécessaires au login; il ne valide pas une authentification réelle.
+- Mise à jour PWA : version `v26-v3-home-offline-snapshot`; le cache d’accueil est `v2`. Le run `47972714584` avait échoué uniquement sur trois assertions de test restées sur l’ancien nom de cache `v1`; le test a été corrigé avant le run final.
+- Préproduction Cloudflare vérifiée en lecture seule sur le profil `lugdurum@gmail.com) : Worker `.44` à 100 %, D1 `0008`, 40 tables métier/système hors tables SQLite internes. Le lot synthétique d’import conserve son reçu et sa ligne, sans tombstone; aucun import réel et aucune mutation D1 n’ont été faits.
+- Prochaine reprise : poursuivre les parties encore en V2, synchronisations et conflits, référentiels et parcours documents, puis mesurer la performance et préparer le retour arrière. Garder les gates fermés et ne pas tenter la migration source avant d’avoir prouvé le rollback authentifié du lot synthétique.

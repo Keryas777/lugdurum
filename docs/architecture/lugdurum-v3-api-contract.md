@@ -373,10 +373,17 @@ et le vendeur doit les resynchroniser après retour du réseau.
   utilise aussi les routes de détail du vendeur. La session vient de
   `LugdurumV3Auth`; aucun choix de vendeur local n'est pris comme identité.
 - L'aperçu de l'accueil est en lecture seule : les liens d'actions V2 sont
-  neutralisés, sauf le lien Frais qui ouvre son aperçu V3 local. L'accueil ne
-  lit ni n'écrit de cache localStorage/IndexedDB en mode V3 et ne permet pas
-  l'accès hors ligne; les données affichées restent en mémoire et disparaissent
-  à la déconnexion ou à la fermeture de la page. Le parcours V2 reste le défaut.
+  neutralisés, sauf le lien Frais qui ouvre son aperçu V3 local. Après une
+  lecture Worker réussie, l'accueil conserve dans IndexedDB une projection
+  autorisée, indexée par utilisateur et journée et expirant après sept jours.
+  Il emploie le compacteur commun lorsqu'il peut produire un instantané sûr;
+  sinon il garde la projection Worker bornée, jusqu'à 1 Mio sérialisé. Aucun
+  identifiant de session, clé d'accès, JWT ni secret n'est stocké. Le service
+  worker met en cache le shell PWA v26 dans
+  `lugdurum-cache-v3-home-v2`; les routes Worker demeurent réseau uniquement.
+  Hors ligne, la page exige le profil local validé, vérifie l'identité et la
+  journée, puis affiche l'instantané sans appeler le Worker. Les actions métier
+  demeurent en lecture seule. Le parcours V2 reste le défaut.
 - La façade API reconnaît explicitement ce mode local `?backend=v3` et bloque
   la lecture, la reprise, la planification et l'écriture de la file V2 ainsi que
   les appels V2 par défaut. Les états de synchronisation V2 ne sont ni lus ni
