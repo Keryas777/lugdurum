@@ -2,7 +2,7 @@
 
 ## Reprise autonome — checkpoint actuel
 
-Checkpoint .59 en cours de validation le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. Dernier code : `4abb139249f9ef103e48b602daeed7841d7abaf2`; .58.1 corrige les trois échecs identiques du run #539. Le run #542 (`47992393597`) finit à **347/348** : le scénario corrigé dépôt pro passe; l’unique échec est le test existant `avatar-offline.spec.cjs` sur Chromium Android, dont le contexte JavaScript a été détruit pendant une navigation du service worker. Les autres 347 tests passent. Foundation #413 (`47992393773`) : **444/444**; santé HTTP 200 / `development` / API `.44` / D1 `0008`. Contrôle vente rapide #561 et simulation Apps Script #519 réussis; smoke #296 saute l’authentification faute de secrets GitHub et ne constitue pas un login live. Le lot .59 ajoute l’aperçu de documents professionnels; ses tests E2E viennent d’être ajoutés et doivent encore être exécutés.
+Checkpoint .59 : premier contrôle navigateur #545 (`47995671383`) terminé avec **347 tests réussis et 10 échecs de tests**. Les erreurs sont circonscrites aux attentes de test : trois assertions de montant supposaient `54,00` au lieu du format correct `54 €`; six assertions du shell Commandes pro visaient l’ancien cache `v5` au lieu de `v6`; le test hors ligne Factures pouvait saisir la session avant le rechargement initial du service worker WebKit. Correctifs appliqués sur la branche; la suite complète est relancée. L’échec intermittent avatar offline Android observé en #542 n’est pas reproduit en #545. Foundation #416 (`47995671323`) : **444/444**; santé HTTP 200 / `development` / API `.44` / D1 `0008`. Vente rapide #564 et simulation Apps Script #522 réussies. Smoke #299 saute l’authentification faute de secrets GitHub et ne constitue pas un login Worker live. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`.
 
 ### Préproduction vérifiée
 
@@ -197,12 +197,11 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 - Reprise : relancer le test navigateur après le lot .59; si seul l’avatar offline échoue encore, relancer ce scénario/job de manière ciblée et garder le constat d’intermittence explicite.
 
 
-## Lot .59 — consultation des factures professionnelles V3 (8 décembre 2026, validation en attente)
+## Lot .59 — consultation des factures professionnelles V3 (correction E2E en cours)
 
-- Code commit : `4abb139249f9ef103e48b602daeed7841d7abaf2`.
-- La page `factures-pro.html?backend=v3` active uniquement en prévisualisation locale sur localhost/127.0.0.1. Un compte administrateur lit les tables `clients`, `commandesPro`, `documents`, `commandesLignes` et `catalogue` via GET paginé du Worker; un vendeur est refusé avant tout appel `core-data`.
-- Les tables sont mises en cache dans IndexedDB (`clients`, `commandes_pro`, `documents`, `commandes_pro_lignes`, `catalogue`) avec `preservePending`. Hors ligne, la page relit uniquement le cache existant et permet de reprendre le profil local; le détail s’ouvre dans la même page afin de conserver le JWT en mémoire.
-- Le détail affiche les données du document, du client et les lignes historiques; seul un lien PDF préexistant en HTTPS est proposé. Aucun document n’est créé, envoyé ou facturé, aucun prestataire n’est appelé et aucun POST métier n’est déclenché. Aucun changement Worker, D1, Sheets, Apps Script, Pages ou production.
-- E2E ajoutés : lecture admin et détail inline, refus vendeur sans GET métier, reprise hors ligne du cache et navigation retour. Ils doivent encore être validés sur WebKit iPhone, Chromium Android et desktop.
-- Le shell PWA pro passe de v5 à v6 et inclut l’aperçu factures; la version de cache PWA générale passe à v27.
-- Dernier jalon non terminé : obtenir le résultat CI du nouveau scénario V3 documentaire; traiter toute régression avant de poursuivre l’administration des référentiels puis benchmark/retour arrière. Le rollback/tombstone/nettoyage de l’import synthétique reste un verrou avant tout import source.
+- Code fonctionnel : `4abb139249f9ef103e48b602daeed7841d7abaf2`.
+- La page `factures-pro.html?backend=v3` est activée uniquement en prévisualisation locale sur localhost/127.0.0.1. L’administrateur lit les tables `clients`, `commandesPro`, `documents`, `commandesLignes` et `catalogue` via GET paginé du Worker; le vendeur est refusé avant tout GET métier.
+- Les données sont mises en cache dans les object stores IndexedDB correspondants avec `preservePending`. Hors ligne, la page relit le cache existant et conserve le JWT en mémoire grâce au détail inline.
+- Le détail affiche le document, le client et les lignes historiques. Un PDF existant n’est proposé que si son URL est HTTPS. Aucune création, facturation, transmission, appel prestataire, écriture Worker ou D1 n’a lieu.
+- Le premier E2E #545 a obtenu 347 réussites et 10 échecs de tests : trois assertions attendaient un autre format de devise, six utilisaient l’ancien nom de cache pro v5 et le test WebKit hors ligne se connectait avant le rechargement d’installation du service worker. Les correctifs de test alignent le format, les références de cache sur v6 et l’ordre de connexion après le rechargement contrôlé. Le nouveau résultat CI reste à consigner.
+- Le shell PWA pro passe à v6 et intègre la page factures; version générale PWA v27.

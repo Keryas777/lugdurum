@@ -683,7 +683,7 @@ test.describe('pro-orders V3 — shell PWA hors ligne', () => {
     await signIn(page);
     await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
     await expect.poll(() => page.evaluate(async () => {
-      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v5');
+      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v6');
       const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
       return ['pro-orders-v3.html', 'pro-orders-v3.css', 'pro-orders-v3.js', 'pro-deposit-v3.js',
         'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js', 'lugdurum-sync-v3.js']
@@ -720,7 +720,7 @@ test.describe('pro-orders V3 — shell PWA hors ligne', () => {
     await signIn(page);
     await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
     await expect.poll(() => page.evaluate(async () => {
-      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v5');
+      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v6');
       const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
       return ['pro-orders-v3.html', 'pro-orders-v3.css', 'pro-orders-v3.js', 'pro-deposit-v3.js',
         'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js', 'lugdurum-sync-v3.js']

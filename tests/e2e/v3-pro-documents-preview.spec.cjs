@@ -129,7 +129,7 @@ test('factures pro V3 lit D1, ouvre le détail dans la même session et ne gén�
   await expect(page.locator('#v3InvoiceDetail')).toBeVisible();
   await expect(page.locator('#invoiceDetailContent')).toContainText('Cave des Cèdres');
   await expect(page.locator('#invoiceDetailContent')).toContainText('Poire vanillée');
-  await expect(page.locator('#invoiceDetailContent')).toContainText('54,00');
+  await expect(page.locator('#invoiceDetailContent')).toContainText(/54(?:,00)?\s*€/);
   await expect(page.locator('#invoiceDetailContent a.v3InvoicePdfLink')).toHaveAttribute(
     'href', 'https://docs.example.test/factures/fac-test.pdf'
   );
@@ -155,7 +155,15 @@ test.describe('factures pro V3 — shell PWA hors ligne', () => {
 
   test('garde ses documents dans IndexedDB après reprise hors ligne', async ({ page, context }) => {
   const calls = await mockWorker(page);
-  await signIn(page);
+  await page.goto('factures-pro.html?backend=v3');
+  await page.waitForFunction(() => {
+    const navigation = performance.getEntriesByType('navigation')[0];
+    return Boolean(navigator.serviceWorker?.controller) && navigation?.type === 'reload';
+  }, null, { timeout: 15000 });
+  await expect(page.locator('#v3AuthSubmit')).toBeVisible();
+  await page.locator('#v3AuthUserId').fill('TEST_ADMIN_PRO_DOCUMENTS');
+  await page.locator('#v3AuthAccessKey').fill(accessKey);
+  await page.locator('#v3AuthSubmit').click();
   await expect(page.locator('#invoicesTableBody .invoiceRow')).toHaveCount(1);
   await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller), null, { timeout: 15000 });
   await expect.poll(() => page.evaluate(async () => {
