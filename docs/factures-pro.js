@@ -297,9 +297,12 @@
 
   const getProductLabel = (line) => {
     const product = state.catalogue.find((item) => cleanString(item.sku_id) === cleanString(line.sku_id));
-    const label = cleanString(product?.parfum_nom || product?.nom || line.sku_id || "Produit");
+    const code = cleanString(product?.parfum_code);
+    const label = cleanString(product?.parfum_nom || product?.nom);
     const size = toNumber(product?.format_cl, 0);
-    return size > 0 ? label + " · " + size + " cl" : label;
+    return [code, label || cleanString(line?.sku_id) || "Produit", size > 0 ? size + " cL" : ""]
+      .filter(Boolean)
+      .join(" · ");
   };
 
   const formatInvoiceNumber = (value) => formatCurrency(toNumber(value, 0));
@@ -320,22 +323,41 @@
     const commande = row.commande || {};
     const doc = row.document || {};
     const client = row.client || {};
-    const lines = getOrderLines(row.commande_id);
+    const lines = getOrderLines(row.commande_id)
+      .slice()
+      .sort((a, b) => cleanString(a.sku_id).localeCompare(cleanString(b.sku_id)));
     const clientName = getClientName(client) || cleanString(commande.client_nom) || "Client inconnu";
     const pdfHref = safePdfHref(doc.pdf_url);
-    const dateDue = cleanString(doc.date_echeance);
+    const providerReference = cleanString(doc.prestataire_document_id);
+    const dateDue = cleanString(
+      doc.date_echeance ||
+        commande.date_livraison_prevue ||
+        commande["date_livraison_prévue"] ||
+        commande.date_livraison ||
+        commande.date_commande
+    );
     const taxRate = commande.taux_tva ?? doc.taux_tva;
+    const totalHt = commande.montant_total_ht ?? commande.montant_facture_ht ?? doc.montant_ht;
+    const taxAmount = commande.montant_tva ?? doc.montant_tva;
+    const currencyOrEmpty = (value) =>
+      value === undefined || value === null || value === "" ? "" : formatCurrency(value);
     const lineMarkup = lines.length
       ? lines.map((line) => {
-          const quantity = toNumber(line.quantite_facturee ?? line.quantite ?? 0, 0);
-          const unit = toNumber(line.prix_unitaire_ttc ?? 0, 0);
-          const total = toNumber(line.total_ligne_ttc ?? quantity * unit, 0);
+          const quantity = toNumber(
+            line.quantite_facturee ?? line.quantite_vendue ?? line.quantite ?? line.quantity ?? 0,
+            0
+          );
+          const unit = toNumber(line.prix_unitaire_ttc ?? line.prix_ttc ?? 0, 0);
+          const total = toNumber(line.total_ligne_ttc ?? line.total_ttc ?? quantity * unit, 0);
+          const lineTaxRate = line.taux_tva ?? 0;
           return "<tr><td>" + escapeHtml(getProductLabel(line)) + "</td>" +
+            "<td>" + escapeHtml(cleanString(line.sku_id)) + "</td>" +
             "<td>" + escapeHtml(quantity) + "</td>" +
             "<td>" + escapeHtml(formatInvoiceNumber(unit)) + "</td>" +
+            "<td>" + escapeHtml(String(lineTaxRate) + " %") + "</td>" +
             "<td>" + escapeHtml(formatInvoiceNumber(total)) + "</td></tr>";
         }).join("")
-      : '<tr><td colspan="4">Aucune ligne enregistrée pour cette commande.</td></tr>';
+      : '<tr><td colspan="6">Aucune ligne enregistrée pour cette commande.</td></tr>';
     const meta = (label, value, className = "") =>
       '<div class="v3InvoiceMetaRow"><dt>' + escapeHtml(label) + "</dt><dd" +
       (className ? ' class="' + escapeAttr(className) + '"' : "") + ">" +
@@ -344,7 +366,20 @@
     if (title) title.textContent = row.numero_document ? "Facture " + row.numero_document : "Document professionnel";
     const pdfMarkup = pdfHref
       ? '<a class="v3InvoicePdfLink" href="' + escapeAttr(pdfHref) + '" target="_blank" rel="noopener noreferrer">Ouvrir le PDF existant ↗</a>'
-      : '<p class="facturesHeroText">Aucun lien PDF disponible.</p>';
+      : providerReference
+        ? '<p class="facturesHeroText">PDF non stocké; référence prestataire présente.</p>'
+        : '<p class="facturesHeroText">Aucun lien PDF disponible.</p>';
+    const documentId = row.document_id || getDocumentId(doc);
+    const clientId = getClientId(client) || cleanString(commande.client_id || doc.client_id);
+    const technicalMarkup =
+      '<details class="v3InvoiceTechnical"><summary>Références techniques</summary>' +
+        '<dl class="v3InvoiceMetaList">' +
+          meta("Document ID", documentId) +
+          meta("Client ID", clientId) +
+          meta("Type opération", cleanString(commande.type_operation || commande.commande_type_operation)) +
+          meta("Créé le", cleanString(commande.created_at || doc.created_at)) +
+          meta("Mis à jour", cleanString(commande.updated_at || doc.updated_at)) +
+        "</dl></details>";
     root.innerHTML =
       '<div class="v3InvoiceDetailGrid">' +
       '<section class="v3InvoiceMetaCard" aria-label="Document">' +
@@ -355,7 +390,12 @@
           meta("Échéance", dateDue ? formatDisplayDate(dateDue) : "") +
           meta("Statut", row.status_label) +
           meta("Commande", row.commande_id) +
+          meta("Mode paiement", cleanString(commande.mode_paiement)) +
+          meta("Prestataire", cleanString(doc.prestataire)) +
+          meta("Référence prestataire", providerReference) +
           meta("TVA", taxRate === undefined || taxRate === null || taxRate === "" ? "" : String(taxRate) + " %") +
+          meta("Total HT", currencyOrEmpty(totalHt)) +
+          meta("Montant TVA", currencyOrEmpty(taxAmount)) +
           meta("Total TTC", formatCurrency(row.amount), "v3InvoiceAmount") +
         "</dl>" + pdfMarkup +
       "</section>" +
@@ -372,12 +412,11 @@
       "</section>" +
       '<section class="v3InvoiceLinesCard"><h3>Lignes de commande · ' + lines.length + '</h3>' +
         '<div class="facturesTableWrap"><table class="v3InvoiceLinesTable">' +
-          "<thead><tr><th>Produit</th><th>Qté</th><th>Prix unitaire</th><th>Total TTC</th></tr></thead>" +
+          "<thead><tr><th>Produit</th><th>SKU</th><th>Qté</th><th>Prix unitaire</th><th>TVA</th><th>Total TTC</th></tr></thead>" +
           "<tbody>" + lineMarkup + "</tbody>" +
         "</table></div>" +
-      "</section></div>";
+      "</section></div>" + technicalMarkup;
   };
-
   const showV3Invoice = (commandeId, options = {}) => {
     const id = cleanString(commandeId);
     const row = state.rows.find((item) => item.commande_id === id);

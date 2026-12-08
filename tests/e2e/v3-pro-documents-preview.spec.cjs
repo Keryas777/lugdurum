@@ -23,25 +23,25 @@ const rowsByTable = {
     _server_revision: 3
   }],
   commandesPro: [{
-    commande_id: orderId, client_id: clientId, date_commande: '2026-12-05',
-    statut: 'facturee', paiement_statut: 'paye', montant_total_ttc: '54.00',
+    commande_id: orderId, client_id: clientId, date_commande: '2026-12-05', date_livraison_prevue: '2026-12-08',
+    statut: 'facturee', paiement_statut: 'paye', mode_paiement: 'virement', type_operation: 'facture', montant_total_ttc: '54.00',
     montant_total_ht: '54.00', taux_tva: '0', montant_tva: '0', _server_revision: 2
   }],
   commandesLignes: [{
     commande_ligne_id: 'TEST_DOC_LINE_001', commande_id: orderId,
-    sku_id: 'TEST_DOC_SKU_001', quantite: 3, quantite_facturee: 3,
-    prix_unitaire_ttc: '18.00', total_ligne_ttc: '54.00', _server_revision: 2
+    sku_id: 'TEST_DOC_SKU_001', quantite_vendue: 3, prix_ttc: '18.00',
+    total_ttc: '54.00', taux_tva: '0', _server_revision: 2
   }],
   documents: [{
     document_id: documentId, type_document: 'facture', client_id: clientId,
     commande_id: orderId, numero_document: 'FAC-TEST-2026-001',
-    date_document: '2026-12-05', date_echeance: '2027-01-04',
-    statut: 'facture_creee', prestataire: 'historique', pdf_url: 'https://docs.example.test/factures/fac-test.pdf',
+    date_document: '2026-12-05', date_echeance: '',
+    statut: 'facture_creee', prestataire: 'historique', prestataire_document_id: 'PROVIDER_DOC_001', pdf_url: 'https://docs.example.test/factures/fac-test.pdf',
     montant_ttc: '54.00', montant_ht: '54.00', taux_tva: '0', montant_tva: '0',
     _server_revision: 1
   }],
   catalogue: [{
-    sku_id: 'TEST_DOC_SKU_001', parfum_nom: 'Poire vanillée', format_cl: 50, actif: true
+    sku_id: 'TEST_DOC_SKU_001', parfum_code: 'PV', parfum_nom: 'Poire vanillée', format_cl: 50, actif: true
   }]
 };
 
@@ -128,8 +128,17 @@ test('factures pro V3 lit D1, ouvre le détail dans la même session et ne gén�
   await page.locator('#invoicesTableBody .invoiceRow').click();
   await expect(page.locator('#v3InvoiceDetail')).toBeVisible();
   await expect(page.locator('#invoiceDetailContent')).toContainText('Cave des Cèdres');
-  await expect(page.locator('#invoiceDetailContent')).toContainText('Poire vanillée');
+  await expect(page.locator('#invoiceDetailContent')).toContainText('PV · Poire vanillée · 50 cL');
+  await expect(page.locator('#invoiceDetailContent')).toContainText('TEST_DOC_SKU_001');
+  await expect(page.locator('#invoiceDetailContent')).toContainText('virement');
+  await expect(page.locator('#invoiceDetailContent')).toContainText('historique');
+  await expect(page.locator('#invoiceDetailContent')).toContainText('PROVIDER_DOC_001');
+  await expect(page.locator('#invoiceDetailContent')).toContainText('08/12/26');
   await expect(page.locator('#invoiceDetailContent')).toContainText(/54(?:,00)?\s*€/);
+  await expect(page.locator('#invoiceDetailContent')).toContainText('0 %');
+  await page.locator('.v3InvoiceTechnical summary').click();
+  await expect(page.locator('#invoiceDetailContent')).toContainText('TEST_DOC_INVOICE_001');
+  await expect(page.locator('#invoiceDetailContent')).toContainText('TEST_DOC_CLIENT_001');
   await expect(page.locator('#invoiceDetailContent a.v3InvoicePdfLink')).toHaveAttribute(
     'href', 'https://docs.example.test/factures/fac-test.pdf'
   );
@@ -156,10 +165,8 @@ test.describe('factures pro V3 — shell PWA hors ligne', () => {
   test('garde ses documents dans IndexedDB après reprise hors ligne', async ({ page, context }) => {
   const calls = await mockWorker(page);
   await page.goto('factures-pro.html?backend=v3');
-  await page.waitForFunction(() => {
-    const navigation = performance.getEntriesByType('navigation')[0];
-    return Boolean(navigator.serviceWorker?.controller) && navigation?.type === 'reload';
-  }, null, { timeout: 15000 });
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller), null, { timeout: 15000 });
+  await page.reload();
   await expect(page.locator('#v3AuthSubmit')).toBeVisible();
   await page.locator('#v3AuthUserId').fill('TEST_ADMIN_PRO_DOCUMENTS');
   await page.locator('#v3AuthAccessKey').fill(accessKey);

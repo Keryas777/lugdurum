@@ -468,3 +468,24 @@ html[data-lugdurum-v3-preview="true"] .v3FacturesList {
     text-align: left;
   }
 }
+
+.v3InvoiceTechnical {
+  margin-top: 14px;
+  border: 1px solid rgba(138, 90, 43, 0.18);
+  border-radius: 14px;
+  background: #fffdf8;
+  padding: 8px 14px;
+}
+
+.v3InvoiceTechnical summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: #1f1b16;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.v3InvoiceTechnical[open] summary {
+  margin-bottom: 8px;
+}
