@@ -2,16 +2,16 @@
 
 ## Reprise autonome — checkpoint actuel
 
-Vérification effectuée le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. Dernier commit de code au checkpoint : `12e204a003aeda58babbc90d92f4cd56044560b5` (lots .52/.53 et stabilisation E2E .54). Le run navigateur #529 de ce SHA est terminé avec succès : évènement-stock **45/45**, quota iPhone **1/1**, répétitions offline et reprise de file **5/5 + 5/5**, suite complète **333/333** sur WebKit iPhone, Chromium Android et desktop. Cette mise à jour ne modifie ni le code ni la préproduction.
+Checkpoint du lot .55 vérifié le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. Dernier commit fonctionnel : `e6f3e6e2590eff8689ea787838a0e655ad8962ab`. Run navigateur #532 (`47983063265`) vert : évènement-stock **45/45**, quota WebKit **1/1**, offline **5/5**, reprise de file **5/5**, suite complète **339/339** sur WebKit iPhone, Chromium Android et desktop. Run fondations #403 (`47983063280`) : **441/441** tests et santé Worker HTTP 200 / `development` / API `.44` / D1 `0008`. Cette reprise n’a fait aucune écriture D1 ni aucun déploiement.
 
 ### Préproduction vérifiée
 
 - Connecteur Cloudflare : profil `lugdurum@gmail.com`, compte Lugdurum `e2d01eb15dd9753c10ea381c46421cb6`.
 - Worker `lugdurum-api-v3-dev` API `.44`, déploiement `47fc63a1-8a5a-4e10-a8e1-52ac424c3bef`, version `b2f35347-66e7-4635-b59c-137541c6ab29`, 100 %.
-- D1 `lugdurum-v3-dev`, UUID `9d65d0be-1e1b-440a-8c37-fa927956800a`, version `0008` vérifiée dans `schema_versions` (appliquée le 8 décembre à 00:17 UTC). La FK SumUp vise `missions_stock(mission_id)`; les colonnes Worker requises sont présentes. Lecture directe de `sqlite_master` : 40 tables applicatives/système V3, plus la table interne Cloudflare `_cf_KV` (41 au total). Tentatives et annulations : 0 / 0.
-- Dernière lecture des bindings consignée au checkpoint précédent : `DB`, `AUTH_SECRET`, `CORS_ORIGINS`, `ENVIRONMENT=development`, sans gate métier déclaré. Les valeurs de secrets et le contenu complet des paramètres n’ont pas été relus pendant cette reprise; le smoke GitHub le plus récent saute l’authentification car ses secrets de test ne sont pas configurés.
+- D1 `lugdurum-v3-dev`, UUID `9d65d0be-1e1b-440a-8c37-fa927956800a`, version `0008` confirmée par `schema_versions` (appliquée le 8 décembre à 00:17 UTC). L’API D1 annonce 40 tables; le SELECT de `sqlite_master` renvoie 42 noms, dont les 40 tables de base et les tables internes `_cf_KV` (Cloudflare) et `sqlite_sequence` (SQLite). Les lectures de `schema_versions`, reçus d’import et tentatives/annulations affichent `rows_written=0`, `changed_db=false`; compteurs tentatives/annulations : 0 / 0. La FK SumUp vise `missions_stock(mission_id)`.
+- Relecture GET des paramètres Worker après le lot .55 : bindings `DB` (D1), `AUTH_SECRET` (secret), `CORS_ORIGINS` et `ENVIRONMENT`; aucun binding de gate métier n’est présent. Les valeurs secrètes n’ont pas été lues. Le smoke GitHub #286 est vert uniquement par saut conditionnel : ses logs confirment que les secrets d’authentification synthétique ne sont pas configurés.
 - `auth_credentials` contient deux credentials de test. Celui de `TEST_IMPORT_ADMIN_20261207` a expiré le 7 décembre à 23:30 UTC et n’est pas révoqué; aucune valeur de clé n’a été lue.
-- Import synthétique `TEST_V3_IMPORT_20261207` : statut `complete`, un reçu de lot et une ligne `ingredients`; zéro tombstone de rollback. Aucun enregistrement source Sheets n’a été écrit dans D1.
+- Import synthétique `TEST_V3_IMPORT_20261207` : le compteur D1 confirme un reçu de lot, zéro reçu de rollback et quatre runs d’import. Le reçu et la ligne `ingredients` restent présents; aucun tombstone n’a été créé. Aucun enregistrement source Sheets n’a été écrit dans D1.
 
 ### Préflight Sheets — lecture seule
 
@@ -132,14 +132,6 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 - Préproduction Cloudflare vérifiée en lecture seule sur le profil `lugdurum@gmail.com` : Worker `.44` à 100 %, D1 `0008`, 40 tables métier/système hors tables SQLite internes. Le lot synthétique d’import conserve son reçu et sa ligne, sans tombstone; aucun import réel et aucune mutation D1 n’ont été faits.
 - Prochaine reprise : poursuivre les parties encore en V2, synchronisations et conflits, référentiels et parcours documents, puis mesurer la performance et préparer le retour arrière. Garder les gates fermés et ne pas tenter la migration source avant d’avoir prouvé le rollback authentifié du lot synthétique.
 
-## Lot .55 — arbitrage des conflits de révision Clients (8 décembre 2026, validations CI en attente)
-
-- La page Clients traite maintenant `client_revision_conflict` comme un conflit terminal; aucun bouton « Réessayer » ne renvoie la même révision périmée. L’administrateur relit les versions, voit les différences de champs et choisit explicitement la version à garder.
-- L’arbitrage est atomique dans IndexedDB. Le choix D1 remplace la fiche locale (ou la retire si elle a été supprimée côté serveur) et marque l’opération comme résolue. La réapplication garde le contenu local, adopte la révision distante et crée une nouvelle opération avec une clé d’idempotence différente; l’ancienne est marquée superseded.
-- Les autres réponses HTTP 409 restent sans retry automatique. Les gates Worker restent fermés; aucun write D1, déploiement, changement Sheets ou Apps Script n’a été fait.
-- Le shell Clients passe à `lugdurum-cache-v3-clients-v2` pour forcer la mise en cache de la nouvelle interface de comparaison en reprise hors ligne. Tests unitaires et Playwright couvrent les deux choix; résultats CI en attente.
-- Reprise immédiate : vérifier les workflows GitHub déclenchés sur le HEAD .55; corriger tout échec sans réexécuter les validations historiques. Ensuite étendre l’arbitrage aux commandes/activités pro et poursuivre les domaines incomplets de la matrice. Maintenir le gate fermé.
-
 ## Lots .52–.54 — référentiels des formulaires et reprise PWA (8 décembre 2026)
 
 - Lot .52 (`1905e0b0d2d5b2ecbb2f1fb2415e6367e47cdc3c`) lit la feuille D1 `referentiel` pour les formulaires Clients et Commandes professionnelles. Les valeurs des sept colonnes sont normalisées en entités `referentiel` dans IndexedDB, avec dédoublonnage stable qui conserve l’ordre source; les sélecteurs utilisent ces valeurs et préservent les codes historiques inconnus.
@@ -155,3 +147,13 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 3. Si #529 échoue, lire l’échec exact du dernier essai et corriger le test ou le code avant d’avancer.
 4. Continuer les domaines partiels de la matrice sans ouvrir les gates métier; l’authentification réelle et le rollback synthétique via Worker restent à prouver. Prioriser l’arbitrage de conflit/révision des Clients et Commandes, puis les documents et la mesure de performance.
 5. Ne pas appliquer les lots Sheets ni effacer les lignes du lot synthétique par D1 direct. Ne pas fusionner dans `main` ni toucher à la production.
+
+## Lot .55 — arbitrage des conflits de révision Clients (8 décembre 2026, validé)
+
+- Commit fonctionnel : `e6f3e6e2590eff8689ea787838a0e655ad8962ab`. PR #78 reste en brouillon.
+- La page Clients traite `client_revision_conflict` comme un conflit terminal; aucun bouton « Réessayer » ne renvoie la même révision périmée. L’administrateur relit D1, compare les champs et choisit explicitement quelle version conserver.
+- L’arbitrage est atomique dans IndexedDB. « Utiliser la version D1 » remplace la fiche locale (ou la retire si elle a été supprimée côté serveur) et clôt l’opération en état `resolved`. « Réappliquer ma version » conserve les changements locaux, adopte la révision distante et crée une nouvelle opération avec une clé d’idempotence différente; l’ancienne est archivée comme `superseded`.
+- Les autres réponses HTTP 409 ne proposent aucun retry automatique. Les gates Worker restent fermés; aucun write D1, déploiement, changement Sheets ou Apps Script n’a été fait.
+- Le shell Clients utilise `lugdurum-cache-v3-clients-v2` pour ne pas reprendre hors ligne une ancienne interface. Les tests métier/fondations passent **441/441** (#403). Le run navigateur #532 (`47983063265`) passe **339/339**; ciblés évènement-stock **45/45**, quota **1/1**, offline **5/5** et reprise de file **5/5** sur WebKit iPhone, Chromium Android et desktop.
+- Vente rapide #551 (`47983063218`) et simulation Apps Script #509 (`47983063244`) vertes. Smoke #286 (`47983063305`) sauté faute de secrets de test; il ne prouve pas d’authentification live. Aucun import source n’a eu lieu.
+- Suite : étendre l’arbitrage et les états explicites aux commandes/activités pro; poursuivre les domaines incomplets de la matrice en gardant tous les gates fermés.
