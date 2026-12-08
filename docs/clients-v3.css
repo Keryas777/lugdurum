@@ -44,3 +44,18 @@
   .v3ClientsListPanel { grid-column: 1; grid-row: 3 / span 2; }
   .v3ClientEditor { grid-column: 2; grid-row: 3; position: sticky; top: 14px; }
 }
+
+.v3ClientTag.isConflict { background: #fbe4d8; color: #803a25; }
+.v3ClientConflict { grid-column: 1 / -1; min-width: 0; padding: 12px; border: 1px solid rgba(179, 92, 58, .35); border-radius: 13px; background: #fff8f2; }
+.v3ClientConflict h4 { margin: 0; color: #803a25; font-size: .92rem; }
+.v3ClientConflictSummary { margin: 5px 0 10px; color: #5d5344; font-size: .82rem; line-height: 1.4; }
+.v3ClientConflictFields { display: grid; gap: 7px; }
+.v3ClientConflictField { min-width: 0; padding: 8px 9px; border-radius: 10px; background: #fffdf8; overflow-wrap: anywhere; }
+.v3ClientConflictField strong { display: block; margin-bottom: 4px; color: #342b20; font-size: .8rem; text-transform: capitalize; }
+.v3ClientConflictField p { margin: 2px 0 0; color: #514b42; font-size: .78rem; line-height: 1.35; }
+.v3ClientConflictUnchanged { margin: 0; color: #716654; font-size: .82rem; }
+.v3ClientConflictActions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+.v3ClientAction.isConflictChoice { border-color: rgba(179, 92, 58, .38); background: #fff0e8; color: #803a25; }
+@media (min-width: 700px) {
+  .v3ClientConflictFields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

@@ -132,6 +132,14 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 - Préproduction Cloudflare vérifiée en lecture seule sur le profil `lugdurum@gmail.com` : Worker `.44` à 100 %, D1 `0008`, 40 tables métier/système hors tables SQLite internes. Le lot synthétique d’import conserve son reçu et sa ligne, sans tombstone; aucun import réel et aucune mutation D1 n’ont été faits.
 - Prochaine reprise : poursuivre les parties encore en V2, synchronisations et conflits, référentiels et parcours documents, puis mesurer la performance et préparer le retour arrière. Garder les gates fermés et ne pas tenter la migration source avant d’avoir prouvé le rollback authentifié du lot synthétique.
 
+## Lot .55 — arbitrage des conflits de révision Clients (8 décembre 2026, validations CI en attente)
+
+- La page Clients traite maintenant `client_revision_conflict` comme un conflit terminal; aucun bouton « Réessayer » ne renvoie la même révision périmée. L’administrateur relit les versions, voit les différences de champs et choisit explicitement la version à garder.
+- L’arbitrage est atomique dans IndexedDB. Le choix D1 remplace la fiche locale (ou la retire si elle a été supprimée côté serveur) et marque l’opération comme résolue. La réapplication garde le contenu local, adopte la révision distante et crée une nouvelle opération avec une clé d’idempotence différente; l’ancienne est marquée superseded.
+- Les autres réponses HTTP 409 restent sans retry automatique. Les gates Worker restent fermés; aucun write D1, déploiement, changement Sheets ou Apps Script n’a été fait.
+- Le shell Clients passe à `lugdurum-cache-v3-clients-v2` pour forcer la mise en cache de la nouvelle interface de comparaison en reprise hors ligne. Tests unitaires et Playwright couvrent les deux choix; résultats CI en attente.
+- Reprise immédiate : vérifier les workflows GitHub déclenchés sur le HEAD .55; corriger tout échec sans réexécuter les validations historiques. Ensuite étendre l’arbitrage aux commandes/activités pro et poursuivre les domaines incomplets de la matrice. Maintenir le gate fermé.
+
 ## Lots .52–.54 — référentiels des formulaires et reprise PWA (8 décembre 2026)
 
 - Lot .52 (`1905e0b0d2d5b2ecbb2f1fb2415e6367e47cdc3c`) lit la feuille D1 `referentiel` pour les formulaires Clients et Commandes professionnelles. Les valeurs des sept colonnes sont normalisées en entités `referentiel` dans IndexedDB, avec dédoublonnage stable qui conserve l’ordre source; les sélecteurs utilisent ces valeurs et préservent les codes historiques inconnus.

@@ -82,6 +82,108 @@ function paymentAttempt(overrides = {}) {
   return attempt;
 }
 
+function clientConflictFixture() {
+  const serverClient = {
+    client_id: 'CLI_CONFLICT_STORAGE_001',
+    type_client: 'caviste',
+    nom_commercial: 'Version initiale',
+    raison_sociale: 'SAS Version initiale',
+    statut: 'client_actif',
+    created_at: '2026-12-01T10:00:00.000Z',
+    updated_at: '2026-12-01T10:00:00.000Z',
+    _server_revision: 3
+  };
+  const localClient = { ...serverClient, nom_commercial: 'Version locale', _server_revision: 3 };
+  const operation = {
+    operation_id: 'client:CLI_CONFLICT_STORAGE_001:original',
+    type: 'client.upsert',
+    payload: { client: localClient, expected_revision: 3 },
+    user_id: 'TEST_ADMIN',
+    state: 'pending',
+    created_at: '2026-12-08T10:00:00.000Z',
+    next_attempt_at: '2026-12-08T10:00:00.000Z'
+  };
+  return { serverClient, localClient, operation };
+}
+
+async function persistConflictedClient(storage, operationOverrides = {}) {
+  const { serverClient, localClient, operation } = clientConflictFixture();
+  await storage.putEntity('clients', serverClient);
+  await storage.persistEntityOperation('clients', localClient, operation);
+  await storage.updateOperation(operation.operation_id, {
+    state: 'conflict',
+    last_error: 'client_revision_conflict',
+    ...operationOverrides
+  });
+  return { serverClient, localClient, operation };
+}
+
+test('arbitre atomiquement un conflit client en faveur de la version D1', async () => {
+  const storage = makeStorage();
+  const { operation } = await persistConflictedClient(storage);
+  const remoteClient = {
+    ...clientConflictFixture().serverClient,
+    nom_commercial: 'Version D1',
+    _server_revision: 4
+  };
+
+  const result = await storage.resolveClientConflict(operation.operation_id, 'use_remote', remoteClient);
+  const client = await storage.get('clients', remoteClient.client_id);
+  const storedOperation = await storage.get('pending_operations', operation.operation_id);
+
+  assert.equal(result.resolved, true);
+  assert.equal(result.remote_revision, 4);
+  assert.equal(client.nom_commercial, 'Version D1');
+  assert.equal(client._server_revision, 4);
+  assert.equal(client._v3_sync_state, 'synced');
+  assert.equal(storedOperation.state, 'resolved');
+  assert.equal(storedOperation.resolution, 'use_remote');
+});
+
+test('réapplique une version client avec une nouvelle clé et la révision D1 courante', async () => {
+  const storage = makeStorage();
+  const { localClient, operation } = await persistConflictedClient(storage);
+  const remoteClient = {
+    ...clientConflictFixture().serverClient,
+    nom_commercial: 'Version D1',
+    _server_revision: 4
+  };
+  const oldFingerprint = (await storage.get('pending_operations', operation.operation_id)).payload_fingerprint;
+
+  const result = await storage.resolveClientConflict(operation.operation_id, 'reapply_local', remoteClient, {
+    operation_id: 'client:CLI_CONFLICT_STORAGE_001:replacement',
+    user_id: 'TEST_ADMIN',
+    created_at: '2026-12-08T10:01:00.000Z'
+  });
+  const client = await storage.get('clients', localClient.client_id);
+  const [oldOperation, nextOperation] = await Promise.all([
+    storage.get('pending_operations', operation.operation_id),
+    storage.get('pending_operations', result.operation_id)
+  ]);
+
+  assert.notEqual(result.operation_id, operation.operation_id);
+  assert.equal(oldOperation.state, 'superseded');
+  assert.equal(oldOperation.superseded_by, result.operation_id);
+  assert.equal(nextOperation.state, 'pending');
+  assert.equal(nextOperation.payload.expected_revision, 4);
+  assert.equal(nextOperation.payload.client.nom_commercial, 'Version locale');
+  assert.notEqual(nextOperation.payload_fingerprint, oldFingerprint);
+  assert.equal(client.nom_commercial, 'Version locale');
+  assert.equal(client._server_revision, 4);
+  assert.equal(client._v3_sync_state, 'pending');
+});
+
+test('refuse d’arbitrer un conflit client qui n’est pas une erreur de révision', async () => {
+  const storage = makeStorage();
+  const { operation } = await persistConflictedClient(storage, { last_error: 'idempotency_conflict' });
+  await assert.rejects(
+    storage.resolveClientConflict(operation.operation_id, 'use_remote', clientConflictFixture().serverClient),
+    /n’est plus disponible/
+  );
+  const stored = await storage.get('pending_operations', operation.operation_id);
+  assert.equal(stored.state, 'conflict');
+});
+
 test('stores and deletes user-scoped V3 cache metadata in IndexedDB', async () => {
   const storage = makeStorage();
   await storage.open();

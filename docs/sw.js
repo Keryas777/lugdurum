@@ -32,7 +32,7 @@ const V3_CLOSURE_SHELL_PATHS = [
 ];
 
 const V3_CLIENTS_CACHE_PREFIX = "lugdurum-cache-v3-clients-";
-const V3_CLIENTS_CACHE_NAME = "lugdurum-cache-v3-clients-v1";
+const V3_CLIENTS_CACHE_NAME = "lugdurum-cache-v3-clients-v2";
 const V3_CLIENTS_SHELL_PATHS = [
   "clients-v3.html",
   "style.css",

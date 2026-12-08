@@ -99,7 +99,7 @@
   const getPendingOperation = (clientId) => state.operations
     .filter((op) => op.type === 'client.upsert' &&
       String(op.payload?.client?.client_id || '') === String(clientId) &&
-      op.state !== 'confirmed')
+      !['confirmed', 'resolved', 'superseded'].includes(String(op.state || '')))
     .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))[0] || null;
 
   const renderClientReferenceOptions = (client = null) => {
@@ -154,6 +154,73 @@
     return button;
   };
 
+  const isRevisionConflict = (operation) =>
+    operation?.state === 'conflict' && (operation?.last_error || operation?.error) === 'client_revision_conflict';
+
+  const renderClientConflictComparison = (localClient, operation) => {
+    if (!Object.prototype.hasOwnProperty.call(operation || {}, 'conflict_remote')) return null;
+    const panel = document.createElement('section');
+    panel.className = 'v3ClientConflict';
+    panel.setAttribute('aria-label', 'Comparaison des versions client');
+    const title = document.createElement('h4');
+    title.textContent = 'Conflit de révision · version D1 ' +
+      (Number(operation.conflict_current_revision) || 0);
+    panel.append(title);
+
+    const remoteClient = operation.conflict_remote;
+    const summary = document.createElement('p');
+    summary.className = 'v3ClientConflictSummary';
+    summary.textContent = remoteClient
+      ? 'La fiche a changé dans D1. Compare les champs avant de choisir la version à conserver.'
+      : 'Cette fiche n’existe plus dans D1. Tu peux confirmer sa suppression locale ou la recréer.';
+    panel.append(summary);
+
+    const fields = document.createElement('div');
+    fields.className = 'v3ClientConflictFields';
+    const changed = Object.keys(CLIENT_FIELDS).filter((field) =>
+      String(localClient?.[field] ?? '') !== String(remoteClient?.[field] ?? ''));
+    if (!changed.length) {
+      const unchanged = document.createElement('p');
+      unchanged.className = 'v3ClientConflictUnchanged';
+      unchanged.textContent = remoteClient
+        ? 'Aucun champ du formulaire ne diffère.'
+        : 'La copie locale contient les champs qui seront supprimés ou recréés.';
+      fields.append(unchanged);
+    }
+    for (const field of changed) {
+      const row = document.createElement('article');
+      row.className = 'v3ClientConflictField';
+      const label = document.createElement('strong');
+      label.textContent = field.replaceAll('_', ' ');
+      const local = document.createElement('p');
+      local.textContent = 'Votre version · ' + (String(localClient?.[field] ?? '').trim() || '—');
+      const remote = document.createElement('p');
+      remote.textContent = 'Version D1 · ' +
+        (remoteClient ? (String(remoteClient[field] ?? '').trim() || '—') : 'Fiche supprimée');
+      row.append(label, local, remote);
+      fields.append(row);
+    }
+    panel.append(fields);
+
+    const actions = document.createElement('div');
+    actions.className = 'v3ClientConflictActions';
+    const unavailable = !navigator.onLine || Boolean(currentSession()?.offline);
+    actions.append(makeActionButton(
+      remoteClient ? 'Utiliser la version D1' : 'Confirmer la suppression D1',
+      'use-remote',
+      unavailable,
+      'isConflictChoice'
+    ));
+    actions.append(makeActionButton(
+      remoteClient ? 'Réappliquer ma version' : 'Recréer ma version',
+      'reapply-local',
+      unavailable,
+      'isConflictChoice'
+    ));
+    panel.append(actions);
+    return panel;
+  };
+
   const renderClients = () => {
     const host = q('#v3ClientList');
     if (!host) return;
@@ -205,10 +272,12 @@
         status === 'client_inactif' ? 'isInactive' : ''));
       const pending = getPendingOperation(client.client_id);
       if (pending) {
-        const label = pending.state === 'needs_intervention'
-          ? 'À reprendre · ' + (pending.last_error || 'synchronisation')
-          : 'En attente de synchronisation';
-        tags.append(makeTag(label, 'isPending'));
+        const label = pending.state === 'conflict'
+          ? (isRevisionConflict(pending) ? 'Conflit de version' : 'Conflit · ' + (pending.last_error || 'à traiter'))
+          : pending.state === 'needs_intervention'
+            ? 'À reprendre · ' + (pending.last_error || 'synchronisation')
+            : 'En attente de synchronisation';
+        tags.append(makeTag(label, pending.state === 'conflict' ? 'isConflict' : 'isPending'));
       }
       main.append(tags);
 
@@ -226,13 +295,24 @@
 
       const actions = document.createElement('div');
       actions.className = 'v3ClientCardActions';
-      const retryAvailable = pending && pending.state !== 'confirmed';
+      const retryAvailable = pending && !['confirmed', 'conflict', 'resolved', 'superseded'].includes(String(pending.state || ''));
       if (retryAvailable) actions.append(makeActionButton('Réessayer', 'retry', !navigator.onLine || Boolean(currentSession()?.offline)));
+      if (isRevisionConflict(pending)) {
+        actions.append(makeActionButton(
+          Object.prototype.hasOwnProperty.call(pending, 'conflict_remote') ? 'Actualiser la comparaison' : 'Comparer les versions',
+          'compare-conflict',
+          !navigator.onLine || Boolean(currentSession()?.offline)
+        ));
+      }
       actions.append(makeActionButton('Modifier', 'edit', Boolean(pending)));
       const archived = status === 'client_inactif';
       actions.append(makeActionButton(archived ? 'Réactiver' : 'Archiver', archived ? 'restore' : 'archive',
         Boolean(pending), archived ? '' : 'isDanger'));
       card.append(main, contact, actions);
+      if (isRevisionConflict(pending)) {
+        const comparison = renderClientConflictComparison(client, pending);
+        if (comparison) card.append(comparison);
+      }
       host.append(card);
     }
   };
@@ -284,6 +364,7 @@
     state.mode = 'online';
     setText('#v3ClientsSource', rows.length + ' client(s) chargé(s) depuis D1 · cache IndexedDB actualisé.');
     window.registerLugdurumV3ClientsServiceWorker?.();
+    return rows;
   };
 
   const readLocalClients = async (message) => {
@@ -382,6 +463,12 @@
       if (item?.state === 'confirmed') {
         await refreshLocalState();
         setMessage('Client confirmé par le Worker et enregistré dans D1.', 'success');
+      } else if (item?.state === 'conflict') {
+        await refreshLocalState();
+        setMessage(isRevisionConflict(item)
+          ? 'Conflit de révision client. Compare les versions D1 et locale avant de choisir la suite.'
+          : 'Le Worker a signalé un conflit (' + (item.error || 'à traiter') + '). Aucune nouvelle tentative automatique ne sera lancée.',
+        'pending');
       } else if (item?.state === 'needs_intervention') {
         await refreshLocalState();
         setMessage('Fiche conservée dans IndexedDB. Le Worker a refusé la synchronisation (' + (item.error || 'configuration') + '); aucune écriture D1 n’a été faite.', 'pending');
@@ -445,6 +532,67 @@
     renderClients();
   };
 
+  const compareClientConflict = async (operation) => {
+    if (!navigator.onLine || currentSession()?.offline) {
+      throw new Error('Une connexion et une session administrateur en ligne sont requises pour relire D1.');
+    }
+    const rows = await readRemoteClients();
+    const clientId = String(operation.payload?.client?.client_id || '');
+    const remote = rows.find((row) => String(row.client_id || '') === clientId) || null;
+    const revision = remote ? Number(remote._server_revision) : 0;
+    if (remote && (!Number.isSafeInteger(revision) || revision < 1)) {
+      throw new Error('La fiche D1 ne contient pas de révision serveur valide.');
+    }
+    await state.storage.updateOperation(operation.operation_id, {
+      conflict_remote: remote ? { ...remote } : null,
+      conflict_current_revision: revision,
+      conflict_loaded_at: nowIso()
+    });
+    await refreshLocalState();
+    renderClients();
+    setMessage('Comparaison actualisée depuis D1. Choisis explicitement la version à conserver.', 'pending');
+  };
+
+  const resolveClientConflict = async (operation, decision) => {
+    if (!navigator.onLine || currentSession()?.offline) {
+      throw new Error('Une connexion et une session administrateur en ligne sont requises pour arbitrer le conflit.');
+    }
+    const rows = await readRemoteClients();
+    const clientId = String(operation.payload?.client?.client_id || '');
+    const remote = rows.find((row) => String(row.client_id || '') === clientId) || null;
+    const revision = remote ? Number(remote._server_revision) : 0;
+    if (remote && (!Number.isSafeInteger(revision) || revision < 1)) {
+      throw new Error('La fiche D1 ne contient pas de révision serveur valide.');
+    }
+    const nextOperationId = decision === 'reapply_local'
+      ? 'client:' + clientId + ':' + randomUuid()
+      : '';
+    const result = await state.storage.resolveClientConflict(
+      operation.operation_id,
+      decision,
+      remote,
+      decision === 'reapply_local' ? {
+        operation_id: nextOperationId,
+        user_id: String(operation.user_id || currentSession()?.user?.user_id || ''),
+        created_at: nowIso(),
+        next_attempt_at: nowIso()
+      } : null
+    );
+    await refreshLocalState();
+    renderClients();
+    if (decision === 'use_remote') {
+      setMessage(remote
+        ? 'Version D1 chargée dans IndexedDB à la révision ' + revision + '.'
+        : 'La fiche n’existe plus dans D1; sa copie locale a été supprimée.',
+      'success');
+      return;
+    }
+    setMessage('Votre version a été remise en file avec une nouvelle clé d’idempotence et la révision D1 ' + revision + '.', 'pending');
+    await runSync(result.operation_id);
+    await refreshLocalState();
+    renderClients();
+  };
+
   const onListClick = async (event) => {
     const button = event.target.closest('button[data-action]');
     if (!button) return;
@@ -461,6 +609,14 @@
       } else if (button.dataset.action === 'retry') {
         const operation = getPendingOperation(client.client_id);
         if (operation) await retryOperation(operation.operation_id);
+      } else if (button.dataset.action === 'compare-conflict') {
+        const operation = getPendingOperation(client.client_id);
+        if (isRevisionConflict(operation)) await compareClientConflict(operation);
+      } else if (button.dataset.action === 'use-remote' || button.dataset.action === 'reapply-local') {
+        const operation = getPendingOperation(client.client_id);
+        if (isRevisionConflict(operation)) {
+          await resolveClientConflict(operation, button.dataset.action === 'use-remote' ? 'use_remote' : 'reapply_local');
+        }
       }
     } catch (error) {
       setMessage(error?.message || 'Action impossible.', 'error');

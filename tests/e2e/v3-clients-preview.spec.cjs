@@ -14,30 +14,34 @@ const cors = {
   vary: 'Origin'
 };
 
+const makeClient = (overrides = {}) => ({
+  client_id: clientId,
+  type_client: 'caviste',
+  nom_commercial: 'Cave des tests',
+  raison_sociale: 'SAS Cave des tests',
+  siren: '123456789',
+  siret: '12345678901234',
+  email: 'cave@example.test',
+  telephone: '0102030405',
+  adresse: '1 rue du Marché',
+  code_postal: '69000',
+  ville: 'Lyon',
+  contact_nom: 'Camille Test',
+  statut: 'client_actif',
+  conditions_paiement: '30 jours',
+  remise_habituelle: '5%',
+  source_contact: 'Salon test',
+  note: 'Fiche de démonstration',
+  created_at: '2026-12-01T10:00:00.000Z',
+  updated_at: '2026-12-02T10:00:00.000Z',
+  _server_revision: 3,
+  ...overrides
+});
+
 const mockPageNetwork = async (page, options = {}) => {
   const calls = [];
-  const clients = options.clients || [{
-    client_id: clientId,
-    type_client: 'caviste',
-    nom_commercial: 'Cave des tests',
-    raison_sociale: 'SAS Cave des tests',
-    siren: '123456789',
-    siret: '12345678901234',
-    email: 'cave@example.test',
-    telephone: '0102030405',
-    adresse: '1 rue du Marché',
-    code_postal: '69000',
-    ville: 'Lyon',
-    contact_nom: 'Camille Test',
-    statut: 'client_actif',
-    conditions_paiement: '30 jours',
-    remise_habituelle: '5%',
-    source_contact: 'Salon test',
-    note: 'Fiche de démonstration',
-    created_at: '2026-12-01T10:00:00.000Z',
-    updated_at: '2026-12-02T10:00:00.000Z',
-    _server_revision: 3
-  }];
+  const clients = options.clients || [makeClient()];
+  let conflictTriggered = false;
   const referentials = options.referentials || [
     { client_type: 'caviste', client_statut: 'client_actif' },
     { client_type: 'cave_independante', client_statut: 'prospect' }
@@ -80,7 +84,9 @@ const mockPageNetwork = async (page, options = {}) => {
       const table = url.searchParams.get('tables');
       expect(['clients', 'referentiels']).toContain(table);
       expect(url.searchParams.get('include_revisions')).toBe('1');
-      const rows = table === 'clients' ? clients : referentials;
+      const rows = table === 'clients'
+        ? (conflictTriggered && options.conflictClient ? [options.conflictClient] : clients)
+        : referentials;
       await route.fulfill({
         status: 200,
         headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'private, no-store' },
@@ -93,6 +99,15 @@ const mockPageNetwork = async (page, options = {}) => {
       return;
     }
     if (url.pathname === '/api/v3/sync/clients') {
+      if (options.conflictOnClientsSync && !conflictTriggered) {
+        conflictTriggered = true;
+        await route.fulfill({
+          status: 409,
+          headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
+          body: JSON.stringify({ ok: false, error: 'client_revision_conflict', current_revision: 4 })
+        });
+        return;
+      }
       await route.fulfill({
         status: 503,
         headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
@@ -166,6 +181,115 @@ test('clients V3 lit le cache D1, garde les changements localement et respecte l
   });
 });
 
+test('clients V3 compare un conflit de révision et accepte la version D1', async ({ page }) => {
+  const initial = makeClient();
+  const remote = makeClient({
+    nom_commercial: 'Cave version D1',
+    note: 'Note enregistrée dans D1',
+    _server_revision: 4
+  });
+  const calls = await mockPageNetwork(page, {
+    clients: [initial],
+    conflictOnClientsSync: true,
+    conflictClient: remote
+  });
+  await page.goto('clients-v3.html?backend=v3');
+  await page.locator('#v3AuthUserId').fill(userId);
+  await page.locator('#v3AuthAccessKey').fill(accessKey);
+  await page.locator('#v3AuthSubmit').click();
+  await page.locator('[data-action="edit"]').click();
+  await page.locator('#v3ClientNote').fill('Modification conservée localement');
+  await page.locator('#v3ClientSave').click();
+
+  await expect(page.locator('#v3ClientFormStatus')).toContainText('Conflit de révision client');
+  const card = page.locator('[data-client-id="' + clientId + '"]');
+  await expect(card.locator('[data-action="retry"]')).toHaveCount(0);
+  await card.locator('[data-action="compare-conflict"]').click();
+  await expect(card.locator('.v3ClientConflict')).toContainText('Cave version D1');
+  await expect(card.locator('.v3ClientConflict')).toContainText('Modification conservée localement');
+  await expect(card.locator('.v3ClientConflict')).toContainText('Note enregistrée dans D1');
+  await card.locator('[data-action="use-remote"]').click();
+
+  await expect(page.locator('#v3ClientList')).toContainText('Cave version D1');
+  await expect(page.locator('#v3ClientFormStatus')).toContainText('Version D1 chargée');
+  const stored = await page.evaluate(async () => {
+    const storage = window.LugdurumStorageV3.create();
+    return {
+      clients: await storage.getAll('clients'),
+      operations: await storage.getAll('pending_operations')
+    };
+  });
+  expect(stored.clients[0]).toMatchObject({
+    client_id: clientId,
+    nom_commercial: 'Cave version D1',
+    note: 'Note enregistrée dans D1',
+    _server_revision: 4,
+    _v3_sync_state: 'synced'
+  });
+  expect(stored.operations.find((item) => item.type === 'client.upsert')).toMatchObject({
+    state: 'resolved',
+    resolution: 'use_remote'
+  });
+  expect(calls.filter((call) => call.pathname === '/api/v3/sync/clients')).toHaveLength(1);
+});
+
+test('clients V3 réapplique uniquement après comparaison et change de clé d’idempotence', async ({ page }) => {
+  const initial = makeClient();
+  const remote = makeClient({
+    nom_commercial: 'Cave version D1',
+    note: 'Note enregistrée dans D1',
+    _server_revision: 4
+  });
+  const calls = await mockPageNetwork(page, {
+    clients: [initial],
+    conflictOnClientsSync: true,
+    conflictClient: remote
+  });
+  await page.goto('clients-v3.html?backend=v3');
+  await page.locator('#v3AuthUserId').fill(userId);
+  await page.locator('#v3AuthAccessKey').fill(accessKey);
+  await page.locator('#v3AuthSubmit').click();
+  await page.locator('[data-action="edit"]').click();
+  await page.locator('#v3ClientNote').fill('Modification conservée localement');
+  await page.locator('#v3ClientSave').click();
+
+  const card = page.locator('[data-client-id="' + clientId + '"]');
+  await card.locator('[data-action="compare-conflict"]').click();
+  await expect(card.locator('.v3ClientConflict')).toContainText('Note enregistrée dans D1');
+  await card.locator('[data-action="reapply-local"]').click();
+  await expect(page.locator('#v3ClientFormStatus')).toContainText('client_write_disabled');
+
+  const stored = await page.evaluate(async () => {
+    const storage = window.LugdurumStorageV3.create();
+    return {
+      clients: await storage.getAll('clients'),
+      operations: await storage.getAll('pending_operations')
+    };
+  });
+  const oldOperation = stored.operations.find((item) => item.state === 'superseded');
+  const newOperation = stored.operations.find((item) => item.type === 'client.upsert' && item.state === 'needs_intervention');
+  expect(oldOperation).toBeTruthy();
+  expect(newOperation).toBeTruthy();
+  expect(newOperation.operation_id).not.toBe(oldOperation.operation_id);
+  expect(oldOperation.superseded_by).toBe(newOperation.operation_id);
+  expect(newOperation.payload).toMatchObject({
+    expected_revision: 4,
+    client: { client_id: clientId, note: 'Modification conservée localement' }
+  });
+  expect(stored.clients[0]).toMatchObject({
+    note: 'Modification conservée localement',
+    _server_revision: 4,
+    _v3_sync_state: 'pending'
+  });
+  const posts = calls.filter((call) => call.pathname === '/api/v3/sync/clients');
+  expect(posts).toHaveLength(2);
+  expect(JSON.parse(posts[1].body)).toMatchObject({
+    operation_id: newOperation.operation_id,
+    expected_revision: 4,
+    client: { client_id: clientId, note: 'Modification conservée localement' }
+  });
+});
+
 test('clients V3 protège les données si un vendeur ouvre la page admin', async ({ page }) => {
   const calls = await mockPageNetwork(page, { role: 'vendeur' });
   await page.goto('clients-v3.html?backend=v3');
@@ -190,7 +314,7 @@ test.describe('clients V3 — shell PWA hors ligne', () => {
   await expect(page.locator('#v3ClientList')).toContainText('Cave des tests');
   await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
   await expect.poll(() => page.evaluate(async () => {
-    const cache = await caches.open('lugdurum-cache-v3-clients-v1');
+    const cache = await caches.open('lugdurum-cache-v3-clients-v2');
     const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
     return ['clients-v3.html', 'clients-v3.css', 'clients-v3.js', 'lugdurum-storage-v3.js',
       'lugdurum-v3-auth.js', 'lugdurum-api.js', 'lugdurum-sync-v3.js']

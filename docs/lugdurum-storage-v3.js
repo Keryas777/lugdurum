@@ -2342,6 +2342,150 @@
       });
     }
 
+    async function resolveClientConflict(operationId, decision, remoteClient, replacementOperation = null) {
+      const safeOperationId = String(operationId || "").trim();
+      const action = String(decision || "").trim();
+      const queued = await get("pending_operations", safeOperationId);
+      if (!queued || queued.type !== "client.upsert" || queued.state !== "conflict" ||
+          queued.last_error !== "client_revision_conflict") {
+        throw new Error("Le conflit client n’est plus disponible pour arbitrage.");
+      }
+      const clientId = String(queued.payload?.client?.client_id || "").trim();
+      if (!clientId) throw new TypeError("Identifiant client manquant dans l’opération en conflit.");
+
+      let remote = null;
+      let remoteRevision = 0;
+      if (remoteClient != null) {
+        remote = normalizedEntity("clients", remoteClient);
+        if (String(remote.client_id || "").trim() !== clientId) {
+          throw new TypeError("La version D1 ne correspond pas au client en conflit.");
+        }
+        remoteRevision = Number(remote._server_revision);
+        if (!Number.isSafeInteger(remoteRevision) || remoteRevision < 1) {
+          throw new TypeError("La version D1 doit contenir une révision serveur valide.");
+        }
+      }
+
+      if (action !== "use_remote" && action !== "reapply_local") {
+        throw new TypeError("Choix d’arbitrage client invalide.");
+      }
+
+      let nextOperation = null;
+      if (action === "reapply_local") {
+        const nextId = String(replacementOperation?.operation_id || "").trim();
+        if (!nextId || nextId === safeOperationId) {
+          throw new TypeError("Une nouvelle clé d’idempotence est requise pour réappliquer la fiche.");
+        }
+        const payload = { ...queued.payload, expected_revision: remoteRevision };
+        const timestamp = nowIso();
+        nextOperation = {
+          ...replacementOperation,
+          operation_id: nextId,
+          type: "client.upsert",
+          payload,
+          payload_fingerprint: stableJson(payload),
+          user_id: String(queued.user_id || replacementOperation.user_id || ""),
+          state: "pending",
+          attempts: 0,
+          last_error: "",
+          needs_intervention_at: "",
+          claimed_by: "",
+          lease_until: "",
+          created_at: String(replacementOperation.created_at || timestamp),
+          next_attempt_at: String(replacementOperation.next_attempt_at || timestamp)
+        };
+      }
+
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(["pending_operations", "clients"], "readwrite");
+        const operationStore = transaction.objectStore("pending_operations");
+        const clientStore = transaction.objectStore("clients");
+        const operationRequest = operationStore.get(safeOperationId);
+        let answer;
+        let failure;
+        operationRequest.onsuccess = () => {
+          const current = operationRequest.result;
+          if (!current || current.type !== "client.upsert" || current.state !== "conflict" ||
+              current.last_error !== "client_revision_conflict" ||
+              current.payload_fingerprint !== queued.payload_fingerprint) {
+            failure = new Error("L’opération client a changé depuis le chargement du conflit.");
+            try { transaction.abort(); } catch {}
+            return;
+          }
+
+          const resolvedAt = nowIso();
+          if (action === "use_remote") {
+            if (remote) {
+              const confirmedClient = { ...remote, _server_revision: remoteRevision, _v3_sync_state: "synced" };
+              delete confirmedClient._v3_operation_id;
+              clientStore.put(confirmedClient);
+            } else {
+              clientStore.delete(clientId);
+            }
+            operationStore.put({
+              ...current,
+              state: "resolved",
+              resolved_at: resolvedAt,
+              resolution: "use_remote",
+              conflict_remote: remote ? { ...remote, _server_revision: remoteRevision } : null,
+              conflict_current_revision: remoteRevision,
+              claimed_by: "",
+              lease_until: ""
+            });
+            answer = {
+              resolved: true,
+              decision: action,
+              client_id: clientId,
+              remote_revision: remoteRevision,
+              operation_id: safeOperationId
+            };
+            return;
+          }
+
+          const localClient = normalizedEntity("clients", {
+            ...current.payload.client,
+            _server_revision: remoteRevision,
+            _v3_sync_state: "pending"
+          });
+          clientStore.put(localClient);
+          operationStore.put({
+            ...current,
+            state: "superseded",
+            superseded_at: resolvedAt,
+            superseded_by: nextOperation.operation_id,
+            resolution: "reapply_local",
+            conflict_remote: remote ? { ...remote, _server_revision: remoteRevision } : null,
+            conflict_current_revision: remoteRevision,
+            claimed_by: "",
+            lease_until: ""
+          });
+          try {
+            operationStore.add(nextOperation);
+          } catch (error) {
+            failure = error;
+            try { transaction.abort(); } catch {}
+            return;
+          }
+          answer = {
+            resolved: true,
+            decision: action,
+            client_id: clientId,
+            remote_revision: remoteRevision,
+            operation_id: nextOperation.operation_id,
+            superseded_operation_id: safeOperationId
+          };
+        };
+        operationRequest.onerror = () => {
+          failure = operationRequest.error;
+          try { transaction.abort(); } catch {}
+        };
+        transaction.oncomplete = () => resolve(answer);
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Arbitrage du conflit client annulé."));
+        transaction.onerror = () => {};
+      });
+    }
+
     async function confirmClientOperation(operationId, serverReceipt = {}) {
       const safeOperationId = String(operationId || "").trim();
       if (!safeOperationId) throw new TypeError("operation_id manquant pour confirmer le client.");
@@ -2624,6 +2768,7 @@
       confirmOperation,
       confirmPaymentCancellation,
       confirmClientOperation,
+      resolveClientConflict,
       confirmFeeOperation,
       confirmProductionOperation,
       confirmClosureOperation,
