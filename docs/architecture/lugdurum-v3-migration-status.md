@@ -35,15 +35,15 @@ Parcours métier : inscription évènement → évènement confirmé → journé
 - Dans `journees_vente`, `mission_id` est l’évènement d’origine et `stock_mission_id` la mission de stock associée.
 - Conserver les noms exacts d’onglets/colonnes, les identifiants générés côté webapp, l’upsert, les dates ISO 8601, la file offline et la reprise idempotente.
 
-## Correctif en cours — dérive du schéma SumUp et rollback synthétique
+## Dernier blocage — rollback de l’import synthétique
 
-Le Worker `.43` avait isolé l’échec de rollback sur `delete_source:missions_stock`. La lecture seule de `sqlite_master` dans D1 dev a confirmé la cause : `sumup_payment_attempts.stock_mission_id` référence `missions_stock(stock_mission_id)`, mais `missions_stock` n’a que `mission_id` comme clé primaire. Le schéma live a en outre `checked_at`/`check_count` et n’a pas les colonnes actuellement attendues par le Worker : `last_checked_at`, `verify_count`, `sumup_status`, `transaction_code`.
+Le schéma live D1 avait une FK invalide : `sumup_payment_attempts.stock_mission_id` référençait `missions_stock.stock_mission_id`, qui n’existe pas comme clé; la PK parent est `mission_id`. Le schéma live manquait aussi `sumup_status`, `transaction_code`, `verify_count`, `last_checked_at` attendus par le Worker.
 
-Requête de comptage en lecture seule : 0 ligne dans `sumup_payment_attempts`, 0 dans `sumup_payment_cancellations`, `rows_written=0`, `changed_db=false`. L’import synthétique `TEST_V3_IMPORT_20261207` reste distinct : une ligne marquée dans `ingredients` et un reçu de lot; rollback non confirmé.
+Migration `0008_sumup_attempt_schema_alignment.sql` appliquée atomiquement au compte Cloudflare Lugdurum, base dev seulement. Le batch comporte un garde qui exige zéro tentative et annulation; préflight de compte : 0 et 0. Lecture après migration : schema version `0008`, FK corrigée vers `missions_stock(mission_id)`, colonnes attendues présentes, aucune tentative/annulation créée. Aucun changement de production, Sheets, Apps Script ou `main`.
 
-Le commit candidat `a0bed89d7d765b5b4cbe3ea374317d5c65418dce` ajoute `db/migrations/0008_sumup_attempt_schema_alignment.sql` et `tests/v3-schema-alignment.test.cjs`. La migration reconstruit le schéma SumUp attendu, vise `missions_stock(mission_id)` et contient un garde fail-closed si tentative ou annulation non nulle. Elle n’a pas encore été appliquée; la CI est en cours. Ne pas modifier D1 avant résultat vert des tests et revue du SQL.
+Validation après migration : commit de code `a0bed89d7d765b5b4cbe3ea374317d5c65418dce`; run `47951726866` **436/436 tests** et health Worker `.44`/D1 `0008`; navigateur `47951726920` **312/312**.
 
-Après CI verte, appliquer `.0008` atomiquement à la D1 dev via une transaction/batch D1, puis vérifier le schéma/version et health. Ensuite, valider le rollback/rejeu/tombstone du lot synthétique au travers du Worker avec un credential temporaire admin et gate `IMPORT_WRITE_ENABLED` ouvert brièvement. Refermer le gate, supprimer le lot/utilisateur/credential de test, vérifier qu’aucune ligne taguée ni tombstone inattendu ne reste. Seulement après ces preuves, appliquer les 75 lots réels via le CLI Worker; ne pas exécuter de DELETE métier direct.
+Le run synthétique `TEST_V3_IMPORT_20261207` reste présent dans D1 avec un reçu et une ligne marquée `ingredients`; aucun tombstone n’est confirmé. La cause de schéma a été corrigée mais le rollback/rejeu Worker restent à prouver. Gate `IMPORT_WRITE_ENABLED` fermé. Le credential précédent a expiré; renouveler un credential temporaire pour `TEST_IMPORT_ADMIN_20261207`, tester rollback/rejeu/tombstone via Worker, refermer immédiatement le gate puis supprimer le lot, l’admin et le credential. Si l’auth ne peut être exécutée par connecteur natif ou Actions configurées, poursuivre les autres domaines V3 sans ouvrir l’import réel.
 ## Décisions techniques et contraintes permanentes
 
 - Google Sheets demeure la source V2 jusqu’à migration explicitement prouvée; l’export et le préflight restent en lecture seule avant l’application contrôlée.
