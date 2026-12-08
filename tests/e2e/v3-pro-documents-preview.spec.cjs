@@ -162,38 +162,50 @@ test('factures pro V3 lit D1, ouvre le détail dans la même session et ne gén�
 test.describe('factures pro V3 — shell PWA hors ligne', () => {
   test.use({ serviceWorkers: 'allow' });
 
-  test('garde ses documents dans IndexedDB après reprise hors ligne', async ({ page, context }) => {
-  const calls = await mockWorker(page);
-  await page.goto('factures-pro.html?backend=v3');
-  await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller), null, { timeout: 15000 });
-  await page.reload();
-  await expect(page.locator('#v3AuthSubmit')).toBeVisible();
-  await page.locator('#v3AuthUserId').fill('TEST_ADMIN_PRO_DOCUMENTS');
-  await page.locator('#v3AuthAccessKey').fill(accessKey);
-  await page.locator('#v3AuthSubmit').click();
-  await expect(page.locator('#invoicesTableBody .invoiceRow')).toHaveCount(1);
-  await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller), null, { timeout: 15000 });
-  await expect.poll(() => page.evaluate(async () => {
-    const cache = await caches.open('lugdurum-cache-v3-pro-orders-v6');
-    const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
-    return ['factures-pro.html', 'factures-pro.css', 'factures-pro.js', 'pwa.js',
-      'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js']
-      .every((path) => paths.has(new URL(path, location.href).pathname));
-  })).toBe(true);
-  const beforeOffline = calls.length;
+  test('garde ses documents dans IndexedDB après reprise hors ligne', async ({ context }) => {
+    const calls = await mockWorker(context);
+    const warmupPage = await context.newPage();
+    await warmupPage.goto('factures-pro.html?backend=v3');
+    await warmupPage.waitForFunction(
+      () => Boolean(navigator.serviceWorker?.controller),
+      null,
+      { timeout: 15000 }
+    );
+    await expect.poll(() => warmupPage.evaluate(async () => {
+      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v6');
+      const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
+      return ['factures-pro.html', 'factures-pro.css', 'factures-pro.js', 'pwa.js',
+        'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js']
+        .every((path) => paths.has(new URL(path, location.href).pathname));
+    })).toBe(true);
+    await warmupPage.close();
 
-  await context.setOffline(true);
-  await page.reload();
-  await expect(page.locator('#v3AuthOffline')).toBeVisible();
-  await page.locator('#v3AuthOffline').click();
-  await expect(page.locator('#v3FacturesApp')).toBeVisible();
-  await expect(page.locator('#invoicesTableBody .invoiceRow')).toHaveCount(1);
-  await page.locator('#invoicesTableBody .invoiceRow').click();
-  await expect(page.locator('#v3InvoiceDetail')).toBeVisible();
-  await expect(page.locator('#invoiceDetailContent')).toContainText('Poire vanillée');
-  expect(calls).toHaveLength(beforeOffline);
-  await page.locator('#invoiceDetailBack').click();
-  await expect(page.locator('#v3FacturesList')).toBeVisible();
+    const page = await context.newPage();
+    await page.goto('factures-pro.html?backend=v3');
+    await page.waitForFunction(
+      () => Boolean(navigator.serviceWorker?.controller),
+      null,
+      { timeout: 15000 }
+    );
+    await expect(page.locator('#v3AuthSubmit')).toBeVisible();
+    await page.locator('#v3AuthUserId').fill('TEST_ADMIN_PRO_DOCUMENTS');
+    await page.locator('#v3AuthAccessKey').fill(accessKey);
+    await page.locator('#v3AuthSubmit').click();
+    await expect(page.locator('#invoicesTableBody .invoiceRow')).toHaveCount(1);
+    const beforeOffline = calls.length;
+
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.locator('#v3AuthOffline')).toBeVisible();
+    await page.locator('#v3AuthOffline').click();
+    await expect(page.locator('#v3FacturesApp')).toBeVisible();
+    await expect(page.locator('#invoicesTableBody .invoiceRow')).toHaveCount(1);
+    await page.locator('#invoicesTableBody .invoiceRow').click();
+    await expect(page.locator('#v3InvoiceDetail')).toBeVisible();
+    await expect(page.locator('#invoiceDetailContent')).toContainText('Poire vanillée');
+    expect(calls).toHaveLength(beforeOffline);
+    await page.locator('#invoiceDetailBack').click();
+    await expect(page.locator('#v3FacturesList')).toBeVisible();
   });
 });
 

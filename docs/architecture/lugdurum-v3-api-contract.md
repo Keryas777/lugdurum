@@ -73,7 +73,9 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 
 ### Préproduction vérifiée — 8 décembre 2026
 
-Le Worker `lugdurum-api-v3-dev` du compte Cloudflare Lugdurum est en API `.44` à 100 % sur le déploiement `47fc63a1-8a5a-4e10-a8e1-52ac424c3bef`. Le CI relancé `47947030398` confirme HTTP 200, environnement `development`, schéma D1 `0007` et base prête. Profil confirmé : `lugdurum@gmail.com`. La seule valeur de secret listée est `AUTH_SECRET`; le gate d’import et tous les gates de vente, métier et paiement restent absents.
+Le Worker `lugdurum-api-v3-dev` du compte Cloudflare Lugdurum est en API `.44` à 100 % sur le déploiement `47fc63a1-8a5a-4e10-a8e1-52ac424c3bef`. Le run fondations #418 (`47999817510`) vérifie HTTP 200, environnement `development`, API `.44`, schéma D1 `0008` et base prête. Profil confirmé : `lugdurum@gmail.com`. La seule valeur de secret listée est `AUTH_SECRET`; les gates d’import, vente, métier et paiement restent absents.
+
+Une lecture seule de la liste des projets Pages du compte Lugdurum ne trouve aucun projet. Le Worker API est disponible en préproduction; l’interface V3 demeure locale tant qu’une origine statique de préproduction isolée n’est pas créée.
 
 L’import réel Sheets n’a pas commencé. Le préflight lecture seule du 7 décembre prépare 3 287 lignes en 75 lots; aucune donnée source n’a été écrite dans D1. Le lot synthétique `TEST_V3_IMPORT_20261207` reste à annuler après diagnostic.
 ### Synchronisation d'un client — lot .42
@@ -904,4 +906,4 @@ Une session admin lit par `GET /api/v3/core-data` les alias API `clients`, `comm
 
 Le détail restitue les informations métier existantes de la V2 : numéro, dates avec repli de l’échéance sur la livraison prévue, statut, mode de paiement, référence prestataire, montants HT/TVA/TTC, client et lignes avec SKU, quantités/prix compatibles avec les aliases historiques et taux de TVA. Les références techniques sont repliables. Un PDF existant n’est ouvrable que si `pdf_url` est une URL absolue HTTPS. Aucun numéro n’est inventé, aucun document n’est créé ou modifié, aucun e-mail n’est envoyé, aucun prestataire n’est appelé et aucune écriture métier n’est postée. Aucun contrat HTTP ni Worker ne change.
 
-Le shell PWA pro v6 précache les fichiers HTML/CSS/JS locaux; les API restent réseau uniquement. Les tests E2E couvrent lecture admin, détail inline, absence de POST métier, refus vendeur avant GET et reprise hors ligne. Le run #546 (354/357) a montré que l’installation initiale ne garantit pas un type de navigation `reload`; le test attend maintenant un contrôleur actif puis recharge explicitement avant l’authentification. Le run corrigé doit encore valider le lot .60.
+Le shell PWA pro v6 précache les fichiers HTML/CSS/JS locaux; les API restent réseau uniquement. Les tests E2E couvrent lecture admin, détail inline, absence de POST métier, refus vendeur avant GET et reprise hors ligne. Le run #547 (`47999817582`) a réussi le détail sur les trois moteurs (WebKit, Android Chromium et desktop); l’unique échec E2E concerne le scénario offline WebKit après rechargement préalable à la connexion. Le test suivant préchauffe le cache sur une page distincte et utilise une nouvelle page contrôlée pour la connexion avant le passage hors ligne. Le run complet reste nécessaire.
