@@ -77,7 +77,9 @@
       stockMissions: missions,
       days,
       now,
-      serverConfirmed: serverConfirmedMovements
+      serverConfirmed: serverConfirmedMovements,
+      pendingMovementIds,
+      pendingTransactionIds
     });
     if (!filteredMovements) return null;
 
