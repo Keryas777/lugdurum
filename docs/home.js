@@ -1486,6 +1486,12 @@
       if (!window.LugdurumV3Auth?.isAuthenticated?.()) {
         throw new Error("Connexion V3 requise.");
       }
+      const offlineSession = window.LugdurumV3Auth.getSession?.()?.offline === true;
+      if (offlineSession || navigator.onLine === false) {
+        if (!isCurrent()) return null;
+        if (await restoreV3HomeSnapshot(CURRENT_USER.user_id)) return state.data;
+        throw new Error("Aucune journée locale disponible pour cette session hors ligne.");
+      }
       const data = await loadRemoteDataWithHomeData(isCurrent);
       if (!isCurrent() || !data) return null;
       updateRawCounts(data, state.lastHomePayload?.rawCounts || {});
