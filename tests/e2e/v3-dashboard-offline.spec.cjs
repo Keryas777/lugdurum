@@ -12,7 +12,8 @@ test('dashboard V3 reprend les agrégats utilisateur depuis IndexedDB après rel
 
   await page.goto('dashboard-v3.html?backend=v3');
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
-  await page.reload();
+  // Use a second navigation to activate the installed worker; Chromium Android can abort an immediate reload here.
+  await page.goto('dashboard-v3.html?backend=v3');
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
 
   const shellReady = await page.evaluate(async () => {
