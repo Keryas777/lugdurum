@@ -200,6 +200,21 @@ test('aperçu local accueil V3 authentifié lit Worker et objectif sans toucher 
     .toBe(otherDayId);
   await expect(page.locator('#homeDayDate')).toContainText('J2');
   await expect(page.locator('#v3QuickSalePreviewLink')).toHaveAttribute('href', new RegExp(`journee_id=${otherDayId}`));
+  await expect.poll(async () => page.evaluate(async id => {
+    const storage = window.LugdurumStorageV3.create();
+    return Boolean((await storage.get('sync_meta', 'v3:home-snapshot:v1:' + encodeURIComponent(id)))?.value);
+  }, userId)).toBe(true);
+  const v3Snapshots = await page.evaluate(async id => {
+    const storage = window.LugdurumStorageV3.create();
+    return {
+      home: (await storage.get('sync_meta', 'v3:home-snapshot:v1:' + encodeURIComponent(id)))?.value || null,
+      goal: (await storage.get('sync_meta', 'v3:collective-goal:v1:' + encodeURIComponent(id)))?.value || null
+    };
+  }, userId);
+  expect(v3Snapshots.home).toMatchObject({ user_id: userId, day_id: otherDayId });
+  expect(v3Snapshots.goal).toMatchObject({ user_id: userId, payload: { amount: 1589.54 } });
+  expect(JSON.stringify(v3Snapshots)).not.toContain(accessKey);
+  expect(JSON.stringify(v3Snapshots)).not.toContain(accessToken);
   await expect(page.locator('#primaryAction')).toHaveAttribute('href', /preparation-stock\.html/);
   await page.locator('#primaryAction').click();
   await expect(page).toHaveURL(/index\.html\?backend=v3/);
