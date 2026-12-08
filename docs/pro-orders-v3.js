@@ -787,6 +787,7 @@
       } finally {
         state.busy = false;
         q('#proSave').disabled = false;
+        renderPending();
       }
     });
     q('#v3ProDeniedLogout').addEventListener('click', () => window.LugdurumV3Auth.logout());

@@ -280,7 +280,9 @@ test('pro-orders V3 reprend le conflit client après relecture D1 avec une nouve
     const operations = await window.LugdurumStorageV3.create().getAll('pending_operations');
     return operations.find((operation) => operation.type === 'pro-order.save');
   });
-  await page.locator('#proPending button[data-action="rebase-client-revision"]').click();
+  const rebaseButton = page.locator('#proPending button[data-action="rebase-client-revision"]');
+  await expect(rebaseButton).toBeEnabled();
+  await rebaseButton.click();
   await expect(page.locator('#v3ProFormStatus')).toContainText('pro_order_write_disabled');
   await expect(page.locator('#proPending [data-state="needs_intervention"]')).toContainText('pro_order_write_disabled');
 
@@ -298,15 +300,15 @@ test('pro-orders V3 reprend le conflit client après relecture D1 avec une nouve
   expect(secondPayload.document.numero_document).toBe('F-TEST-REBASE-001');
   expect(secondPayload.commande.commande_id).toBe(firstPayload.commande.commande_id);
 
-  const local = await page.evaluate(async () => {
+  const local = await page.evaluate(async (id) => {
     const storage = window.LugdurumStorageV3.create();
     const [operations, orders, lines, documents, client] = await Promise.all([
       storage.getAll('pending_operations'), storage.getAll('commandes_pro'),
       storage.getAll('commandes_pro_lignes'), storage.getAll('documents'),
-      storage.get('clients', clientId)
+      storage.get('clients', id)
     ]);
     return { operations, orders, lines, documents, client };
-  });
+  }, clientId);
   const previous = local.operations.find((operation) => operation.operation_id === firstPayload.operation_id);
   const next = local.operations.find((operation) => operation.operation_id === secondPayload.operation_id);
   expect(previous).toMatchObject({ state: 'superseded', superseded_by: secondPayload.operation_id });
