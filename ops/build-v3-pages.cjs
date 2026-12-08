@@ -74,12 +74,21 @@ function pageWithIsolatedServiceWorker(relativePath) {
   if (relativePath === "factures-pro.html") {
     html = html.replace(/href="\.\/facturation-pro\.html"/g, 'href="./index.html"');
   }
+  const registration = `<script id="lugdurum-v3-preprod-service-worker">
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw-v3-preprod.js", { scope: "./" }).catch(() => {});
+      }, { once: true });
+    }
+  </script>`;
+  html = html.replace(/<\/head>/i, `${registration}\n  </head>`);
   fs.writeFileSync(file, html);
 }
 
 fs.rmSync(output, { recursive: true, force: true });
 fs.mkdirSync(output, { recursive: true });
 fs.copyFileSync(path.join(root, "docs/v3-preprod-hub.html"), path.join(output, "index.html"));
+pageWithIsolatedServiceWorker("index.html");
 for (const file of files) copy(file);
 for (const page of pages) pageWithIsolatedServiceWorker(page);
 

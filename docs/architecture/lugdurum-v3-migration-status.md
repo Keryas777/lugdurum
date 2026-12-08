@@ -1,20 +1,20 @@
 ## État courant — 8 décembre 2026 — PR #78
 
-- PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. HEAD repris : `ea6eef80fa47d18300582cd4be5f3501b1ed5bad`; le commit active les previews Pages protégées et ne modifie pas le Worker.
-- Sur ce HEAD, les vérifications de syntaxe, génération de schéma et tests métier sont vertes dans CI. Le workflow fondations échoue uniquement à la vérification de santé parce que le code attend l’API `.45`, tandis que le Worker isolé publié répond encore `.44`; la base renvoie le schéma `0008` et `ready`. Ne pas supprimer ce contrôle pour masquer l’écart.
-- Le Worker configuré dans le code autorise localhost, la racine `lugdurum-v3-preprod.pages.dev`, l’alias `v3-preprod` et un sous-domaine de preview à un seul label. Les tests couvrent les origines valides et les suffixes ressemblants rejetés. La validation CORS contre le Worker déployé reste à refaire après alignement de version.
+- PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. Le commit `50b79f3516e4082412635cffd7887f313aa945bb` a ajouté le paquet Pages autonome. Le Worker dev a été aligné sur l’API `.45` depuis les mêmes sources, via le compte Lugdurum uniquement.
+- Avant ce déploiement, CI a confirmé le paquet, le schéma et **450/450 tests Node**. Le contrôle santé seul échouait à cause du Worker `.44`. Le run navigateur a identifié trois échecs (WebKit iPhone, Chromium Android et desktop) : la page Dashboard n’enregistrait pas le service worker. Le build injecte maintenant l’enregistrement du service worker V3 isolé sur chaque page; le build et le test ciblé repassent localement. Un nouveau run CI doit confirmer les navigateurs et la santé après déploiement.
+- Le Worker `.45` conserve le secret `AUTH_SECRET` sans lecture de sa valeur, la D1 `lugdurum-v3-dev` (`9d65d0be-1e1b-440a-8c37-fa927956800a`) et les variables `development`. Aucune binding de gate n’a été ajoutée. `CORS_ORIGINS` couvre localhost, la racine Pages, l’alias `v3-preprod` et les previews à un seul label sous le domaine Pages. Les preflights live restent à vérifier par CI/navigateur.
 - Un paquet isolé est généré par `npm run build:v3:preprod` dans `dist/v3-preprod`. Il contient un accueil neutre et les modules V3 dédiés en liste blanche; il exclut les scripts V2 de l’accueil, des inscriptions et des frais qui portent encore des données internes statiques. Le scan refuse les identifiants/noms de vendeurs et objectifs codés en dur, vérifie les références locales et compare deux builds octet par octet. Le test ciblé passe.
-- La suite Node locale passe **450/450**. Le test Playwright du paquet est configuré pour WebKit iPhone, Chromium Android et desktop; il n’a pas pu être lancé dans l’environnement local, car le téléchargement des binaires Playwright est refusé (HTTP 403). Le workflow navigateur les installe et exécutera les scénarios après le push.
+- Le test Playwright du paquet couvre WebKit iPhone, Chromium Android et desktop. Les navigateurs sont installables dans CI, mais pas dans l’environnement local (téléchargement Playwright bloqué par HTTP 403). La dernière suite navigateur avant correction a échoué uniquement sur l’enregistrement du service worker; aucun déploiement Pages n’a été effectué.
 - Cloudflare est lié au compte Lugdurum (`lugdurum@gmail.com`) uniquement. Zero Trust Free/OTP protège `lugdurum-v3-preprod.pages.dev` et `*.lugdurum-v3-preprod.pages.dev`, avec les deux adresses autorisées et une session de 8 h. Les challenges anonymes ont été observés; l’accès authentifié et les ressources après déploiement restent à valider.
 - Le projet Pages existe sans déploiement. Aucun contenu préproduction, aucune donnée réelle, aucune production, Google Sheets, Apps Script, paiement réel ou dépense n’a été modifié. D1 reste en `0008`; les gates métier, import et paiement restent fermés.
 - Limite de dépense : le scope Billing n’est pas disponible pour ce connecteur. Les alertes ne constituent pas un plafond financier. Aucune facturation n’a été modifiée; ne pas activer d’option payante.
 
 ### Reprise immédiate
 
-1. Publier le code validé sur la branche existante, attendre les workflows et corriger toute régression du paquet/service worker.
-2. Aligner le Worker de développement sur `.45` en préservant uniquement les bindings existants et les gates fermés, puis valider santé et CORS.
-3. Déployer le paquet Pages de préproduction par Direct Upload dans le compte Lugdurum seulement; tester les deux applications Access, les fichiers et leurs URLs alternatives avant tout parcours métier.
-4. Valider login Worker, shell PWA, IndexedDB et lectures API avec le credential synthétique; garder les écritures et paiements bloqués.
+1. Publier le correctif service worker et ce checkpoint sur la branche existante, puis obtenir des workflows verts au nouveau SHA.
+2. Vérifier la santé Worker `.45`, D1 `0008`, les preflights CORS et l’authentification sans activer de gate.
+3. Après preuve des workflows et protections, déployer le paquet Pages par Direct Upload dans le compte Lugdurum seulement; tester les deux applications Access, les fichiers et leurs URLs alternatives avant tout parcours métier.
+4. Valider le shell PWA, IndexedDB et les lectures API avec des données synthétiques; garder les écritures et paiements bloqués.
 5. Continuer les modules absents du paquet, la synchronisation, conflits, imports synthétiques, réconciliation et benchmarks. Ne pas importer de données réelles avant les contrôles historiques et de rollback.
 
 Les limites Free Cloudflare et le 403 de lecture Billing restent documentés plus bas dans les checkpoints antérieurs. Les alertes disponibles sont informatives; elles ne limitent pas les dépenses.
