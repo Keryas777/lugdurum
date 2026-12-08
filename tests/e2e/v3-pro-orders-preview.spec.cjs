@@ -497,6 +497,7 @@ test.describe('pro-orders V3 — shell PWA hors ligne', () => {
     await page.locator('#v3AuthOffline').click();
     await expect(page.locator('#v3ProOrdersApp')).toBeVisible();
     await expect(page.locator('#proClient')).toContainText('Cave test pro');
+    await expect(page.locator('#proActivityClientType option[value="cave_independante"]')).toHaveText('Cave independante');
     await page.locator('#proClient').selectOption(clientId);
     await page.locator('#proInvoiceNumber').fill('F-TEST-OFFLINE-001');
     await page.locator('#proLines .proSku').nth(0).selectOption('TEST_SKU_PRO_A');

@@ -21,8 +21,8 @@ for (const scenario of pages) {
   test(`${scenario.label} garde son shell et reprend son profil après reload hors ligne`, async ({ page }) => {
     await page.goto(`${scenario.path}?backend=v3`);
     await page.evaluate(async () => { await navigator.serviceWorker.ready; });
-    await page.reload();
     await expect(page.locator('#v3AuthPanel')).toBeVisible();
+    // clients.claim() prend en charge la page initiale; attendre le contrôleur évite une navigation en course.
     await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
 
     const shellReady = await page.evaluate(async ({ cacheName, assets }) => {

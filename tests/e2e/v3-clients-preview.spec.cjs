@@ -209,6 +209,7 @@ test.describe('clients V3 — shell PWA hors ligne', () => {
   await expect(page.locator('#v3ClientsSource')).toContainText('lecture hors ligne');
 
   await page.locator('#v3ClientNew').click();
+  await expect(page.locator('#v3ClientType option[value="cave_independante"]')).toHaveText('Cave independante');
   await page.locator('#v3ClientCommercialName').fill('Client créé sans réseau');
   await page.locator('#v3ClientEmail').fill('offline@example.test');
   await page.locator('#v3ClientSave').click();
