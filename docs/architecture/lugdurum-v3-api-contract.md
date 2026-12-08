@@ -836,23 +836,21 @@ Le service worker partagé versionné met en cache le shell public des quatre pa
 
 ## État synchronisé au checkpoint de reprise — 8 décembre 2026
 
-### Préproduction et validation
+### Préproduction et validations
 
-Worker `.44` déployé à 100 % sur le compte Lugdurum; le contrôle CI relancé `47947030398` confirme HTTP 200, développement, D1 `0007`, base prête. Les derniers tests avant `.0008` sont 433/433 fondations et 312/312 navigateur. La migration candidate `.0008` est ajoutée à la branche; CI de cette version est à confirmer.
+Worker `.44` à 100 % sur le compte Lugdurum. Migration `.0008` appliquée atomiquement à D1 dev. Health CI `47951726866` : HTTP 200, `environment=development`, schéma `0008`, base prête. Fondations : 436/436; E2E navigateur `47951726920` : 312/312; vente rapide et simulation Apps Script réussies.
 
-### Alignement du schéma SumUp — correctif candidat `.0008`
+### Alignement du schéma SumUp — `.0008` appliquée
 
-La lecture en lecture seule de `sqlite_master` dans D1 dev confirme que `sumup_payment_attempts.stock_mission_id` référence la colonne inexistante/non-clé `missions_stock.stock_mission_id`; la PK de `missions_stock` est `mission_id`. Le schéma live a aussi `checked_at`/`check_count` au lieu de `last_checked_at`/`verify_count`, et ne contient pas `sumup_status` ni `transaction_code`, pourtant attendus par le Worker.
+Le schéma D1 live avait une FK invalide de `sumup_payment_attempts.stock_mission_id` vers `missions_stock.stock_mission_id`, alors que la PK est `mission_id`; des colonnes de vérification attendues par le Worker manquaient aussi. La migration `.0008` a reconstruit la table canonique derrière un garde exigeant zéro tentative et zéro annulation. Lecture après migration : FK corrigée vers `missions_stock(mission_id)`, colonnes `sumup_status`, `transaction_code`, `verify_count`, `last_checked_at` présentes; 0 tentative, 0 annulation.
 
-Les compteurs synthétiques vérifiés sont 0 tentative et 0 annulation (`rows_written=0`, `changed_db=false`). La migration `0008_sumup_attempt_schema_alignment.sql` reconstruit l’empty table avec le contrat Worker, corrige le FK vers `missions_stock(mission_id)` et possède un garde qui interrompt le batch si une tentative ou annulation est présente. `tests/v3-schema-alignment.test.cjs` vérifie les deux variantes de colonnes et le refus en présence d’historique. **Aucune migration n’a encore été appliquée en D1; attendre le résultat CI avant l’application atomique.**
+### Import/réconciliation Sheets → D1 — dernier blocage
 
-### Import/réconciliation Sheets → D1
+Préflight lecture seule : 3 287 lignes, 27 onglets, 75 lots et sept orphelins historiques documentés. Aucune ligne source écrite.
 
-Le plan source reste 3 287 lignes issues de 27 onglets en 75 lots maximum 50, avec sept orphelins historiques consignés. Aucun enregistrement source n’a été écrit.
+Le lot synthétique `TEST_V3_IMPORT_20261207` reste à annuler par le Worker : un reçu et une ligne `ingredients`. Le rollback antérieur échouait sur la FK désormais corrigée. `IMPORT_WRITE_ENABLED` est absent; le credential admin synthétique précédent a expiré. Prochaine étape : renouveler un credential temporaire strictement pour `TEST_IMPORT_ADMIN_20261207`, ouvrir le gate brièvement, valider rollback, rejeu bloqué par tombstone et nettoyage via le Worker, puis refermer le gate. Ne pas utiliser de suppression métier directe D1.
 
-Le lot synthétique `TEST_V3_IMPORT_20261207` reste dans D1 (un reçu et une ligne `ingredients`). L’échec `.43` était isolé sur la suppression de `missions_stock`; l’incohérence FK est maintenant connue. Après application de `.0008`, établir un admin synthétique de durée courte, ouvrir `IMPORT_WRITE_ENABLED` uniquement le temps de valider rollback/rejeu/tombstone via le Worker, puis refermer le gate et nettoyer le lot/admin. Aucun import Sheets avant cette preuve.
-
-`ops/apply-v3-import.cjs` reste la seule voie autorisée pour l’import réel, après rapport de préflight réussi, `--apply`, confirmation exacte et contrôle des fingerprints/comptes de chaque lot.
+`ops/apply-v3-import.cjs` reste la seule voie d’import réel après preuve de rollback/rejeu/tombstone : préflight réussi, confirmation exacte, vérification de chaque reçu, fingerprint et compte.
 
 ### Choix des journées préparation/report/réapprovisionnement
 
