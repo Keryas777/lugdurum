@@ -1325,7 +1325,14 @@
     if (typeof storageApi?.create !== "function") return false;
     const compacted = window.LugdurumHomeCacheOptimizer?.compact?.(
       state.lastHomePayload,
-      { serverConfirmedMovements: true }
+      {
+        serverConfirmedMovements: true,
+        // Le cache V3 est isolé des files localStorage V2, qui peuvent
+        // contenir des écritures étrangères à cette session.
+        pendingIds: new Set(),
+        pendingMovementIds: new Set(),
+        pendingTransactionIds: new Set()
+      }
     );
     if (!compacted || typeof compacted !== "object") return false;
     try {
