@@ -12,7 +12,13 @@
     return [];
   };
 
-  const compact = (payload, { now = Date.now(), serverConfirmedMovements = false } = {}) => {
+  const compact = (payload, {
+    now = Date.now(),
+    serverConfirmedMovements = false,
+    pendingIds,
+    pendingMovementIds,
+    pendingTransactionIds
+  } = {}) => {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
     const envelopeKey = ["homeData", "home_data", "home"].find((key) =>
       payload[key] && typeof payload[key] === "object" && !Array.isArray(payload[key])
