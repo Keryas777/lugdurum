@@ -92,7 +92,7 @@
       amount,
       contributions: normalizeCollectiveGoalContributions(payload.contributions),
       daily_contributions: normalizeCollectiveGoalContributions(payload.daily_contributions),
-      daily_date: /^\\d{4}-\\d{2}-\\d{2}$/.test(String(payload.daily_date || "")) ? String(payload.daily_date) : "",
+      daily_date: /^\d{4}-\d{2}-\d{2}$/.test(String(payload.daily_date || "")) ? String(payload.daily_date) : "",
       updated_at: String(payload.updated_at || ""),
       targets: normalizeCollectiveGoalTargets(payload.targets) || [...COLLECTIVE_GOAL.targets]
     };
