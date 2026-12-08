@@ -2503,11 +2503,13 @@
       state.dataSource = "remote";
       state.loadError = "";
       refreshPendingCounts();
+      if (V3_HOME_PREVIEW) await cacheV3HomeSnapshot();
 
       setDataState("online", "Données en ligne");
       renderHome();
     } catch (error) {
       if (!isCurrent()) return;
+      if (V3_HOME_PREVIEW && await restoreV3HomeSnapshot(CURRENT_USER.user_id)) return;
       state.loadError = error.message || "Lecture API impossible.";
       refreshPendingCounts();
 
@@ -2554,8 +2556,21 @@
     state.forceSelectedDay = Boolean(state.selectedDayId);
     state.manualSelectionThisSession = false;
     root.classList.add("v3-home-auth-ready");
-    setDataState("refreshing", "Lecture du Worker V3…");
     refreshCollectiveGoal({ force: true });
+    if (detail.session.offline || navigator.onLine === false) {
+      state.homeRequestId += 1;
+      const restored = await restoreV3HomeSnapshot(CURRENT_USER.user_id);
+      if (!restored) {
+        state.data = normalizeRemoteData({});
+        state.dataSource = "cache";
+        state.loadError = "Aucun cache local disponible pour cette journée.";
+        setDataState("local", "Hors connexion · aucune journée en cache");
+        setText("#activeStatusLabel", "Aucune donnée en cache");
+        renderHome();
+      }
+      return;
+    }
+    setDataState("refreshing", "Lecture du Worker V3…");
     await refreshHomeFromRemote();
   };
 
@@ -2676,11 +2691,14 @@
 
   window.addEventListener("offline", () => {
     if (V3_HOME_PREVIEW) {
-      if (state.dataSource !== "remote") return;
-      state.dataSource = "local";
-      state.loadError = "Connexion perdue · aperçu V3 conservé en mémoire uniquement";
-      setDataState("local", "Hors connexion · aperçu V3 en mémoire");
-      renderHome();
+      if (!CURRENT_USER.user_id || state.dataSource === "loading") return;
+      if (state.dataSource === "remote") {
+        state.dataSource = "local";
+        state.loadError = "Connexion perdue · cache local";
+        setDataState("local", "Hors connexion · accueil conservé sur cet appareil");
+        renderHome();
+        void restoreV3HomeSnapshot(CURRENT_USER.user_id);
+      }
       return;
     }
     if (state.dataSource !== "loading") state.homeRequestId += 1;
