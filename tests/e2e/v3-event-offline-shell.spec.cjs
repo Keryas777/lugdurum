@@ -45,8 +45,10 @@ test('shell évènement V3 et reprise du profil IndexedDB après fermeture hors 
   });
   await page.reload();
   await expect.poll(() => page.evaluate(async () =>
-    ['lugdurum-cache-v3-stock-prep-v1', 'lugdurum-cache-v3-production-v1']
-      .every((name) => await caches.has(name))
+    (await Promise.all(
+      ['lugdurum-cache-v3-stock-prep-v1', 'lugdurum-cache-v3-production-v1']
+        .map((name) => caches.has(name))
+    )).every(Boolean)
   )).toBe(true);
 
   await page.context().setOffline(true);
