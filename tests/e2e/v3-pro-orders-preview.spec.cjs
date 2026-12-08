@@ -64,6 +64,7 @@ const cors = {
 const mockPageNetwork = async (page, role = 'admin', includeOrders = false, clientOverride = {}, syncOverrides = {}) => {
   const calls = [];
   let proOrderPostIndex = 0;
+  let proActivityPostIndex = 0;
   let conflictRevisionPending = false;
   await page.route('**/*', async (route) => {
     const origin = new URL(route.request().url()).origin;
@@ -141,9 +142,21 @@ const mockPageNetwork = async (page, role = 'admin', includeOrders = false, clie
       return;
     }
     if (url.pathname === '/api/v3/sync/pro-order-activities') {
+      const responses = Array.isArray(syncOverrides.proActivityResponses) ? syncOverrides.proActivityResponses : [];
+      const response = responses[proActivityPostIndex] || syncOverrides.proActivityResponse ||
+        { status: 503, error: 'pro_order_activity_write_disabled' };
+      proActivityPostIndex += 1;
+      if (response.status === 409 && response.error === 'pro_order_client_revision_conflict') {
+        conflictRevisionPending = true;
+      }
       await route.fulfill({
-        status: 503, headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
-        body: JSON.stringify({ ok: false, error: 'pro_order_activity_write_disabled' })
+        status: response.status,
+        headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
+        body: JSON.stringify({
+          ok: false,
+          error: response.error,
+          ...(response.current_revision == null ? {} : { current_revision: response.current_revision })
+        })
       });
       return;
     }
@@ -409,6 +422,70 @@ test('pro-orders V3 enregistre ventes, reprises et réassort avec un placeholder
     call.pathname === '/api/v3/sync/pro-order-activities')).toHaveLength(1);
 });
 
+test('pro-orders V3 reprend un conflit de révision du dépôt après relecture D1 sans dupliquer le cycle', async ({ page }) => {
+  const calls = await mockPageNetwork(page, 'admin', true, {}, {
+    freshClientRevision: 5,
+    proActivityResponses: [
+      { status: 409, error: 'pro_order_client_revision_conflict', current_revision: 5 },
+      { status: 503, error: 'pro_order_activity_write_disabled' }
+    ]
+  });
+  await signIn(page);
+  await page.locator('#proActivityClient').selectOption(clientId);
+  const row = page.locator('#proActivityLines article.v3ActivityRow[data-sku="TEST_SKU_PRO_A"]');
+  await row.locator('input[data-field="remaining"]').fill('1');
+  await row.locator('input[data-field="returned"]').fill('1');
+  await row.locator('input[data-field="deposit"]').fill('1');
+  await page.locator('#proActivitySave').click();
+  await expect(page.locator('#v3ProActivityStatus')).toContainText('pro_order_client_revision_conflict');
+  const conflict = page.locator('#proActivityPending [data-state="conflict"]');
+  await expect(conflict).toContainText('D1 indique la révision 5');
+  const before = await page.evaluate(async () => {
+    const operations = await window.LugdurumStorageV3.create().getAll('pending_operations');
+    return operations.find((operation) => operation.type === 'pro-order.activity');
+  });
+  const rebase = page.locator('#proActivityPending button[data-rebase-activity]');
+  await expect(rebase).toBeEnabled();
+  await rebase.click();
+  await expect(page.locator('#v3ProActivityStatus')).toContainText('pro_order_activity_write_disabled');
+  await expect(page.locator('#proActivityPending [data-state="needs_intervention"]')).toContainText('pro_order_activity_write_disabled');
+
+  const reads = calls.filter((call) => call.pathname === '/api/v3/core-data' && call.tables === 'clients');
+  expect(reads).toHaveLength(2);
+  expect(reads[1].includeRevisions).toBe('1');
+  const posts = calls.filter((call) => call.pathname === '/api/v3/sync/pro-order-activities');
+  expect(posts).toHaveLength(2);
+  const firstPayload = JSON.parse(posts[0].body);
+  const secondPayload = JSON.parse(posts[1].body);
+  expect(firstPayload.operation_id).toBe(before.operation_id);
+  expect(secondPayload.operation_id).not.toBe(firstPayload.operation_id);
+  expect(firstPayload.expected_revisions.client).toBe(4);
+  expect(secondPayload.expected_revisions.client).toBe(5);
+  expect(secondPayload.commande.commande_id).toBe(firstPayload.commande.commande_id);
+
+  const local = await page.evaluate(async (id) => {
+    const storage = window.LugdurumStorageV3.create();
+    const [operations, orders, lines, documents, client] = await Promise.all([
+      storage.getAll('pending_operations'), storage.getAll('commandes_pro'),
+      storage.getAll('commandes_pro_lignes'), storage.getAll('documents'), storage.get('clients', id)
+    ]);
+    return { operations, orders, lines, documents, client };
+  }, clientId);
+  const superseded = local.operations.find((operation) => operation.operation_id === before.operation_id);
+  const resumed = local.operations.find((operation) => operation.type === 'pro-order.activity' &&
+    operation.operation_id !== before.operation_id);
+  expect(superseded.state).toBe('superseded');
+  expect(resumed).toMatchObject({
+    state: 'needs_intervention', last_error: 'pro_order_activity_write_disabled',
+    payload: { expected_revisions: { client: 5 } }
+  });
+  const resumedCommandeId = before.payload.commande.commande_id;
+  expect(local.orders.filter((row) => row.commande_id === resumedCommandeId)).toHaveLength(1);
+  expect(local.lines.filter((row) => row.commande_id === resumedCommandeId)).toHaveLength(1);
+  expect(local.documents.filter((row) => row.commande_id === resumedCommandeId)).toHaveLength(1);
+  expect(local.client._server_revision).toBe(5);
+});
+
 test('pro-orders V3 conserve les lignes filtrées et calcule les ventes depuis le comptage', async ({ page }) => {
   const calls = await mockPageNetwork(page, 'admin', true);
   await signIn(page);
@@ -605,7 +682,7 @@ test.describe('pro-orders V3 — shell PWA hors ligne', () => {
     await signIn(page);
     await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
     await expect.poll(() => page.evaluate(async () => {
-      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v4');
+      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v5');
       const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
       return ['pro-orders-v3.html', 'pro-orders-v3.css', 'pro-orders-v3.js', 'pro-deposit-v3.js',
         'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js', 'lugdurum-sync-v3.js']
@@ -642,7 +719,7 @@ test.describe('pro-orders V3 — shell PWA hors ligne', () => {
     await signIn(page);
     await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
     await expect.poll(() => page.evaluate(async () => {
-      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v4');
+      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v5');
       const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
       return ['pro-orders-v3.html', 'pro-orders-v3.css', 'pro-orders-v3.js', 'pro-deposit-v3.js',
         'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js', 'lugdurum-sync-v3.js']

@@ -227,6 +227,49 @@ test('pro-order revision conflict requeues atomically with the fresh D1 revision
   assert.equal(clients[0]._v3_sync_state, 'synced');
 });
 
+test('pro-order activity revision conflict requeues the same deposit rows atomically', async () => {
+  const storage = makeStorage();
+  const clientId = 'TEST_CLIENT_ACTIVITY_REBASE';
+  const originalOperationId = 'op:pro-order-activity:REBASE_CONFLICT';
+  await storage.putEntities({ clients: [{
+    client_id: clientId, nom_commercial: 'Cave avant', _server_revision: 4, _v3_sync_state: 'synced'
+  }] });
+  const bundle = activityBundle('REBASE_CONFLICT', { clientId, deposit: 1, amountCents: 0 });
+  bundle.expected_revisions.client = 4;
+  await storage.persistProOrderActivityBundle(bundle, activityOperation('REBASE_CONFLICT'));
+  await storage.updateOperation(originalOperationId, {
+    state: 'conflict', last_error: 'pro_order_client_revision_conflict',
+    conflict_details: { current_revision: 5 }
+  });
+
+  const result = await storage.resolveProOrderClientConflict(originalOperationId, {
+    client_id: clientId, nom_commercial: 'Cave à jour', _server_revision: 5
+  }, {
+    operation_id: 'op:pro-order-activity:REBASE_CONFLICT:retry1', user_id: 'TEST_ADMIN',
+    created_at: '2026-12-08T11:00:00.000Z'
+  });
+
+  assert.equal(result.remote_revision, 5);
+  const [operations, clients, orders, lines, documents] = await Promise.all([
+    storage.getAll('pending_operations'), storage.getAll('clients'),
+    storage.getAll('commandes_pro'), storage.getAll('commandes_pro_lignes'),
+    storage.getAll('documents')
+  ]);
+  const previous = operations.find((row) => row.operation_id === originalOperationId);
+  const next = operations.find((row) => row.operation_id === result.operation_id);
+  assert.equal(previous.state, 'superseded');
+  assert.equal(previous.payload.expected_revisions.client, 4);
+  assert.equal(next.type, 'pro-order.activity');
+  assert.equal(next.state, 'pending');
+  assert.equal(next.payload.expected_revisions.client, 5);
+  assert.equal(next.payload.commande.commande_id, previous.payload.commande.commande_id);
+  assert.equal(orders.length, 1);
+  assert.equal(lines.length, 1);
+  assert.equal(documents.length, 0);
+  assert.equal(clients[0].nom_commercial, 'Cave à jour');
+  assert.equal(clients[0]._server_revision, 5);
+});
+
 test('pro-order revision conflict refuses rebase when client changes are pending locally', async () => {
   const storage = makeStorage();
   const bundle = orderBundle('REBASE_PENDING');

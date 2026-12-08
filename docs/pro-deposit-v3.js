@@ -455,12 +455,15 @@
     if (!host) return;
     host.replaceChildren();
     const rows = state.operations.filter((operation) => operation.type === 'pro-order.activity' &&
-      operation.state !== 'confirmed').sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+      operation.state !== 'confirmed' && operation.state !== 'superseded')
+      .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
     rows.slice(0, 30).forEach((operation) => {
       const card = document.createElement('article');
       card.className = 'v3ProActivityPendingCard';
       const command = operation.payload?.commande || {};
       const client = state.clients.find((row) => String(row.client_id) === String(command.client_id));
+      const conflict = operation.state === 'conflict';
+      const revisionConflict = conflict && operation.last_error === 'pro_order_client_revision_conflict';
       const title = document.createElement('strong');
       title.textContent = clientName(client || { client_id: command.client_id }) + ' · ' + clean(command.date_commande);
       const detail = document.createElement('p');
@@ -468,9 +471,21 @@
         ' · Réassorti ' + (operation.payload?.lignes || []).reduce((sum, line) => sum + Number(line.quantite_deposee || 0), 0) +
         ' · Non confirmé dans D1';
       const status = document.createElement('p');
-      status.textContent = operation.state === 'needs_intervention'
-        ? 'À reprendre · ' + (clean(operation.last_error) || 'synchronisation en attente')
-        : operation.state === 'retry' ? 'Nouvelle tentative disponible' : 'En attente de synchronisation';
+      status.dataset.state = operation.state;
+      if (conflict) {
+        const revision = Number(operation.conflict_details?.current_revision);
+        status.dataset.state = 'conflict';
+        status.textContent = revisionConflict
+          ? 'Conflit de révision client · D1 indique la révision ' +
+            (Number.isSafeInteger(revision) ? revision : 'plus récente') +
+            ' · aucune nouvelle tentative automatique.'
+          : 'Conflit · aucune nouvelle tentative automatique (' +
+            (clean(operation.last_error) || 'révision modifiée') + ').';
+      } else {
+        status.textContent = operation.state === 'needs_intervention'
+          ? 'À reprendre · ' + (clean(operation.last_error) || 'synchronisation en attente')
+          : operation.state === 'retry' ? 'Nouvelle tentative disponible' : 'En attente de synchronisation';
+      }
       card.append(title, detail, status);
       if (operation.depends_on_operation_id) {
         const clientPending = state.operations.find((row) => row.operation_id === operation.depends_on_operation_id &&
@@ -481,15 +496,112 @@
           card.append(dependency);
         }
       }
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'v3SaleButton ghost';
-      button.dataset.retryActivity = operation.operation_id;
-      button.textContent = operation.depends_on_operation_id ? 'Confirmer le client puis réessayer' : 'Réessayer';
-      button.disabled = navigator.onLine === false || Boolean(currentSession()?.offline);
-      card.append(button);
+      if (revisionConflict) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'v3SaleButton ghost';
+        button.dataset.rebaseActivity = operation.operation_id;
+        button.textContent = 'Relire le client dans D1 et reprendre';
+        button.disabled = state.busy || navigator.onLine === false || Boolean(currentSession()?.offline);
+        card.append(button);
+      } else if (!conflict) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'v3SaleButton ghost';
+        button.dataset.retryActivity = operation.operation_id;
+        button.textContent = operation.depends_on_operation_id ? 'Confirmer le client puis réessayer' : 'Réessayer';
+        button.disabled = state.busy || navigator.onLine === false || Boolean(currentSession()?.offline);
+        card.append(button);
+      }
       host.append(card);
     });
+  };
+
+  const readRemoteClientsForConflict = async () => {
+    const rows = [];
+    let cursor = '';
+    for (let page = 0; page < 20; page += 1) {
+      const options = { backend: 'v3', includeRevisions: true, limit: 500 };
+      if (cursor) options.cursor = { clients: cursor };
+      const result = await window.LugdurumAPI.getCoreData(['clients'], options);
+      if (result?.ok !== true || !Array.isArray(result.clients)) {
+        throw new Error('Réponse V3 incomplète pendant la relecture des clients.');
+      }
+      rows.push(...result.clients);
+      if (rows.length > 5000) throw new Error('La table clients dépasse la limite de relecture de ce module.');
+      const pageInfo = result.pagination?.clients || {};
+      if (pageInfo.has_more !== true) return rows;
+      cursor = String(pageInfo.next_cursor || '');
+      if (!cursor) throw new Error('Curseur de pagination V3 absent pour les clients.');
+      if (page === 19) throw new Error('Pagination V3 trop longue pour les clients.');
+    }
+    return rows;
+  };
+
+  const rebaseActivityClientConflict = async (operationId) => {
+    if (state.busy) return;
+    state.busy = true;
+    q('#proActivitySave').disabled = true;
+    try {
+      const session = currentSession();
+      if (!session || session.user?.role !== 'admin') throw new Error('Une session administrateur est requise.');
+      if (session.offline || navigator.onLine === false) {
+        throw new Error('Une connexion est nécessaire pour relire le client courant dans D1.');
+      }
+      const operation = await state.storage.get('pending_operations', operationId);
+      if (!operation || operation.type !== 'pro-order.activity' || operation.state !== 'conflict' ||
+          operation.last_error !== 'pro_order_client_revision_conflict') {
+        throw new Error('Ce conflit de dépôt n’est plus disponible pour arbitrage.');
+      }
+      const clientId = String(operation.payload?.commande?.client_id || '').trim();
+      const priorRevision = Number(operation.payload?.expected_revisions?.client);
+      if (!clientId || !Number.isSafeInteger(priorRevision) || priorRevision < 1) {
+        throw new Error('Le dépôt ou sa révision client attendue est invalide.');
+      }
+      setStatus('Relecture du client courant dans D1…', 'pending');
+      const remoteClients = await readRemoteClientsForConflict();
+      const remoteClient = remoteClients.find((row) => String(row.client_id || '') === clientId);
+      if (!remoteClient) throw new Error('Le client est introuvable dans D1. Le dépôt reste en conflit.');
+      const remoteRevision = Number(remoteClient._server_revision);
+      if (!Number.isSafeInteger(remoteRevision) || remoteRevision <= priorRevision) {
+        throw new Error('La révision relue dans D1 n’a pas avancé. Le dépôt reste en conflit.');
+      }
+      const cachedClient = await state.storage.get('clients', clientId);
+      if (cachedClient?._v3_sync_state === 'pending') {
+        throw new Error('Le client a aussi des changements locaux en attente. Synchronise-les avant de reprendre le dépôt.');
+      }
+      const now = nowIso();
+      const newOperationId = 'op:pro-order-activity:' + randomUuid();
+      const resolved = await state.storage.resolveProOrderClientConflict(operationId, remoteClient, {
+        operation_id: newOperationId, type: 'pro-order.activity',
+        user_id: String(session.user.user_id || ''), state: 'pending',
+        attempts: 0, created_at: now, next_attempt_at: now
+      });
+      await loadSnapshot();
+      setStatus('Nouvelle opération de dépôt créée avec la révision ' + resolved.remote_revision +
+        ' de D1. Vérification ponctuelle du Worker…', 'pending');
+      const syncResult = await syncOne(resolved.operation_id);
+      const result = syncResult.results?.find((row) => row.operation_id === resolved.operation_id);
+      await loadSnapshot();
+      if (result?.state === 'confirmed') setStatus('Opération confirmée par le Worker.', 'success');
+      else if (result?.state === 'conflict') {
+        setStatus('D1 a de nouveau changé pendant la reprise. Le dépôt reste en conflit et attend un nouvel arbitrage explicite.', 'pending');
+      } else if (result?.state === 'needs_intervention') {
+        setStatus('Le Worker n’a pas confirmé la nouvelle opération (' + (result.error || 'à vérifier') +
+          '). Le dépôt reste dans IndexedDB.', 'pending');
+      } else {
+        setStatus('Nouvelle opération conservée dans IndexedDB; aucune confirmation D1 reçue.', 'pending');
+      }
+    } catch (error) {
+      setStatus(error?.message || 'Impossible d’arbitrer ce conflit.', 'error');
+      try { await loadSnapshot(); } catch {}
+    } finally {
+      state.busy = false;
+      q('#proActivitySave').disabled = false;
+      try {
+        await loadSnapshot();
+      } catch {}
+    }
   };
 
   const retryActivity = async (operationId) => {
@@ -708,6 +820,12 @@
       state.inputs = Object.create(null); state.global20Deposits = Object.create(null); setStatus('', ''); renderLines(); renderTotals();
     });
     q('#proActivityPending').addEventListener('click', async (event) => {
+      const rebase = event.target.closest('button[data-rebase-activity]');
+      if (rebase && !rebase.disabled) {
+        rebase.disabled = true;
+        await rebaseActivityClientConflict(rebase.dataset.rebaseActivity);
+        return;
+      }
       const button = event.target.closest('button[data-retry-activity]');
       if (!button || button.disabled) return;
       button.disabled = true;

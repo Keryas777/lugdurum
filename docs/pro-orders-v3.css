@@ -131,3 +131,5 @@
 .v3ProPendingActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .v3ProPendingActions .v3SaleButton { min-height: 40px; }
 .v3ProPendingCard [data-state="conflict"] { color: #8a3f2b; font-weight: 700; }
+
+.v3ProActivityPendingCard [data-state="conflict"] { color: #8f3f29; font-weight: 600; }

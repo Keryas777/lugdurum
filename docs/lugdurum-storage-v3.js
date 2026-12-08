@@ -2489,9 +2489,10 @@
     async function resolveProOrderClientConflict(operationId, remoteClient, replacementOperation = {}) {
       const safeOperationId = String(operationId || "").trim();
       const queued = await get("pending_operations", safeOperationId);
-      if (!queued || queued.type !== "pro-order.save" || queued.state !== "conflict" ||
+      const supportedTypes = new Set(["pro-order.save", "pro-order.activity"]);
+      if (!queued || !supportedTypes.has(queued.type) || queued.state !== "conflict" ||
           queued.last_error !== "pro_order_client_revision_conflict") {
-        throw new Error("Le conflit de révision de la commande n’est plus disponible.");
+        throw new Error("Le conflit de révision de l’opération professionnelle n’est plus disponible.");
       }
       const clientId = String(queued.payload?.commande?.client_id || "").trim();
       const priorRevision = Number(queued.payload?.expected_revisions?.client);
@@ -2518,7 +2519,8 @@
       const nextOperation = {
         ...replacementOperation,
         operation_id: nextId,
-        type: "pro-order.save",
+        type: queued.type,
+        ...(queued.depends_on_operation_id ? { depends_on_operation_id: queued.depends_on_operation_id } : {}),
         payload,
         payload_fingerprint: stableJson(payload),
         user_id: String(queued.user_id || replacementOperation.user_id || ""),
@@ -2548,7 +2550,7 @@
         const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
         const decide = () => {
           if (--remaining > 0) return;
-          if (!currentOperation || currentOperation.type !== "pro-order.save" ||
+          if (!currentOperation || currentOperation.type !== queued.type ||
               currentOperation.state !== "conflict" ||
               currentOperation.last_error !== "pro_order_client_revision_conflict" ||
               currentOperation.payload_fingerprint !== queued.payload_fingerprint) {
@@ -2590,7 +2592,7 @@
         clientRequest.onsuccess = () => { cachedClient = clientRequest.result; decide(); };
         clientRequest.onerror = () => abort(clientRequest.error || new Error("Lecture du client local impossible."));
         transaction.oncomplete = () => resolve(answer);
-        transaction.onabort = () => reject(failure || transaction.error || new Error("Arbitrage de la commande annulé."));
+        transaction.onabort = () => reject(failure || transaction.error || new Error("Arbitrage de l’opération professionnelle annulé."));
         transaction.onerror = () => { failure = failure || transaction.error; };
       });
     }
