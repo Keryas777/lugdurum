@@ -110,3 +110,14 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 - Le dashboard dispose désormais de son shell PWA, inclut le store IndexedDB et propose « Reprendre le cache hors ligne ». Hors réseau, il n’appelle pas le Worker et montre la date de dernière actualisation; si aucun snapshot n’existe, il indique qu’une connexion est nécessaire.
 - Tests ajoutés : assertion de persistance sans secrets dans `tests/e2e/v3-dashboard-preview.spec.cjs`; parcours reload offline `tests/e2e/v3-dashboard-offline.spec.cjs`. Résultats : **42/42** E2E ciblés, **330/330** suite complète, quota **1/1**, répétitions offline/file **5/5 + 5/5**.
 - Reprise : poursuivre les domaines partiels de synchronisation, documents/référentiels, comparaison fonctionnelle à V2, benchmark et retour arrière. Gates et production inchangés.
+
+
+## Lot .51 — cache hors ligne de l’accueil V3 (8 décembre 2026, tests en cours)
+
+- Reprise depuis le HEAD documentaire `4fca274cc6dc40016186dc8d52eb1869f7f5f37d`; aucun jalon antérieur n’a été recommencé.
+- Ajout d’un shell PWA distinct pour `index.html` et ses ressources, version PWA v25; les caches métier V3 existants restent conservés. Les routes Worker demeurent hors CacheStorage.
+- L’accueil compresse la réponse confirmée avec `LugdurumHomeCacheOptimizer`, conserve un seul instantané IndexedDB par utilisateur, identifie la journée, refuse les snapshots âgés de plus de sept jours et vérifie l’identité/journée avant affichage.
+- L’objectif collectif est également mis en cache dans `sync_meta`, par utilisateur et sans clé/JWT. La reprise par profil offline ne lance pas de requête Worker; les actions métier restent en lecture seule.
+- Tests modifiés/ajoutés : `v3-home-preview.spec.cjs` vérifie la persistance et l’absence de secrets; `v3-home-offline.spec.cjs` vérifie shell, reprise IDB de la journée et de l’objectif sans requête Worker. Le workflow navigateur inclut ce test.
+- **État à ce checkpoint : implémentation poussée; run CI de validation en attente.** Aucun Worker, D1, Pages, Google Sheets ou Apps Script modifié; aucun import ni écriture métier.
+- Reprise immédiate : examiner les runs Actions déclenchés par la branche, corriger les échecs, relancer si nécessaire, puis actualiser ce lot avec preuves de tests et le SHA exact. Maintenir la PR en brouillon et les contraintes permanentes.
