@@ -61,7 +61,7 @@ const cors = {
   'access-control-max-age': '600', vary: 'Origin'
 };
 
-const mockPageNetwork = async (page, role = 'admin', includeOrders = false, clientOverride = {}) => {
+const mockPageNetwork = async (page, role = 'admin', includeOrders = false, clientOverride = {}, syncOverrides = {}) => {
   const calls = [];
   await page.route('**/*', async (route) => {
     const origin = new URL(route.request().url()).origin;
@@ -115,9 +115,15 @@ const mockPageNetwork = async (page, role = 'admin', includeOrders = false, clie
       return;
     }
     if (url.pathname === '/api/v3/sync/pro-orders') {
+      const response = syncOverrides.proOrderResponse || { status: 503, error: 'pro_order_write_disabled' };
       await route.fulfill({
-        status: 503, headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
-        body: JSON.stringify({ ok: false, error: 'pro_order_write_disabled' })
+        status: response.status,
+        headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' },
+        body: JSON.stringify({
+          ok: false,
+          error: response.error,
+          ...(response.current_revision == null ? {} : { current_revision: response.current_revision })
+        })
       });
       return;
     }
@@ -197,6 +203,45 @@ test('pro-orders V3 enregistre facture existante et lignes atomiquement avant le
   expect(calls.filter((call) => call.pathname === '/api/v3/sync/pro-orders')).toHaveLength(1);
 });
 
+
+test('pro-orders V3 expose le conflit de révision sans le présenter comme une attente', async ({ page }) => {
+  const calls = await mockPageNetwork(page, 'admin', false, {}, {
+    proOrderResponse: {
+      status: 409,
+      error: 'pro_order_client_revision_conflict',
+      current_revision: 5
+    }
+  });
+  await signIn(page);
+  await page.locator('#proClient').selectOption(clientId);
+  await page.locator('#proType').selectOption('commande_ferme');
+  await page.locator('#proPaymentMethod').selectOption('VIR');
+  await page.locator('#proPaymentStatus').selectOption('paye');
+  await page.locator('#proInvoiceNumber').fill('F-TEST-CONFLICT-001');
+  await page.locator('#proLines .proSku').nth(0).selectOption('TEST_SKU_PRO_A');
+  await page.locator('#proLines .proQuantity').nth(0).fill('1');
+  await page.locator('#proLines .proUnitPrice').nth(0).fill('25.00');
+  await page.locator('#proSave').click();
+
+  await expect(page.locator('#v3ProFormStatus')).toContainText('Conflit de révision client');
+  const status = page.locator('#proPending [data-state="conflict"]');
+  await expect(status).toContainText('D1 indique la révision 5');
+  await expect(status).toContainText('aucune nouvelle tentative automatique');
+
+  const local = await page.evaluate(async () => {
+    const storage = window.LugdurumStorageV3.create();
+    const operations = await storage.getAll('pending_operations');
+    return operations.find((operation) => operation.type === 'pro-order.save');
+  });
+  expect(local).toMatchObject({
+    state: 'conflict',
+    last_error: 'pro_order_client_revision_conflict',
+    conflict_details: { current_revision: 5 }
+  });
+  const posts = calls.filter((call) => call.pathname === '/api/v3/sync/pro-orders');
+  expect(posts).toHaveLength(1);
+  expect(JSON.parse(posts[0].body).expected_revisions.client).toBe(4);
+});
 
 test('pro-orders V3 affiche le cycle et les quantités depuis le cache IDB avec recherche et pagination', async ({ page }) => {
   const calls = await mockPageNetwork(page, 'admin', true);
@@ -481,7 +526,7 @@ test.describe('pro-orders V3 — shell PWA hors ligne', () => {
     await signIn(page);
     await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
     await expect.poll(() => page.evaluate(async () => {
-      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v2');
+      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v3');
       const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
       return ['pro-orders-v3.html', 'pro-orders-v3.css', 'pro-orders-v3.js', 'pro-deposit-v3.js',
         'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js', 'lugdurum-sync-v3.js']
@@ -518,7 +563,7 @@ test.describe('pro-orders V3 — shell PWA hors ligne', () => {
     await signIn(page);
     await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
     await expect.poll(() => page.evaluate(async () => {
-      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v2');
+      const cache = await caches.open('lugdurum-cache-v3-pro-orders-v3');
       const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
       return ['pro-orders-v3.html', 'pro-orders-v3.css', 'pro-orders-v3.js', 'pro-deposit-v3.js',
         'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js', 'lugdurum-sync-v3.js']

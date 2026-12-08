@@ -442,10 +442,12 @@ test('auth configuration failures are held for intervention instead of retrying 
   assert.equal(operation.last_error, 'auth_not_configured');
 });
 
-test('business conflicts are not replayed automatically', async () => {
+test('business conflicts are not replayed automatically and keep safe revision details', async () => {
   const storage = makeStorage();
   const bundle = await queueSale(storage, 'CONFLICT');
-  const sync = createSync(storage, async () => new Response(JSON.stringify({ ok: false, error: 'sale_context_not_valid' }), {
+  const sync = createSync(storage, async () => new Response(JSON.stringify({
+    ok: false, error: 'sale_context_not_valid', current_revision: 4
+  }), {
     status: 409, headers: { 'content-type': 'application/json' }
   }));
 
@@ -454,6 +456,8 @@ test('business conflicts are not replayed automatically', async () => {
   assert.equal(result.conflicts, 1);
   assert.equal(operation.state, 'conflict');
   assert.equal(operation.last_error, 'sale_context_not_valid');
+  assert.deepEqual(operation.conflict_details, { current_revision: 4 });
+  assert.equal(result.results[0].current_revision, 4);
   assert.equal((await storage.get('transactions', bundle.transaction.transaction_id)).sync_status, undefined);
 });
 

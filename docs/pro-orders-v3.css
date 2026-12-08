@@ -125,3 +125,5 @@
   .v3ProFormPanel { grid-column: 1; grid-row: 5; }
   .v3ProPendingPanel { grid-column: 2; grid-row: 5; }
 }
+
+.v3ProPendingCard [data-state="conflict"] { color: #8a3f2b; font-weight: 700; }

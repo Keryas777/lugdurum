@@ -354,10 +354,15 @@
       const status = document.createElement('p');
       status.dataset.state = String(operation.state || 'pending');
       const error = clean(operation.last_error);
-      status.textContent = operation.state === 'needs_intervention'
-        ? 'À vérifier · ' + (error || 'synchronisation non confirmée')
-        : operation.state === 'retry' ? 'En attente d’une nouvelle tentative'
-          : 'En attente de synchronisation · non confirmée dans D1';
+      const currentRevision = Number(operation.conflict_details?.current_revision);
+      status.textContent = operation.state === 'conflict'
+        ? (error === 'pro_order_client_revision_conflict'
+          ? 'Conflit de révision client' + (Number.isSafeInteger(currentRevision) ? ' · D1 indique la révision ' + currentRevision : '') + ' · aucune nouvelle tentative automatique'
+          : 'Conflit à arbitrer · ' + (error || 'réponse 409') + ' · aucune nouvelle tentative automatique')
+        : operation.state === 'needs_intervention'
+          ? 'À vérifier · ' + (error || 'synchronisation non confirmée')
+          : operation.state === 'retry' ? 'En attente d’une nouvelle tentative'
+            : 'En attente de synchronisation · non confirmée dans D1';
       card.append(title, detail, status);
       host.append(card);
     });
@@ -605,6 +610,12 @@
       await refreshLocalState();
       if (result?.state === 'confirmed') {
         setMessage('Commande historique confirmée par le Worker et enregistrée dans D1.', 'success');
+      } else if (result?.state === 'conflict') {
+        const message = result.error === 'pro_order_client_revision_conflict'
+          ? 'Conflit de révision client'
+          : 'Conflit de synchronisation';
+        setMessage('Saisie conservée dans IndexedDB. ' + message + ' (' + (result.error || 'HTTP 409') +
+          '); aucune confirmation D1 et aucune nouvelle tentative automatique.', 'pending');
       } else if (result?.state === 'needs_intervention') {
         setMessage('Saisie conservée dans IndexedDB. Synchronisation refusée (' + (result.error || 'à vérifier') + ') ; aucune confirmation D1.', 'pending');
       } else {

@@ -45,16 +45,27 @@
       return { state: "retry", operation_id: operation.operation_id, attempts, next_attempt_at: nextAttempt };
     }
 
-    async function recordIntervention(operation, errorCode, state = "needs_intervention") {
-      await storage.updateOperation(operation.operation_id, {
+    async function recordIntervention(operation, errorCode, state = "needs_intervention", conflictDetails = {}) {
+      const changes = {
         state,
         attempts: Number(operation.attempts) || 0,
         last_error: errorCode,
         claimed_by: "",
         lease_until: "",
         needs_intervention_at: currentTime().toISOString()
-      });
-      return { state, operation_id: operation.operation_id, error: errorCode };
+      };
+      const safeRevision = Number(conflictDetails?.current_revision);
+      if (state === "conflict" && conflictDetails?.current_revision != null &&
+          Number.isSafeInteger(safeRevision) && safeRevision >= 0) {
+        changes.conflict_details = { current_revision: safeRevision };
+      }
+      await storage.updateOperation(operation.operation_id, changes);
+      return {
+        state,
+        operation_id: operation.operation_id,
+        error: errorCode,
+        ...(changes.conflict_details || {})
+      };
     }
 
     async function syncOnce(optionsForRun = {}) {
@@ -310,7 +321,9 @@
           continue;
         }
         if (response.status === 409) {
-          results.push(await recordIntervention(operation, errorCode, "conflict"));
+          results.push(await recordIntervention(operation, errorCode, "conflict", {
+            current_revision: body?.current_revision
+          }));
           continue;
         }
         if (RETRYABLE_STATUSES.has(response.status) || response.status >= 500) {
