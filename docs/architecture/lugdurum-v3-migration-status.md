@@ -2,7 +2,7 @@
 
 ## Reprise autonome — checkpoint actuel
 
-Checkpoint du lot .55 vérifié le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. Dernier commit fonctionnel : `e6f3e6e2590eff8689ea787838a0e655ad8962ab`. Run navigateur #532 (`47983063265`) vert : évènement-stock **45/45**, quota WebKit **1/1**, offline **5/5**, reprise de file **5/5**, suite complète **339/339** sur WebKit iPhone, Chromium Android et desktop. Run fondations #403 (`47983063280`) : **441/441** tests et santé Worker HTTP 200 / `development` / API `.44` / D1 `0008`. Cette reprise n’a fait aucune écriture D1 ni aucun déploiement.
+Checkpoint du lot .56 vérifié le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. Dernier commit fonctionnel : `ccd756d4e6fe02489a7e6724203d11a7b4c1ac0d`. Run navigateur #534 (`47985423802`) vert : évènement-stock **45/45**, quota WebKit **1/1**, offline **5/5**, reprise de file **5/5**, suite complète **342/342** sur WebKit iPhone, Chromium Android et desktop. Run fondations #405 (`47985423847`) : **441/441** tests et health HTTP 200 / `development` / API `.44` / D1 `0008`. Le lot .56 n’a fait aucune écriture D1 ni aucun déploiement.
 
 ### Préproduction vérifiée
 
@@ -157,3 +157,11 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 - Le shell Clients utilise `lugdurum-cache-v3-clients-v2` pour ne pas reprendre hors ligne une ancienne interface. Les tests métier/fondations passent **441/441** (#403). Le run navigateur #532 (`47983063265`) passe **339/339**; ciblés évènement-stock **45/45**, quota **1/1**, offline **5/5** et reprise de file **5/5** sur WebKit iPhone, Chromium Android et desktop.
 - Vente rapide #551 (`47983063218`) et simulation Apps Script #509 (`47983063244`) vertes. Smoke #286 (`47983063305`) sauté faute de secrets de test; il ne prouve pas d’authentification live. Aucun import source n’a eu lieu.
 - Suite : étendre l’arbitrage et les états explicites aux commandes/activités pro; poursuivre les domaines incomplets de la matrice en gardant tous les gates fermés.
+
+## Lot .56 — conflits de révision Commandes professionnelles (8 décembre 2026, validé)
+
+- Commit fonctionnel : `ccd756d4e6fe02489a7e6724203d11a7b4c1ac0d`. Les réponses HTTP 409 conservent uniquement une révision courante entière (`conflict_details.current_revision`) lorsqu’elle est présente; le corps Worker brut n’est pas stocké.
+- Pour `pro_order_client_revision_conflict`, l’aperçu affiche désormais un état de conflit explicite, la révision D1 et l’absence de nouvelle tentative automatique. L’opération et la commande restent dans IndexedDB; aucun arbitrage ni write métier D1 n’est déclenché.
+- Le shell Commandes passe à `lugdurum-cache-v3-pro-orders-v3`; les URL CSS/JS sont versionnées. Test unitaire/fondations **441/441**; navigateur #534 (`47985423802`) **342/342**, dont le conflit de révision exécuté sur WebKit iPhone, Chromium Android et desktop.
+- Vente rapide #553 (`47985423863`) et simulation Apps Script #511 (`47985423789`) réussies. Smoke #288 (`47985423823`) sauté faute de secrets de connexion synthétique; il ne prouve pas d’authentification live.
+- Suite : ajouter un parcours d’arbitrage explicite pour le conflit de révision client des commandes pro, puis poursuivre les domaines incomplets de la matrice. Les gates restent fermés.
