@@ -2,7 +2,7 @@
 
 ## Reprise autonome — checkpoint actuel
 
-Vérification effectuée le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. Dernier commit de code au checkpoint : `12e204a003aeda58babbc90d92f4cd56044560b5` (lots .52/.53 et stabilisation E2E .54). Le run navigateur #529 de ce SHA est en cours; les étapes ciblées évènement-stock, quota iPhone et répétitions offline/file sont passées, la suite complète trois moteurs reste à confirmer. Cette mise à jour ne modifie ni le code ni la préproduction.
+Vérification effectuée le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. Dernier commit de code au checkpoint : `12e204a003aeda58babbc90d92f4cd56044560b5` (lots .52/.53 et stabilisation E2E .54). Le run navigateur #529 de ce SHA est terminé avec succès : évènement-stock **45/45**, quota iPhone **1/1**, répétitions offline et reprise de file **5/5 + 5/5**, suite complète **333/333** sur WebKit iPhone, Chromium Android et desktop. Cette mise à jour ne modifie ni le code ni la préproduction.
 
 ### Préproduction vérifiée
 
@@ -17,9 +17,9 @@ Vérification effectuée le 8 décembre 2026. PR #78 reste ouverte, en brouillon
 
 Export du classeur `Lugdurum WebApp` : 27 onglets, 3 287 lignes, 75 lots de 50 lignes au plus, 27/27 en-têtes conformes, 599 dates numériques normalisées. Sept orphelins historiques sont consignés : un `inscriptions_evenements.responsable_user_id` et six `commandes_pro_lignes.commande_id`. Aucun lot source n’est appliqué.
 
-### Validation du checkpoint .54 — résultats en cours
+### Validation du checkpoint .54 — vérifiée
 
-- Run navigateur #529, ID `47979838663`, SHA `12e204a003aeda58babbc90d92f4cd56044560b5` : scénario évènement → préparation **45/45**, quota WebKit **1/1**, répétitions offline **5/5** et reprise de file **5/5** passés; la suite complète WebKit iPhone / Chromium Android / desktop est encore en cours.
+- Run navigateur #529, ID `47979838663`, SHA `12e204a003aeda58babbc90d92f4cd56044560b5` : évènement → préparation **45/45**, quota WebKit **1/1**, répétitions offline **5/5**, reprise de file **5/5**, suite complète **333/333** sur WebKit iPhone / Chromium Android / desktop.
 - Run fondations #400, ID `47979838648` : **438/438 tests**; health Worker HTTP 200, environnement `development`, API `.44`, D1 `0008` prête.
 - Vente rapide #548 et simulation Apps Script #506 réussies. Smoke #283 affiche `success` uniquement par saut conditionnel : les secrets `V3_PREPROD_USER_ID` et `V3_PREPROD_ACCESS_KEY` sont vides, donc aucune authentification réelle n’est prouvée.
 - Run navigateur #528 sur le SHA .53 : 332/333 tests lors des deux tentatives. Les parcours clients/commandes passaient; un test hors ligne de vente/frais échouait sur le rechargement en ligne initial (vente sur la première tentative, frais sur la seconde). Le commit .54 retire cette navigation en course et attend `navigator.serviceWorker.controller`; le rechargement réellement hors ligne reste couvert.
@@ -137,7 +137,7 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 - Lot .52 (`1905e0b0d2d5b2ecbb2f1fb2415e6367e47cdc3c`) lit la feuille D1 `referentiel` pour les formulaires Clients et Commandes professionnelles. Les valeurs des sept colonnes sont normalisées en entités `referentiel` dans IndexedDB, avec dédoublonnage stable qui conserve l’ordre source; les sélecteurs utilisent ces valeurs et préservent les codes historiques inconnus.
 - Lot .53 (`b7335375c449aae5bd2a2b0cc12093582274eba6`) corrige le nom API canonique : le frontend envoie et reçoit `referentiels`; le Worker mappe cette clé vers la table physique D1 `referentiel`. Le statut de paiement des activités de dépôt reste une liste métier locale (`a_regler`, `paye`, `attente`), distincte des trois statuts de paiement de commande historiques.
 - Lot .54 (`12e204a003aeda58babbc90d92f4cd56044560b5`) ajoute la couverture hors ligne des sélecteurs et remplace le rechargement en ligne de contrôle par l’attente de prise en charge du service worker. Les écritures Clients/Commandes restent gated.
-- Le code a réussi les tests spécifiques Clients et Commandes dans le run #528 (332 tests verts sur 333 avant l’échec isolé du shell PWA). Le run #529 vérifie la correction et la couverture offline complète; la suite trois moteurs n’est pas encore terminée à ce checkpoint.
+- Le code a réussi les tests spécifiques Clients et Commandes dans le run #528 (332 tests verts sur 333 avant l’échec isolé du shell PWA). Le run #529 a vérifié la correction et la couverture offline complète : **333/333** sur trois moteurs, plus **45/45** ciblés, quota **1/1** et répétitions offline/file **5/5 + 5/5**.
 - Aucun déploiement Worker/Pages, import source, changement Sheets ou Apps Script, paiement ou écriture D1 n’a été effectué durant ces lots.
 
 ## Instructions de reprise après interruption
@@ -145,5 +145,5 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 1. Vérifier le HEAD réel de la branche et le statut du run #529; ne pas reprendre depuis .51 ou .14.
 2. Si #529 est vert, actualiser ses nombres exacts dans ce journal, la matrice, le contrat API et la description de PR #78.
 3. Si #529 échoue, lire l’échec exact du dernier essai et corriger le test ou le code avant d’avancer.
-4. Continuer les domaines partiels de la matrice sans ouvrir les gates métier; l’authentification réelle et le rollback synthétique via Worker restent à prouver.
+4. Continuer les domaines partiels de la matrice sans ouvrir les gates métier; l’authentification réelle et le rollback synthétique via Worker restent à prouver. Prioriser l’arbitrage de conflit/révision des Clients et Commandes, puis les documents et la mesure de performance.
 5. Ne pas appliquer les lots Sheets ni effacer les lignes du lot synthétique par D1 direct. Ne pas fusionner dans `main` ni toucher à la production.
