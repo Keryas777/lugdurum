@@ -18,7 +18,7 @@ test('accueil V3 reprend journée et objectif depuis IndexedDB sans appeler le W
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
 
   const shellReady = await page.evaluate(async () => {
-    const cache = await caches.open('lugdurum-cache-v3-home-v1');
+    const cache = await caches.open('lugdurum-cache-v3-home-v2');
     const paths = [
       'index.html', 'style.css', 'collective-goal.css',
       'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js',
