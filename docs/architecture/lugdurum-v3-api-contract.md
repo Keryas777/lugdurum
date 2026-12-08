@@ -71,14 +71,11 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 | `POST /api/v3/admin/import/batches` | Administrateur authentifié; `ENVIRONMENT=development` et `IMPORT_WRITE_ENABLED=true` requis | Exige `confirm_import_id` identique à `import_id`; insère 1–50 enregistrements typés (corps ≤256 Kio) dans une table allowlistée; refuse collisions, replays modifiés et imports annulés; reçoit les replays identiques sans doublon. Le flag est absent par défaut en préproduction.
 | `POST /api/v3/admin/import/rollback` | Administrateur authentifié; `ENVIRONMENT=development` et `IMPORT_WRITE_ENABLED=true` requis | Exige `import_id`, la même valeur dans `confirm_import_id` et un motif de 1–200 caractères. Une transaction D1 écrit un tombstone permanent, supprime les seules lignes avec `_source_import_id`, les reçus et le run; bloque la réapplication et rend le rejeu idempotent. Corps limité à 4 Kio.
 
-### État préproduction — 7 décembre 2026
+### Préproduction vérifiée — 8 décembre 2026
 
-Le Worker lugdurum-api-v3-dev du compte Cloudflare Lugdurum est sur la version #38 / API .39 à 100 % (dd636f80-152e-4873-8a95-ba6130e82d1a). La D1 lugdurum-v3-dev est à 0007; les bindings de développement sont conservés et aucun flag d'écriture import/métier/paiement n'est configuré.
+Le Worker `lugdurum-api-v3-dev` du compte Cloudflare Lugdurum est en API `.44` à 100 % sur le déploiement `47fc63a1-8a5a-4e10-a8e1-52ac424c3bef`. Le CI relancé `47947030398` confirme HTTP 200, environnement `development`, schéma D1 `0007` et base prête. Profil confirmé : `lugdurum@gmail.com`. La seule valeur de secret listée est `AUTH_SECRET`; le gate d’import et tous les gates de vente, métier et paiement restent absents.
 
-La CI 47912684649 a validé 428/428 tests, la génération déterministe du schéma et la health HTTP 200 : environment=development, API .39, D1 0007 prête. D1 compte 41 tables SQLite, trois import_runs synthétiques, zéro reçu de lot et zéro tombstone de rollback; les données métier présentes sont synthétiques. Aucune donnée Sheets réelle ni paiement n'a été utilisé.
-
-Le smoke 47912684628 n'a pas prouvé l'authentification : il ignore le login faute de secrets synthétiques. Le navigateur stock 47912684748 est en cours. Un échec répété sur la reprise stock après rechargement WebKit est suivi par le run de diagnostic 47912873716.
-
+L’import réel Sheets n’a pas commencé. Le préflight lecture seule du 7 décembre prépare 3 287 lignes en 75 lots; aucune donnée source n’a été écrite dans D1. Le lot synthétique `TEST_V3_IMPORT_20261207` reste à annuler après diagnostic.
 ### Synchronisation d'un client — lot .42
 
 - Le corps de `POST /api/v3/sync/clients` contient `operation_id`, `client` et `expected_revision`. Le client ne peut porter que les 19 colonnes de l'onglet V2 : `client_id`, `type_client`, `nom_commercial`, `raison_sociale`, `siren`, `siret`, `email`, `telephone`, `adresse`, `code_postal`, `ville`, `contact_nom`, `statut`, `conditions_paiement`, `remise_habituelle`, `source_contact`, `note`, `created_at`, `updated_at`. Les champs techniques IndexedDB sont exclus du payload.
@@ -837,30 +834,28 @@ L'interface crée des bundles locaux `production.save` via `persistProductionBun
 Le service worker partagé versionné met en cache le shell public des quatre pages production V3, leurs CSS et modules JavaScript. Il ne met en cache aucune donnée métier ni appel Worker: les API préproduction sont cross-origin et restent réseau uniquement. Le module production n'enregistre le shell qu'après une lecture Worker réussie dans une session admin. Au rechargement hors ligne, l'authentification reste soumise au profil local déjà validé; les données proviennent exclusivement d'IndexedDB.
 
 
-## État synchronisé au checkpoint de reprise — 7 décembre 2026
+## État synchronisé au checkpoint de reprise — 8 décembre 2026
+
+### Worker et validations
+
+Le code vérifié au commit `a037e371789213c67d7012fe698415c7f3446df1` expose API Worker `.44`. Déploiement dev `47fc63a1-8a5a-4e10-a8e1-52ac424c3bef` à 100 %; CI relancée `47947030398` confirme HTTP 200, environnement développement, schéma `0007`, D1 prête. CI fondations : 433/433; navigateur `47947030507` : 312/312; vente rapide et simulation Apps Script réussies. Un smoke qui ignore la connexion faute de secrets ne constitue pas une preuve de login préproduction.
 
 ### Bundles recettes, cuvées et matières (.45a/.46b)
 
-- Le Worker .37 expose `POST /api/v3/sync/production`. Le bundle est limité à `recipe`, `cuvee` ou `materials`, aux tables prévues, 40 lignes et 192 Kio maximum. Le Worker vérifie le rôle admin, les colonnes source, les relations internes, le fingerprint idempotent et les révisions optimistes, puis écrit le bundle et `change_log` dans un batch D1.
-- Le gate `PRODUCTION_WRITE_ENABLED` est requis et absent du Worker de développement. Le Worker renvoie donc `production_write_disabled`; aucune donnée métier de production n'a été écrite dans D1 pour ce lot.
-- Les pages .46a persistent le bundle dans une transaction IndexedDB et n'appellent pas le POST. Hors ligne, l'opération reste locale et ne s'affiche pas comme confirmée.
-- Tests SQLite .46b précédemment consignés : atomicité, accès, relations, conflit et rejeu idempotent. Ils n'utilisent que des lignes synthétiques.
+Le Worker expose `POST /api/v3/sync/production`, réservé à l’admin et à l’environnement de développement, derrière `PRODUCTION_WRITE_ENABLED` (absent). Les pages .46a/.46b mettent les bundles en file IndexedDB; aucune écriture de ce lot n’a été réalisée dans D1. Les tests SQLite locaux couvrent validation, relations, atomicité, révisions et rejeu idempotent. Les parcours mobiles/offline et le cycle synthétique Worker/D1 restent à terminer.
 
-### Import/réconciliation Google Sheets → D1 — lot .41
+### Import/réconciliation Google Sheets → D1 — rollback synthétique bloquant
 
-`ops/prepare-v3-import.cjs` transforme un export JSON structuré en plan sec, vérifie les colonnes et clés, normalise les valeurs typées, génère des clés déterministes et découpe en lots d’au plus 50 lignes. Le préflight échoue en présence d’une requête D1 manquante/en erreur, d’une collision ou d’une relation manquante. La sortie ne contient que les métadonnées et décomptes du plan, jamais les lignes.
+`ops/prepare-v3-import.cjs` prépare les 3 287 lignes de 27 onglets en 75 lots d’au plus 50 lignes. Le préflight vérifie colonnes, clés, formats, collisions et relations; il signale sept orphelins historiques et n’écrit aucune ligne.
 
-Routes Worker :
+- `GET /api/v3/admin/import/status?import_id=…` : admin seulement; run, reçus/fingerprints et comptes filtrés, sans contenu des lignes.
+- `POST /api/v3/admin/import/batches` : admin + développement + `IMPORT_WRITE_ENABLED=true`; confirmation exacte, validation du schéma/fingerprint, absence d’overwrite et écriture atomique.
+- `POST /api/v3/admin/import/rollback` : mêmes contrôles; confirmation exacte et motif requis; tombstone puis suppression limitée aux lignes taguées par cet import.
 
-- `GET /api/v3/admin/import/status?import_id=…` : administrateur seulement; retourne le run, les reçus avec `payload_fingerprint` et les comptes par table filtrés par import ID, sans le contenu des lignes. Après rollback, renvoie le tombstone et les nombres supprimés.
-- `POST /api/v3/admin/import/batches` : administrateur seulement, développement seulement et gate `IMPORT_WRITE_ENABLED=true`. Corps plafonné à 256 Kio et lot à 50 lignes. Le Worker valide l’ID de confirmation, le contrat de colonnes, l’empreinte canonique, n’écrase aucune ligne, et écrit lignes plus reçu dans un batch D1 atomique.
-- `POST /api/v3/admin/import/rollback` : administrateur et développement avec le même gate. `confirm_import_id` doit correspondre exactement; le motif est requis. Une transaction conserve un tombstone avec les nombres, supprime uniquement les lignes portant le `_source_import_id` de l’import, puis supprime reçus et run. Le tombstone bloque la réapplication.
+Le lot `TEST_V3_IMPORT_20261207` est synthétique et toujours présent (un reçu, une ligne `ingredients`). `.43` a localisé l’erreur à `delete_source:missions_stock`; un EXPLAIN en lecture seule a retourné une incohérence FK impliquant `sumup_payment_attempts` et `missions_stock`. `.44` ajoute `diagnostic_probe: true` pour cet ID exact : métadonnées de FK/PK et première instruction fautive, sans valider la transaction (sentinelle invalide). La sonde n’a pas encore été exécutée sur D1 live. Le gate est absent; le credential admin synthétique précédent a expiré.
 
-`ops/apply-v3-import.cjs` cible uniquement `lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev`. Avant écriture, il exige un rapport de préflight réussi, `--apply`, `--confirm-import` et un bearer fourni par variable d’environnement. Après écriture, `verifyCounts` exige `status=complete`, un reçu pour chaque lot prévu, le même index/table, nombre de lignes et `payload_fingerprint` canonique calculée depuis `{source_row_number, record}`, plus les décomptes finaux attendus. Le rollback exige lui aussi l’ID de confirmation et un motif; sa sortie n’affiche que les comptes.
+`ops/apply-v3-import.cjs` reste la seule voie d’application : rapport de préflight réussi, `--apply`, `--confirm-import` et bearer requis. Après chaque lot, contrôler statut, reçu, fingerprint canonique et compte attendu. La cible est exclusivement le Worker de développement fixe; aucun lot réel avant réussite du rollback/rejeu/tombstone et nettoyage du lot synthétique.
 
-Préflight réel du 7 décembre 2026, en lecture seule : 27 onglets, 3 287 lignes préparées et 75 lots; 27/27 en-têtes conformes, aucune clé manquante/doublon, date invalide, colonne hors contrat ou collision D1. Les références inter-table sont valides, à l’exception de sept orphelins historiques signalés : un `inscriptions_evenements.responsable_user_id` et six `commandes_pro_lignes.commande_id`. 599 dates numériques sont normalisées. Le plan est applicable, mais aucune ligne Sheets n’a encore été écrite dans D1.
-
-En préproduction, `.39` dépassait la limite D1 avec 27 `SELECT ... UNION ALL` dans status. `.40` emploie des sous-requêtes scalaires JSON; la route retourne maintenant HTTP 200, un reçu, les 27 tables et une ligne synthétique dans `ingredients`. Le rollback `.40` répond encore `import_rollback_unavailable`; le gate a été retiré et aucune ligne Sheets réelle n’a été importée. Le candidat `.41` ajoute un diagnostic limité à des codes d’erreur assainis en développement, avec un test qui vérifie l’absence du message SQL brut. Les 99 tests ciblés passent localement. Avant l’import réel : vérifier le rollback Worker, son rejeu/tombstone et nettoyer le lot et l’admin synthétiques; garder `IMPORT_WRITE_ENABLED` absent jusque-là.
 ### Choix des journées préparation/report/réapprovisionnement
 
 - En mode report, la page retire de la sélection les journées déjà associées à la mission de stock; seules les nouvelles journées ouvertes sont incluses dans le bundle. Le report n'ajoute aucun mouvement.
