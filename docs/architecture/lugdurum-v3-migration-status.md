@@ -2,7 +2,7 @@
 
 ## Reprise autonome — checkpoint actuel
 
-Vérification effectuée le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. HEAD de branche avant ce checkpoint documentaire : `5a51e1e4159caddc61a57a8b03d28c3c37cd2e49`, dernier commit fonctionnel du lot .49.
+Vérification effectuée le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. HEAD de branche avant ce checkpoint documentaire : `4aafb1724bf270c94d351db18a923aabd644a18f`, dernier commit fonctionnel du lot .50.
 
 ### Préproduction vérifiée
 
@@ -101,3 +101,12 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 - Le test `tests/e2e/v3-sales-fees-offline-shell.spec.cjs` vérifie les ressources précachées et la reprise du profil après fermeture/reload sans réseau. Run `47963570695` : **39/39** E2E ciblés évènement-stock-vente-frais; suite complète **327/327**; quota **1/1** et répétitions offline/file **5/5 + 5/5**.
 - Contrôles du même HEAD : migration V3 `47963570544`, vente rapide `47963570542`, simulation Apps Script `47963570570` verts. Smoke `47963570625` vert par saut conditionnel; ses logs confirment que les secrets d’auth synthétique sont absents. Aucun import réel, aucune mutation de production, Sheets ou Apps Script.
 - Suite : poursuivre les domaines partiels de synchronisation, documents/référentiels et shells restants. Le rollback authentifié du lot d’import synthétique demeure non prouvé.
+
+
+## Lot .50 — dashboard agrégé V3 hors ligne (8 décembre 2026)
+
+- Code fonctionnel au checkpoint : `4aafb1724bf270c94d351db18a923aabd644a18f`; le run navigateur `47965639095` (#500) valide l’état final; résultat encore en cours à ce checkpoint.
+- Après une lecture en ligne réussie, `dashboard-v3.js` stocke dans IndexedDB les agrégats et détails autorisés, indexés par utilisateur administrateur et année. La rétention locale est bornée aux cinq années consultées les plus récentes pour cet utilisateur; aucune ligne de ticket, clé d’accès ou JWT n’est caché.
+- Le dashboard dispose désormais de son shell PWA, inclut le store IndexedDB et propose « Reprendre le cache hors ligne ». Hors réseau, il n’appelle pas le Worker et montre la date de dernière actualisation; si aucun snapshot n’existe, il indique qu’une connexion est nécessaire.
+- Tests ajoutés : assertion de persistance sans secrets dans `tests/e2e/v3-dashboard-preview.spec.cjs`; nouveau parcours reload offline `tests/e2e/v3-dashboard-offline.spec.cjs`. Le workflow #500 est en cours; remplacer ce checkpoint provisoire par les comptes exacts après sa conclusion.
+- Reprise : relever le run `47965639095`, corriger si nécessaire, puis poursuivre la synchronisation et les autres domaines partiels. Gates et production inchangés.
