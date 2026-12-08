@@ -97,7 +97,7 @@ const mockPageNetwork = async (page, role = 'admin', includeOrders = false, clie
         clients: [{ ...client, ...clientOverride }], catalogue: products, offresVente: offers,
         commandesPro: includeOrders ? orders : [],
         commandesLignes: includeOrders ? orderLines : [],
-        documents: includeOrders ? orderDocuments : [], referentiel: referentials
+        documents: includeOrders ? orderDocuments : [], referentiels: referentials
       };
       expect(Object.keys(rowsByTable)).toContain(table);
       const rows = rowsByTable[table];

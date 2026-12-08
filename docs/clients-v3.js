@@ -242,13 +242,13 @@
     let cursor = '';
     for (let pageNumber = 0; pageNumber < 10; pageNumber += 1) {
       const options = { backend: 'v3', includeRevisions: true, limit: 500 };
-      if (cursor) options.cursor = { referentiel: cursor };
-      const result = await window.LugdurumAPI.getCoreData(['referentiel'], options);
-      if (result?.ok !== true || !Array.isArray(result.referentiel)) {
+      if (cursor) options.cursor = { referentiels: cursor };
+      const result = await window.LugdurumAPI.getCoreData(['referentiels'], options);
+      if (result?.ok !== true || !Array.isArray(result.referentiels)) {
         throw new Error('Réponse V3 incomplète pour les référentiels.');
       }
-      rows.push(...result.referentiel);
-      const pagination = result.pagination?.referentiel || {};
+      rows.push(...result.referentiels);
+      const pagination = result.pagination?.referentiels || {};
       if (pagination.has_more !== true) return rows;
       cursor = String(pagination.next_cursor || '');
       if (!cursor) throw new Error('Curseur de pagination V3 absent pour les référentiels.');

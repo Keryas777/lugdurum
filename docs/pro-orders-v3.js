@@ -188,7 +188,7 @@
         readRemoteTable('commandesPro', 5000),
         readRemoteTable('commandesLignes', 5000),
         readRemoteTable('documents', 5000),
-        readRemoteTable('referentiel', 1000).catch(() => [])
+        readRemoteTable('referentiels', 1000).catch(() => [])
       ]);
       await state.storage.putEntities({ clients, catalogue: products, commandes_pro: orders,
         commandes_pro_lignes: orderLines, documents, referentiel: referentialEntities(referentialRows) }, { preservePending: true });

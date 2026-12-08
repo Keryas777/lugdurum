@@ -78,7 +78,7 @@ const mockPageNetwork = async (page, options = {}) => {
       expect(request.method()).toBe('GET');
       expect(request.headers().authorization).toBe('Bearer ' + accessToken);
       const table = url.searchParams.get('tables');
-      expect(['clients', 'referentiel']).toContain(table);
+      expect(['clients', 'referentiels']).toContain(table);
       expect(url.searchParams.get('include_revisions')).toBe('1');
       const rows = table === 'clients' ? clients : referentials;
       await route.fulfill({
