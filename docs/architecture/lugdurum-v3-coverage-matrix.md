@@ -1,17 +1,16 @@
 ## État de couverture — 8 décembre 2026 — PR #78
 
-- PR #78 demeure ouverte en brouillon/non fusionnée. HEAD vérifié avant le paquet : `ea6eef80fa47d18300582cd4be5f3501b1ed5bad`. Le contrôle CI de santé échoue parce que le Worker déployé répond `.44`, alors que la source de branche attend `.45`; tests de code et schéma du workflow passent. Localement, après le nouveau contrôle du paquet, la suite Node est **450/450**.
-- Le nouveau build `npm run build:v3:preprod` produit un répertoire isolé avec une page d’entrée neutre, onze pages V3 dédiées et leur shell statique; il n’inclut pas les scripts V2 de l’accueil, des inscriptions ou des frais. Le test vérifie l’absence d’identifiants/noms/objectifs codés en dur, la complétude des références locales et l’égalité octet par octet de deux builds.
-- Le CORS source accepte la racine Pages, l’alias configuré et un sous-domaine de preview à un seul label; les autres origines sont couvertes par les tests de rejet. La validation live reste liée au déploiement Worker `.45`.
-- Access est configuré en OTP sur la racine Pages et les previews, adresses autorisées limitées et session 8 h. Les challenges anonymes sont confirmés; le projet Pages existe mais ne possède aucun déploiement. L’authentification après OTP et la livraison de fichiers protégés restent à prouver.
-- Le test navigateur du paquet couvre l’accueil neutre et l’installation/reprise offline sur trois profils. Il est ajouté au workflow Playwright; le test n’a pas pu être lancé localement, les binaires Playwright étant refusés par le CDN (HTTP 403).
-- Aucun contenu du paquet n’est publié, aucune donnée réelle n’est importée; les gates d’écriture et de paiement demeurent fermés. La lecture Billing renvoie 403 et aucune limite applicative ne constitue un plafond de dépense.
+- HEAD vérifié : `b02cc409a649c2e22acc18393606250ffa6407ad`. PR #78 reste ouverte en brouillon/non fusionnée. Le Worker isolé répond `.45`; D1 est en `0008` et `ready`. Foundation #436 passe **450/450**, avec le health live et six contrôles CORS live (3 origines Pages admises, 3 origines abusives refusées).
+- `npm run build:v3:preprod` produit une page d’entrée neutre et onze pages V3 en liste blanche. Le test de paquet vérifie les données internes interdites, les références locales et deux builds octet pour octet identiques. Les scripts V2 d’accueil, d’inscription et de frais ne sont pas inclus.
+- Le service worker V3 isolé est injecté sur toutes les pages. Dans le navigateur #565, les six tests dédiés du paquet sont verts sur WebKit iPhone, Chromium Android et desktop; les scénarios événement→stock, quota WebKit, cinq cycles offline et cinq reprises après réouverture sont aussi verts. Le test complet a ensuite échoué sur six cas : le runner général V2 a découvert les tests V3 du paquet et les a servis depuis la mauvaise racine. `playwright.config.cjs` exclut maintenant ce seul test spécialisé; la relance est à confirmer.
+- Access OTP protège la racine Pages et le wildcard de preview, avec deux adresses autorisées et une session de 8 h; les challenges anonymes ont été observés. Le projet `lugdurum-v3-preprod` existe, sa branche de production est `main`, et la liste des déploiements est vide. Accès authentifié et ressources après publication restent à valider.
+- Le smoke authentifié CI est ignoré car aucun secret de connexion synthétique n’est configuré. Aucune donnée réelle n’est importée; aucun contenu Pages n’est publié; les gates d’écriture, d’import et de paiement restent fermés. Billing demeure inaccessible au connecteur (403); les alertes ne plafonnent pas la dépense.
 
 ### Points de couverture restants
 
-- Aligner le Worker `.45`, valider HTTP/CORS et garder les bindings/gates à l’identique.
+- Terminer la suite Playwright navigateur #565 sur le HEAD courant.
 - Publier le paquet de sondage Pages après CI verte; vérifier challenge anonyme et authentifié, ressources et hôtes alternatifs.
-- Valider PWA/service worker/IndexedDB/API en préproduction protégée avec données synthétiques.
+- Valider API, PWA, service worker et IndexedDB en préproduction protégée avec des données synthétiques.
 - Ajouter progressivement les parcours absents du paquet après retrait des données internes statiques et tests d’accès authentifiés.
 - Continuer la synchronisation, conflits, idempotence, import/rollback/rejeu synthétiques, lecture seule Sheets, réconciliation et benchmarks sans toucher aux données réelles.
 
