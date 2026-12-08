@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#a88f68" />
     <title>Lugdurum — Dashboard V3</title>
+    <script src="./lugdurum-v3-preprod-host.js?v=1"></script>
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
     <link rel="stylesheet" href="./style.css?v=25" />
@@ -12,7 +13,7 @@
     <link rel="stylesheet" href="./dashboard-v3.css?v=2" />
     <script>
       (() => {
-        const localHosts = new Set(["localhost", "127.0.0.1"]);
+        const localHosts = new Set(["localhost", "127.0.0.1", "v3-preprod.lugdurum-v3-preprod.pages.dev"]);
         const params = new URLSearchParams(location.search);
         if (localHosts.has(location.hostname) && params.get("backend") === "v3") {
           document.documentElement.classList.add("v3-dashboard-preview");
@@ -64,7 +65,7 @@
           <p id="v3AuthStatus" class="v3AuthStatus" role="status"></p>
         </section>
 
-        <p id="v3DashboardOutsideStatus" class="dashboardStatus" role="status">Cette page V3 est disponible uniquement sur un aperçu local autorisé.</p>
+        <p id="v3DashboardOutsideStatus" class="dashboardStatus" role="status">La prévisualisation V3 est disponible en local ou sur l’hôte Pages V3 autorisé.</p>
 
         <section id="v3DashboardContent" class="dashboardHero v3DashboardContent" hidden>
           <div class="v3DashboardHeading">

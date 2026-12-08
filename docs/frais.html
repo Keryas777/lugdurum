@@ -17,13 +17,14 @@
     <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
 
     <title>Lugdurum — Frais</title>
+    <script src="./lugdurum-v3-preprod-host.js?v=1"></script>
 
     <link rel="stylesheet" href="./style.css?v=25" />
     <link rel="stylesheet" href="./frais.css?v=2" />
 
     <script>
       (() => {
-        const localHosts = new Set(["localhost", "127.0.0.1"]);
+        const localHosts = new Set(["localhost", "127.0.0.1", "v3-preprod.lugdurum-v3-preprod.pages.dev"]);
         const params = new URLSearchParams(location.search);
         if (localHosts.has(location.hostname) && params.get("backend") === "v3") {
           window.LugdurumV3Config = {

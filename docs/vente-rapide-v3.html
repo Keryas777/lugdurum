@@ -10,11 +10,12 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
     <title>Lugdurum — Vente rapide V3</title>
+    <script src="./lugdurum-v3-preprod-host.js?v=1"></script>
     <link rel="stylesheet" href="./style.css?v=25" />
     <link rel="stylesheet" href="./vente-rapide-v3.css?v=2" />
     <script>
       (() => {
-        const hosts = new Set(["localhost", "127.0.0.1"]);
+        const hosts = new Set(["localhost", "127.0.0.1", "v3-preprod.lugdurum-v3-preprod.pages.dev"]);
         if (hosts.has(location.hostname) && new URLSearchParams(location.search).get("backend") === "v3") {
           window.LugdurumV3Config = {
             environment: "development",
@@ -162,7 +163,7 @@
           <p class="v3SaleMuted">Les ventes restent dans IndexedDB jusqu’à confirmation du Worker. Elles ne sont pas reprises par l’application V2.</p>
         </section>
 
-        <p id="v3LocalOnlyError" class="v3SaleStatus error" hidden>Cette page de préproduction est disponible uniquement sur localhost avec le paramètre backend=v3.</p>
+        <p id="v3LocalOnlyError" class="v3SaleStatus error" hidden>La prévisualisation V3 est disponible en local ou sur l’hôte Pages V3 autorisé.</p>
       </main>
     </div>
   </body>

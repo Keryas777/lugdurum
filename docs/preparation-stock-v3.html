@@ -10,13 +10,14 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
   <title>Lugdurum — Préparation stock V3</title>
+    <script src="./lugdurum-v3-preprod-host.js?v=1"></script>
   <link rel="stylesheet" href="./style.css?v=25" />
   <link rel="stylesheet" href="./vente-rapide-v3.css?v=2" />
   <link rel="stylesheet" href="./clients-v3.css?v=1" />
   <link rel="stylesheet" href="./stock-preparation-v3.css?v=1" />
   <script>
     (() => {
-      const hosts = new Set(["localhost", "127.0.0.1"]);
+      const hosts = new Set(["localhost", "127.0.0.1", "v3-preprod.lugdurum-v3-preprod.pages.dev"]);
       const params = new URLSearchParams(location.search);
       if (!hosts.has(location.hostname) || params.get("backend") !== "v3") return;
       window.LugdurumV3Config = {
@@ -58,7 +59,7 @@
 
     <section id="v3StockPrepLocalError" class="v3SalePanel" hidden>
       <strong>Aperçu local requis.</strong>
-      <p>Ouvre cette page sur localhost ou 127.0.0.1 avec <code>?backend=v3</code>.</p>
+      <p>La prévisualisation V3 est disponible en local ou sur l’hôte Pages V3 autorisé.</p>
     </section>
 
     <section id="v3StockPrepDenied" class="v3SalePanel" hidden>

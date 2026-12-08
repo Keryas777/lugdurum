@@ -26,6 +26,7 @@ const V3_CLOSURE_SHELL_PATHS = [
   "assets/icons/icon-180.png",
   "lugdurum-storage-v3.js",
   "lugdurum-v3-auth.js",
+  "lugdurum-v3-preprod-host.js",
   "lugdurum-api.js",
   "lugdurum-payment.js",
   "cloture-v3.js"
@@ -42,6 +43,7 @@ const V3_CLIENTS_SHELL_PATHS = [
   "assets/icons/icon-180.png",
   "lugdurum-storage-v3.js",
   "lugdurum-v3-auth.js",
+  "lugdurum-v3-preprod-host.js",
   "lugdurum-api.js",
   "lugdurum-sync-v3.js",
   "clients-v3.js"
@@ -60,6 +62,7 @@ const V3_DASHBOARD_SHELL_PATHS = [
   "assets/icons/icon-180.png",
   "lugdurum-storage-v3.js",
   "lugdurum-v3-auth.js",
+  "lugdurum-v3-preprod-host.js",
   "dashboard-v3.js",
   "pwa.js"
 ];
@@ -84,6 +87,7 @@ const V3_HOME_SHELL_PATHS = [
   "lugdurum-storage-v3.js",
   "lugdurum-sync-v3.js",
   "lugdurum-v3-auth.js",
+  "lugdurum-v3-preprod-host.js",
   "collective-goal.js",
   "home.js",
   "pwa.js"
@@ -100,6 +104,7 @@ const V3_SALES_SHELL_PATHS = [
   "lugdurum-storage-v3.js",
   "lugdurum-sync-v3.js",
   "lugdurum-v3-auth.js",
+  "lugdurum-v3-preprod-host.js",
   "lugdurum-api.js",
   "vente-rapide-v3.js",
   "pwa.js"
@@ -116,6 +121,7 @@ const V3_FEES_SHELL_PATHS = [
   "lugdurum-storage-v3.js",
   "lugdurum-sync-v3.js",
   "lugdurum-v3-auth.js",
+  "lugdurum-v3-preprod-host.js",
   "lugdurum-api.js",
   "lugdurum-users.js",
   "frais.js",
@@ -133,6 +139,7 @@ const V3_EVENTS_SHELL_PATHS = [
   "lugdurum-storage-v3.js",
   "lugdurum-sync-v3.js",
   "lugdurum-v3-auth.js",
+  "lugdurum-v3-preprod-host.js",
   "lugdurum-api.js",
   "inscriptions-evenements.js",
   "pwa.js"
@@ -150,6 +157,7 @@ const V3_STOCK_PREP_SHELL_PATHS = [
   "assets/icons/icon-180.png",
   "lugdurum-storage-v3.js",
   "lugdurum-v3-auth.js",
+  "lugdurum-v3-preprod-host.js",
   "lugdurum-api.js",
   "preparation-stock-v3.js"
 ];
@@ -169,6 +177,7 @@ const V3_PRODUCTION_SHELL_PATHS = [
   "assets/icons/icon-180.png",
   "lugdurum-storage-v3.js",
   "lugdurum-v3-auth.js",
+  "lugdurum-v3-preprod-host.js",
   "lugdurum-api.js",
   "lugdurum-sync-v3.js",
   "production-v3.js"
@@ -187,6 +196,7 @@ const V3_PRO_ORDERS_SHELL_PATHS = [
   "assets/icons/icon-180.png",
   "lugdurum-storage-v3.js",
   "lugdurum-v3-auth.js",
+  "lugdurum-v3-preprod-host.js",
   "lugdurum-api.js",
   "lugdurum-sync-v3.js",
   "pro-orders-v3.js",

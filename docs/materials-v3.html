@@ -10,13 +10,14 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
   <title>Matières premières — Lugdurum V3</title>
+    <script src="./lugdurum-v3-preprod-host.js?v=1"></script>
   <link rel="stylesheet" href="./style.css?v=25" />
   <link rel="stylesheet" href="./vente-rapide-v3.css?v=2" />
   <link rel="stylesheet" href="./clients-v3.css?v=1" />
   <link rel="stylesheet" href="./production-v3.css?v=1" />
   <script>
     (() => {
-      if (['localhost', '127.0.0.1'].includes(location.hostname) &&
+      if (['localhost', '127.0.0.1', 'v3-preprod.lugdurum-v3-preprod.pages.dev'].includes(location.hostname) &&
           new URLSearchParams(location.search).get('backend') === 'v3') {
         window.LugdurumV3Config = {
           environment: 'development',
@@ -73,8 +74,8 @@
       <button id="v3ProductionDeniedLogout" class="v3SaleButton ghost" type="button">Changer de compte</button>
     </section>
     <section id="v3ProductionLocalError" class="v3SalePanel" hidden>
-      <h2>Ouverture locale requise</h2>
-      <p>Cette prévisualisation fonctionne uniquement sur <code>localhost</code> ou <code>127.0.0.1</code> avec <code>?backend=v3</code>.</p>
+      <h2>Prévisualisation V3 indisponible</h2>
+      <p>La prévisualisation V3 est disponible en local ou sur l’hôte Pages V3 autorisé.</p>
     </section>
     <main id="v3ProductionApp" class="v3pApp" hidden>
       <div class="v3pToolbar">
