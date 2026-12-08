@@ -21,7 +21,7 @@
 
     <script>
       (() => {
-        if (['localhost', '127.0.0.1', 'v3-preprod.lugdurum-v3-preprod.pages.dev'].includes(location.hostname) &&
+        if ((window.LugdurumV3PreprodHost === true || ['localhost', '127.0.0.1'].includes(String(location.hostname || '').toLowerCase())) &&
             new URLSearchParams(location.search).get('backend') === 'v3') {
           document.documentElement.dataset.lugdurumV3Preview = "true";
           window.LugdurumV3Config = {

@@ -13,9 +13,9 @@
     <link rel="stylesheet" href="./dashboard-v3.css?v=2" />
     <script>
       (() => {
-        const localHosts = new Set(["localhost", "127.0.0.1", "v3-preprod.lugdurum-v3-preprod.pages.dev"]);
+        const localHosts = new Set(["localhost", "127.0.0.1"]);
         const params = new URLSearchParams(location.search);
-        if (localHosts.has(location.hostname) && params.get("backend") === "v3") {
+        if ((window.LugdurumV3PreprodHost === true || localHosts.has(String(location.hostname || "").toLowerCase())) && params.get("backend") === "v3") {
           document.documentElement.classList.add("v3-dashboard-preview");
           window.LugdurumV3Config = {
             environment: "development",

@@ -15,8 +15,8 @@
     <link rel="stylesheet" href="./vente-rapide-v3.css?v=2" />
     <script>
       (() => {
-        const hosts = new Set(["localhost", "127.0.0.1", "v3-preprod.lugdurum-v3-preprod.pages.dev"]);
-        if (hosts.has(location.hostname) && new URLSearchParams(location.search).get("backend") === "v3") {
+        const hosts = new Set(["localhost", "127.0.0.1"]);
+        if ((window.LugdurumV3PreprodHost === true || hosts.has(String(location.hostname || "").toLowerCase())) && new URLSearchParams(location.search).get("backend") === "v3") {
           window.LugdurumV3Config = {
             environment: "development",
             apiBaseUrl: "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev",

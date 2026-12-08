@@ -17,9 +17,9 @@
   <link rel="stylesheet" href="./stock-preparation-v3.css?v=1" />
   <script>
     (() => {
-      const hosts = new Set(["localhost", "127.0.0.1", "v3-preprod.lugdurum-v3-preprod.pages.dev"]);
+      const hosts = new Set(["localhost", "127.0.0.1"]);
       const params = new URLSearchParams(location.search);
-      if (!hosts.has(location.hostname) || params.get("backend") !== "v3") return;
+      if (!(window.LugdurumV3PreprodHost === true || hosts.has(String(location.hostname || "").toLowerCase())) || params.get("backend") !== "v3") return;
       window.LugdurumV3Config = {
         environment: "development",
         apiBaseUrl: "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev",

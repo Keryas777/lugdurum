@@ -39,14 +39,15 @@ function runGuard(hostname, href) {
     }
   };
   vm.runInNewContext(guardSource, { window, URL });
-  return replacedUrl;
+  return { replacedUrl, preprodHost: window.LugdurumV3PreprodHost === true };
 }
 
 test('la racine Pages, l’alias de branche et les previews activent backend=v3', () => {
   for (const hostname of [PAGES_ROOT, HOST, HASH_PREVIEW]) {
-    const next = runGuard(hostname, 'https://' + hostname + '/frais.html?jour=J_TEST#resume');
-    assert.ok(next, hostname);
-    const parsed = new URL(next);
+    const result = runGuard(hostname, 'https://' + hostname + '/frais.html?jour=J_TEST#resume');
+    assert.ok(result.replacedUrl, hostname);
+    assert.equal(result.preprodHost, true, hostname);
+    const parsed = new URL(result.replacedUrl);
     assert.equal(parsed.hostname, hostname);
     assert.equal(parsed.searchParams.get('backend'), 'v3');
     assert.equal(parsed.searchParams.get('jour'), 'J_TEST');
@@ -55,10 +56,16 @@ test('la racine Pages, l’alias de branche et les previews activent backend=v3'
 });
 
 test('les autres hôtes, même suffixes ressemblants, ne sont pas réécrits', () => {
-  assert.equal(runGuard('lugdurum.github.io', 'https://lugdurum.github.io/index.html'), null);
+  assert.deepEqual(runGuard('lugdurum.github.io', 'https://lugdurum.github.io/index.html'),
+    { replacedUrl: null, preprodHost: false });
   const evil = 'test.' + PAGES_ROOT + '.evil.example';
-  assert.equal(runGuard(evil, 'https://' + evil + '/index.html'), null);
-  assert.equal(runGuard('localhost', 'http://localhost:4173/index.html'), null);
+  assert.deepEqual(runGuard(evil, 'https://' + evil + '/index.html'),
+    { replacedUrl: null, preprodHost: false });
+  const nested = 'a.b.' + PAGES_ROOT;
+  assert.deepEqual(runGuard(nested, 'https://' + nested + '/index.html'),
+    { replacedUrl: null, preprodHost: false });
+  assert.deepEqual(runGuard('localhost', 'http://localhost:4173/index.html'),
+    { replacedUrl: null, preprodHost: false });
 });
 
 test('toutes les pages V3 chargent la garde avant leur configuration métier', () => {
@@ -68,7 +75,7 @@ test('toutes les pages V3 chargent la garde avant leur configuration métier', (
     const configIndex = html.indexOf('LugdurumV3Config');
     assert.ok(guardIndex >= 0, `${filename}: garde absente`);
     assert.ok(configIndex > guardIndex, `${filename}: garde après la configuration V3`);
-    assert.ok(html.includes(PAGES_ROOT), `${filename}: racine Pages absente de la garde`);
+    assert.ok(html.includes('window.LugdurumV3PreprodHost === true'), `${filename}: configuration V3 non activable par la garde Pages`);
   }
 });
 

@@ -12,11 +12,11 @@
 
   const isLocalPreview = () => {
     const config = window.LugdurumV3Config;
-    const localHosts = new Set(['localhost', '127.0.0.1', 'v3-preprod.lugdurum-v3-preprod.pages.dev']);
+    const localHosts = new Set(['localhost', '127.0.0.1']);
     const params = new URLSearchParams(window.location.search || '');
     return Boolean(config && config.environment === 'development' &&
       Object.values(config.modules || {}).includes('v3') && params.get('backend') === 'v3' &&
-      localHosts.has(String(window.location.hostname || '').toLowerCase()));
+      (window.LugdurumV3PreprodHost === true || localHosts.has(String(window.location.hostname || '').toLowerCase())));
   };
 
   function createAuth(options = {}) {

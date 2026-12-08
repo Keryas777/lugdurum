@@ -7,7 +7,7 @@
     window.LugdurumV3Config?.environment === "development" &&
     window.LugdurumV3Config?.modules?.collectiveGoal === "v3" &&
     new URLSearchParams(window.location.search || "").get("backend") === "v3" &&
-    ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase())
+    (window.LugdurumV3PreprodHost === true || ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase()))
   );
   const getPendingWritesCount = () => {
     try { return Number(api()?.getPendingWritesCount?.()) || 0; }

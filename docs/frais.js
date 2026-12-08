@@ -17,7 +17,7 @@
   const V3_FEES_PREVIEW = (() => {
     const config = window.LugdurumV3Config;
     return Boolean(config?.environment === "development" && config.modules?.fees === "v3" &&
-      routeParams.get("backend") === "v3" && ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase()));
+      routeParams.get("backend") === "v3" && (window.LugdurumV3PreprodHost === true || ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase())));
   })();
   const activeUser = V3_FEES_PREVIEW ? null : window.LugdurumUsers?.getCurrent() || null;
   const CURRENT_USER = {

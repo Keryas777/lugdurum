@@ -7,7 +7,7 @@
     window.LugdurumV3Config?.environment === "development" &&
     window.LugdurumV3Config?.modules?.home === "v3" &&
     new URLSearchParams(window.location.search || "").get("backend") === "v3" &&
-    ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase())
+    (window.LugdurumV3PreprodHost === true || ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase()))
   );
 
   // La sélection du vendeur est locale à chaque appareil.
