@@ -1,3 +1,22 @@
+## Checkpoint vérifié le 8 décembre 2026 — reprise depuis le code SHA `1c4ad22b13f601f1ea606b8aecfe898346bfcaa2`
+
+- PR #78 reste ouverte, en brouillon et non fusionnée. Le checkpoint de code testé est `1c4ad22b13f601f1ea606b8aecfe898346bfcaa2`; les commits de documentation peuvent ensuite faire avancer le HEAD sans modifier ce code.
+- L’état réel dépasse le journal initial : Worker de développement API **.44**, D1 `lugdurum-v3-dev`, schéma **0008**, **40 tables**; le constat précédent .13 / 35 tables est obsolète. Foundation #426 (`48012388412`) : **449/449**, health HTTP 200 / `development`.
+- Navigateur #556 (`48013542862`) : **357/357** sur WebKit iPhone, Chromium Android et desktop; parcours évènement→stock **45/45**, quota iPhone **1/1**, scénarios hors ligne **5/5**, reprise de file **5/5**. Le run #552 avait échoué à **356/357** sur le rechargement initial du dashboard; le run #555 avait déplacé la même course vers le shell évènement. Le commit `1c4ad22` remplace uniquement ces deux navigations de préparation immédiates par une navigation Playwright de contrôle. Les vrais rechargements hors ligne restent présents et passent.
+- Vente rapide #574 (`48012388517`) et vérification Apps Script #532 (`48012388445`) réussies. Smoke #309 (`48012388539`) est conditionnel faute de secrets de test; il ne prouve pas de connexion live.
+- Le profil Cloudflare actif a été vérifié comme Lugdurum. Le Worker conserve `AUTH_SECRET` (secret, valeur jamais lue), le binding D1, `ENVIRONMENT=development` et le CORS `http://localhost:4173,http://127.0.0.1:4173,https://v3-preprod.lugdurum-v3-preprod.pages.dev`.
+- Projet Pages isolé `lugdurum-v3-preprod` : `latest_deployment=null`, liste des déploiements vide, branche de production configurée `main`. Aucun manifeste ni déploiement n’a été créé. La tentative Direct Upload a laissé certains blobs dans le store d’assets, sans déploiement qui les référence.
+- **Blocage de sécurité explicite :** la revue automatique a refusé l’upload de scripts contenant en clair des identifiants/noms internes de vendeurs, rôles/capacités et objectifs commerciaux, car Pages peut être public. Ne pas retenter ces actifs tels quels et ne pas contourner ce refus.
+- La lecture `GET /accounts/{account_id}/access/apps` renvoie `403 access.api.error.not_enabled` et indique que Cloudflare Access doit être activé dans le compte. Une préproduction publique ne peut pas encore être protégée par Access depuis cette configuration.
+
+### Prochaine reprise
+
+1. Garder PR #78 brouillon et toutes les contraintes de production, Sheets, Apps Script, paiement, coût et compte MSF inchangées.
+2. Avant tout Direct Upload de l’application, soit faire activer Cloudflare Access par l’administrateur du compte puis limiter l’application au domaine preview et aux adresses autorisées, soit produire un bundle V3 assaini et reproductible sans les données statiques signalées, avec un test d’absence de ces données.
+3. Aucun manifest/deployment Pages ne doit être envoyé tant qu’une de ces protections n’est vérifiée.
+4. Les validations métier restent partielles : login Worker live, rollback/tombstone/rejeu/nettoyage synthétique et synchronisations métier D1 ne sont pas prouvés; gates métier fermés. Continuer ensuite la matrice, le benchmark V2/V3 et le plan de retour arrière.
+5. Tenir ce checkpoint et le corps de PR à jour avant toute interruption.
+
 # État de la migration Lugdurum V3 — 8 décembre 2026
 
 ## Checkpoint réel de reprise — 8 décembre 2026
