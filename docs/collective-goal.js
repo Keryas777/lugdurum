@@ -60,6 +60,52 @@
     if (targets.some((target, index) => !Number.isFinite(target) || target <= 0 || (index > 0 && target <= targets[index - 1]))) return null;
     return targets;
   };
+  const getV3GoalCacheKey = (userId) =>
+    "v3:collective-goal:v1:" + encodeURIComponent(String(userId || "").trim());
+
+  const readV3GoalCache = async () => {
+    const userId = String(window.LugdurumV3Auth?.getSession?.()?.user?.user_id || "").trim();
+    const storageApi = window.LugdurumStorageV3;
+    if (!V3_COLLECTIVE_GOAL_PREVIEW || !userId || typeof storageApi?.create !== "function") return null;
+    try {
+      const entry = await storageApi.create().get("sync_meta", getV3GoalCacheKey(userId));
+      const value = entry?.value;
+      const savedAt = Date.parse(String(value?.cached_at || ""));
+      const payload = value?.payload;
+      if (String(value?.user_id || "") !== userId || !payload ||
+          !Number.isFinite(savedAt) || savedAt > Date.now() + 5 * 60 * 1000 ||
+          Date.now() - savedAt > 7 * 24 * 60 * 60 * 1000 ||
+          !Number.isFinite(Number(payload.amount))) return null;
+      return payload;
+    } catch { return null; }
+  };
+
+  const saveV3GoalCache = async (payload) => {
+    const userId = String(window.LugdurumV3Auth?.getSession?.()?.user?.user_id || "").trim();
+    const storageApi = window.LugdurumStorageV3;
+    if (!V3_COLLECTIVE_GOAL_PREVIEW || !userId || typeof storageApi?.create !== "function") return false;
+    const amount = Number(payload?.amount);
+    if (!Number.isFinite(amount)) return false;
+    const compactPayload = {
+      available: true,
+      goal_id: COLLECTIVE_GOAL.id,
+      amount,
+      contributions: normalizeCollectiveGoalContributions(payload.contributions),
+      daily_contributions: normalizeCollectiveGoalContributions(payload.daily_contributions),
+      daily_date: /^\\d{4}-\\d{2}-\\d{2}$/.test(String(payload.daily_date || "")) ? String(payload.daily_date) : "",
+      updated_at: String(payload.updated_at || ""),
+      targets: normalizeCollectiveGoalTargets(payload.targets) || [...COLLECTIVE_GOAL.targets]
+    };
+    try {
+      await storageApi.create().putMeta(getV3GoalCacheKey(userId), {
+        user_id: userId,
+        cached_at: new Date().toISOString(),
+        payload: compactPayload
+      });
+      return true;
+    } catch { return false; }
+  };
+
   const saveCollectiveGoalCache = (amount, updatedAt, milestone, contributions, dailyContributions, dailyDate, targets) => {
     if (V3_COLLECTIVE_GOAL_PREVIEW) return;
     try {
@@ -233,12 +279,23 @@
 
     lastCollectiveGoalAmount = safeAmount;
     lastPayload = payload;
-    if (!cached) saveCollectiveGoalCache(safeAmount, payload.updated_at || "", highestCollectiveGoalMilestone,
-      contributions, payload.daily_contributions, payload.daily_date, targets);
+    if (!cached) {
+      if (V3_COLLECTIVE_GOAL_PREVIEW) void saveV3GoalCache(payload);
+      else saveCollectiveGoalCache(safeAmount, payload.updated_at || "", highestCollectiveGoalMilestone,
+        contributions, payload.daily_contributions, payload.daily_date, targets);
+    }
   };
 
   const refreshCollectiveGoal = async ({ force = false } = {}) => {
-    if (!initialized || document.visibilityState === "hidden" || !navigator.onLine || !canRefresh()) return;
+    if (!initialized || document.visibilityState === "hidden" || !canRefresh()) return;
+    if (!navigator.onLine) {
+      if (V3_COLLECTIVE_GOAL_PREVIEW) {
+        const cached = await readV3GoalCache();
+        if (cached) renderCollectiveGoal(cached, { cached: true });
+        else renderCollectiveGoal(null);
+      }
+      return;
+    }
     if (collectiveGoalRequest) {
       if (force) collectiveGoalRefreshPending = true;
       return collectiveGoalRequest;
@@ -263,8 +320,10 @@
           cached: false
         });
       })
-      .catch(() => {
-        const cached = lastPayload || readCollectiveGoalCache();
+      .catch(async () => {
+        const cached = lastPayload || (V3_COLLECTIVE_GOAL_PREVIEW
+          ? await readV3GoalCache()
+          : readCollectiveGoalCache());
         if (cached) renderCollectiveGoal(cached, { cached: true });
         else renderCollectiveGoal(null);
       })
@@ -427,6 +486,11 @@
     if (typeof guard === "function") canRefresh = guard;
     window.addEventListener("offline", () => {
       if (lastPayload) renderCollectiveGoal(lastPayload, { cached: true });
+      else if (V3_COLLECTIVE_GOAL_PREVIEW && canRefresh()) {
+        void readV3GoalCache().then(cached => {
+          if (cached) renderCollectiveGoal(cached, { cached: true });
+        });
+      }
     });
     window.addEventListener("lugdurum:sync-status", event => {
       const detail = event.detail || {};
