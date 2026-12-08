@@ -352,3 +352,119 @@
     font-size: 0.68rem;
   }
 }
+
+
+/* Aperçu V3 des documents : liste et détail restent dans la même page pour conserver la session mémoire. */
+html[data-lugdurum-v3-preview="true"]:not([data-v3-app-access="granted"]) #v3FacturesApp,
+#v3FacturesApp[hidden],
+#v3InvoiceDetail[hidden],
+#v3FacturesList[hidden] {
+  display: none !important;
+}
+
+.v3FacturesList {
+  display: contents;
+}
+
+html[data-lugdurum-v3-preview="true"] .v3FacturesList {
+  display: grid;
+  gap: 18px;
+}
+
+.v3InvoiceDetail .sectionHeader {
+  align-items: center;
+}
+
+.v3InvoiceDetailGrid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+
+.v3InvoiceMetaCard,
+.v3InvoiceLinesCard {
+  border: 1px solid rgba(138, 90, 43, 0.18);
+  border-radius: 14px;
+  background: #fffdf8;
+  padding: 14px;
+}
+
+.v3InvoiceMetaCard h3,
+.v3InvoiceLinesCard h3 {
+  margin: 0 0 10px;
+  color: #1f1b16;
+  font-size: 1rem;
+}
+
+.v3InvoiceMetaList {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+}
+
+.v3InvoiceMetaRow {
+  display: grid;
+  grid-template-columns: minmax(88px, 0.7fr) minmax(0, 1.3fr);
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+.v3InvoiceMetaRow dt {
+  color: #746b5e;
+}
+
+.v3InvoiceMetaRow dd {
+  margin: 0;
+  color: #1f1b16;
+  font-weight: 600;
+  text-align: right;
+}
+
+.v3InvoiceAmount {
+  color: #8a5a2b;
+  font-size: 1.25rem;
+  font-weight: 750;
+}
+
+.v3InvoiceLinesTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.v3InvoiceLinesTable th,
+.v3InvoiceLinesTable td {
+  border-bottom: 1px solid rgba(138, 90, 43, 0.14);
+  padding: 9px 6px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.v3InvoiceLinesTable th:last-child,
+.v3InvoiceLinesTable td:last-child {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.v3InvoicePdfLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 14px;
+  padding: 8px 13px;
+  border-radius: 999px;
+  background: #f1e5d0;
+  color: #1f1b16;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+@media (max-width: 520px) {
+  .v3InvoiceMetaRow {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .v3InvoiceMetaRow dd {
+    text-align: left;
+  }
+}
