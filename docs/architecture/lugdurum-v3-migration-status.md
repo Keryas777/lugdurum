@@ -1,7 +1,7 @@
 ## État courant — 8 décembre 2026 — PR #78
 
-- PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. HEAD vérifié : `6ba547a87f3cb783b3062623b2a2086fedc982af`.
-- Foundation #437 passe **450/450**, génération de schéma déterministe, health Worker HTTP 200 / API `.45` / D1 `0008` prête, et six préflights CORS live (3 origines Pages admises, 3 rejetées). Run navigateur #566 passe : paquet PWA **6/6** sur WebKit iPhone, Chromium Android et desktop, événements→stock, quota iPhone, cinq répétitions offline et cinq reprises de file. Le run précédent #565 a révélé six échecs de découverte du test V3 par la racine V2; `playwright.config.cjs` l’exclut désormais et un test Node prévient cette régression.
+- PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. HEAD vérifié : `63f1189dbdbca8ef70492abf9bc233518b900ef3`.
+- Au parent immédiat `6ba547a87f3cb783b3062623b2a2086fedc982af`, Foundation #437 passe **450/450** et navigateur #566 passe **6/6** tests de paquet PWA sur WebKit iPhone, Chromium Android et desktop, ainsi que les scénarios événement→stock, quota iPhone, cinq répétitions offline et cinq reprises de file. Le run complet #566 est vert. Au HEAD courant, Foundation #438 est verte; le navigateur #567 est encore en cours. Smoke #321 a explicitement sauté le parcours authentifié, faute de secrets synthétiques; il ne constitue donc pas une validation du login ou des lectures authentifiées. Le run précédent #565 avait révélé six échecs de découverte du test V3 par la racine V2; `playwright.config.cjs` l’exclut désormais et un test Node prévient cette régression.
 - Le Worker `.45` conserve le secret `AUTH_SECRET` sans lecture de sa valeur, la D1 `lugdurum-v3-dev` (`9d65d0be-1e1b-440a-8c37-fa927956800a`) et les variables `development`. Aucune binding de gate n’a été ajoutée. `CORS_ORIGINS` couvre localhost, la racine Pages, l’alias `v3-preprod` et les previews à un seul label.
 - Le paquet isolé `npm run build:v3:preprod` contient l’accueil neutre et onze pages V3 en liste blanche; les scripts V2 d’accueil, d’inscriptions et de frais ne sont pas inclus. Le scan bloque les identifiants/noms et objectifs codés en dur, vérifie les liens locaux et compare deux builds octet par octet. Le service worker V3 isolé est enregistré sur toutes les pages et ne met pas l’API en cache.
 - Cloudflare est lié au compte Lugdurum (`lugdurum@gmail.com`) uniquement. Zero Trust Free/OTP protège `lugdurum-v3-preprod.pages.dev` et `*.lugdurum-v3-preprod.pages.dev`, avec deux adresses autorisées et une session de 8 h. Les challenges anonymes ont été observés; l’accès authentifié et les ressources après publication restent à valider.
@@ -11,7 +11,7 @@
 
 ### Reprise immédiate
 
-1. Réaliser le Direct Upload isolé avec une voie autorisée disposant de l’en-tête JWT, dans le compte Lugdurum uniquement; conserver le preview sous l’application Access wildcard.
+1. Réaliser le Direct Upload isolé avec une voie prise en charge disposant de l’en-tête JWT, dans le compte Lugdurum uniquement; conserver le preview sous l’application Access wildcard.
 2. Vérifier challenge anonyme et accès authentifié, fichiers HTML/JS/manifest/service worker, URLs alternatives et absence de données internes servies.
 3. Valider le shell PWA, IndexedDB et les lectures API avec données synthétiques; garder les écritures et paiements bloqués.
 4. Continuer les modules absents, synchronisation IDB→D1, conflits/idempotence, import synthétique/rollback/rejeu, export Sheets en lecture seule, réconciliation, benchmarks, quotas, sauvegardes/restauration et procédure de bascule.
@@ -20,7 +20,7 @@ Les limites Free Cloudflare et le 403 de lecture Billing restent documentés plu
 
 ---
 
-## Checkpoint vérifié — 8 décembre 2026
+## Checkpoints historiques — 8 décembre 2026
 
 - Code SHA navigateur `1c4ad22b13f601f1ea606b8aecfe898346bfcaa2`; PR #78 reste brouillon/non fusionnée.
 - Suite #556 `48013542862` : **357/357**; évènement→stock **45/45**, quota iPhone **1/1**, offline **5/5**, reprise de file **5/5**. Foundation #426 : **449/449**, health Worker .44 / D1 `0008`.
