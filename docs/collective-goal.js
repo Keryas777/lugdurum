@@ -288,7 +288,9 @@
 
   const refreshCollectiveGoal = async ({ force = false } = {}) => {
     if (!initialized || document.visibilityState === "hidden" || !canRefresh()) return;
-    if (!navigator.onLine) {
+    const offlineSession = V3_COLLECTIVE_GOAL_PREVIEW &&
+      window.LugdurumV3Auth?.getSession?.()?.offline === true;
+    if (offlineSession || !navigator.onLine) {
       if (V3_COLLECTIVE_GOAL_PREVIEW) {
         const cached = await readV3GoalCache();
         if (cached) renderCollectiveGoal(cached, { cached: true });
@@ -419,7 +421,8 @@
       content.innerHTML = '<p class="saleDetailsSubtitleDate">'+escape(periodLabel)+'</p><p class="sellerGoalRevenueLabel">Chiffre d’affaires encaissé</p><div class="sellerGoalRevenue">'+money(amount)+'</div><div class="sellerGoalPayGrid"><div class="sellerGoalPayCard"><span>Carte bancaire</span><strong>'+money(model.card)+'</strong></div><div class="sellerGoalPayCard"><span>Espèces</span><strong>'+money(model.cash)+'</strong></div></div>'+(Number(model.other)>0?'<p>Autres moyens de paiement : '+money(model.other)+'</p>':'')+(amount===0?'<p class="saleDetailsNotice">Aucune vente enregistrée pour cette période.</p>':'')+parts;
     };
     const load = async () => {
-      if (V3_COLLECTIVE_GOAL_PREVIEW && !canRefresh()) { payload = null; render(); return; }
+      if (V3_COLLECTIVE_GOAL_PREVIEW && (!canRefresh() ||
+          window.LugdurumV3Auth?.getSession?.()?.offline === true)) { payload = null; render(); return; }
       if (!navigator.onLine || !sellerId) { if (!payload) render(); return; }
       if (loading) { refreshQueued = true; return; }
       loading = true;
