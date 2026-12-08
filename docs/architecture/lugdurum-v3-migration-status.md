@@ -2,7 +2,7 @@
 
 ## Reprise autonome — checkpoint actuel
 
-Vérification effectuée le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. HEAD de branche avant ce commit de documentation : `a699f8f4beccbd84c0dc4208a17830bda4f2d1df`, également dernier commit de code testé.
+Vérification effectuée le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. HEAD de branche avant ce checkpoint documentaire : `8852c8993e29ddaab55930ba1d35e23f18b3b263`; le dernier commit fonctionnel du lot .48 est `ccd3b70ce4920512f66db85cbc3779609b4d9405`.
 
 ### Préproduction vérifiée
 
@@ -20,7 +20,8 @@ Export du classeur `Lugdurum WebApp` : 27 onglets, 3 287 lignes, 75 lots de 50 l
 ### Validations acquises
 
 - Run fondations V3 `47958498746` : **438/438 tests**; health Worker HTTP 200, `development`, API `.44`, D1 `0008` prête.
-- Run navigateur `47958498698` : E2E évènement → stock **30/30** sur WebKit iPhone, Chromium Android et desktop; suite accueil **318/318**; quota, cinq répétitions hors ligne et cinq reprises de file après réouverture réussis.
+- Run navigateur antérieur `47958498698` : E2E évènement → stock **30/30**; suite accueil **318/318**; quota, répétitions hors ligne et reprises de file réussis.
+- Run navigateur actuel `47961715729` (workflow #493) : E2E évènement-stock-shell **33/33** sur WebKit iPhone, Chromium Android et desktop; suite complète **321/321**; quota **1/1** et répétitions hors ligne/file **5/5 + 5/5**.
 - Vente rapide `47958498888` et simulation Apps Script `47958498730` vertes. La production et Apps Script n’ont pas été modifiés.
 - Smoke `47958498982` vert par saut conditionnel : les logs confirment que `V3_PREPROD_USER_ID` et `V3_PREPROD_ACCESS_KEY` sont vides. Ce run ne prouve pas le login authentifié.
 - Le smoke compare maintenant les versions attendues dérivées de `worker/index.mjs` et `db/migrations`; ses deux tests unitaires sont inclus dans les 438 tests.
@@ -83,9 +84,9 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 
 ## Lot .48 — shell hors ligne du parcours évènement (8 décembre 2026)
 
-- Code au checkpoint : `ccd3b70ce4920512f66db85cbc3779609b4d9405`; la PR inclut les commits ultérieurs de ce lot. Le run navigateur `47961450579` vérifie l’état final; relever sa conclusion avant de considérer le lot validé.
+- Code fonctionnel au checkpoint : `ccd3b70ce4920512f66db85cbc3779609b4d9405`; HEAD après documentation : `8852c8993e29ddaab55930ba1d35e23f18b3b263`.
 - `docs/sw.js` précache désormais la page d’inscriptions et ses ressources IndexedDB, auth, API, synchronisation et PWA dans `lugdurum-cache-v3-events-v1`. Les réponses API restent réseau uniquement.
 - Le bouton « Reprendre le cache hors ligne » réutilise le profil non secret de sept jours déjà conservé dans IndexedDB. Aucun JWT ni clé d’accès n’est stocké.
 - La version PWA est passée à v22; le nettoyage à changement de version conserve désormais les caches clôture, clients, commandes, stock, production et évènements.
-- `tests/e2e/v3-event-offline-shell.spec.cjs` vérifie le shell, la conservation des caches stock/production, puis la reprise après reload hors ligne. Au premier run, Playwright s’est arrêté sur une erreur de syntaxe du test avant d’exécuter le scénario; le correctif est dans le commit `ccd3b70ce4920512f66db85cbc3779609b4d9405`.
-- Reprise : inspecter le run `47961450579`; corriger le test si nécessaire, relancer la suite ciblée, puis remplacer ce checkpoint provisoire par le résultat observé. Production inchangée.
+- `tests/e2e/v3-event-offline-shell.spec.cjs` vérifie le shell, la conservation des caches stock/production, puis la reprise du profil après reload hors ligne. Après correction d’une erreur de syntaxe initiale, le run `47961715729` passe : **33/33** tests ciblés, **321/321** tests navigateur complets, quota **1/1**, répétitions hors ligne/file **5/5 + 5/5**.
+- Reprise : poursuivre les parcours V3 partiels de la matrice, avec priorité aux synchronisations/conflits et à la migration documentaire; établir ensuite le benchmark comparatif et le retour arrière. Production inchangée.
