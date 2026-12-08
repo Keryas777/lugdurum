@@ -836,25 +836,23 @@ Le service worker partagé versionné met en cache le shell public des quatre pa
 
 ## État synchronisé au checkpoint de reprise — 8 décembre 2026
 
-### Worker et validations
+### Préproduction et validation
 
-Le code vérifié au commit `a037e371789213c67d7012fe698415c7f3446df1` expose API Worker `.44`. Déploiement dev `47fc63a1-8a5a-4e10-a8e1-52ac424c3bef` à 100 %; CI relancée `47947030398` confirme HTTP 200, environnement développement, schéma `0007`, D1 prête. CI fondations : 433/433; navigateur `47947030507` : 312/312; vente rapide et simulation Apps Script réussies. Un smoke qui ignore la connexion faute de secrets ne constitue pas une preuve de login préproduction.
+Worker `.44` déployé à 100 % sur le compte Lugdurum; le contrôle CI relancé `47947030398` confirme HTTP 200, développement, D1 `0007`, base prête. Les derniers tests avant `.0008` sont 433/433 fondations et 312/312 navigateur. La migration candidate `.0008` est ajoutée à la branche; CI de cette version est à confirmer.
 
-### Bundles recettes, cuvées et matières (.45a/.46b)
+### Alignement du schéma SumUp — correctif candidat `.0008`
 
-Le Worker expose `POST /api/v3/sync/production`, réservé à l’admin et à l’environnement de développement, derrière `PRODUCTION_WRITE_ENABLED` (absent). Les pages .46a/.46b mettent les bundles en file IndexedDB; aucune écriture de ce lot n’a été réalisée dans D1. Les tests SQLite locaux couvrent validation, relations, atomicité, révisions et rejeu idempotent. Les parcours mobiles/offline et le cycle synthétique Worker/D1 restent à terminer.
+La lecture en lecture seule de `sqlite_master` dans D1 dev confirme que `sumup_payment_attempts.stock_mission_id` référence la colonne inexistante/non-clé `missions_stock.stock_mission_id`; la PK de `missions_stock` est `mission_id`. Le schéma live a aussi `checked_at`/`check_count` au lieu de `last_checked_at`/`verify_count`, et ne contient pas `sumup_status` ni `transaction_code`, pourtant attendus par le Worker.
 
-### Import/réconciliation Google Sheets → D1 — rollback synthétique bloquant
+Les compteurs synthétiques vérifiés sont 0 tentative et 0 annulation (`rows_written=0`, `changed_db=false`). La migration `0008_sumup_attempt_schema_alignment.sql` reconstruit l’empty table avec le contrat Worker, corrige le FK vers `missions_stock(mission_id)` et possède un garde qui interrompt le batch si une tentative ou annulation est présente. `tests/v3-schema-alignment.test.cjs` vérifie les deux variantes de colonnes et le refus en présence d’historique. **Aucune migration n’a encore été appliquée en D1; attendre le résultat CI avant l’application atomique.**
 
-`ops/prepare-v3-import.cjs` prépare les 3 287 lignes de 27 onglets en 75 lots d’au plus 50 lignes. Le préflight vérifie colonnes, clés, formats, collisions et relations; il signale sept orphelins historiques et n’écrit aucune ligne.
+### Import/réconciliation Sheets → D1
 
-- `GET /api/v3/admin/import/status?import_id=…` : admin seulement; run, reçus/fingerprints et comptes filtrés, sans contenu des lignes.
-- `POST /api/v3/admin/import/batches` : admin + développement + `IMPORT_WRITE_ENABLED=true`; confirmation exacte, validation du schéma/fingerprint, absence d’overwrite et écriture atomique.
-- `POST /api/v3/admin/import/rollback` : mêmes contrôles; confirmation exacte et motif requis; tombstone puis suppression limitée aux lignes taguées par cet import.
+Le plan source reste 3 287 lignes issues de 27 onglets en 75 lots maximum 50, avec sept orphelins historiques consignés. Aucun enregistrement source n’a été écrit.
 
-Le lot `TEST_V3_IMPORT_20261207` est synthétique et toujours présent (un reçu, une ligne `ingredients`). `.43` a localisé l’erreur à `delete_source:missions_stock`; un EXPLAIN en lecture seule a retourné une incohérence FK impliquant `sumup_payment_attempts` et `missions_stock`. `.44` ajoute `diagnostic_probe: true` pour cet ID exact : métadonnées de FK/PK et première instruction fautive, sans valider la transaction (sentinelle invalide). La sonde n’a pas encore été exécutée sur D1 live. Le gate est absent; le credential admin synthétique précédent a expiré.
+Le lot synthétique `TEST_V3_IMPORT_20261207` reste dans D1 (un reçu et une ligne `ingredients`). L’échec `.43` était isolé sur la suppression de `missions_stock`; l’incohérence FK est maintenant connue. Après application de `.0008`, établir un admin synthétique de durée courte, ouvrir `IMPORT_WRITE_ENABLED` uniquement le temps de valider rollback/rejeu/tombstone via le Worker, puis refermer le gate et nettoyer le lot/admin. Aucun import Sheets avant cette preuve.
 
-`ops/apply-v3-import.cjs` reste la seule voie d’application : rapport de préflight réussi, `--apply`, `--confirm-import` et bearer requis. Après chaque lot, contrôler statut, reçu, fingerprint canonique et compte attendu. La cible est exclusivement le Worker de développement fixe; aucun lot réel avant réussite du rollback/rejeu/tombstone et nettoyage du lot synthétique.
+`ops/apply-v3-import.cjs` reste la seule voie autorisée pour l’import réel, après rapport de préflight réussi, `--apply`, confirmation exacte et contrôle des fingerprints/comptes de chaque lot.
 
 ### Choix des journées préparation/report/réapprovisionnement
 
