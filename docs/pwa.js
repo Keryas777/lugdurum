@@ -14,8 +14,8 @@
     - Garde window.LugdurumDataState comme point d’entrée global.
   */
 
-  const PWA_VERSION = "v23-v3-field-shells";
-  const V3_CACHE_PREFIXES = ["lugdurum-cache-v3-closure-", "lugdurum-cache-v3-clients-", "lugdurum-cache-v3-pro-orders-", "lugdurum-cache-v3-stock-prep-", "lugdurum-cache-v3-production-", "lugdurum-cache-v3-events-", "lugdurum-cache-v3-sales-", "lugdurum-cache-v3-fees-"];
+  const PWA_VERSION = "v24-v3-dashboard-offline";
+  const V3_CACHE_PREFIXES = ["lugdurum-cache-v3-closure-", "lugdurum-cache-v3-clients-", "lugdurum-cache-v3-pro-orders-", "lugdurum-cache-v3-stock-prep-", "lugdurum-cache-v3-production-", "lugdurum-cache-v3-events-", "lugdurum-cache-v3-sales-", "lugdurum-cache-v3-fees-", "lugdurum-cache-v3-dashboard-"];
   const SW_URL = `./sw.js?v=${encodeURIComponent(PWA_VERSION)}`;
 
   const VERSION_STORAGE_KEY = "lugdurum_pwa_version";
