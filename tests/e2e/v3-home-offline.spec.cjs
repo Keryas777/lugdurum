@@ -144,4 +144,8 @@ test('accueil V3 reprend journée et objectif depuis IndexedDB sans appeler le W
   await expect(page.locator('#collectiveGoalAmount')).toContainText('1\u202f589,54');
   await expect(page.locator('.lugdurumDataStateBadgeText')).toContainText('cache IndexedDB');
   expect(workerRequests).toEqual([]);
+
+  await page.context().setOffline(false);
+  await page.waitForTimeout(250);
+  expect(workerRequests).toEqual([]);
 });
