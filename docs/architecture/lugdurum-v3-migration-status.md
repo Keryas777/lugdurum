@@ -35,14 +35,15 @@ Parcours métier : inscription évènement → évènement confirmé → journé
 - Dans `journees_vente`, `mission_id` est l’évènement d’origine et `stock_mission_id` la mission de stock associée.
 - Conserver les noms exacts d’onglets/colonnes, les identifiants générés côté webapp, l’upsert, les dates ISO 8601, la file offline et la reprise idempotente.
 
-## Blocage actif — diagnostic et rollback de l’import
+## Correctif en cours — dérive du schéma SumUp et rollback synthétique
 
-Le Worker `.43` a isolé l’échec du rollback synthétique à `delete_source:missions_stock`. Une requête SQL de diagnostic en lecture seule a signalé une incohérence de clé étrangère impliquant `sumup_payment_attempts` et `missions_stock`. Les migrations du dépôt et le schéma live semblent différer; ne pas deviner ni corriger la contrainte avant d’avoir lu le diagnostic live.
+Le Worker `.43` avait isolé l’échec de rollback sur `delete_source:missions_stock`. La lecture seule de `sqlite_master` dans D1 dev a confirmé la cause : `sumup_payment_attempts.stock_mission_id` référence `missions_stock(stock_mission_id)`, mais `missions_stock` n’a que `mission_id` comme clé primaire. Le schéma live a en outre `checked_at`/`check_count` et n’a pas les colonnes actuellement attendues par le Worker : `last_checked_at`, `verify_count`, `sumup_status`, `transaction_code`.
 
-Le Worker `.44` ajoute à `POST /api/v3/admin/import/rollback`, pour l’ID exact `TEST_V3_IMPORT_20261207` et avec `diagnostic_probe: true`, les métadonnées de `PRAGMA foreign_key_list('sumup_payment_attempts')` et `PRAGMA table_info('missions_stock')`, puis recherche l’instruction fautive via des préfixes de batch qui finissent sur une sentinelle invalide. Les tests locaux confirment l’absence de mutation. **Cette sonde n’a pas encore été exécutée sur D1 live.**
+Requête de comptage en lecture seule : 0 ligne dans `sumup_payment_attempts`, 0 dans `sumup_payment_cancellations`, `rows_written=0`, `changed_db=false`. L’import synthétique `TEST_V3_IMPORT_20261207` reste distinct : une ligne marquée dans `ingredients` et un reçu de lot; rollback non confirmé.
 
-Prochaine séquence : obtenir un credential court pour le seul admin synthétique `TEST_IMPORT_ADMIN_20261207`; activer `IMPORT_WRITE_ENABLED` uniquement pour la sonde; appeler le Worker avec bearer admin, ID exact et confirmation; refermer le gate immédiatement. Si la dérive est confirmée, créer une migration versionnée idempotente et tester SQLite/Worker/préproduction. Réussir ensuite rollback, rejeu bloqué par tombstone et nettoyage du lot, de l’utilisateur et du credential. Ne jamais importer les lignes Sheets avant ces preuves; ne pas contourner le Worker par une suppression métier D1 directe.
+Le commit candidat `a0bed89d7d765b5b4cbe3ea374317d5c65418dce` ajoute `db/migrations/0008_sumup_attempt_schema_alignment.sql` et `tests/v3-schema-alignment.test.cjs`. La migration reconstruit le schéma SumUp attendu, vise `missions_stock(mission_id)` et contient un garde fail-closed si tentative ou annulation non nulle. Elle n’a pas encore été appliquée; la CI est en cours. Ne pas modifier D1 avant résultat vert des tests et revue du SQL.
 
+Après CI verte, appliquer `.0008` atomiquement à la D1 dev via une transaction/batch D1, puis vérifier le schéma/version et health. Ensuite, valider le rollback/rejeu/tombstone du lot synthétique au travers du Worker avec un credential temporaire admin et gate `IMPORT_WRITE_ENABLED` ouvert brièvement. Refermer le gate, supprimer le lot/utilisateur/credential de test, vérifier qu’aucune ligne taguée ni tombstone inattendu ne reste. Seulement après ces preuves, appliquer les 75 lots réels via le CLI Worker; ne pas exécuter de DELETE métier direct.
 ## Décisions techniques et contraintes permanentes
 
 - Google Sheets demeure la source V2 jusqu’à migration explicitement prouvée; l’export et le préflight restent en lecture seule avant l’application contrôlée.
