@@ -129,6 +129,15 @@ test('dashboard V3 lit uniquement les agrégats D1 avec une session admin locale
   await expect(page.locator('#v3DashboardMonths tr[data-month="12"]')).toContainText('1\u202f234,50');
   await expect(page.locator('#v3DashboardProductRows tr[data-sku="TEST_SKU_DASH"]')).toContainText('Vanille test');
   await expect(page.locator('#v3DashboardDayRows tr[data-journee="TEST_DAY_DASH"]')).toContainText('Marché synthétique');
+  const cachedDashboard = await page.evaluate(async () => {
+    const record = await window.LugdurumStorageV3.create()
+      .get('sync_meta', 'v3:dashboard-cache:v1:TEST_USER_DASHBOARD:2026');
+    return record?.value || null;
+  });
+  expect(cachedDashboard?.summary.ca_total_ttc).toBe(1234.5);
+  expect(cachedDashboard?.details.products[0].sku_id).toBe('TEST_SKU_DASH');
+  expect(JSON.stringify(cachedDashboard)).not.toContain(accessToken);
+  expect(JSON.stringify(cachedDashboard)).not.toContain(accessKey);
   await expect.poll(() => calls.filter(call => call.pathname === '/api/v3/dashboard-summary').length).toBe(1);
   await expect.poll(() => calls.filter(call => call.pathname === '/api/v3/dashboard-details').length).toBe(1);
   expect(calls.filter(call => call.pathname === '/api/v3/dashboard-summary')[0].url.searchParams.get('year')).toBe('2026');
