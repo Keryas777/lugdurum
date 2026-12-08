@@ -68,6 +68,7 @@
       lines,
       stockMissions: missions,
       days,
+      pendingIds,
       now
     });
     if (!filteredSales) return null;
