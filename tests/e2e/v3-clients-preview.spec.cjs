@@ -38,6 +38,10 @@ const mockPageNetwork = async (page, options = {}) => {
     updated_at: '2026-12-02T10:00:00.000Z',
     _server_revision: 3
   }];
+  const referentials = options.referentials || [
+    { client_type: 'caviste', client_statut: 'client_actif' },
+    { client_type: 'cave_independante', client_statut: 'prospect' }
+  ];
   await page.route('**/*', async (route) => {
     const origin = new URL(route.request().url()).origin;
     if (origin !== appOrigin && origin !== workerOrigin) {
@@ -73,15 +77,17 @@ const mockPageNetwork = async (page, options = {}) => {
     if (url.pathname === '/api/v3/core-data') {
       expect(request.method()).toBe('GET');
       expect(request.headers().authorization).toBe('Bearer ' + accessToken);
-      expect(url.searchParams.get('tables')).toBe('clients');
+      const table = url.searchParams.get('tables');
+      expect(['clients', 'referentiel']).toContain(table);
       expect(url.searchParams.get('include_revisions')).toBe('1');
+      const rows = table === 'clients' ? clients : referentials;
       await route.fulfill({
         status: 200,
         headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'private, no-store' },
         body: JSON.stringify({
           ok: true,
-          clients,
-          pagination: { clients: { has_more: false, next_cursor: '' } }
+          [table]: rows,
+          pagination: { [table]: { has_more: false, next_cursor: '' } }
         })
       });
       return;
@@ -114,6 +120,7 @@ test('clients V3 lit le cache D1, garde les changements localement et respecte l
   await expect(page.locator('#v3ClientsApp')).toBeVisible();
   await expect(page.locator('#v3ClientList')).toContainText('Cave des tests');
   await expect(page.locator('#v3ClientsSource')).toContainText('chargé(s) depuis D1');
+  await expect(page.locator('#v3ClientType option[value="cave_independante"]')).toHaveText('Cave independante');
 
   await page.locator('[data-action="edit"]').click();
   await page.locator('#v3ClientNote').fill('Modification conservée localement');
@@ -122,12 +129,14 @@ test('clients V3 lit le cache D1, garde les changements localement et respecte l
   await expect(page.locator('#v3ClientFormStatus')).toContainText('client_write_disabled');
   const stored = await page.evaluate(async () => {
     const storage = window.LugdurumStorageV3.create();
-    const [clients, operations] = await Promise.all([
+    const [clients, operations, referentiel] = await Promise.all([
       storage.getAll('clients'),
-      storage.getAll('pending_operations')
+      storage.getAll('pending_operations'),
+      storage.getAll('referentiel')
     ]);
-    return { clients, operations, localKeys: Object.keys(localStorage) };
+    return { clients, operations, referentiel, localKeys: Object.keys(localStorage) };
   });
+  expect(stored.referentiel.find((row) => row.key === 'client_type')?.values).toContain('cave_independante');
   expect(stored.clients).toHaveLength(1);
   expect(stored.clients[0]).toMatchObject({
     client_id: clientId,

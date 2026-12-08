@@ -47,6 +47,13 @@ const orderDocuments = [{
   montant_ttc: '30.00', montant_ht: '30.00', taux_tva: '0', montant_tva: '0',
   _server_revision: 1
 }];
+const referentials = [
+  { client_type: 'caviste', client_statut: 'client_actif', commande_type_operation: 'commande_ferme', paiement_statut: 'paye' },
+  { client_type: 'cave_independante', client_statut: 'prospect', commande_type_operation: 'depot_initial', paiement_statut: 'partiel' },
+  { commande_type_operation: 'reassort_depot', paiement_statut: 'non_paye' },
+  { commande_type_operation: 'regularisation_depot', paiement_statut: 'a_regler' },
+  { paiement_statut: 'attente' }
+];
 const cors = {
   'access-control-allow-origin': appOrigin,
   'access-control-allow-methods': 'GET, POST, OPTIONS',
@@ -90,7 +97,7 @@ const mockPageNetwork = async (page, role = 'admin', includeOrders = false, clie
         clients: [{ ...client, ...clientOverride }], catalogue: products, offresVente: offers,
         commandesPro: includeOrders ? orders : [],
         commandesLignes: includeOrders ? orderLines : [],
-        documents: includeOrders ? orderDocuments : []
+        documents: includeOrders ? orderDocuments : [], referentiel: referentials
       };
       expect(Object.keys(rowsByTable)).toContain(table);
       const rows = rowsByTable[table];
@@ -136,6 +143,7 @@ const signIn = async (page, userId = adminId) => {
   await page.locator('#v3AuthSubmit').click();
   await expect(page.locator('#v3ProOrdersApp')).toBeVisible();
   await expect(page.locator('#proClient')).toContainText('Cave test pro');
+  await expect(page.locator('#proActivityClientType option[value="cave_independante"]')).toHaveText('Cave independante');
 };
 
 test('pro-orders V3 enregistre facture existante et lignes atomiquement avant le gate Worker', async ({ page }) => {

@@ -7,7 +7,7 @@
     new URLSearchParams(location.search).get('backend') === 'v3' &&
     ['localhost', '127.0.0.1'].includes(location.hostname);
   const q = (selector) => document.querySelector(selector);
-  const state = { storage: null, clients: [], products: [], operations: [], documents: [], orders: [], orderLines: [], orderPage: 0, lineModels: [], busy: false };
+  const state = { storage: null, clients: [], products: [], referentials: {}, operations: [], documents: [], orders: [], orderLines: [], orderPage: 0, lineModels: [], busy: false };
   const clean = (value) => String(value == null ? '' : value).trim();
   const nowIso = () => new Date().toISOString();
   const randomUuid = () => {
@@ -51,14 +51,80 @@
     String(row.statut || '').toLowerCase() !== 'inactif';
   const isSyncedClient = (row) => Number(row._server_revision) >= 1 && row._v3_sync_state !== 'pending';
 
+  const REFERENTIAL_KEYS = Object.freeze([
+    'client_type', 'client_statut', 'commande_type_operation', 'commande_statut',
+    'paiement_statut', 'document_type', 'document_statut'
+  ]);
+  const REFERENTIAL_FALLBACKS = Object.freeze({
+    client_type: ['caviste', 'epicerie_fine', 'restaurant', 'gite', 'revendeur', 'autre'],
+    client_statut: ['client_actif', 'prospect', 'contacte', 'interesse', 'a_relancer', 'client_inactif'],
+    commande_type_operation: ['commande_ferme', 'depot_initial', 'reassort_depot', 'regularisation_depot'],
+    paiement_statut: ['paye', 'partiel', 'non_paye', 'a_regler', 'attente']
+  });
+  const REFERENTIAL_LABELS = Object.freeze({
+    caviste: 'Caviste', epicerie_fine: 'Épicerie fine', restaurant: 'Restaurant',
+    gite: 'Gîte / boutique locale', revendeur: 'Revendeur', autre: 'Autre',
+    client_actif: 'Client actif', prospect: 'Prospect', contacte: 'Contacté',
+    interesse: 'Intéressé', a_relancer: 'À relancer', client_inactif: 'Client inactif',
+    commande_ferme: 'Commande ferme', depot_initial: 'Dépôt initial déjà facturé',
+    reassort_depot: 'Réassort de dépôt déjà facturé',
+    regularisation_depot: 'Régularisation de dépôt déjà facturée',
+    paye: 'Payé', partiel: 'Partiellement payé', non_paye: 'Non payé',
+    a_regler: 'À régler', attente: 'En attente'
+  });
+  const REFERENTIAL_ALLOWED = Object.freeze({
+    commande_type_operation: new Set(['commande_ferme', 'depot_initial', 'reassort_depot', 'regularisation_depot']),
+    pro_paiement: new Set(['paye', 'partiel', 'non_paye']),
+    activity_paiement: new Set(['a_regler', 'paye', 'attente'])
+  });
+  const referentialEntities = (rows) => {
+    if (!Array.isArray(rows) || rows.length === 0) return [];
+    return REFERENTIAL_KEYS.map((key) => ({
+      key,
+      values: Array.from(new Set(rows.map((row) => String(row?.[key] ?? '').trim()).filter(Boolean)))
+    }));
+  };
+  const referentialsFromEntities = (rows) => Object.fromEntries((rows || [])
+    .filter((row) => row && typeof row.key === 'string' && Array.isArray(row.values))
+    .map((row) => [row.key, Array.from(new Set(row.values.map((value) => String(value ?? '').trim()).filter(Boolean)))]));
+  const referenceLabel = (value) => REFERENTIAL_LABELS[value] ||
+    String(value).replace(/_/g, ' ').replace(/^./, (letter) => letter.toLocaleUpperCase('fr-FR'));
+  const referenceChoices = (key, allowed) => {
+    const source = state.referentials[key]?.length ? state.referentials[key] : REFERENTIAL_FALLBACKS[key] || [];
+    const filtered = allowed ? source.filter((value) => allowed.has(value)) : source;
+    return filtered.length ? filtered : (REFERENTIAL_FALLBACKS[key] || []);
+  };
+  const setReferenceOptions = (select, values) => {
+    if (!select) return;
+    const current = String(select.value || '');
+    const options = Array.from(new Set((values || []).map((value) => String(value ?? '').trim()).filter(Boolean)));
+    const selected = options.includes(current) ? current : options[0] || '';
+    select.replaceChildren();
+    for (const value of options) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = referenceLabel(value);
+      select.append(option);
+    }
+    select.value = selected;
+  };
+  const renderReferenceOptions = () => {
+    setReferenceOptions(q('#proActivityClientType'), referenceChoices('client_type'));
+    setReferenceOptions(q('#proActivityClientStatus'), referenceChoices('client_statut'));
+    setReferenceOptions(q('#proType'), referenceChoices('commande_type_operation', REFERENTIAL_ALLOWED.commande_type_operation));
+    setReferenceOptions(q('#proPaymentStatus'), referenceChoices('paiement_statut', REFERENTIAL_ALLOWED.pro_paiement));
+    setReferenceOptions(q('#proActivityPaymentStatus'), referenceChoices('paiement_statut', REFERENTIAL_ALLOWED.activity_paiement));
+  };
+
   const refreshLocalState = async () => {
-    const [clients, products, operations, documents, orders, orderLines] = await Promise.all([
+    const [clients, products, operations, documents, orders, orderLines, referentials] = await Promise.all([
       state.storage.getAll('clients', { limit: 5000 }),
       state.storage.getAll('catalogue', { limit: 5000 }),
       state.storage.getAll('pending_operations', { limit: 5000 }),
       state.storage.getAll('documents', { limit: 5000 }),
       state.storage.getAll('commandes_pro', { limit: 5000 }),
-      state.storage.getAll('commandes_pro_lignes', { limit: 5000 })
+      state.storage.getAll('commandes_pro_lignes', { limit: 5000 }),
+      state.storage.getAll('referentiel', { limit: 100 })
     ]);
     state.clients = clients || [];
     state.products = products || [];
@@ -66,6 +132,8 @@
     state.documents = documents || [];
     state.orders = orders || [];
     state.orderLines = orderLines || [];
+    state.referentials = referentialsFromEntities(referentials);
+    renderReferenceOptions();
     renderClientOptions();
     renderLines();
     renderPending();
@@ -115,15 +183,16 @@
     }
     setText('#v3ProSource', 'Lecture des clients, du catalogue et des commandes depuis D1…');
     try {
-      const [clients, products, orders, orderLines, documents] = await Promise.all([
+      const [clients, products, orders, orderLines, documents, referentialRows] = await Promise.all([
         readRemoteTable('clients'),
         readRemoteTable('catalogue'),
         readRemoteTable('commandesPro', 5000),
         readRemoteTable('commandesLignes', 5000),
-        readRemoteTable('documents', 5000)
+        readRemoteTable('documents', 5000),
+        readRemoteTable('referentiel', 1000).catch(() => [])
       ]);
       await state.storage.putEntities({ clients, catalogue: products, commandes_pro: orders,
-        commandes_pro_lignes: orderLines, documents }, { preservePending: true });
+        commandes_pro_lignes: orderLines, documents, referentiel: referentialEntities(referentialRows) }, { preservePending: true });
       state.orderPage = 0;
       await refreshLocalState();
       setText('#v3ProSource', clients.length + ' client(s), ' + products.length + ' référence(s) et ' +

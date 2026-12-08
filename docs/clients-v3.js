@@ -7,7 +7,7 @@
     new URLSearchParams(location.search).get('backend') === 'v3' &&
     ['localhost', '127.0.0.1'].includes(location.hostname);
   const q = (selector) => document.querySelector(selector);
-  const state = { storage: null, rows: [], operations: [], editingId: '', mode: 'local', busy: false };
+  const state = { storage: null, rows: [], operations: [], referentials: {}, editingId: '', mode: 'local', busy: false };
   const CLIENT_TYPES = {
     caviste: 'Caviste',
     epicerie_fine: 'Épicerie fine',
@@ -23,6 +23,35 @@
     interesse: 'Intéressé',
     a_relancer: 'À relancer',
     client_inactif: 'Client inactif'
+  };
+  const REFERENTIAL_KEYS = Object.freeze([
+    'client_type', 'client_statut', 'commande_type_operation', 'commande_statut',
+    'paiement_statut', 'document_type', 'document_statut'
+  ]);
+  const referentialEntities = (rows) => {
+    if (!Array.isArray(rows) || rows.length === 0) return [];
+    return REFERENTIAL_KEYS.map((key) => ({
+      key,
+      values: Array.from(new Set(rows.map((row) => String(row?.[key] ?? '').trim()).filter(Boolean)))
+    }));
+  };
+  const referentialsFromEntities = (rows) => Object.fromEntries((rows || [])
+    .filter((row) => row && typeof row.key === 'string' && Array.isArray(row.values))
+    .map((row) => [row.key, Array.from(new Set(row.values.map((value) => String(value ?? '').trim()).filter(Boolean)))]));
+  const referenceLabel = (value, labels) => labels[value] ||
+    String(value).replace(/_/g, ' ').replace(/^./, (letter) => letter.toLocaleUpperCase('fr-FR'));
+  const setReferenceOptions = (select, values, labels, selected) => {
+    if (!select) return;
+    const options = Array.from(new Set((values || []).map((value) => String(value ?? '').trim()).filter(Boolean)));
+    if (selected && !options.includes(selected)) options.unshift(selected);
+    select.replaceChildren();
+    for (const value of options) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = referenceLabel(value, labels);
+      select.append(option);
+    }
+    select.value = selected && options.includes(selected) ? selected : (options[0] || '');
   };
   const CLIENT_FIELDS = {
     type_client: '#v3ClientType',
@@ -73,13 +102,28 @@
       op.state !== 'confirmed')
     .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))[0] || null;
 
+  const renderClientReferenceOptions = (client = null) => {
+    const storedClient = client || state.rows.find((row) => String(row.client_id || '') === state.editingId);
+    const typeValues = state.referentials.client_type?.length ? state.referentials.client_type : Object.keys(CLIENT_TYPES);
+    const statusValues = state.referentials.client_statut?.length ? state.referentials.client_statut : Object.keys(CLIENT_STATUSES);
+    const typeSelect = q('#v3ClientType');
+    const statusSelect = q('#v3ClientStatus');
+    const typeCurrent = storedClient?.type_client || (typeValues.includes(typeSelect?.value) ? typeSelect.value : '');
+    const statusCurrent = storedClient?.statut || (statusValues.includes(statusSelect?.value) ? statusSelect.value : '');
+    setReferenceOptions(typeSelect, typeValues, CLIENT_TYPES, typeCurrent || (typeValues.includes('caviste') ? 'caviste' : typeValues[0]));
+    setReferenceOptions(statusSelect, statusValues, CLIENT_STATUSES, statusCurrent || (statusValues.includes('client_actif') ? 'client_actif' : statusValues[0]));
+  };
+
   const refreshLocalState = async () => {
-    const [rows, operations] = await Promise.all([
+    const [rows, operations, referentials] = await Promise.all([
       state.storage.getAll('clients', { limit: 5000 }),
-      state.storage.getAll('pending_operations', { limit: 5000 })
+      state.storage.getAll('pending_operations', { limit: 5000 }),
+      state.storage.getAll('referentiel', { limit: 100 })
     ]);
     state.rows = rows || [];
     state.operations = operations || [];
+    state.referentials = referentialsFromEntities(referentials);
+    renderClientReferenceOptions();
     renderClients();
   };
 
@@ -192,6 +236,26 @@
     }
   };
 
+  const readRemoteReferentials = async () => {
+    const rows = [];
+    let cursor = '';
+    for (let pageNumber = 0; pageNumber < 10; pageNumber += 1) {
+      const options = { backend: 'v3', includeRevisions: true, limit: 500 };
+      if (cursor) options.cursor = { referentiel: cursor };
+      const result = await window.LugdurumAPI.getCoreData(['referentiel'], options);
+      if (result?.ok !== true || !Array.isArray(result.referentiel)) {
+        throw new Error('Réponse V3 incomplète pour les référentiels.');
+      }
+      rows.push(...result.referentiel);
+      const pagination = result.pagination?.referentiel || {};
+      if (pagination.has_more !== true) return rows;
+      cursor = String(pagination.next_cursor || '');
+      if (!cursor) throw new Error('Curseur de pagination V3 absent pour les référentiels.');
+      if (pageNumber === 9) throw new Error('Pagination V3 des référentiels trop longue.');
+    }
+    return rows;
+  };
+
   const readRemoteClients = async () => {
     const rows = [];
     let cursor = '';
@@ -210,7 +274,11 @@
       if (!cursor) throw new Error('Curseur de pagination V3 absent pour les clients.');
       if (pageNumber === 9) throw new Error('Pagination V3 des clients trop longue.');
     }
-    await state.storage.putEntities({ clients: rows }, { preservePending: true });
+    const referenceRows = await readRemoteReferentials().catch(() => []);
+    await state.storage.putEntities({
+      clients: rows,
+      referentiel: referentialEntities(referenceRows)
+    }, { preservePending: true });
     await refreshLocalState();
     state.mode = 'online';
     setText('#v3ClientsSource', rows.length + ' client(s) chargé(s) depuis D1 · cache IndexedDB actualisé.');
@@ -265,6 +333,7 @@
 
   const fillForm = (client) => {
     state.editingId = client ? String(client.client_id || '') : '';
+    renderClientReferenceOptions(client || null);
     q('#v3ClientEditorTitle').textContent = client ? 'Modifier ' + formatClientName(client) : 'Créer un client';
     for (const [field, selector] of Object.entries(CLIENT_FIELDS)) {
       q(selector).value = client ? escapeText(client[field]) : '';
