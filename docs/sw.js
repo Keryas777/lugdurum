@@ -49,6 +49,39 @@ const V3_CLIENTS_SHELL_PATHS = [
 
 const V3_PRO_ORDERS_CACHE_PREFIX = "lugdurum-cache-v3-pro-orders-";
 const V3_PRO_ORDERS_CACHE_NAME = "lugdurum-cache-v3-pro-orders-v2";
+const V3_SALES_CACHE_PREFIX = "lugdurum-cache-v3-sales-";
+const V3_SALES_CACHE_NAME = "lugdurum-cache-v3-sales-v1";
+const V3_SALES_SHELL_PATHS = [
+  "vente-rapide-v3.html",
+  "style.css",
+  "vente-rapide-v3.css",
+  "manifest.webmanifest",
+  "assets/icons/icon-180.png",
+  "lugdurum-storage-v3.js",
+  "lugdurum-sync-v3.js",
+  "lugdurum-v3-auth.js",
+  "lugdurum-api.js",
+  "vente-rapide-v3.js",
+  "pwa.js"
+];
+
+const V3_FEES_CACHE_PREFIX = "lugdurum-cache-v3-fees-";
+const V3_FEES_CACHE_NAME = "lugdurum-cache-v3-fees-v1";
+const V3_FEES_SHELL_PATHS = [
+  "frais.html",
+  "style.css",
+  "frais.css",
+  "manifest.webmanifest",
+  "assets/icons/icon-180.png",
+  "lugdurum-storage-v3.js",
+  "lugdurum-sync-v3.js",
+  "lugdurum-v3-auth.js",
+  "lugdurum-api.js",
+  "lugdurum-users.js",
+  "frais.js",
+  "pwa.js"
+];
+
 const V3_EVENTS_CACHE_PREFIX = "lugdurum-cache-v3-events-";
 const V3_EVENTS_CACHE_NAME = "lugdurum-cache-v3-events-v1";
 const V3_EVENTS_SHELL_PATHS = [
@@ -136,7 +169,9 @@ const getV3ShellConfig = (url) => {
     { cacheName: V3_PRO_ORDERS_CACHE_NAME, paths: V3_PRO_ORDERS_SHELL_PATHS },
     { cacheName: V3_PRODUCTION_CACHE_NAME, paths: V3_PRODUCTION_SHELL_PATHS },
     { cacheName: V3_STOCK_PREP_CACHE_NAME, paths: V3_STOCK_PREP_SHELL_PATHS },
-    { cacheName: V3_EVENTS_CACHE_NAME, paths: V3_EVENTS_SHELL_PATHS }
+    { cacheName: V3_EVENTS_CACHE_NAME, paths: V3_EVENTS_SHELL_PATHS },
+    { cacheName: V3_SALES_CACHE_NAME, paths: V3_SALES_SHELL_PATHS },
+    { cacheName: V3_FEES_CACHE_NAME, paths: V3_FEES_SHELL_PATHS }
   ];
   return shells.find((shell) => shell.paths.some(
     (path) => url.pathname === new URL(path, self.registration.scope).pathname
@@ -196,6 +231,22 @@ const cacheV3EventsShell = async () => {
   await cache.addAll(requests);
 };
 
+const cacheV3SalesShell = async () => {
+  const cache = await caches.open(V3_SALES_CACHE_NAME);
+  const requests = V3_SALES_SHELL_PATHS.map(
+    (path) => new Request(new URL(path, self.registration.scope).href, { cache: "reload" })
+  );
+  await cache.addAll(requests);
+};
+
+const cacheV3FeesShell = async () => {
+  const cache = await caches.open(V3_FEES_CACHE_NAME);
+  const requests = V3_FEES_SHELL_PATHS.map(
+    (path) => new Request(new URL(path, self.registration.scope).href, { cache: "reload" })
+  );
+  await cache.addAll(requests);
+};
+
 const cacheAvatars = async () => {
   try {
     const cache = await caches.open(AVATAR_CACHE_NAME);
@@ -217,7 +268,7 @@ self.addEventListener("install", (event) => {
   self.skipWaiting();
 
   event.waitUntil(
-    Promise.all([cacheV3ClosureShell(), cacheV3ClientsShell(), cacheV3ProOrdersShell(), cacheV3ProductionShell(), cacheV3StockPreparationShell(), cacheV3EventsShell(), cacheAvatars()])
+    Promise.all([cacheV3ClosureShell(), cacheV3ClientsShell(), cacheV3ProOrdersShell(), cacheV3ProductionShell(), cacheV3StockPreparationShell(), cacheV3EventsShell(), cacheV3SalesShell(), cacheV3FeesShell(), cacheAvatars()])
   );
 });
 
@@ -234,7 +285,9 @@ self.addEventListener("activate", (event) => {
               (key.startsWith(V3_PRO_ORDERS_CACHE_PREFIX) && key !== V3_PRO_ORDERS_CACHE_NAME) ||
               (key.startsWith(V3_PRODUCTION_CACHE_PREFIX) && key !== V3_PRODUCTION_CACHE_NAME) ||
               (key.startsWith(V3_STOCK_PREP_CACHE_PREFIX) && key !== V3_STOCK_PREP_CACHE_NAME) ||
-              (key.startsWith(V3_EVENTS_CACHE_PREFIX) && key !== V3_EVENTS_CACHE_NAME)
+              (key.startsWith(V3_EVENTS_CACHE_PREFIX) && key !== V3_EVENTS_CACHE_NAME) ||
+              (key.startsWith(V3_SALES_CACHE_PREFIX) && key !== V3_SALES_CACHE_NAME) ||
+              (key.startsWith(V3_FEES_CACHE_PREFIX) && key !== V3_FEES_CACHE_NAME)
             )
             .map((key) => caches.delete(key))
         )
