@@ -146,8 +146,13 @@
   const resetSelection = () => {
     state.selectedDays = new Set();
     if (newMissionSelected()) {
+      const routeEventId = String(params.get("event_mission_id") || "").trim();
       const routeDay = String(params.get("journee_id") || "");
-      if (routeDay && state.days.some((day) => String(day.journee_id) === routeDay && !dayStockId(day) && !isClosed(day))) {
+      if (routeEventId) {
+        state.days
+          .filter((day) => String(day.mission_id || "") === routeEventId && !dayStockId(day) && !isClosed(day))
+          .forEach((day) => state.selectedDays.add(String(day.journee_id)));
+      } else if (routeDay && state.days.some((day) => String(day.journee_id) === routeDay && !dayStockId(day) && !isClosed(day))) {
         state.selectedDays.add(routeDay);
       }
     } else {

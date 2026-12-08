@@ -145,6 +145,7 @@
     resetFormBtn: document.getElementById("resetFormBtn"),
     saveInscriptionBtn: document.getElementById("saveInscriptionBtn"),
     formStatus: document.getElementById("formStatus"),
+    v3StockNextAction: document.getElementById("v3StockNextAction"),
 
     searchInput: document.getElementById("searchInput"),
     inscriptionsList: document.getElementById("inscriptionsList"),
@@ -571,6 +572,23 @@
     if (type) {
       els.formStatus.classList.add(type);
     }
+  };
+
+  const hideV3StockNextAction = () => {
+    if (!els.v3StockNextAction) return;
+    els.v3StockNextAction.hidden = true;
+    els.v3StockNextAction.removeAttribute("href");
+  };
+
+  const showV3StockNextAction = (eventMissionId) => {
+    const id = String(eventMissionId || "").trim();
+    if (!isV3EventTrackingEnabled() || !id || !els.v3StockNextAction) {
+      hideV3StockNextAction();
+      return;
+    }
+    const params = new URLSearchParams({ backend: "v3", event_mission_id: id });
+    els.v3StockNextAction.href = "./preparation-stock-v3.html?" + params.toString();
+    els.v3StockNextAction.hidden = false;
   };
 
   const setSaving = (isSaving) => {
@@ -1216,6 +1234,11 @@
 
     if (getMissionIdFromInscription(inscription)) {
       const missionId = getMissionIdFromInscription(inscription);
+      if (isV3EventTrackingEnabled()) {
+        showV3StockNextAction(missionId);
+        setStatus("L’évènement existe déjà. La prochaine étape est de préparer son stock.", "isSuccess");
+        return { created: false, missionId };
+      }
       setStatus("Un évènement existe déjà pour cette inscription. Redirection vers la mission de stock…", "isSuccess");
 
       window.setTimeout(() => {
@@ -1273,10 +1296,11 @@
       renderAll();
 
       if (isV3EventTrackingEnabled()) {
+        showV3StockNextAction(missionId);
         setStatus(
           state.lastV3WritePending
-            ? "Évènement et journées enregistrés dans IndexedDB, en attente de synchronisation. La mission de stock sera disponible après raccordement de cette page."
-            : "Évènement et journées enregistrés dans V3. La mission de stock sera disponible après raccordement de cette page.",
+            ? "Évènement et journées enregistrés dans IndexedDB, en attente de synchronisation. Tu peux préparer le stock maintenant."
+            : "Évènement et journées enregistrés. Tu peux préparer le stock maintenant.",
           state.lastV3WritePending ? "isPending" : "isSuccess"
         );
         return { created: true, missionId, journees, local: true, pending: state.lastV3WritePending };
@@ -1903,6 +1927,7 @@
     event.preventDefault();
 
     if (state.isSaving) return;
+    hideV3StockNextAction();
 
     const wasEditing = Boolean(els.inscriptionIdInput.value.trim());
     const inscription = buildInscriptionFromForm();
@@ -1969,6 +1994,7 @@
   });
 
   els.resetFormBtn.addEventListener("click", () => {
+    hideV3StockNextAction();
     resetForm();
   });
 

@@ -36,6 +36,10 @@ test('prévisualisation V3 enregistre une acceptation, son évènement et ses jo
   await page.locator('#saveInscriptionBtn').click();
 
   await expect(page.locator('#formStatus')).toContainText('en attente de synchronisation');
+  const nextAction = page.locator('#v3StockNextAction');
+  await expect(nextAction).toBeVisible();
+  const nextHref = await nextAction.getAttribute('href');
+  expect(nextHref).toContain('preparation-stock-v3.html?backend=v3&event_mission_id=');
   const saved = await page.evaluate(async () => {
     const storage = window.LugdurumStorageV3.create();
     const [inscriptions, events, days, operations] = await Promise.all([
@@ -49,6 +53,7 @@ test('prévisualisation V3 enregistre une acceptation, son évènement et ses jo
   expect(saved.days.map((row) => row.date).sort()).toEqual(['2026-12-20', '2026-12-21']);
   expect(saved.days.every((row) => row.mission_id === saved.events[0].mission_id)).toBe(true);
   expect(saved.operations).toHaveLength(1);
+  expect(decodeURIComponent(nextHref)).toContain(saved.events[0].mission_id);
   expect(saved.operations[0].type).toBe('event-plan.save');
   expect(saved.operations[0].state).toBe('pending');
 });

@@ -133,6 +133,20 @@ async function openStockPrep(page, query = '') {
   await expect(page.locator('#v3StockPrepApp')).toBeVisible();
 }
 
+test('le lien depuis un évènement présélectionne toutes ses journées libres', async ({ page }) => {
+  const { fixture, calls } = await mockWorker(page, { kind: 'create' });
+  fixture.journees.push({
+    journee_id: 'TEST_DAY_STOCK_A2', mission_id: events[0].mission_id,
+    date: '2026-12-09', statut: 'prevu', _server_revision: 1
+  });
+
+  await openStockPrep(page, '&event_mission_id=' + encodeURIComponent(events[0].mission_id));
+  await expect(page.locator('[data-v3-stock-day="TEST_DAY_STOCK_A"]')).toBeChecked();
+  await expect(page.locator('[data-v3-stock-day="TEST_DAY_STOCK_A2"]')).toBeChecked();
+  await expect(page.locator('[data-v3-stock-day="TEST_DAY_STOCK_B"]')).not.toBeChecked();
+  expect(calls.filter(call => call.method === 'POST').map(call => call.pathname)).toEqual(['/api/v3/auth/login']);
+});
+
 test('préparation V3 crée une mission partagée multi-évènements dans IndexedDB sans POST métier', async ({ page }) => {
   const { calls } = await mockWorker(page, { kind: 'create' });
   await openStockPrep(page, '&journee_id=TEST_DAY_STOCK_A');
