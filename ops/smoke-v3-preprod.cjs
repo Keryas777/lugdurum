@@ -1,9 +1,35 @@
 #!/usr/bin/env node
 "use strict";
 
+const fs = require("node:fs");
+const path = require("node:path");
+
 const WORKER_ORIGIN = "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev";
 const ALLOWED_LOCAL_ORIGIN = "http://localhost:4173";
 const SYNTHETIC_STOCK_MISSION_ID = "TEST_STOCK_20261205";
+
+function readExpectedWorkerHealth(repoRoot = path.resolve(__dirname, "..")) {
+  const workerPath = path.join(repoRoot, "worker", "index.mjs");
+  const migrationsPath = path.join(repoRoot, "db", "migrations");
+  const workerSource = fs.readFileSync(workerPath, "utf8");
+  const apiVersion = workerSource.match(/^const API_VERSION = "([^"]+)";$/m)?.[1];
+  const migrationFiles = fs.readdirSync(migrationsPath)
+    .filter((name) => /^\d{4}_.+\.sql$/.test(name))
+    .sort();
+  const schemaVersion = migrationFiles.at(-1)?.match(/^(\d{4})_/)?.[1];
+
+  if (!apiVersion || !schemaVersion) {
+    throw new Error("Version Worker ou schéma V3 introuvable dans le dépôt.");
+  }
+  return Object.freeze({ api_version: apiVersion, schema_version: schemaVersion });
+}
+
+function matchesExpectedWorkerHealth(payload, expected) {
+  return payload?.environment === "development" &&
+    payload?.database === "ready" &&
+    payload?.api_version === expected?.api_version &&
+    payload?.schema_version === expected?.schema_version;
+}
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -23,9 +49,9 @@ async function main() {
   assert(/^[A-Za-z0-9_-]{43}$/.test(accessKey), "V3_PREPROD_ACCESS_KEY doit contenir 43 caractères base64url");
 
   const health = await request("/api/v3/health");
-  assert(health.response.status === 200 && health.payload?.environment === "development" && health.payload?.database === "ready" &&
-    health.payload?.api_version === "lugdurum-api-v3-dev.30" && health.payload?.schema_version === "0005",
-    "Santé Worker/D1 incorrecte");
+  const expectedHealth = readExpectedWorkerHealth();
+  assert(health.response.status === 200 && matchesExpectedWorkerHealth(health.payload, expectedHealth),
+    "Santé Worker/D1 incorrecte : le Worker doit correspondre au code et à la dernière migration de cette branche.");
 
   const allowedPreflight = await request("/api/v3/auth/login", {
     method: "OPTIONS",
@@ -95,6 +121,8 @@ async function main() {
     environment: health.payload.environment,
     api_version: health.payload.api_version,
     schema_version: health.payload.schema_version,
+    expected_api_version: expectedHealth.api_version,
+    expected_schema_version: expectedHealth.schema_version,
     login_status: login.response.status,
     authenticated_role: login.payload.authenticated_user.role,
     read_statuses: [bootstrap.response.status, home.response.status, fees.response.status, goal.response.status],
@@ -107,7 +135,11 @@ async function main() {
   }));
 }
 
-main().catch((error) => {
-  console.error(JSON.stringify({ ok: false, error: error.message }));
-  process.exitCode = 1;
-});
+module.exports = { readExpectedWorkerHealth, matchesExpectedWorkerHealth };
+
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(JSON.stringify({ ok: false, error: error.message }));
+    process.exitCode = 1;
+  });
+}
