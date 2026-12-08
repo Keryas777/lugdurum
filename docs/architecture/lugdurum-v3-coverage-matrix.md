@@ -1,14 +1,12 @@
 ## Dernier checkpoint vérifié — 8 décembre 2026
 
-PR #78 reste ouverte, en brouillon et non fusionnée. Code vérifié au commit `a0bed89d7d765b5b4cbe3ea374317d5c65418dce`; une migration SQL `.0008` et son test viennent d’être ajoutés. Le CI de ce candidat est en cours.
+PR #78 reste ouverte, en brouillon et non fusionnée. Code testé au commit `a0bed89d7d765b5b4cbe3ea374317d5c65418dce`; les commits documentaires font avancer le HEAD.
 
-Worker de préproduction Lugdurum `.44`, trafic 100 %. Health relancée `47947030398` : HTTP 200, environnement développement, schéma D1 `0007`, base prête. Seul secret listé : `AUTH_SECRET`; `IMPORT_WRITE_ENABLED` et les gates métier sont absents.
+Worker Lugdurum `.44` à 100 %. Health CI relancée `47951726866` : HTTP 200, environnement développement, schéma D1 `0008`, base prête. Migration SQL `.0008` appliquée atomiquement sur `lugdurum-v3-dev`; le FK `sumup_payment_attempts.stock_mission_id → missions_stock.mission_id` et les colonnes Worker attendues sont vérifiés. Zéro tentative/annulation SumUp.
 
-Lecture seule du schéma D1 : FK invalide `sumup_payment_attempts.stock_mission_id → missions_stock.stock_mission_id`, alors que la PK parent est `missions_stock.mission_id`. Le Worker attend aussi `verify_count`, `last_checked_at`, `sumup_status` et `transaction_code`, absents de la table live. Les compteurs live indiquent 0 tentative SumUp et 0 annulation; `changed_db=false`, `rows_written=0`.
+Validations du code : CI fondations `47951726866` **436/436**, health `.44`/`0008` verte; E2E `47951726920` **312/312**; vente rapide `47951726743` et simulation Apps Script `47951726843` vertes. Le smoke authentifié n’est pas une preuve de login si les secrets de test sont absents.
 
-Migration candidate `db/migrations/0008_sumup_attempt_schema_alignment.sql` recrée le schéma canonique, corrige la référence vers `missions_stock(mission_id)` et échoue sans mutation si tentative ou annulation existe. Test de migration `tests/v3-schema-alignment.test.cjs`; CI à confirmer avant toute application D1. Le lot d’import synthétique reste par ailleurs présent : une ligne `ingredients`, un reçu, rollback non validé.
-
-Préflight Sheets lecture seule : 3 287 lignes, 75 lots; aucune ligne source dans D1. Aucun import réel avant rollback/rejeu/tombstone prouvés et nettoyage.
+Le lot d’import synthétique `TEST_V3_IMPORT_20261207` reste à annuler : un reçu et une ligne `ingredients`. Gate `IMPORT_WRITE_ENABLED` fermé; credential temporaire précédent expiré. Préflight Sheets toujours en lecture seule : 3 287 lignes en 75 lots, aucune ligne source dans D1. Pas d’import réel avant rollback/rejeu/tombstone et nettoyage.
 
 ## Légende
 
@@ -46,7 +44,7 @@ Préflight Sheets lecture seule : 3 287 lignes, 75 lots; aucune ligne source dan
 | Matières premières et lots | Page V3 locale, file IndexedDB et bundle Worker candidat; données métier D1 non synchronisées. | Partiel — aperçu/file; écriture verrouillée | Compléter achats, lots, consommation, archivage et réconciliation; valider le cycle synthétique de bout en bout. |
 | Référentiels/listes | Tables de schéma disponibles. | Partiel — schéma | Migrer administration et validation des valeurs sans perdre l'ordre ni fusionner les doublons historiques. |
 | Offline/PWA | Coquilles hors ligne de clôture, clients, commandes pro et production; tests quota/rechargement/file sur WebKit iPhone, Chromium Android et desktop. | Partiel — plusieurs shells validés | Terminer le cache de toutes les pages V3, renouvellement/auth hors ligne et reprise après fermeture sur les parcours restants. |
-| Import, historique et rapprochement V2→D1 | Préflight 3 287 lignes/75 lots; import synthétique; dérive live FK/colonnes identifiée. Migration `.0008` avec garde 0 tentative/annulation candidate, CI en cours. | Partiel — rollback synthétique bloquant | Confirmer le test, appliquer `.0008` atomiquement en D1 dev, valider le Worker puis rollback/rejeu/tombstone et nettoyage; appliquer ensuite les 75 lots via le Worker fixe. |
+| Import, historique et rapprochement V2→D1 | Préflight 3 287 lignes/75 lots; schéma D1 normalisé en `0008`; lot synthétique encore présent; rollback Worker pas encore prouvé. | Partiel — rollback synthétique à finir | Authentifier l’admin synthétique, ouvrir le gate brièvement, valider rollback/rejeu/tombstone puis nettoyer; appliquer les 75 lots via le Worker fixe après preuve. |
 | Sécurité, CORS et séparation prod/dev | Origines localhost seules; secrets côté Worker; aucun fallback Apps Script depuis les pages V3; V2 reste par défaut. Routes métier protégées par flags. | Validé — configuration relue | Maintenir séparation stricte jusqu'à validation de production; auditer chaque nouvelle route et éviter d'exposer des données sensibles. |
 | Performance et retour arrière | Le health Worker ne fait qu'une lecture D1 et CI mesure la santé; aucun benchmark comparable V2/V3 n'est établi. | À mesurer/documenter | Mesurer les parcours représentatifs sur données synthétiques; définir seuils, réversibilité du schéma et procédure de rollback. |
 
