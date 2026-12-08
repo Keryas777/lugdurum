@@ -2,13 +2,13 @@
 
 ## Reprise autonome — checkpoint actuel
 
-Vérification effectuée le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. HEAD de code vérifié après le lot .51 : `5f90e8b06e53c9b0d88854aed91314c19890119f`; le journal .51 et les fichiers ci-dessous sont en cours d’actualisation sur la même branche.
+Vérification effectuée le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. Dernier commit de code au checkpoint : `12e204a003aeda58babbc90d92f4cd56044560b5` (lots .52/.53 et stabilisation E2E .54). Le run navigateur #529 de ce SHA est en cours; les étapes ciblées évènement-stock, quota iPhone et répétitions offline/file sont passées, la suite complète trois moteurs reste à confirmer. Cette mise à jour ne modifie ni le code ni la préproduction.
 
 ### Préproduction vérifiée
 
 - Connecteur Cloudflare : profil `lugdurum@gmail.com`, compte Lugdurum `e2d01eb15dd9753c10ea381c46421cb6`.
 - Worker `lugdurum-api-v3-dev` API `.44`, déploiement `47fc63a1-8a5a-4e10-a8e1-52ac424c3bef`, version `b2f35347-66e7-4635-b59c-137541c6ab29`, 100 %.
-- D1 `lugdurum-v3-dev`, UUID `9d65d0be-1e1b-440a-8c37-fa927956800a`, version `0008` vérifiée dans `schema_versions` (appliquée le 8 décembre à 00:17 UTC). La FK SumUp vise `missions_stock(mission_id)`; les colonnes Worker requises sont présentes. Tentatives et annulations : 0 / 0.
+- D1 `lugdurum-v3-dev`, UUID `9d65d0be-1e1b-440a-8c37-fa927956800a`, version `0008` vérifiée dans `schema_versions` (appliquée le 8 décembre à 00:17 UTC). La FK SumUp vise `missions_stock(mission_id)`; les colonnes Worker requises sont présentes. Lecture directe de `sqlite_master` : 40 tables applicatives/système V3, plus la table interne Cloudflare `_cf_KV` (41 au total). Tentatives et annulations : 0 / 0.
 - Dernière lecture des bindings consignée au checkpoint précédent : `DB`, `AUTH_SECRET`, `CORS_ORIGINS`, `ENVIRONMENT=development`, sans gate métier déclaré. Les valeurs de secrets et le contenu complet des paramètres n’ont pas été relus pendant cette reprise; le smoke GitHub le plus récent saute l’authentification car ses secrets de test ne sont pas configurés.
 - `auth_credentials` contient deux credentials de test. Celui de `TEST_IMPORT_ADMIN_20261207` a expiré le 7 décembre à 23:30 UTC et n’est pas révoqué; aucune valeur de clé n’a été lue.
 - Import synthétique `TEST_V3_IMPORT_20261207` : statut `complete`, un reçu de lot et une ligne `ingredients`; zéro tombstone de rollback. Aucun enregistrement source Sheets n’a été écrit dans D1.
@@ -16,6 +16,14 @@ Vérification effectuée le 8 décembre 2026. PR #78 reste ouverte, en brouillon
 ### Préflight Sheets — lecture seule
 
 Export du classeur `Lugdurum WebApp` : 27 onglets, 3 287 lignes, 75 lots de 50 lignes au plus, 27/27 en-têtes conformes, 599 dates numériques normalisées. Sept orphelins historiques sont consignés : un `inscriptions_evenements.responsable_user_id` et six `commandes_pro_lignes.commande_id`. Aucun lot source n’est appliqué.
+
+### Validation du checkpoint .54 — résultats en cours
+
+- Run navigateur #529, ID `47979838663`, SHA `12e204a003aeda58babbc90d92f4cd56044560b5` : scénario évènement → préparation **45/45**, quota WebKit **1/1**, répétitions offline **5/5** et reprise de file **5/5** passés; la suite complète WebKit iPhone / Chromium Android / desktop est encore en cours.
+- Run fondations #400, ID `47979838648` : **438/438 tests**; health Worker HTTP 200, environnement `development`, API `.44`, D1 `0008` prête.
+- Vente rapide #548 et simulation Apps Script #506 réussies. Smoke #283 affiche `success` uniquement par saut conditionnel : les secrets `V3_PREPROD_USER_ID` et `V3_PREPROD_ACCESS_KEY` sont vides, donc aucune authentification réelle n’est prouvée.
+- Run navigateur #528 sur le SHA .53 : 332/333 tests lors des deux tentatives. Les parcours clients/commandes passaient; un test hors ligne de vente/frais échouait sur le rechargement en ligne initial (vente sur la première tentative, frais sur la seconde). Le commit .54 retire cette navigation en course et attend `navigator.serviceWorker.controller`; le rechargement réellement hors ligne reste couvert.
+- Le test .54 vérifie aussi que les options de type client demeurent disponibles après la reprise hors ligne depuis IndexedDB.
 
 ### Validations acquises
 
@@ -121,5 +129,21 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 - Run navigateur final `47973002733` (#524), sur le SHA ci-dessus : évènement-stock-vente-frais **45/45**, quota WebKit **1/1**, répétition hors ligne **5/5**, reprise de file **5/5**, suite complète WebKit iPhone / Chromium Android / desktop **333/333**.
 - Run fondations `47973002648` (#395) : **438/438 tests**, santé Worker HTTP 200, environnement `development`, API `.44`, schéma D1 `0008`, base prête. Contrôle vente rapide `47973002662` (#543) et vérification Apps Script `47973002754` (#501) réussis. Smoke `47973002606` (#278) réussit par saut conditionnel, faute des secrets GitHub nécessaires au login; il ne valide pas une authentification réelle.
 - Mise à jour PWA : version `v26-v3-home-offline-snapshot`; le cache d’accueil est `v2`. Le run `47972714584` avait échoué uniquement sur trois assertions de test restées sur l’ancien nom de cache `v1`; le test a été corrigé avant le run final.
-- Préproduction Cloudflare vérifiée en lecture seule sur le profil `lugdurum@gmail.com) : Worker `.44` à 100 %, D1 `0008`, 40 tables métier/système hors tables SQLite internes. Le lot synthétique d’import conserve son reçu et sa ligne, sans tombstone; aucun import réel et aucune mutation D1 n’ont été faits.
+- Préproduction Cloudflare vérifiée en lecture seule sur le profil `lugdurum@gmail.com` : Worker `.44` à 100 %, D1 `0008`, 40 tables métier/système hors tables SQLite internes. Le lot synthétique d’import conserve son reçu et sa ligne, sans tombstone; aucun import réel et aucune mutation D1 n’ont été faits.
 - Prochaine reprise : poursuivre les parties encore en V2, synchronisations et conflits, référentiels et parcours documents, puis mesurer la performance et préparer le retour arrière. Garder les gates fermés et ne pas tenter la migration source avant d’avoir prouvé le rollback authentifié du lot synthétique.
+
+## Lots .52–.54 — référentiels des formulaires et reprise PWA (8 décembre 2026)
+
+- Lot .52 (`1905e0b0d2d5b2ecbb2f1fb2415e6367e47cdc3c`) lit la feuille D1 `referentiel` pour les formulaires Clients et Commandes professionnelles. Les valeurs des sept colonnes sont normalisées en entités `referentiel` dans IndexedDB, avec dédoublonnage stable qui conserve l’ordre source; les sélecteurs utilisent ces valeurs et préservent les codes historiques inconnus.
+- Lot .53 (`b7335375c449aae5bd2a2b0cc12093582274eba6`) corrige le nom API canonique : le frontend envoie et reçoit `referentiels`; le Worker mappe cette clé vers la table physique D1 `referentiel`. Le statut de paiement des activités de dépôt reste une liste métier locale (`a_regler`, `paye`, `attente`), distincte des trois statuts de paiement de commande historiques.
+- Lot .54 (`12e204a003aeda58babbc90d92f4cd56044560b5`) ajoute la couverture hors ligne des sélecteurs et remplace le rechargement en ligne de contrôle par l’attente de prise en charge du service worker. Les écritures Clients/Commandes restent gated.
+- Le code a réussi les tests spécifiques Clients et Commandes dans le run #528 (332 tests verts sur 333 avant l’échec isolé du shell PWA). Le run #529 vérifie la correction et la couverture offline complète; la suite trois moteurs n’est pas encore terminée à ce checkpoint.
+- Aucun déploiement Worker/Pages, import source, changement Sheets ou Apps Script, paiement ou écriture D1 n’a été effectué durant ces lots.
+
+## Instructions de reprise après interruption
+
+1. Vérifier le HEAD réel de la branche et le statut du run #529; ne pas reprendre depuis .51 ou .14.
+2. Si #529 est vert, actualiser ses nombres exacts dans ce journal, la matrice, le contrat API et la description de PR #78.
+3. Si #529 échoue, lire l’échec exact du dernier essai et corriger le test ou le code avant d’avancer.
+4. Continuer les domaines partiels de la matrice sans ouvrir les gates métier; l’authentification réelle et le rollback synthétique via Worker restent à prouver.
+5. Ne pas appliquer les lots Sheets ni effacer les lignes du lot synthétique par D1 direct. Ne pas fusionner dans `main` ni toucher à la production.
