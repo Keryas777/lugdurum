@@ -2,7 +2,7 @@
 
 ## Reprise autonome — checkpoint actuel
 
-Vérification effectuée le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. HEAD de branche avant ce checkpoint documentaire : `8852c8993e29ddaab55930ba1d35e23f18b3b263`; le dernier commit fonctionnel du lot .48 est `ccd3b70ce4920512f66db85cbc3779609b4d9405`.
+Vérification effectuée le 8 décembre 2026. PR #78 reste ouverte, en brouillon et non fusionnée sur `work/lugdurum-v3-indexeddb-d1`. HEAD de branche avant ce checkpoint documentaire : `5a51e1e4159caddc61a57a8b03d28c3c37cd2e49`, dernier commit fonctionnel du lot .49.
 
 ### Préproduction vérifiée
 
@@ -21,7 +21,8 @@ Export du classeur `Lugdurum WebApp` : 27 onglets, 3 287 lignes, 75 lots de 50 l
 
 - Run fondations V3 `47958498746` : **438/438 tests**; health Worker HTTP 200, `development`, API `.44`, D1 `0008` prête.
 - Run navigateur antérieur `47958498698` : E2E évènement → stock **30/30**; suite accueil **318/318**; quota, répétitions hors ligne et reprises de file réussis.
-- Run navigateur actuel `47961715729` (workflow #493) : E2E évènement-stock-shell **33/33** sur WebKit iPhone, Chromium Android et desktop; suite complète **321/321**; quota **1/1** et répétitions hors ligne/file **5/5 + 5/5**.
+- Run navigateur `47961715729` (workflow #493) : évènement-stock-shell **33/33**, suite **321/321**, quota **1/1**, répétitions hors ligne/file **5/5 + 5/5**.
+- Run navigateur actuel `47963570695` (workflow #496) : évènement/stock/vente/frais-shell **39/39**, suite complète **327/327**, quota **1/1**, répétitions hors ligne/file **5/5 + 5/5** sur WebKit iPhone, Chromium Android et desktop.
 - Vente rapide `47958498888` et simulation Apps Script `47958498730` vertes. La production et Apps Script n’ont pas été modifiés.
 - Smoke `47958498982` vert par saut conditionnel : les logs confirment que `V3_PREPROD_USER_ID` et `V3_PREPROD_ACCESS_KEY` sont vides. Ce run ne prouve pas le login authentifié.
 - Le smoke compare maintenant les versions attendues dérivées de `worker/index.mjs` et `db/migrations`; ses deux tests unitaires sont inclus dans les 438 tests.
@@ -90,3 +91,13 @@ Les lots `.45a–.46b` fournissent des bundles, file IndexedDB et aperçus recet
 - La version PWA est passée à v22; le nettoyage à changement de version conserve désormais les caches clôture, clients, commandes, stock, production et évènements.
 - `tests/e2e/v3-event-offline-shell.spec.cjs` vérifie le shell, la conservation des caches stock/production, puis la reprise du profil après reload hors ligne. Après correction d’une erreur de syntaxe initiale, le run `47961715729` passe : **33/33** tests ciblés, **321/321** tests navigateur complets, quota **1/1**, répétitions hors ligne/file **5/5 + 5/5**.
 - Reprise : poursuivre les parcours V3 partiels de la matrice, avec priorité aux synchronisations/conflits et à la migration documentaire; établir ensuite le benchmark comparatif et le retour arrière. Production inchangée.
+
+
+## Lot .49 — shells hors ligne vente rapide et frais (8 décembre 2026)
+
+- Code fonctionnel au checkpoint : `5a51e1e4159caddc61a57a8b03d28c3c37cd2e49`; PWA v23.
+- `docs/sw.js` précache désormais `vente-rapide-v3.html` et `frais.html` avec leurs styles, scripts de stockage IndexedDB, synchronisation, auth et API. Les routes Worker restent réseau uniquement.
+- Les deux pages affichent le bouton de reprise du profil offline conservé dans IndexedDB; aucune clé ni aucun JWT n’y est stocké. Les caches V3 vente et frais sont conservés par le nettoyage de version PWA et purgés à l’activation quand une version antérieure est remplacée.
+- Le test `tests/e2e/v3-sales-fees-offline-shell.spec.cjs` vérifie les ressources précachées et la reprise du profil après fermeture/reload sans réseau. Run `47963570695` : **39/39** E2E ciblés évènement-stock-vente-frais; suite complète **327/327**; quota **1/1** et répétitions offline/file **5/5 + 5/5**.
+- Contrôles du même HEAD : migration V3 `47963570544`, vente rapide `47963570542`, simulation Apps Script `47963570570` verts. Smoke `47963570625` vert par saut conditionnel; ses logs confirment que les secrets d’auth synthétique sont absents. Aucun import réel, aucune mutation de production, Sheets ou Apps Script.
+- Suite : poursuivre les domaines partiels de synchronisation, documents/référentiels et shells restants. Le rollback authentifié du lot d’import synthétique demeure non prouvé.
