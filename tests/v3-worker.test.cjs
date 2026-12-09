@@ -2539,6 +2539,50 @@ test("cuvee bundles atomically consume a confirmed lot, increment revisions and 
     .get("TEST_LOT_V3_CUVEE").quantite_restante, "8");
 });
 
+test("archivage de cuvée utilise la révision attendue, rejoue sans mouvement et refuse une révision périmée", async () => {
+  const h = await saleHarness({ productionWriteEnabled: true });
+  const cuveeId = "TEST_CUVEE_ARCHIVE_ONLY";
+  const timestamp = "2026-12-09T12:00:00.000Z";
+  const create = {
+    operation_id: "op:production-cuvee-archive-create",
+    bundle_type: "cuvee",
+    rows: [{ table: "cuvees", expected_revision: 0, row: {
+      cuvee_id: cuveeId, nom: "Cuvée synthétique à archiver", statut: "en_cours",
+      date_lancement: "2026-12-01", created_at: timestamp, updated_at: timestamp, closed_at: ""
+    } }]
+  };
+  const created = await adminRequest(h, create, "/api/v3/sync/production");
+  assert.equal(created.status, 200, await created.clone().text());
+  const archive = {
+    operation_id: "op:production-cuvee-archive-update",
+    bundle_type: "cuvee",
+    rows: [{ table: "cuvees", expected_revision: 1, row: {
+      cuvee_id: cuveeId, nom: "Cuvée synthétique à archiver", statut: "archivee",
+      date_lancement: "2026-12-01", created_at: timestamp, updated_at: timestamp,
+      closed_at: "2026-12-09T12:00:00.000Z"
+    } }]
+  };
+  const response = await adminRequest(h, archive, "/api/v3/sync/production");
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.equal((await response.json()).revisions["cuvees:" + cuveeId], 2);
+  const saved = h.database.prepare("SELECT statut, closed_at, _revision FROM cuvees WHERE cuvee_id=?").get(cuveeId);
+  assert.equal(saved.statut, "archivee");
+  assert.equal(saved.closed_at, "2026-12-09T12:00:00.000Z");
+  assert.equal(saved._revision, 2);
+  const replay = await adminRequest(h, archive, "/api/v3/sync/production");
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).idempotent, true);
+  const stale = structuredClone(archive);
+  stale.operation_id = "op:production-cuvee-archive-stale";
+  stale.rows[0].row.closed_at = "2026-12-09T12:01:00.000Z";
+  const conflict = await adminRequest(h, stale, "/api/v3/sync/production");
+  assert.equal(conflict.status, 409);
+  assert.equal((await conflict.json()).error, "production_revision_conflict");
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM cuvees_matieres_consommees WHERE cuvee_id=?").get(cuveeId).n, 0);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM mouvements_matieres WHERE source_id=?").get(cuveeId).n, 0);
+  assert.equal(h.database.prepare("SELECT _revision FROM cuvees WHERE cuvee_id=?").get(cuveeId)._revision, 2);
+});
+
 test("production bundles reject mismatched material, lot and cuvee movement relations before writes", async () => {
   const h = await saleHarness({ productionWriteEnabled: true });
   const materials = productionMaterialsBundle("BAD");

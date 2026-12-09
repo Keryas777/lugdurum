@@ -864,7 +864,7 @@ L'interface crée des bundles locaux `production.save` via `persistProductionBun
 
 ### Archivage de cuvée — lot .46b
 
-La liste V3 permet d'archiver une cuvée uniquement si elle porte une révision D1 positive et n'a pas d'opération locale en attente. L'opération `production.save` ne met à jour que la ligne `cuvees`, avec `expected_revision`, `statut=archivee`, `closed_at` et `updated_at`; elle ne recrée ni consommation ni mouvement de matière. Un brouillon non confirmé reste visible et indique que l'archivage attend sa confirmation D1. Cette action est conservée localement dans IndexedDB et aucun POST n'est envoyé tant que le synchroniseur de production et son gate restent fermés. Tests unitaires production V3 **9/9**; deux cas navigateur ciblés sont ajoutés, sans résultat local car les exécutables Playwright ne sont pas installés dans l'environnement.
+La liste V3 permet d'archiver une cuvée uniquement si elle porte une révision D1 positive et n'a pas d'opération locale en attente. L'opération `production.save` ne met à jour que la ligne `cuvees`, avec `expected_revision`, `statut=archivee`, `closed_at` et `updated_at`; elle ne recrée ni consommation ni mouvement de matière. Un brouillon non confirmé reste visible et indique que l'archivage attend sa confirmation D1. Cette action est conservée localement dans IndexedDB et aucun POST n'est envoyé tant que le synchroniseur de production et son gate restent fermés. Tests unitaires production V3 **9/9**; le routeur Worker est testé sur SQLite isolée : révision incrémentée, rejeu idempotent, conflit périmé, aucun mouvement; deux cas UI E2E ajoutés sans exécution locale faute de binaires Playwright.
 
 ### Benchmark synthétique des caches — lot .46c
 
