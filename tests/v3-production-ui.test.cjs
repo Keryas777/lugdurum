@@ -78,6 +78,15 @@ test('production V3 shell assets are precached and matched by the shared offline
   assert.match(sw, /V3_PRODUCTION_SHELL_PATHS/);
 });
 
+test('the event offline E2E tracks the production cache version defined by the service worker', () => {
+  const sw = fs.readFileSync(path.join(root, 'docs', 'sw.js'), 'utf8');
+  const e2e = fs.readFileSync(path.join(root, 'tests', 'e2e', 'v3-event-offline-shell.spec.cjs'), 'utf8');
+  const productionCacheName = sw.match(/const V3_PRODUCTION_CACHE_NAME = "([^"]+)";/)?.[1];
+  assert.ok(productionCacheName, 'le service worker doit nommer son cache production');
+  assert.equal(e2e.split(productionCacheName).length - 1, 2,
+    'le test doit contrôler le cache production actuel au premier chargement et après reload');
+});
+
 test('every V3 preview page has the same isolated API origin and backend guard', () => {
   const pages = [
     'production-dashboard-v3.html', 'recipes-v3.html', 'materials-v3.html', 'cuvees-v3.html'
