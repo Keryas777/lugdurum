@@ -8,6 +8,7 @@
 - Le contrôle ciblé de migration localStorage→IndexedDB passe désormais **38/38** localement : une source modifiée ou supprimée après snapshot conserve le premier snapshot; la source absente avant migration reste un état neutre; la réapparition de la source initiale permet la reprise. Ces contrôles ne suppriment jamais la donnée source.
 - Le workflow de publication contrôlera désormais cinq chemins statiques sur l’alias déployé et le domaine Pages racine; cela vérifie l’application Access principale et un hôte d’aperçu correspondant au wildcard avant de considérer le déploiement protégé.
 - Le CLI d’import vérifie maintenant que le statut de fin D1 correspond au même import/source/révision, contient un seul reçu pour chaque lot et un compte valide pour chaque table prévue. Tests ciblés locaux : import **12/12**, migration IndexedDB **38/38**, paquet Pages **1/1**; aucun appel d’écriture vers D1 distante.
+- Une procédure de sauvegarde D1 est documentée : Time Travel Free sur sept jours, export Wrangler vers un dossier local ignoré, répétition SQLite isolée et limites Billing/quota. Le vérificateur de dump synthétique passe **3/3** sans exposer de lignes métier. Aucune sauvegarde réelle ou restauration distante n’a été faite.
 
 ### Points de couverture restants
 

@@ -12,6 +12,7 @@
     "prepare:v3:import": "node ops/prepare-v3-import.cjs",
     "apply:v3:import": "node ops/apply-v3-import.cjs",
     "rollback:v3:import": "node ops/apply-v3-import.cjs --rollback",
+    "verify:v3:backup": "node ops/verify-v3-d1-backup.cjs",
     "generate:v3:schema": "node ops/generate-v3-schema.cjs"
   },
   "devDependencies": {
