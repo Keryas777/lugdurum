@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "test:e2e:home": "playwright test tests/e2e",
+    "benchmark:v3:storage": "playwright test tests/e2e/v3-storage-benchmark.spec.cjs --workers=1 --reporter=line",
     "test:v3:idb": "node --test tests/v3-storage.test.cjs",
     "test:v3:sync": "node --test tests/v3-sync.test.cjs",
     "test:v3:worker": "node --test tests/v3-worker.test.cjs",

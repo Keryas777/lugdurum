@@ -843,6 +843,8 @@ L'interface crée des bundles locaux `production.save` via `persistProductionBun
 
 Le lot .46b ajoute un archivage local des seules cuvées confirmées (`_server_revision >= 1`, sans état `pending`). La mise à jour conserve les données de coût et de recette, ajoute `statut=archivee`, `closed_at` et `updated_at`, et porte la révision serveur attendue. Elle n'ajoute pas de lignes de consommation ou de mouvement; aucun envoi Worker n'est déclenché. Les cuvées non confirmées restent en attente et ne peuvent pas être archivées par ce parcours.
 
+Le benchmark .46c compare, sur données synthétiques, le cache JSON localStorage historique avec les opérations IndexedDB du navigateur. Les mesures de lecture, recherche par clé et ajout sont séparées par moteur et fournissent p50/p95 en pièce jointe Playwright. Elles n'incluent ni API, Worker/D1, affichage UI ni matériel physique; elles ne constituent pas une preuve de performance de bout en bout.
+
 
 ## Service worker et cache des pages de production — .46a
 

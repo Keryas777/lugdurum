@@ -866,6 +866,10 @@ L'interface crée des bundles locaux `production.save` via `persistProductionBun
 
 La liste V3 permet d'archiver une cuvée uniquement si elle porte une révision D1 positive et n'a pas d'opération locale en attente. L'opération `production.save` ne met à jour que la ligne `cuvees`, avec `expected_revision`, `statut=archivee`, `closed_at` et `updated_at`; elle ne recrée ni consommation ni mouvement de matière. Un brouillon non confirmé reste visible et indique que l'archivage attend sa confirmation D1. Cette action est conservée localement dans IndexedDB et aucun POST n'est envoyé tant que le synchroniseur de production et son gate restent fermés. Tests unitaires production V3 **9/9**; deux cas navigateur ciblés sont ajoutés, sans résultat local car les exécutables Playwright ne sont pas installés dans l'environnement.
 
+### Benchmark synthétique des caches — lot .46c
+
+`tests/e2e/v3-storage-benchmark.spec.cjs` mesure dans les vrais moteurs Playwright (WebKit mobile, Chromium mobile et Chromium desktop) trois opérations comparables sur 500 transactions synthétiques de 20 tours : lecture complète, recherche de la dernière clé et ajout d'une ligne. La V2 utilise le cache JSON `lugdurum_transactions_backup` dans localStorage; la V3 utilise les méthodes IndexedDB actuelles. Chaque projet attache un JSON avec p50/p95, moteur, taille sérialisée et confirmation de parité du jeu synthétique. Le test ne contacte ni Worker ni D1 et n'impose pas de seuil de vitesse. Il s'agit d'un microbenchmark de cache, pas d'une mesure de parcours complet ni d'un appareil iPhone physique; aucun gain ne sera annoncé avant l'obtention et l'examen des artefacts CI. Commande : `npm run benchmark:v3:storage`.
+
 
 ## Service worker et cache des pages de production — .46a
 
