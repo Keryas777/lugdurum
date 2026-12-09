@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#a88f68" />
+    <title>Lugdurum — Dashboard V3</title>
+    <script src="./lugdurum-v3-preprod-host.js?v=1"></script>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
+    <link rel="stylesheet" href="./style.css?v=25" />
+    <link rel="stylesheet" href="./dashboard.css?v=3" />
+    <link rel="stylesheet" href="./dashboard-v3.css?v=2" />
+    <script>
+      (() => {
+        const localHosts = new Set(["localhost", "127.0.0.1"]);
+        const params = new URLSearchParams(location.search);
+        if ((window.LugdurumV3PreprodHost === true || localHosts.has(String(location.hostname || "").toLowerCase())) && params.get("backend") === "v3") {
+          document.documentElement.classList.add("v3-dashboard-preview");
+          window.LugdurumV3Config = {
+            environment: "development",
+            apiBaseUrl: "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev",
+            modules: { dashboard: "v3" }
+          };
+        }
+      })();
+    </script>
+    <script src="./lugdurum-storage-v3.js?v=2" defer></script>
+    <script src="./lugdurum-v3-auth.js?v=1" defer></script>
+    <script src="./dashboard-v3.js?v=3" defer></script>
+    <script src="./pwa.js?v=10" defer></script>
+  </head>
+  <body class="page-dashboard">
+    <div class="appShell dashboardShell">
+      <header class="topbar dashboardTopbar">
+        <a class="backBtn" href="./index.html?backend=v3" aria-label="Retour à l’accueil V3">←</a>
+        <div class="brandBlock">
+          <div class="brandHeader">
+            <img class="brandLogo" src="./assets/icons/icon-180.png" alt="" />
+            <div class="brandText">
+              <p class="brandName">LUGDURUM</p>
+              <h1>Dashboard V3</h1>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="dashboardLayout">
+        <section id="v3AuthPanel" class="dashboardPanel v3DashboardAuth" aria-labelledby="v3AuthTitle" hidden>
+          <p class="sectionKicker">Préproduction isolée</p>
+          <h2 id="v3AuthTitle">Connexion administrateur</h2>
+          <p class="v3DashboardIntro">Saisis l’identifiant et la clé d’accès de préproduction. La clé reste en mémoire le temps de cette page et n’est pas enregistrée.</p>
+          <form id="v3AuthForm" class="v3AuthForm">
+            <label for="v3AuthUserId">Identifiant utilisateur
+              <input id="v3AuthUserId" name="user_id" autocomplete="username" required maxlength="128" />
+            </label>
+            <label for="v3AuthAccessKey">Clé d’accès
+              <input id="v3AuthAccessKey" name="access_key" type="password" autocomplete="current-password" required minlength="43" maxlength="43" />
+            </label>
+            <button id="v3AuthSubmit" type="submit">Se connecter</button>
+          </form>
+          <button id="v3AuthOffline" class="v3AuthLogout" type="button" hidden>Reprendre le cache hors ligne</button>
+          <p id="v3AuthSession" class="v3AuthSession" hidden></p>
+          <button id="v3AuthLogout" class="v3AuthLogout" type="button" hidden>Fermer la session</button>
+          <p id="v3AuthStatus" class="v3AuthStatus" role="status"></p>
+        </section>
+
+        <p id="v3DashboardOutsideStatus" class="dashboardStatus" role="status">La prévisualisation V3 est disponible en local ou sur l’hôte Pages V3 autorisé.</p>
+
+        <section id="v3DashboardContent" class="dashboardHero v3DashboardContent" hidden>
+          <div class="v3DashboardHeading">
+            <p class="sectionKicker">Chiffres &amp; stocks</p>
+            <h2>Résumé annuel</h2>
+            <p class="dashboardHeroText">Totaux calculés dans D1 pour l’année métier sélectionnée.</p>
+          </div>
+          <form id="v3DashboardYearForm" class="v3DashboardYearForm">
+            <label for="v3DashboardYear">Année</label>
+            <div class="v3DashboardYearControls">
+              <input id="v3DashboardYear" type="number" min="2000" max="2100" inputmode="numeric" required />
+              <button id="v3DashboardRefresh" type="submit">Actualiser</button>
+            </div>
+          </form>
+          <div id="v3DashboardMetrics" class="v3DashboardMetrics" aria-live="polite">
+            <article class="dashboardStatCard"><span>Chiffre d’affaires</span><strong id="v3DashboardRevenue">—</strong></article>
+            <article class="dashboardStatCard"><span>Frais</span><strong id="v3DashboardExpenses">—</strong></article>
+            <article class="dashboardStatCard"><span>Tickets</span><strong id="v3DashboardTickets">—</strong></article>
+            <article class="dashboardStatCard"><span>Frais enregistrés</span><strong id="v3DashboardFeeCount">—</strong></article>
+            <article class="dashboardStatCard"><span>Références produit</span><strong id="v3DashboardProducts">—</strong></article>
+            <article class="dashboardStatCard"><span>Missions de stock</span><strong id="v3DashboardStockMissions">—</strong></article>
+            <article class="dashboardStatCard"><span>Bouteilles préparées</span><strong id="v3DashboardPrepared">—</strong></article>
+            <article class="dashboardStatCard"><span>Journées clôturées</span><strong id="v3DashboardClosedDays">—</strong></article>
+          </div>
+          <section id="v3DashboardMonthlySection" class="v3DashboardDetailSection" hidden>
+            <h3>Évolution mensuelle</h3>
+            <div class="v3DashboardTableWrap">
+              <table class="v3DashboardTable">
+                <thead><tr><th>Mois</th><th>Chiffre d’affaires</th><th>Tickets</th><th>Frais</th></tr></thead>
+                <tbody id="v3DashboardMonths"></tbody>
+              </table>
+            </div>
+          </section>
+          <section id="v3DashboardProductsSection" class="v3DashboardDetailSection" hidden>
+            <h3>Produits vendus</h3>
+            <div class="v3DashboardTableWrap">
+              <table class="v3DashboardTable">
+                <thead><tr><th>Parfum</th><th>Format</th><th>Quantité</th></tr></thead>
+                <tbody id="v3DashboardProductRows"></tbody>
+              </table>
+            </div>
+          </section>
+          <section id="v3DashboardDaysSection" class="v3DashboardDetailSection" hidden>
+            <h3>Évènements et journées</h3>
+            <div class="v3DashboardTableWrap">
+              <table class="v3DashboardTable">
+                <thead><tr><th>Évènement</th><th>Journée</th><th>Chiffre d’affaires</th><th>Tickets</th><th>Frais</th></tr></thead>
+                <tbody id="v3DashboardDayRows"></tbody>
+              </table>
+            </div>
+          </section>
+          <p id="v3DashboardStatus" class="dashboardStatus" role="status"></p>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,108 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+
+const root = path.resolve(__dirname, "..");
+const output = path.join(root, "dist", "v3-preprod");
+
+test("le paquet Pages V3 est reproductible, autonome et sans données internes statiques", () => {
+  const build = spawnSync(process.execPath, [path.join(root, "ops/build-v3-pages.cjs")], {
+    cwd: root,
+    encoding: "utf8"
+  });
+  assert.equal(build.status, 0, build.stderr || build.stdout);
+  assert.match(build.stdout, /Paquet V3 préproduction construit/);
+  assert.ok(fs.existsSync(path.join(output, "index.html")));
+  assert.ok(fs.existsSync(path.join(output, "sw-v3-preprod.js")));
+
+  const generalPlaywrightConfig = fs.readFileSync(path.join(root, "playwright.config.cjs"), "utf8");
+  const packagePlaywrightConfig = fs.readFileSync(path.join(root, "playwright.v3-package.config.cjs"), "utf8");
+  const deployWorkflow = fs.readFileSync(path.join(root, ".github/workflows/v3-preprod-pages-deploy.yml"), "utf8");
+  assert.match(generalPlaywrightConfig, /testIgnore:\s*['"]v3-preprod-package\.spec\.cjs['"]/);
+  assert.match(packagePlaywrightConfig, /testMatch:\s*['"]v3-preprod-package\.spec\.cjs['"]/);
+  const workflowTriggers = deployWorkflow.match(/^on:\s*\n([\s\S]*?)^permissions:/m)?.[1] || "";
+  assert.match(workflowTriggers, /^\s+workflow_dispatch:\s*$/m, "le déploiement doit rester manuel");
+  assert.doesNotMatch(workflowTriggers, /^\s+(?:push|pull_request|schedule):/m,
+    "un évènement Git ne doit jamais déclencher le déploiement Pages");
+  assert.match(deployWorkflow, /if:\s*github\.ref\s*==\s*'refs\/heads\/work\/lugdurum-v3-indexeddb-d1'/);
+  assert.match(deployWorkflow, /CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_API_TOKEN\s*\}\}/);
+  assert.match(deployWorkflow, /environment:\s*\n\s+name:\s*lugdurum-v3-preprod/);
+  assert.match(deployWorkflow, /wrangler@4\.172\.1\s+pages deploy dist\/v3-preprod[\s\S]*?--project-name=lugdurum-v3-preprod[\s\S]*?--branch=v3-preprod/);
+  assert.doesNotMatch(deployWorkflow, /--branch(?:=|\s+)main\b/);
+  assert.match(deployWorkflow, /Vérifier le challenge Access anonyme/);
+  assert.match(deployWorkflow, /https:\/\/v3-preprod\.lugdurum-v3-preprod\.pages\.dev/);
+  assert.match(deployWorkflow, /https:\/\/lugdurum-v3-preprod\.pages\.dev/);
+
+  const allFiles = [];
+  const visit = (directory) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const absolute = path.join(directory, entry.name);
+      if (entry.isDirectory()) visit(absolute);
+      else allFiles.push(absolute);
+    }
+  };
+  visit(output);
+  const textFiles = allFiles.filter((file) => !/\.(?:png|webp|ico)$/i.test(file));
+  const text = textFiles.map((file) => fs.readFileSync(file, "utf8")).join("\n");
+
+  for (const forbidden of [
+    "U_JEROME", "U_ANTHONY", "U_WILL", "U_ANTHO",
+    "Anthony", "Antho", "William", "Jérôme", "Jay",
+    "noel-2026", "J_NOEL_2026"
+  ]) assert.equal(text.includes(forbidden), false, `Donnée interne statique détectée : ${forbidden}`);
+  assert.doesNotMatch(text, /\[(?:\s*15000\s*,\s*16000\s*,\s*17500|\s*15000\s*,\s*16000\s*,\s*17500)\]/);
+  assert.doesNotMatch(text, /(?:vendeur|utilisateur)[_-]?(?:id|nom|role|capabilit(?:y|ies))\s*[:=]\s*["'][^"']+["']/i);
+  assert.doesNotMatch(text, /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i, "Adresse e-mail embarquée dans le paquet V3");
+  assert.doesNotMatch(text, /(?:api[_-]?key|access[_-]?token|client[_-]?secret|auth[_-]?secret|password)\s*[:=]\s*["'][^"']{8,}["']/i,
+    "Identifiant ou secret codé en dur dans le paquet V3");
+  assert.doesNotMatch(text, /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
+    "Clé privée embarquée dans le paquet V3");
+  assert.doesNotMatch(text, /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
+    "Jeton JWT embarqué dans le paquet V3");
+
+  for (const page of ["index.html", ...allFiles.filter((file) => file.endsWith(".html")).map((file) => path.relative(output, file))]) {
+    const html = fs.readFileSync(path.join(output, page), "utf8");
+    assert.doesNotMatch(html, /(?:\.\/)?sw\.js\?/);
+  }
+  for (const name of ["index.html", "clients-v3.html", "cloture-v3.html", "dashboard-v3.html", "vente-rapide-v3.html"]) {
+    assert.ok(fs.existsSync(path.join(output, name)), `${name} absent du paquet`);
+  }
+  for (const pageFile of allFiles.filter((file) => file.endsWith(".html"))) {
+    const html = fs.readFileSync(pageFile, "utf8");
+    for (const [, reference] of html.matchAll(/(?:src|href)=["']([^"']+)["']/gi)) {
+      if (/^(?:https?:|data:|#|mailto:|tel:)/i.test(reference)) continue;
+      const localPath = reference.split(/[?#]/, 1)[0];
+      if (!localPath) continue;
+      assert.ok(fs.existsSync(path.join(output, localPath)), `${path.relative(output, pageFile)} référence un fichier absent : ${reference}`);
+    }
+  }
+  assert.equal(allFiles.some((file) => /(?:^|\/)(?:home\.js|inscriptions-evenements\.js|frais\.js|vente-rapide\.js)$/.test(file)), false);
+
+  const hashTree = () => Object.fromEntries(allFiles.map((file) => [
+    path.relative(output, file),
+    crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex")
+  ]).sort(([a], [b]) => a.localeCompare(b)));
+  const firstBuild = hashTree();
+  const secondBuild = spawnSync(process.execPath, [path.join(root, "ops/build-v3-pages.cjs")], {
+    cwd: root,
+    encoding: "utf8"
+  });
+  assert.equal(secondBuild.status, 0, secondBuild.stderr || secondBuild.stdout);
+  const filesAfterRebuild = [];
+  const visitAgain = (directory) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const absolute = path.join(directory, entry.name);
+      if (entry.isDirectory()) visitAgain(absolute);
+      else filesAfterRebuild.push(absolute);
+    }
+  };
+  visitAgain(output);
+  const secondHashTree = Object.fromEntries(filesAfterRebuild.map((file) => [
+    path.relative(output, file),
+    crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex")
+  ]).sort(([a], [b]) => a.localeCompare(b)));
+  assert.deepEqual(secondHashTree, firstBuild, "deux constructions produisent des octets différents");
+});

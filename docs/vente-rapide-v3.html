@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#a88f68" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Lugdurum" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
+    <title>Lugdurum — Vente rapide V3</title>
+    <script src="./lugdurum-v3-preprod-host.js?v=1"></script>
+    <link rel="stylesheet" href="./style.css?v=25" />
+    <link rel="stylesheet" href="./vente-rapide-v3.css?v=2" />
+    <script>
+      (() => {
+        const hosts = new Set(["localhost", "127.0.0.1"]);
+        if ((window.LugdurumV3PreprodHost === true || hosts.has(String(location.hostname || "").toLowerCase())) && new URLSearchParams(location.search).get("backend") === "v3") {
+          window.LugdurumV3Config = {
+            environment: "development",
+            apiBaseUrl: "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev",
+            modules: { quickSale: "v3", quickSaleSync: "v3" }
+          };
+        }
+      })();
+    </script>
+    <script src="./lugdurum-storage-v3.js?v=2" defer></script>
+    <script src="./lugdurum-sync-v3.js?v=1" defer></script>
+    <script src="./lugdurum-v3-auth.js?v=2" defer></script>
+    <script src="./lugdurum-api.js?v=31" defer></script>
+    <script src="./vente-rapide-v3.js?v=2" defer></script>
+    <script src="./pwa.js?v=9" defer></script>
+  </head>
+  <body class="page-v3-quick-sale">
+    <div class="v3SaleShell">
+      <header class="v3SaleHeader">
+        <a class="v3SaleBack" href="./index.html?backend=v3" aria-label="Retour à l’accueil V3">←</a>
+        <div>
+          <p class="sectionKicker">Préproduction locale</p>
+          <h1>Vente rapide V3</h1>
+        </div>
+        <img src="./assets/icons/icon-180.png" alt="" width="44" height="44" />
+      </header>
+
+      <section id="v3AuthPanel" class="v3SalePanel v3AuthPanel" aria-labelledby="v3AuthTitle" hidden>
+        <div class="v3SaleSectionHeading">
+          <p class="sectionKicker">Session temporaire</p>
+          <h2 id="v3AuthTitle">Connexion V3</h2>
+        </div>
+        <p class="v3AuthIntro">Cette page lit le Worker et D1 de développement. La clé est effacée après la connexion; la session reste en mémoire dans cet onglet.</p>
+        <form id="v3AuthForm" class="v3AuthForm">
+          <label class="v3SaleField"><span>Identifiant utilisateur</span><input id="v3AuthUserId" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required /></label>
+          <label class="v3SaleField"><span>Clé d’accès</span><input id="v3AuthAccessKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" pattern="(?:[A-Za-z0-9_]|-){43}" required /></label>
+          <button id="v3AuthSubmit" class="v3SaleButton primary" type="submit">Se connecter</button>
+        </form>
+        <button id="v3AuthOffline" class="v3SaleButton ghost" type="button" hidden>Reprendre le cache hors ligne</button>
+        <p id="v3AuthSession" class="v3AuthSession" hidden></p>
+        <button id="v3AuthLogout" class="v3SaleButton ghost" type="button" hidden>Se déconnecter</button>
+        <p id="v3AuthStatus" class="v3AuthStatus" role="status" aria-live="polite"></p>
+      </section>
+
+      <main id="v3QuickSaleApp" class="v3QuickSaleApp" hidden>
+        <p class="v3SaleNotice"><strong>Préproduction V3 locale.</strong> La vente est d’abord conservée atomiquement dans IndexedDB. Le stock affiché est indicatif; le Worker le contrôle avant toute confirmation serveur. La synchronisation vers D1 n’est tentée qu’avec <code>sync=v3</code>. La CB externe et le paiement mixte enregistrent seulement un paiement déjà encaissé; aucun terminal ne s’ouvre. SumUp reste désactivé.</p>
+        <button id="v3SaleLogout" class="v3SaleButton ghost v3SaleLogout" type="button">Fermer la session V3</button>
+        <section class="v3SalePanel v3SaleContext" aria-labelledby="v3SaleContextTitle">
+          <div>
+            <p class="sectionKicker">Contexte chargé depuis le Worker</p>
+            <h2 id="v3SaleContextTitle">Journée de vente</h2>
+            <p id="v3SaleContextMeta" class="v3SaleMuted">Connexion requise.</p>
+          </div>
+          <button id="v3SaleRefresh" class="v3SaleButton ghost" type="button">Actualiser</button>
+        </section>
+
+        <section class="v3SalePanel" aria-labelledby="v3CatalogTitle">
+          <div class="v3SaleSectionHeading">
+            <p class="sectionKicker">Catalogue D1</p>
+            <h2 id="v3CatalogTitle">Ajouter des produits</h2>
+          </div>
+          <div class="v3SaleFormatTabs" role="group" aria-label="Format des bouteilles">
+            <button type="button" data-format="50" aria-pressed="true">50 cL</button>
+            <button type="button" data-format="20" aria-pressed="false">20 cL</button>
+          </div>
+          <div id="v3ProductModeTabs" class="v3SaleFormatTabs v3ProductModeTabs" role="group" aria-label="Type de vente 20 cL" hidden>
+            <button type="button" data-product-mode="unit" aria-pressed="true">Bouteilles à l’unité</button>
+            <button type="button" data-product-mode="box" aria-pressed="false">Composer un coffret</button>
+          </div>
+          <div id="v3BoxSizeTabs" class="v3SaleFormatTabs v3BoxSizeTabs" role="group" aria-label="Taille du coffret" hidden>
+            <button type="button" data-box-size="3" aria-pressed="true">Coffret 3 ×20 cL</button>
+            <button type="button" data-box-size="6" aria-pressed="false">Coffret 6 ×20 cL</button>
+          </div>
+          <div id="v3ProductGrid" class="v3ProductGrid" aria-live="polite">
+            <p class="v3SaleMuted">Connecte-toi pour charger le catalogue.</p>
+          </div>
+          <div id="v3BoxComposer" class="v3BoxComposer" hidden>
+            <p id="v3BoxProgress" class="v3BoxProgress">Composition : 0 bouteille</p>
+            <p id="v3BoxOfferInfo" class="v3SaleMuted"></p>
+            <div id="v3BoxDraft" class="v3BoxDraft" aria-live="polite"></div>
+            <p id="v3BoxPrice" class="v3BoxPrice" aria-live="polite">Choisis les bouteilles du coffret.</p>
+            <button id="v3AddBox" class="v3SaleButton primary" type="button" disabled>Ajouter le coffret au panier</button>
+          </div>
+        </section>
+
+        <section class="v3SalePanel" aria-labelledby="v3CartTitle">
+          <div class="v3SaleSectionHeading">
+            <p class="sectionKicker">Panier local</p>
+            <h2 id="v3CartTitle">Simulation locale</h2>
+          </div>
+          <div id="v3CartLines" class="v3CartLines"><p class="v3SaleMuted">Aucun produit ajouté.</p></div>
+          <div class="v3SaleTotal"><span>Sous-total catalogue</span><strong id="v3GrossTotal">0,00 €</strong></div>
+          <label class="v3SaleField v3DiscountField">
+            <span>Remise globale (€)</span>
+            <input id="v3SaleDiscount" type="text" inputmode="decimal" autocomplete="off" value="0" />
+          </label>
+          <div class="v3SaleTotal"><span>À encaisser</span><strong id="v3CartTotal">0,00 €</strong></div>
+          <label class="v3SaleField v3PaymentField">
+            <span>Mode de paiement</span>
+            <select id="v3QuickSalePayment">
+              <option value="ESP">Espèces</option>
+              <option value="CHQ">Chèque</option>
+              <option value="CB_EXT">CB externe déjà encaissée</option>
+              <option value="MIXTE">Paiement mixte</option>
+              <option value="SUMUP">SumUp (préproduction simulée)</option>
+            </select>
+          </label>
+          <div id="v3MixedPaymentFields" class="v3MixedPaymentFields" hidden>
+            <p class="v3SaleMuted">Répartis exactement le total entre au moins deux moyens.</p>
+            <label class="v3SaleField"><span>Espèces (€)</span><input id="v3MixedCash" data-v3-payment-input type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" /></label>
+            <label class="v3SaleField"><span>Chèque (€)</span><input id="v3MixedCheque" data-v3-payment-input type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" /></label>
+            <label class="v3SaleField"><span>CB (€)</span><input id="v3MixedCard" data-v3-payment-input type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" /></label>
+            <label id="v3MixedSumupField" class="v3ExternalPaymentField"><input id="v3MixedSumup" data-v3-payment-input type="checkbox" /><span>Faire vérifier la part CB par SumUp (préproduction simulée).</span></label>
+          </div>
+          <label id="v3ExternalPaymentField" class="v3ExternalPaymentField" hidden>
+            <input id="v3ExternalPaymentConfirmed" data-v3-payment-input type="checkbox" />
+            <span>Je confirme que la CB est déjà encaissée sur un terminal externe.</span>
+          </label>
+          <p id="v3PaymentSummary" class="v3PaymentSummary" aria-live="polite">Ajoute des produits pour afficher la répartition.</p>
+          <p id="v3PaymentError" class="v3PaymentError" role="alert" hidden></p>
+          <div id="v3SumupPanel" class="v3SumupPanel" hidden aria-label="Paiement SumUp simulé">
+            <p class="v3SaleMuted">Préproduction uniquement : les appels Worker sont simulés dans les tests. Aucun terminal ne s’ouvre et aucun paiement réel n’est lancé.</p>
+            <p id="v3SumupStatus" class="v3SumupStatus" role="status" aria-live="polite">La tentative SumUp sera conservée dans IndexedDB avant son enregistrement Worker.</p>
+            <button id="v3SumupStart" class="v3SaleButton ghost" type="button">Créer la tentative V3 (sans terminal)</button>
+            <button id="v3SumupReturn" class="v3SaleButton ghost" type="button" hidden>Simuler le retour et vérifier</button>
+            <label id="v3SumupRefundField" class="v3ExternalPaymentField" hidden><input id="v3SumupRefundConfirmed" data-v3-payment-input type="checkbox" /><span>Je confirme avoir rendu au client les espèces et/ou le chèque déjà encaissés.</span></label>
+            <button id="v3SumupCancel" class="v3SaleButton ghost" type="button" hidden disabled>Confirmer le remboursement et annuler</button>
+            <button id="v3SumupCancelRetry" class="v3SaleButton ghost" type="button" hidden>Réessayer l’envoi du journal</button>
+            <p id="v3SumupCancelStatus" class="v3SumupStatus" role="status" aria-live="polite"></p>
+          </div>
+          <p class="v3SaleMuted">Une bouteille 20 cL peut être offerte depuis le panier; elle reste décomptée du stock. La remise globale est saisie avant encaissement. La CB externe et les paiements mixtes consignent seulement un moyen déjà encaissé; SumUp suit un parcours de préproduction simulé, sans ouverture de terminal.</p>
+          <button id="v3SaveSale" class="v3SaleButton primary v3SaveSale" type="button" disabled>Enregistrer la vente localement</button>
+          <p id="v3SaleStatus" class="v3SaleStatus" role="status" aria-live="polite">Aucune vente locale enregistrée.</p>
+        </section>
+
+        <section class="v3SalePanel v3QueuePanel" aria-labelledby="v3QueueTitle">
+          <div class="v3SaleSectionHeading">
+            <p class="sectionKicker">Stockage local</p>
+            <h2 id="v3QueueTitle">File de ventes V3</h2>
+          </div>
+          <p id="v3PendingSaleCount" class="v3QueueCount">Aucune vente locale en attente de synchronisation.</p>
+          <p id="v3PendingSaleSyncStatus" class="v3SaleStatus" role="status" aria-live="polite">La synchronisation n’est pas activée dans cette vue.</p>
+          <button id="v3SaleSyncButton" class="v3SaleButton ghost" type="button" hidden disabled>Synchroniser les ventes en attente</button>
+          <button id="v3SaleSyncRetry" class="v3SaleButton ghost" type="button" hidden>Réessayer après réouverture du Worker</button>
+          <p class="v3SaleMuted">Les ventes restent dans IndexedDB jusqu’à confirmation du Worker. Elles ne sont pas reprises par l’application V2.</p>
+        </section>
+
+        <p id="v3LocalOnlyError" class="v3SaleStatus error" hidden>La prévisualisation V3 est disponible en local ou sur l’hôte Pages V3 autorisé.</p>
+      </main>
+    </div>
+  </body>
+</html>

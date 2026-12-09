@@ -14,7 +14,8 @@
     - Garde window.LugdurumDataState comme point d’entrée global.
   */
 
-  const PWA_VERSION = "v17-write-feedback";
+  const PWA_VERSION = "v27-v3-pro-documents-preview";
+  const V3_CACHE_PREFIXES = ["lugdurum-cache-v3-closure-", "lugdurum-cache-v3-clients-", "lugdurum-cache-v3-pro-orders-", "lugdurum-cache-v3-stock-prep-", "lugdurum-cache-v3-production-", "lugdurum-cache-v3-events-", "lugdurum-cache-v3-sales-", "lugdurum-cache-v3-fees-", "lugdurum-cache-v3-dashboard-", "lugdurum-cache-v3-home-"];
   const SW_URL = `./sw.js?v=${encodeURIComponent(PWA_VERSION)}`;
 
   const VERSION_STORAGE_KEY = "lugdurum_pwa_version";
@@ -410,7 +411,10 @@
 
       await Promise.all(
         cacheNames
-          .filter(isLugdurumPwaCache)
+          .filter((cacheName) =>
+            isLugdurumPwaCache(cacheName) &&
+            !V3_CACHE_PREFIXES.some((prefix) => cacheName.startsWith(prefix))
+          )
           .map((cacheName) => caches.delete(cacheName))
       );
     } catch (error) {

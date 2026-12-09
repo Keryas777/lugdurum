@@ -324,10 +324,14 @@
     protectedMissionIds = []
   } = {}) => {
     if (![movements, stockMissions, days].every(Array.isArray)) return null;
-    let pending;
-    try { pending = getPendingMovementContext(window.LugdurumAPI); }
-    catch { return null; }
-    if (!pending) return null;
+    const hasExplicitPendingContext =
+      pendingMovementIds instanceof Set && pendingTransactionIds instanceof Set;
+    let pending = { movementIds: new Set(), transactionIds: new Set(), stockMissionIds: new Set() };
+    if (!hasExplicitPendingContext) {
+      try { pending = getPendingMovementContext(window.LugdurumAPI); }
+      catch { return null; }
+      if (!pending) return null;
+    }
     const pendingMovementSet = pendingMovementIds instanceof Set ? pendingMovementIds : pending.movementIds;
     const pendingTransactionSet = pendingTransactionIds instanceof Set ? pendingTransactionIds : pending.transactionIds;
     const protectedMissions = new Set([

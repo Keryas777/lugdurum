@@ -104,7 +104,8 @@
     journees: [],
     isLoading: false,
     isSaving: false,
-    usingCache: false
+    usingCache: false,
+    lastV3WritePending: false
   };
 
   const els = {
@@ -144,6 +145,7 @@
     resetFormBtn: document.getElementById("resetFormBtn"),
     saveInscriptionBtn: document.getElementById("saveInscriptionBtn"),
     formStatus: document.getElementById("formStatus"),
+    v3StockNextAction: document.getElementById("v3StockNextAction"),
 
     searchInput: document.getElementById("searchInput"),
     inscriptionsList: document.getElementById("inscriptionsList"),
@@ -168,6 +170,18 @@
   const api = () => window.LugdurumAPI || null;
 
   const hasApi = () => Boolean(api());
+
+  const isV3EventTrackingEnabled = () =>
+    window.LugdurumV3Config?.environment === "development" &&
+    window.LugdurumV3Config?.modules?.eventTracking === "v3";
+
+  const getV3EventPlanStorage = () => {
+    const storageApi = window.LugdurumStorageV3;
+    if (!storageApi || typeof storageApi.create !== "function") {
+      throw new Error("IndexedDB V3 indisponible sur cette page.");
+    }
+    return storageApi.create();
+  };
 
   const escapeHtml = (value) =>
     String(value ?? "")
@@ -560,6 +574,23 @@
     }
   };
 
+  const hideV3StockNextAction = () => {
+    if (!els.v3StockNextAction) return;
+    els.v3StockNextAction.hidden = true;
+    els.v3StockNextAction.removeAttribute("href");
+  };
+
+  const showV3StockNextAction = (eventMissionId) => {
+    const id = String(eventMissionId || "").trim();
+    if (!isV3EventTrackingEnabled() || !id || !els.v3StockNextAction) {
+      hideV3StockNextAction();
+      return;
+    }
+    const params = new URLSearchParams({ backend: "v3", event_mission_id: id });
+    els.v3StockNextAction.href = "./preparation-stock-v3.html?" + params.toString();
+    els.v3StockNextAction.hidden = false;
+  };
+
   const setSaving = (isSaving) => {
     state.isSaving = isSaving;
 
@@ -579,9 +610,31 @@
   };
 
   const cacheAll = () => {
+    if (isV3EventTrackingEnabled()) return;
     writeJson(STORAGE_KEYS.inscriptions, state.inscriptions);
     writeJson(STORAGE_KEYS.missions, state.missions);
     writeJson(STORAGE_KEYS.journees, state.journees);
+  };
+
+  const readV3EventPlanCache = async ({ seedLegacy = true } = {}) => {
+    const storage = getV3EventPlanStorage();
+    const stores = ["inscriptions_evenements", "missions_vente", "journees_vente"];
+    const keys = [STORAGE_KEYS.inscriptions, STORAGE_KEYS.missions, STORAGE_KEYS.journees];
+    let rows = await Promise.all(stores.map((store) => storage.getAll(store, { limit: 5000 })));
+    if (seedLegacy) {
+      const seed = {};
+      rows.forEach((current, index) => {
+        const legacy = readJson(keys[index], []);
+        if (current.length === 0 && Array.isArray(legacy) && legacy.length > 0) {
+          seed[stores[index]] = legacy;
+        }
+      });
+      if (Object.keys(seed).length > 0) {
+        await storage.putEntities(seed, { preserveExisting: true, syncState: "legacy" });
+        rows = await Promise.all(stores.map((store) => storage.getAll(store, { limit: 5000 })));
+      }
+    }
+    return { storage, inscriptions: rows[0], missions: rows[1], journees: rows[2] };
   };
 
   const loadFromCache = () => {
@@ -853,11 +906,19 @@
   };
 
   const saveInscriptionOnly = async (inscription) => {
-    if (hasApi() && typeof api().saveInscriptionEvenement === "function") {
-      await api().saveInscriptionEvenement(inscription);
+    let result;
+    if (isV3EventTrackingEnabled()) {
+      if (!hasApi() || typeof api().saveInscriptionEventBundle !== "function") {
+        throw new Error("La façade V3 des inscriptions n’est pas chargée.");
+      }
+      result = await api().saveInscriptionEventBundle({ inscription, event: null, journees: [] }, { backend: "v3" });
+      state.lastV3WritePending = result?.sync?.ok !== true;
+    } else if (hasApi() && typeof api().saveInscriptionEvenement === "function") {
+      result = await api().saveInscriptionEvenement(inscription);
     }
 
     upsertLocal("inscriptions", "inscription_id", inscription);
+    return result;
   };
 
   const saveMissionOnly = async (mission) => {
@@ -879,6 +940,23 @@
   };
 
   const saveInscriptionMissionBundle = async ({ inscription, mission, journees = [] }) => {
+    if (isV3EventTrackingEnabled()) {
+      if (!hasApi() || typeof api().saveInscriptionEventBundle !== "function") {
+        throw new Error("La façade V3 des plans évènement n’est pas chargée.");
+      }
+      const result = await api().saveInscriptionEventBundle({
+        inscription,
+        event: mission,
+        mission,
+        journees
+      }, { backend: "v3" });
+      state.lastV3WritePending = result?.sync?.ok !== true;
+      upsertLocal("inscriptions", "inscription_id", inscription);
+      upsertLocal("missions", "mission_id", mission);
+      if (journees.length > 0) upsertManyLocal("journees", "journee_id", journees);
+      return result;
+    }
+
     if (
       hasApi() &&
       typeof api().saveInscriptionEventBundle === "function"
@@ -1116,7 +1194,9 @@
     setStatus("Annulation en cours...");
 
     try {
-      if (
+      if (isV3EventTrackingEnabled()) {
+        await saveInscriptionOnly(cancelled);
+      } else if (
         hasApi() &&
         typeof api().cancelInscriptionEvenement === "function"
       ) {
@@ -1128,7 +1208,12 @@
       upsertLocal("inscriptions", "inscription_id", cancelled);
 
       renderAll();
-      setStatus("Inscription annulée.", "isSuccess");
+      setStatus(
+        state.lastV3WritePending
+          ? "Annulation enregistrée dans IndexedDB, en attente de synchronisation V3."
+          : "Inscription annulée.",
+        state.lastV3WritePending ? "isPending" : "isSuccess"
+      );
     } catch (error) {
       setStatus(`Erreur annulation : ${error.message}`, "isError");
     } finally {
@@ -1136,9 +1221,9 @@
     }
   };
 
-  const createEventFromInscription = async (inscriptionId) => {
+  const createEventFromInscription = async (inscriptionId, options = {}) => {
     const items = getInscriptions();
-    const inscription = items.find((item) => item.inscription_id === inscriptionId);
+    const inscription = options.inscriptionOverride || items.find((item) => item.inscription_id === inscriptionId);
 
     if (!inscription) return null;
 
@@ -1149,6 +1234,11 @@
 
     if (getMissionIdFromInscription(inscription)) {
       const missionId = getMissionIdFromInscription(inscription);
+      if (isV3EventTrackingEnabled()) {
+        showV3StockNextAction(missionId);
+        setStatus("L’évènement existe déjà. La prochaine étape est de préparer son stock.", "isSuccess");
+        return { created: false, missionId };
+      }
       setStatus("Un évènement existe déjà pour cette inscription. Redirection vers la mission de stock…", "isSuccess");
 
       window.setTimeout(() => {
@@ -1204,6 +1294,17 @@
       });
 
       renderAll();
+
+      if (isV3EventTrackingEnabled()) {
+        showV3StockNextAction(missionId);
+        setStatus(
+          state.lastV3WritePending
+            ? "Évènement et journées enregistrés dans IndexedDB, en attente de synchronisation. Tu peux préparer le stock maintenant."
+            : "Évènement et journées enregistrés. Tu peux préparer le stock maintenant.",
+          state.lastV3WritePending ? "isPending" : "isSuccess"
+        );
+        return { created: true, missionId, journees, local: true, pending: state.lastV3WritePending };
+      }
 
       setStatus(
         dates.length > 1
@@ -1658,6 +1759,32 @@
     const cachedJournees = readJson(STORAGE_KEYS.journees, []);
 
     try {
+      if (isV3EventTrackingEnabled()) {
+        const local = await readV3EventPlanCache();
+        state.inscriptions = local.inscriptions;
+        state.missions = local.missions;
+        state.journees = local.journees;
+        state.usingCache = true;
+
+        try {
+          if (!hasApi() || typeof api().getEventPlanDataV3 !== "function") {
+            throw new Error("La lecture V3 des plans évènement n’est pas chargée.");
+          }
+          const remote = await api().getEventPlanDataV3({ storage: local.storage });
+          state.inscriptions = remote.inscriptions;
+          state.missions = remote.missions;
+          state.journees = remote.journees;
+          state.usingCache = false;
+          setStatus("");
+        } catch (error) {
+          setStatus(
+            `Données IndexedDB affichées. API V3 en attente d’authentification ou de réseau : ${error.message}`,
+            "isPending"
+          );
+        }
+        return;
+      }
+
       if (!hasApi()) {
         throw new Error("lugdurum-api.js n’est pas chargé.");
       }
@@ -1800,6 +1927,7 @@
     event.preventDefault();
 
     if (state.isSaving) return;
+    hideV3StockNextAction();
 
     const wasEditing = Boolean(els.inscriptionIdInput.value.trim());
     const inscription = buildInscriptionFromForm();
@@ -1813,6 +1941,12 @@
     setStatus(wasEditing ? "Enregistrement des modifications..." : "Enregistrement...");
 
     try {
+      if (isV3EventTrackingEnabled() && isAccepted && !alreadyHasEvent) {
+        setStatus("Création de l’évènement et de ses journées dans IndexedDB V3...");
+        await createEventFromInscription(inscription.inscription_id, { inscriptionOverride: inscription });
+        return;
+      }
+
       if (!wasEditing) {
         await saveInscriptionOnly(inscription);
         renderAll();
@@ -1824,7 +1958,12 @@
         }
 
         resetForm({ keepStatus: true });
-        setStatus("Inscription enregistrée.", "isSuccess");
+        setStatus(
+          state.lastV3WritePending
+            ? "Inscription enregistrée dans IndexedDB, en attente de synchronisation V3."
+            : "Inscription enregistrée.",
+          state.lastV3WritePending ? "isPending" : "isSuccess"
+        );
         return;
       }
 
@@ -1839,6 +1978,11 @@
 
       resetForm({ keepStatus: true });
 
+      if (isV3EventTrackingEnabled() && state.lastV3WritePending) {
+        setStatus("Modifications enregistrées dans IndexedDB, en attente de synchronisation V3.", "isPending");
+        return;
+      }
+
       const message = syncResult.message || "Modifications enregistrées.";
       const type = syncResult.status === "warning" ? "isError" : "isSuccess";
       setStatus(message, type);
@@ -1850,6 +1994,7 @@
   });
 
   els.resetFormBtn.addEventListener("click", () => {
+    hideV3StockNextAction();
     resetForm();
   });
 
@@ -1860,6 +2005,10 @@
   }
 
   setSelectedVendorIds([CURRENT_USER.user_id]);
+  window.addEventListener('lugdurum-v3-auth-change', (event) => {
+    if (!isV3EventTrackingEnabled()) return;
+    if (event.detail?.authenticated) loadData();
+  });
 
   loadFromCache();
   renderAll();

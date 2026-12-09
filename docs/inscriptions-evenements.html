@@ -17,12 +17,29 @@
     <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
 
     <title>Lugdurum — Inscriptions évènements</title>
+    <script src="./lugdurum-v3-preprod-host.js?v=1"></script>
 
     <link rel="stylesheet" href="./style.css?v=25" />
-    <link rel="stylesheet" href="./inscriptions-evenements.css?v=4" />
+    <link rel="stylesheet" href="./inscriptions-evenements.css?v=6" />
 
-    <script src="./lugdurum-api.js?v=30" defer></script>
-    <script src="./inscriptions-evenements.js?v=11" defer></script>
+    <script>
+      (() => {
+        const localHosts = new Set(["localhost", "127.0.0.1"]);
+        const params = new URLSearchParams(location.search);
+        if ((window.LugdurumV3PreprodHost === true || localHosts.has(String(location.hostname || "").toLowerCase())) && params.get("backend") === "v3") {
+          window.LugdurumV3Config = {
+            environment: "development",
+            apiBaseUrl: "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev",
+            modules: { eventTracking: "v3" }
+          };
+        }
+      })();
+    </script>
+    <script src="./lugdurum-storage-v3.js?v=1" defer></script>
+    <script src="./lugdurum-sync-v3.js?v=1" defer></script>
+    <script src="./lugdurum-v3-auth.js?v=2" defer></script>
+    <script src="./lugdurum-api.js?v=31" defer></script>
+    <script src="./inscriptions-evenements.js?v=13" defer></script>
     <script src="./pwa.js?v=9" defer></script>
   </head>
 
@@ -50,6 +67,30 @@
       </header>
 
       <main class="eventTrackingLayout">
+        <section id="v3AuthPanel" class="trackingPanel v3AuthPanel" aria-labelledby="v3AuthTitle" hidden>
+          <div class="sectionHeader compact">
+            <div>
+              <p class="sectionKicker">Préproduction locale</p>
+              <h2 id="v3AuthTitle">Connexion V3</h2>
+            </div>
+          </div>
+          <p class="v3AuthIntro">Cette prévisualisation utilise le Worker et D1 de développement. L’application n’enregistre pas la clé d’accès et efface le champ après chaque essai.</p>
+          <form id="v3AuthForm" class="v3AuthForm">
+            <label class="trackingField">
+              <span>Identifiant utilisateur</span>
+              <input id="v3AuthUserId" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required />
+            </label>
+            <label class="trackingField">
+              <span>Clé d’accès</span>
+              <input id="v3AuthAccessKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" pattern="[A-Za-z0-9_-]{43}" required />
+            </label>
+            <button id="v3AuthSubmit" class="trackingSmallBtn primary" type="submit">Se connecter</button>
+          </form>
+          <button id="v3AuthOffline" class="trackingSmallBtn" type="button" hidden>Reprendre le cache hors ligne</button>
+          <p id="v3AuthSession" class="v3AuthSession" hidden></p>
+          <button id="v3AuthLogout" class="trackingSmallBtn" type="button" hidden>Se déconnecter</button>
+          <p id="v3AuthStatus" class="v3AuthStatus" role="status" aria-live="polite"></p>
+        </section>
         <section class="trackingHero" aria-labelledby="trackingHeroTitle">
           <div>
             <p class="sectionKicker">Suivi administratif</p>
@@ -353,6 +394,9 @@
             </div>
 
             <p class="trackingStatus" id="formStatus" role="status"></p>
+            <a id="v3StockNextAction" class="btn btnPrimary" href="#" hidden>
+              Préparer le stock de cet évènement
+            </a>
           </form>
         </section>
 

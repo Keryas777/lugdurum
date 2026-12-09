@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#a88f68" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Lugdurum" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
+  <title>Production & recettes — Lugdurum V3</title>
+    <script src="./lugdurum-v3-preprod-host.js?v=1"></script>
+  <link rel="stylesheet" href="./style.css?v=25" />
+  <link rel="stylesheet" href="./vente-rapide-v3.css?v=2" />
+  <link rel="stylesheet" href="./clients-v3.css?v=1" />
+  <link rel="stylesheet" href="./production-v3.css?v=2" />
+  <script>
+    (() => {
+      if ((window.LugdurumV3PreprodHost === true || ['localhost', '127.0.0.1'].includes(String(location.hostname || '').toLowerCase())) &&
+          new URLSearchParams(location.search).get('backend') === 'v3') {
+        window.LugdurumV3Config = {
+          environment: 'development',
+          apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev',
+          modules: { production: 'v3' }
+        };
+      }
+    })();
+  </script>
+  <script>
+    (() => {
+      if (!window.LugdurumV3Config || !('serviceWorker' in navigator)) return;
+      let registrationPromise = null;
+      window.registerLugdurumV3ProductionServiceWorker = () => {
+        if (!registrationPromise) {
+          registrationPromise = navigator.serviceWorker.register('./sw.js?v=v22-v3-production-archive', {
+            updateViaCache: 'none'
+          }).catch(() => null);
+        }
+        return registrationPromise;
+      };
+    })();
+  </script>
+  <script src="./lugdurum-storage-v3.js?v=3" defer></script>
+  <script src="./lugdurum-v3-auth.js?v=2" defer></script>
+  <script src="./lugdurum-api.js?v=31" defer></script>
+  <script src="./lugdurum-sync-v3.js?v=3" defer></script>
+  <script src="./production-v3.js?v=2" defer></script>
+</head>
+<body class="page-v3-production">
+  <div class="v3SaleShell" data-v3-production-page="dashboard">
+    <header class="v3SaleHeader">
+      <a class="v3SaleBack" href="./index.html?backend=v3" aria-label="Retour à l’accueil">←</a>
+      <div><p class="sectionKicker">Administration · préproduction</p><h1>Production & recettes</h1></div>
+      <img src="./assets/icons/icon-180.png" alt="" width="44" height="44" />
+    </header>
+    <section id="v3AuthPanel" class="v3SalePanel v3AuthPanel" aria-labelledby="v3AuthTitle" hidden>
+      <div class="v3SaleSectionHeading"><p class="sectionKicker">Session temporaire</p><h2 id="v3AuthTitle">Connexion V3</h2></div>
+      <p class="v3AuthIntro">Connecte-toi avec un compte administrateur de préproduction. La clé est effacée après la connexion. Hors ligne, seul le profil déjà utilisé et le cache IndexedDB sont accessibles.</p>
+      <form id="v3AuthForm" class="v3AuthForm">
+        <label class="v3SaleField"><span>Identifiant utilisateur</span><input id="v3AuthUserId" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required /></label>
+        <label class="v3SaleField"><span>Clé d’accès</span><input id="v3AuthAccessKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" pattern="(?:[A-Za-z0-9_]|-){43}" required /></label>
+        <button id="v3AuthSubmit" class="v3SaleButton primary" type="submit">Se connecter</button>
+      </form>
+      <button id="v3AuthOffline" class="v3SaleButton ghost" type="button" hidden>Reprendre le cache hors ligne</button>
+      <p id="v3AuthSession" class="v3AuthSession" hidden></p>
+      <button id="v3AuthLogout" class="v3SaleButton ghost" type="button" hidden>Se déconnecter</button>
+      <p id="v3AuthStatus" class="v3AuthStatus" role="status" aria-live="polite"></p>
+    </section>
+    <section id="v3ProductionDenied" class="v3SalePanel" hidden>
+      <p class="sectionKicker">Accès restreint</p>
+      <h2>Compte administrateur requis</h2>
+      <p>Aucune donnée recette, cuvée ou matière n’est demandée au Worker avant le contrôle du rôle.</p>
+      <button id="v3ProductionDeniedLogout" class="v3SaleButton ghost" type="button">Changer de compte</button>
+    </section>
+    <section id="v3ProductionLocalError" class="v3SalePanel" hidden>
+      <h2>Prévisualisation V3 indisponible</h2>
+      <p>La prévisualisation V3 est disponible en local ou sur l’hôte Pages V3 autorisé.</p>
+    </section>
+    <main id="v3ProductionApp" class="v3pApp" hidden>
+      <div class="v3pToolbar">
+        <nav class="v3pNav" aria-label="Production V3">
+          <a href="./production-dashboard-v3.html?backend=v3">Vue d’ensemble</a>
+          <a href="./recipes-v3.html?backend=v3">Recettes</a>
+          <a href="./cuvees-v3.html?backend=v3">Cuvées</a>
+          <a href="./materials-v3.html?backend=v3">Matières</a>
+        </nav>
+        <p id="v3ProductionSource" class="v3pSource" role="status" aria-live="polite">Session requise.</p>
+        <button id="v3ProductionRefresh" class="v3SaleButton ghost" type="button">Actualiser</button>
+      </div>
+      <p id="v3ProductionStatus" class="v3pStatus" role="status" aria-live="polite"></p>
+      <section class="v3SalePanel">
+        <div class="v3SaleSectionHeading"><p class="sectionKicker">Production</p><h2>Vue d’ensemble</h2><p class="v3SaleMuted">Les données centrales viennent du Worker/D1; les brouillons V3 restent dans le stockage local du navigateur.</p></div>
+        <div id="v3ProductionStats" class="v3pStats"></div>
+        <p id="v3ProductionMode" class="v3pMode"></p>
+      </section>
+      <div class="v3pTwoCol">
+        <section class="v3SalePanel"><div class="v3SaleSectionHeading"><p class="sectionKicker">Historique récent</p><h2>Dernières cuvées</h2></div><div id="v3ProductionRecent" class="v3pList"></div></section>
+        <section class="v3SalePanel"><div class="v3SaleSectionHeading"><p class="sectionKicker">Référentiel</p><h2>Dernières recettes</h2></div><div id="v3ProductionRecipeRecent" class="v3pList"></div></section>
+      </div>
+      <section class="v3pNextActions">
+        <a class="v3SaleButton primary" href="./recipes-v3.html?backend=v3">Gérer les recettes</a>
+        <a class="v3SaleButton ghost" href="./cuvees-v3.html?backend=v3">Préparer une cuvée</a>
+        <a class="v3SaleButton ghost" href="./materials-v3.html?backend=v3">Voir les matières premières</a>
+      </section>
+    </main>
+    <footer class="v3pFooter">Préproduction V3 · brouillons dans IndexedDB · aucune écriture centrale tant que le Worker reste verrouillé.</footer>
+  </div>
+</body>
+</html>

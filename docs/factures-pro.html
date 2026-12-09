@@ -17,19 +17,56 @@
     <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
 
     <title>Lugdurum — Factures pro</title>
+    <script src="./lugdurum-v3-preprod-host.js?v=1"></script>
+
+    <script>
+      (() => {
+        if ((window.LugdurumV3PreprodHost === true || ['localhost', '127.0.0.1'].includes(String(location.hostname || '').toLowerCase())) &&
+            new URLSearchParams(location.search).get('backend') === 'v3') {
+          document.documentElement.dataset.lugdurumV3Preview = "true";
+          window.LugdurumV3Config = {
+            environment: 'development',
+            apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev',
+            modules: { proOrders: 'v3' }
+          };
+        }
+      })();
+    </script>
 
     <link rel="stylesheet" href="./style.css?v=25" />
-    <link rel="stylesheet" href="./factures-pro.css?v=1" />
+    <link rel="stylesheet" href="./factures-pro.css?v=3" />
+    <link rel="stylesheet" href="./vente-rapide-v3.css?v=2" />
 
-    <script src="./lugdurum-api.js?v=30" defer></script>
-    <script src="./factures-pro.js?v=1" defer></script>
-    <script src="./pwa.js?v=16" defer></script>
+    <script src="./lugdurum-api.js?v=32" defer></script>
+    <script src="./lugdurum-storage-v3.js?v=2" defer></script>
+    <script src="./lugdurum-v3-auth.js?v=2" defer></script>
+    <script src="./factures-pro.js?v=3" defer></script>
+    <script src="./pwa.js?v=17" defer></script>
   </head>
 
   <body class="page-factures-pro">
     <div class="appShell facturesShell">
+            <section id="v3AuthPanel" class="v3SalePanel v3AuthPanel" aria-labelledby="v3AuthTitle" hidden>
+        <div class="v3SaleSectionHeading"><p class="sectionKicker">Session temporaire</p><h2 id="v3AuthTitle">Connexion V3</h2></div>
+        <p class="v3AuthIntro">Connecte-toi avec un compte administrateur. La clé est effacée après connexion et le jeton reste en mémoire. Hors ligne, seul le profil déjà utilisé et le cache local sont accessibles.</p>
+        <form id="v3AuthForm" class="v3AuthForm">
+          <label class="v3SaleField"><span>Identifiant utilisateur</span><input id="v3AuthUserId" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required /></label>
+          <label class="v3SaleField"><span>Clé d’accès</span><input id="v3AuthAccessKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" pattern="(?:[A-Za-z0-9_]|-){43}" required /></label>
+          <button id="v3AuthSubmit" class="v3SaleButton primary" type="submit">Se connecter</button>
+        </form>
+        <button id="v3AuthOffline" class="v3SaleButton ghost" type="button" hidden>Reprendre le cache hors ligne</button>
+        <p id="v3AuthSession" class="v3AuthSession" hidden></p>
+        <button id="v3AuthLogout" class="v3SaleButton ghost" type="button" hidden>Se déconnecter</button>
+        <p id="v3AuthStatus" class="v3AuthStatus" role="status" aria-live="polite"></p>
+      </section>
+      <section id="v3FacturesAccessDenied" class="v3SalePanel" hidden>
+        <p class="sectionKicker">Accès restreint</p>
+        <h2>Compte administrateur requis</h2>
+        <p>Aucune donnée de facturation n’est demandée au Worker pour un compte vendeur.</p>
+        <button id="v3FacturesDeniedLogout" class="v3SaleButton ghost" type="button">Changer de compte</button>
+      </section>
       <header class="topbar facturesTopbar">
-        <a class="backBtn" href="./facturation-pro.html" aria-label="Retour à la facturation pro">←</a>
+        <a class="backBtn" id="facturesBackLink" href="./facturation-pro.html" aria-label="Retour à la facturation pro">←</a>
 
         <div class="brandBlock">
           <div class="brandHeader">
@@ -42,7 +79,8 @@
         </div>
       </header>
 
-      <main class="facturesLayout">
+      <main id="v3FacturesApp" class="facturesLayout">
+        <div id="v3FacturesList" class="v3FacturesList">
         <section class="facturesHero" aria-labelledby="facturesTitle">
           <div>
             <p class="sectionKicker">Historique pro</p>
@@ -119,6 +157,17 @@
           </div>
 
           <p class="facturesStatus" id="facturesStatus" role="status"></p>
+        </section>
+        </div>
+        <section id="v3InvoiceDetail" class="facturesPanel v3InvoiceDetail" aria-labelledby="v3InvoiceDetailTitle" hidden>
+          <div class="sectionHeader compact">
+            <div>
+              <p class="sectionKicker">Lecture seule · D1 / IndexedDB</p>
+              <h2 id="v3InvoiceDetailTitle">Détail de la facture</h2>
+            </div>
+            <button class="smallTextBtn" type="button" id="invoiceDetailBack">← Retour à la liste</button>
+          </div>
+          <div id="invoiceDetailContent"></div>
         </section>
       </main>
     </div>

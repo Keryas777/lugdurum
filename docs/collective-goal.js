@@ -3,10 +3,19 @@
   "use strict";
   const qs = selector => document.querySelector(selector);
   const api = () => window.LugdurumAPI || null;
+  const V3_COLLECTIVE_GOAL_PREVIEW = Boolean(
+    window.LugdurumV3Config?.environment === "development" &&
+    window.LugdurumV3Config?.modules?.collectiveGoal === "v3" &&
+    new URLSearchParams(window.location.search || "").get("backend") === "v3" &&
+    (window.LugdurumV3PreprodHost === true || ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase()))
+  );
   const getPendingWritesCount = () => {
     try { return Number(api()?.getPendingWritesCount?.()) || 0; }
     catch { return 0; }
   };
+  let pendingWritesCountFromSyncEvent = null;
+  const getCurrentPendingWritesCount = () =>
+    pendingWritesCountFromSyncEvent ?? getPendingWritesCount();
 
   const COLLECTIVE_GOAL = {
     id: "noel-2026",
@@ -23,6 +32,7 @@
   let highestCollectiveGoalMilestone = 0;
 
   const readCollectiveGoalCache = () => {
+    if (V3_COLLECTIVE_GOAL_PREVIEW) return null;
     try {
       const raw = localStorage.getItem(COLLECTIVE_GOAL.cacheKey);
       const value = raw ? JSON.parse(raw) : null;
@@ -50,7 +60,54 @@
     if (targets.some((target, index) => !Number.isFinite(target) || target <= 0 || (index > 0 && target <= targets[index - 1]))) return null;
     return targets;
   };
+  const getV3GoalCacheKey = (userId) =>
+    "v3:collective-goal:v1:" + encodeURIComponent(String(userId || "").trim());
+
+  const readV3GoalCache = async () => {
+    const userId = String(window.LugdurumV3Auth?.getSession?.()?.user?.user_id || "").trim();
+    const storageApi = window.LugdurumStorageV3;
+    if (!V3_COLLECTIVE_GOAL_PREVIEW || !userId || typeof storageApi?.create !== "function") return null;
+    try {
+      const entry = await storageApi.create().get("sync_meta", getV3GoalCacheKey(userId));
+      const value = entry?.value;
+      const savedAt = Date.parse(String(value?.cached_at || ""));
+      const payload = value?.payload;
+      if (String(value?.user_id || "") !== userId || !payload ||
+          !Number.isFinite(savedAt) || savedAt > Date.now() + 5 * 60 * 1000 ||
+          Date.now() - savedAt > 7 * 24 * 60 * 60 * 1000 ||
+          !Number.isFinite(Number(payload.amount))) return null;
+      return payload;
+    } catch { return null; }
+  };
+
+  const saveV3GoalCache = async (payload) => {
+    const userId = String(window.LugdurumV3Auth?.getSession?.()?.user?.user_id || "").trim();
+    const storageApi = window.LugdurumStorageV3;
+    if (!V3_COLLECTIVE_GOAL_PREVIEW || !userId || typeof storageApi?.create !== "function") return false;
+    const amount = Number(payload?.amount);
+    if (!Number.isFinite(amount)) return false;
+    const compactPayload = {
+      available: true,
+      goal_id: COLLECTIVE_GOAL.id,
+      amount,
+      contributions: normalizeCollectiveGoalContributions(payload.contributions),
+      daily_contributions: normalizeCollectiveGoalContributions(payload.daily_contributions),
+      daily_date: /^\d{4}-\d{2}-\d{2}$/.test(String(payload.daily_date || "")) ? String(payload.daily_date) : "",
+      updated_at: String(payload.updated_at || ""),
+      targets: normalizeCollectiveGoalTargets(payload.targets) || [...COLLECTIVE_GOAL.targets]
+    };
+    try {
+      await storageApi.create().putMeta(getV3GoalCacheKey(userId), {
+        user_id: userId,
+        cached_at: new Date().toISOString(),
+        payload: compactPayload
+      });
+      return true;
+    } catch { return false; }
+  };
+
   const saveCollectiveGoalCache = (amount, updatedAt, milestone, contributions, dailyContributions, dailyDate, targets) => {
+    if (V3_COLLECTIVE_GOAL_PREVIEW) return;
     try {
       localStorage.setItem(COLLECTIVE_GOAL.cacheKey, JSON.stringify({
         amount: Number(amount) || 0,
@@ -180,7 +237,7 @@
     remainingNode.textContent = complete
       ? "Félicitations ! Le dernier objectif est atteint 🎉"
       : `${collectiveGoalProgressFormat.format(activeTarget - safeAmount)} restants`;
-    syncNode.textContent = getPendingWritesCount() > 0
+    syncNode.textContent = getCurrentPendingWritesCount() > 0
       ? cached ? "Total précédent · ventes à synchroniser" : "Ventes en attente de synchronisation"
       : cached ? "Dernier total connu" : "";
 
@@ -222,12 +279,25 @@
 
     lastCollectiveGoalAmount = safeAmount;
     lastPayload = payload;
-    if (!cached) saveCollectiveGoalCache(safeAmount, payload.updated_at || "", highestCollectiveGoalMilestone,
-      contributions, payload.daily_contributions, payload.daily_date, targets);
+    if (!cached) {
+      if (V3_COLLECTIVE_GOAL_PREVIEW) void saveV3GoalCache(payload);
+      else saveCollectiveGoalCache(safeAmount, payload.updated_at || "", highestCollectiveGoalMilestone,
+        contributions, payload.daily_contributions, payload.daily_date, targets);
+    }
   };
 
   const refreshCollectiveGoal = async ({ force = false } = {}) => {
-    if (!initialized || document.visibilityState === "hidden" || !navigator.onLine || !canRefresh()) return;
+    if (!initialized || document.visibilityState === "hidden" || !canRefresh()) return;
+    const offlineSession = V3_COLLECTIVE_GOAL_PREVIEW &&
+      window.LugdurumV3Auth?.getSession?.()?.offline === true;
+    if (offlineSession || !navigator.onLine) {
+      if (V3_COLLECTIVE_GOAL_PREVIEW) {
+        const cached = await readV3GoalCache();
+        if (cached) renderCollectiveGoal(cached, { cached: true });
+        else renderCollectiveGoal(null);
+      }
+      return;
+    }
     if (collectiveGoalRequest) {
       if (force) collectiveGoalRefreshPending = true;
       return collectiveGoalRequest;
@@ -237,7 +307,10 @@
       return;
     }
 
-    collectiveGoalRequest = Promise.resolve().then(() => api().getCollectiveGoal({ goal_id: COLLECTIVE_GOAL.id }))
+    collectiveGoalRequest = Promise.resolve().then(() => api().getCollectiveGoal(
+      { goal_id: COLLECTIVE_GOAL.id },
+      V3_COLLECTIVE_GOAL_PREVIEW ? { backend: "v3" } : {}
+    ))
       .then((payload) => {
         const normalized = payload?.goal || payload?.data || payload;
         if (!normalized || normalized.available === false || normalized.amount == null || !Number.isFinite(Number(normalized.amount))) {
@@ -249,8 +322,10 @@
           cached: false
         });
       })
-      .catch(() => {
-        const cached = lastPayload || readCollectiveGoalCache();
+      .catch(async () => {
+        const cached = lastPayload || (V3_COLLECTIVE_GOAL_PREVIEW
+          ? await readV3GoalCache()
+          : readCollectiveGoalCache());
         if (cached) renderCollectiveGoal(cached, { cached: true });
         else renderCollectiveGoal(null);
       })
@@ -291,7 +366,10 @@
       // Reuse the production read-only seller endpoint; never show a partial total.
       const ids = Object.keys(sellers);
       const responses = await Promise.all(ids.map(async id => {
-        const response = await api().getCollectiveGoalSellerDetails({goal_id:COLLECTIVE_GOAL.id,seller_id:id});
+        const response = await api().getCollectiveGoalSellerDetails(
+          {goal_id:COLLECTIVE_GOAL.id,seller_id:id},
+          V3_COLLECTIVE_GOAL_PREVIEW ? { backend: "v3" } : {}
+        );
         const data = response?.data || response?.goal || response;
         const total = data?.periods?.total;
         if (data?.available === false || data?.seller_id !== id ||
@@ -343,6 +421,8 @@
       content.innerHTML = '<p class="saleDetailsSubtitleDate">'+escape(periodLabel)+'</p><p class="sellerGoalRevenueLabel">Chiffre d’affaires encaissé</p><div class="sellerGoalRevenue">'+money(amount)+'</div><div class="sellerGoalPayGrid"><div class="sellerGoalPayCard"><span>Carte bancaire</span><strong>'+money(model.card)+'</strong></div><div class="sellerGoalPayCard"><span>Espèces</span><strong>'+money(model.cash)+'</strong></div></div>'+(Number(model.other)>0?'<p>Autres moyens de paiement : '+money(model.other)+'</p>':'')+(amount===0?'<p class="saleDetailsNotice">Aucune vente enregistrée pour cette période.</p>':'')+parts;
     };
     const load = async () => {
+      if (V3_COLLECTIVE_GOAL_PREVIEW && (!canRefresh() ||
+          window.LugdurumV3Auth?.getSession?.()?.offline === true)) { payload = null; render(); return; }
       if (!navigator.onLine || !sellerId) { if (!payload) render(); return; }
       if (loading) { refreshQueued = true; return; }
       loading = true;
@@ -350,7 +430,10 @@
       try {
         const result = sellerId === collectiveId
           ? await loadCollective()
-          : await api().getCollectiveGoalSellerDetails({goal_id:COLLECTIVE_GOAL.id,seller_id:sellerId});
+          : await api().getCollectiveGoalSellerDetails(
+            {goal_id:COLLECTIVE_GOAL.id,seller_id:sellerId},
+            V3_COLLECTIVE_GOAL_PREVIEW ? { backend: "v3" } : {}
+          );
         const data = result?.data || result?.goal || result;
         if (seq !== requestSeq || overlay.hidden || data.seller_id !== sellerId) return;
         payload = data; render();
@@ -406,6 +489,22 @@
     if (typeof guard === "function") canRefresh = guard;
     window.addEventListener("offline", () => {
       if (lastPayload) renderCollectiveGoal(lastPayload, { cached: true });
+      else if (V3_COLLECTIVE_GOAL_PREVIEW && canRefresh()) {
+        void readV3GoalCache().then(cached => {
+          if (cached) renderCollectiveGoal(cached, { cached: true });
+        });
+      }
+    });
+    window.addEventListener("lugdurum:sync-status", event => {
+      const detail = event.detail || {};
+      const pendingCount = detail.pending_count == null ? NaN : Number(detail.pending_count);
+      pendingWritesCountFromSyncEvent = Number.isFinite(pendingCount)
+        ? Math.max(0, Math.trunc(pendingCount))
+        : null;
+      if (lastPayload) renderCollectiveGoal(lastPayload, { cached: !navigator.onLine });
+      if (detail.status === "synced" && (detail.synced_count > 0 || detail.last_synced_action)) {
+        refreshCollectiveGoal({ force: true });
+      }
     });
     const toggle = qs("#collectiveGoalToggle");
     const details = qs("#collectiveGoalDetails");

@@ -1,0 +1,61 @@
+.page-v3-clients { background: #f6f1e8; }
+.page-v3-clients .v3SaleShell { max-width: 1120px; }
+.page-v3-clients .v3SaleHeader h1 { font-size: clamp(1.2rem, 4vw, 1.65rem); }
+.v3ClientsApp { display: grid; gap: 14px; }
+.v3ClientsNotice { margin: 0; }
+.v3ClientsToolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.v3ClientsSource { flex: 1 1 13rem; margin: 0; color: #5d5344; font-size: .88rem; line-height: 1.4; }
+.v3ClientsListPanel, .v3ClientEditor { min-width: 0; }
+.v3ClientsListHeading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.v3ClientsListHeading .v3SaleButton { flex: 0 0 auto; }
+.v3ClientsFilters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 10px 0 14px; }
+.v3ClientList { display: grid; gap: 9px; }
+.v3ClientCard { display: grid; gap: 10px; padding: 13px; border: 1px solid rgba(31, 27, 22, .11); border-radius: 16px; background: #fffdf8; }
+.v3ClientCardMain { min-width: 0; }
+.v3ClientCardTitle { margin: 0; color: #1f1b16; font-size: 1rem; line-height: 1.3; overflow-wrap: anywhere; }
+.v3ClientCardSub { margin: 3px 0 0; color: #716654; font-size: .84rem; overflow-wrap: anywhere; }
+.v3ClientCardMeta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.v3ClientTag { display: inline-flex; align-items: center; min-height: 24px; padding: 3px 8px; border-radius: 999px; background: #f2ead9; color: #51422c; font-size: .72rem; font-weight: 700; }
+.v3ClientTag.isInactive { background: #eee7df; color: #74695d; }
+.v3ClientTag.isPending { background: #fff0d4; color: #76521d; }
+.v3ClientCardContact { display: grid; gap: 3px; color: #514b42; font-size: .82rem; overflow-wrap: anywhere; }
+.v3ClientCardContact a { color: #714b22; }
+.v3ClientCardActions { display: flex; flex-wrap: wrap; gap: 7px; }
+.v3ClientAction { min-height: 38px; padding: 7px 11px; border: 1px solid rgba(31, 27, 22, .14); border-radius: 11px; background: #fffaf1; color: #342b20; font: inherit; font-size: .82rem; font-weight: 700; }
+.v3ClientAction:disabled { cursor: not-allowed; opacity: .48; }
+.v3ClientAction.isDanger { color: #8a3f2b; }
+.v3ClientEmpty { margin: 0; padding: 18px 12px; border: 1px dashed rgba(31, 27, 22, .18); border-radius: 14px; color: #716654; text-align: center; }
+.v3ClientForm { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; }
+.v3ClientWide { grid-column: 1 / -1; }
+.v3ClientFormActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 9px; padding-top: 3px; }
+.v3ClientFormStatus { min-height: 1.3em; margin: 0; }
+.v3ClientAccessDenied h2 { margin: 0 0 8px; }
+.v3ClientAccessDenied p:not(.sectionKicker) { color: #5d5344; line-height: 1.5; }
+@media (min-width: 700px) {
+  .v3ClientsFilters { grid-template-columns: minmax(0, 1.6fr) minmax(180px, .7fr); }
+  .v3ClientForm { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .v3ClientCard { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .v3ClientCardContact { grid-column: 1; }
+  .v3ClientCardActions { grid-column: 2; grid-row: 1 / span 2; justify-content: flex-end; }
+}
+@media (min-width: 1000px) {
+  .v3ClientsApp { grid-template-columns: minmax(0, 1fr) minmax(0, .92fr); align-items: start; }
+  .v3ClientsNotice, .v3ClientsToolbar { grid-column: 1 / -1; }
+  .v3ClientsListPanel { grid-column: 1; grid-row: 3 / span 2; }
+  .v3ClientEditor { grid-column: 2; grid-row: 3; position: sticky; top: 14px; }
+}
+
+.v3ClientTag.isConflict { background: #fbe4d8; color: #803a25; }
+.v3ClientConflict { grid-column: 1 / -1; min-width: 0; padding: 12px; border: 1px solid rgba(179, 92, 58, .35); border-radius: 13px; background: #fff8f2; }
+.v3ClientConflict h4 { margin: 0; color: #803a25; font-size: .92rem; }
+.v3ClientConflictSummary { margin: 5px 0 10px; color: #5d5344; font-size: .82rem; line-height: 1.4; }
+.v3ClientConflictFields { display: grid; gap: 7px; }
+.v3ClientConflictField { min-width: 0; padding: 8px 9px; border-radius: 10px; background: #fffdf8; overflow-wrap: anywhere; }
+.v3ClientConflictField strong { display: block; margin-bottom: 4px; color: #342b20; font-size: .8rem; text-transform: capitalize; }
+.v3ClientConflictField p { margin: 2px 0 0; color: #514b42; font-size: .78rem; line-height: 1.35; }
+.v3ClientConflictUnchanged { margin: 0; color: #716654; font-size: .82rem; }
+.v3ClientConflictActions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+.v3ClientAction.isConflictChoice { border-color: rgba(179, 92, 58, .38); background: #fff0e8; color: #803a25; }
+@media (min-width: 700px) {
+  .v3ClientConflictFields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

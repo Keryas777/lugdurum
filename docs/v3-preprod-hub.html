@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#f6f1e8" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <title>Lugdurum — préproduction V3</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #1f1b16; background: #f6f1e8; }
+    body { margin: 0; min-height: 100vh; }
+    main { width: min(100% - 32px, 760px); margin: 32px auto; }
+    h1 { margin: 0 0 8px; font-size: clamp(1.7rem, 7vw, 2.25rem); }
+    p { color: #625b50; line-height: 1.55; }
+    nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 24px; }
+    a { display: flex; min-height: 52px; box-sizing: border-box; align-items: center; padding: 14px 16px; border: 1px solid #dfd2bd; border-radius: 14px; background: #fffaf1; color: #1f1b16; font-weight: 750; text-decoration: none; }
+    a:focus-visible { outline: 3px solid #8a5a2b; outline-offset: 3px; }
+    .note { margin-top: 24px; padding: 14px; border-left: 4px solid #a88f68; background: #fffaf1; }
+  </style>
+</head>
+<body>
+  <main>
+    <p><strong>Lugdurum · préproduction isolée</strong></p>
+    <h1>Parcours V3</h1>
+    <p>Chaque module demande une session authentifiée. Les données affichées viennent du Worker de développement et les actions métier restent soumises à leurs garde-fous.</p>
+    <nav aria-label="Modules V3">
+      <a href="./dashboard-v3.html">Tableau de bord</a>
+      <a href="./vente-rapide-v3.html">Vente rapide</a>
+      <a href="./cloture-v3.html">Clôture de journée</a>
+      <a href="./preparation-stock-v3.html">Préparation du stock</a>
+      <a href="./clients-v3.html">Clients</a>
+      <a href="./pro-orders-v3.html">Commandes professionnelles</a>
+      <a href="./factures-pro.html">Documents professionnels</a>
+      <a href="./production-dashboard-v3.html">Production</a>
+      <a href="./recipes-v3.html">Recettes</a>
+      <a href="./cuvees-v3.html">Cuvées</a>
+      <a href="./materials-v3.html">Matières premières</a>
+    </nav>
+    <p class="note">Les parcours encore en migration ne sont pas inclus dans ce paquet de préproduction.</p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#a88f68" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Lugdurum" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
+  <title>Lugdurum — Saisie professionnelle V3</title>
+    <script src="./lugdurum-v3-preprod-host.js?v=1"></script>
+  <link rel="stylesheet" href="./style.css?v=25" />
+  <link rel="stylesheet" href="./vente-rapide-v3.css?v=2" />
+  <link rel="stylesheet" href="./pro-orders-v3.css?v=6" />
+  <script>
+    (() => {
+      if ((window.LugdurumV3PreprodHost === true || ['localhost', '127.0.0.1'].includes(String(location.hostname || '').toLowerCase())) &&
+          new URLSearchParams(location.search).get('backend') === 'v3') {
+        window.LugdurumV3Config = {
+          environment: 'development',
+          apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev',
+          modules: { proOrders: 'v3' }
+        };
+      }
+    })();
+  </script>
+  <script>
+    (() => {
+      if (!window.LugdurumV3Config || !('serviceWorker' in navigator)) return;
+      let registrationPromise = null;
+      window.registerLugdurumV3ProOrdersServiceWorker = () => {
+        if (!registrationPromise) {
+          registrationPromise = navigator.serviceWorker.register('./sw.js?v=v25-v3-pro-deposit', {
+            updateViaCache: 'none'
+          }).catch(() => null);
+        }
+        return registrationPromise;
+      };
+    })();
+  </script>
+  <script src="./lugdurum-storage-v3.js?v=2" defer></script>
+  <script src="./lugdurum-v3-auth.js?v=2" defer></script>
+  <script src="./lugdurum-api.js?v=32" defer></script>
+  <script src="./lugdurum-sync-v3.js?v=1" defer></script>
+  <script src="./pro-orders-v3.js?v=5" defer></script>
+  <script src="./pro-deposit-v3.js?v=2" defer></script>
+</head>
+<body class="page-v3-pro-orders">
+  <div class="v3SaleShell">
+    <header class="v3SaleHeader">
+      <a class="v3SaleBack" href="./clients-v3.html?backend=v3" aria-label="Retour aux clients">←</a>
+      <div><p class="sectionKicker">Administration · préproduction</p><h1>Ventes professionnelles</h1></div>
+      <img src="./assets/icons/icon-180.png" alt="" width="44" height="44" />
+    </header>
+
+    <section id="v3AuthPanel" class="v3SalePanel v3AuthPanel" aria-labelledby="v3AuthTitle" hidden>
+      <div class="v3SaleSectionHeading"><p class="sectionKicker">Session temporaire</p><h2 id="v3AuthTitle">Connexion V3</h2></div>
+      <p class="v3AuthIntro">Connecte-toi avec un compte administrateur. La clé est effacée après la connexion et le jeton reste en mémoire. Hors ligne, seul le profil déjà utilisé et le cache local sont accessibles.</p>
+      <form id="v3AuthForm" class="v3AuthForm">
+        <label class="v3SaleField"><span>Identifiant utilisateur</span><input id="v3AuthUserId" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required /></label>
+        <label class="v3SaleField"><span>Clé d’accès</span><input id="v3AuthAccessKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" pattern="(?:[A-Za-z0-9_]|-){43}" required /></label>
+        <button id="v3AuthSubmit" class="v3SaleButton primary" type="submit">Se connecter</button>
+      </form>
+      <button id="v3AuthOffline" class="v3SaleButton ghost" type="button" hidden>Reprendre le cache hors ligne</button>
+      <p id="v3AuthSession" class="v3AuthSession" hidden></p>
+      <button id="v3AuthLogout" class="v3SaleButton ghost" type="button" hidden>Se déconnecter</button>
+      <p id="v3AuthStatus" class="v3AuthStatus" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="v3ProAccessDenied" class="v3SalePanel" hidden>
+      <p class="sectionKicker">Accès restreint</p>
+      <h2>Compte administrateur requis</h2>
+      <p>Cette page ne demande aucune donnée professionnelle au Worker pour un compte vendeur.</p>
+      <button id="v3ProDeniedLogout" class="v3SaleButton ghost" type="button">Changer de compte</button>
+    </section>
+
+    <main id="v3ProOrdersApp" class="v3ProApp" hidden>
+      <p class="v3SaleNotice"><strong>Saisie historique uniquement.</strong> Enregistre ici une commande déjà facturée et la référence d’une facture existante. Cet écran ne crée, n’envoie ni ne publie aucune facture et n’appelle aucun prestataire. La TVA est saisie à 0 % selon le régime actuel.</p>
+      <div class="v3ProToolbar">
+        <p id="v3ProSource" role="status" aria-live="polite">Connexion requise.</p>
+        <button id="v3ProRefresh" class="v3SaleButton ghost" type="button">Actualiser</button>
+        <a class="v3SaleButton ghost" href="./factures-pro.html?backend=v3">Factures pro</a>
+      </div>
+
+      <section class="v3SalePanel v3ProOrdersListPanel" aria-labelledby="v3ProOrdersListTitle">
+        <div class="v3SaleSectionHeading">
+          <p class="sectionKicker">Lecture D1 · cache IndexedDB</p>
+          <h2 id="v3ProOrdersListTitle">Commandes professionnelles</h2>
+          <p class="v3SaleMuted">Recherche des commandes, factures associées et quantités déposées, vendues, reprises et facturées. Cet écran est en lecture seule.</p>
+        </div>
+        <div class="v3ProOrderFilters">
+          <label class="v3SaleField"><span>Recherche client, commande, facture, produit</span><input id="proOrderSearch" type="search" autocomplete="off" /></label>
+          <label class="v3SaleField"><span>État de la commande</span><select id="proOrderStatusFilter">
+            <option value="all">Toutes</option><option value="active">En cours</option>
+            <option value="facturee">Facturées</option><option value="annulee">Annulées</option>
+          </select></label>
+        </div>
+        <div id="proOrderList" class="v3ProOrderList" aria-live="polite"><p class="v3ProEmpty">Chargement des commandes…</p></div>
+        <div class="v3ProOrderPager">
+          <button id="proOrderPrev" class="v3SaleButton ghost" type="button" disabled>Précédent</button>
+          <span id="proOrderPage" aria-live="polite">Page 1 sur 1</span>
+          <button id="proOrderNext" class="v3SaleButton ghost" type="button" disabled>Suivant</button>
+        </div>
+      </section>
+
+
+      <section class="v3SalePanel v3ProActivityPanel" aria-labelledby="v3ProActivityTitle">
+        <div class="v3SaleSectionHeading">
+          <p class="sectionKicker">Dépôt-vente · opération V3</p>
+          <h2 id="v3ProActivityTitle">Enregistrer ventes, reprises et réassort</h2>
+          <p class="v3SaleMuted">Le stock client est recalculé depuis les dépôts, ventes et reprises déjà synchronisés ou en attente dans IndexedDB. Une vente crée uniquement un document au statut « facture à créer »; aucun PDF n’est produit et aucun prestataire n’est appelé.</p>
+        </div>
+        <form id="v3ProActivityForm" class="v3ProActivityForm">
+          <div class="v3ProClientChoice v3ProWide">
+            <label class="v3SaleField"><span>Client existant, déjà synchronisé</span><select id="proActivityClient" required><option value="">Chargement du cache client…</option></select></label>
+            <button id="proActivityNewClientToggle" class="v3SaleButton ghost" type="button" aria-expanded="false" aria-controls="proActivityNewClientPanel">Créer un nouveau client</button>
+          </div>
+          <section id="proActivityNewClientPanel" class="v3ProNewClient v3ProWide" aria-labelledby="proActivityNewClientTitle" hidden>
+            <div class="v3SaleSectionHeading">
+              <p class="sectionKicker">Nouveau client</p>
+              <h3 id="proActivityNewClientTitle">Coordonnées du point de vente</h3>
+              <p class="v3SaleMuted">La fiche et l’opération seront conservées dans IndexedDB. La commande ne sera synchronisable qu’après confirmation du client dans D1.</p>
+            </div>
+            <div class="v3ProNewClientFields">
+              <label class="v3SaleField"><span>Type de client</span><select id="proActivityClientType">
+                <option value="caviste">Caviste</option><option value="epicerie_fine">Épicerie fine</option>
+                <option value="restaurant">Restaurant</option><option value="gite">Gîte / boutique locale</option><option value="revendeur">Revendeur</option><option value="autre">Autre</option>
+              </select></label>
+              <label class="v3SaleField"><span>Statut</span><select id="proActivityClientStatus">
+                <option value="client_actif">Client actif</option><option value="prospect">Prospect</option>
+                <option value="contacte">Contacté</option><option value="interesse">Intéressé</option>
+                <option value="a_relancer">À relancer</option><option value="client_inactif">Client inactif</option>
+              </select></label>
+              <label class="v3SaleField"><span>Nom commercial</span><input id="proActivityClientCommercialName" type="text" autocomplete="organization" maxlength="200" /></label>
+              <label class="v3SaleField"><span>Raison sociale</span><input id="proActivityClientLegalName" type="text" autocomplete="organization" maxlength="200" /></label>
+              <label class="v3SaleField"><span>SIREN</span><input id="proActivityClientSiren" type="text" inputmode="numeric" maxlength="20" autocomplete="off" /></label>
+              <label class="v3SaleField"><span>SIRET</span><input id="proActivityClientSiret" type="text" inputmode="numeric" maxlength="32" autocomplete="off" /></label>
+              <label class="v3SaleField"><span>Email</span><input id="proActivityClientEmail" type="email" autocomplete="email" maxlength="200" /></label>
+              <label class="v3SaleField"><span>Téléphone</span><input id="proActivityClientPhone" type="tel" autocomplete="tel" maxlength="40" /></label>
+              <label class="v3SaleField"><span>Nom du contact</span><input id="proActivityClientContact" type="text" maxlength="200" /></label>
+              <label class="v3SaleField v3ProWide"><span>Adresse</span><input id="proActivityClientAddress" type="text" autocomplete="street-address" maxlength="300" /></label>
+              <label class="v3SaleField"><span>Code postal</span><input id="proActivityClientZip" type="text" autocomplete="postal-code" maxlength="20" /></label>
+              <label class="v3SaleField"><span>Ville</span><input id="proActivityClientCity" type="text" autocomplete="address-level2" maxlength="120" /></label>
+              <label class="v3SaleField"><span>Conditions de paiement</span><input id="proActivityClientPaymentTerms" type="text" maxlength="200" /></label>
+              <label class="v3SaleField"><span>Remise habituelle</span><input id="proActivityClientDiscount" type="text" inputmode="decimal" maxlength="40" /></label>
+              <label class="v3SaleField"><span>Source de contact</span><input id="proActivityClientSource" type="text" maxlength="200" /></label>
+              <label class="v3SaleField v3ProWide"><span>Note client</span><textarea id="proActivityClientNote" rows="2" maxlength="1000"></textarea></label>
+            </div>
+          </section>
+          <label class="v3SaleField"><span>Type d’opération</span><select id="proActivityType" required>
+            <option value="depot_vente_complet">Passage complet</option>
+            <option value="depot_vente_releve">Relevé à distance</option>
+            <option value="depot_vente_reappro">Livraison de réassort seule</option>
+          </select></label>
+          <label class="v3SaleField"><span>Date du relevé</span><input id="proActivityDate" type="date" required /></label>
+          <label class="v3SaleField"><span>Date prévue du réassort ou de livraison</span><input id="proActivityDeliveryDate" type="date" /></label>
+          <label class="v3SaleField"><span>Paiement prévu</span><select id="proActivityPaymentMode">
+            <option value="VIR">Virement</option><option value="CB">CB</option>
+            <option value="ESP">Espèces</option><option value="CHQ">Chèque</option><option value="AUTRE">Autre</option>
+          </select></label>
+          <label class="v3SaleField"><span>Statut du paiement</span><select id="proActivityPaymentStatus">
+            <option value="a_regler">À régler</option><option value="paye">Payé</option><option value="attente">En attente</option>
+          </select></label>
+          <label class="v3SaleField"><span>Mode de suivi 20 cL</span><select id="proActivity20Mode">
+            <option value="global">Global · parfum non détaillé</option><option value="detail">Détaillé par parfum</option>
+          </select></label>
+          <label class="v3SaleField"><span>Rechercher un produit</span><input id="proActivitySearch" type="search" autocomplete="off" /></label>
+          <div class="v3ProActivitySummary v3ProWide" aria-live="polite">
+            <span>Vendu <strong id="proActivitySoldSummary">0</strong></span>
+            <span>Réassorti <strong id="proActivityDepositSummary">0</strong></span>
+            <span>Repris <strong id="proActivityReturnSummary">0</strong></span>
+            <span>Catalogue estimé <strong id="proActivityEstimate">0,00 €</strong></span>
+          </div>
+          <div id="proActivityLines" class="v3ProActivityLines v3ProWide" aria-live="polite">
+            <p class="v3ProEmpty">Choisis un client pour consulter son stock.</p>
+          </div>
+          <label class="v3SaleField"><span>Montant total à facturer si ventes</span><input id="proActivityInvoiceAmount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Calcul estimé ou montant manuel" /></label>
+          <label class="v3SaleField v3ProWide"><span>Note interne</span><textarea id="proActivityNote" rows="2" maxlength="1000"></textarea></label>
+          <div class="v3ProActions v3ProWide">
+            <button id="proActivitySave" class="v3SaleButton primary" type="submit">Enregistrer l’opération</button>
+          </div>
+          <div id="proActivityPending" class="v3ProActivityPending v3ProWide" aria-live="polite"></div>
+          <p id="v3ProActivityStatus" class="v3SaleStatus v3ProWide" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+
+      <section class="v3SalePanel v3ProFormPanel" aria-labelledby="v3ProTitle">
+        <div class="v3SaleSectionHeading">
+          <p class="sectionKicker">Commande et facture déjà émises</p>
+          <h2 id="v3ProTitle">Saisir une vente professionnelle</h2>
+          <p class="v3SaleMuted">Les lignes, la commande, la référence de facture et l’opération de synchronisation sont d’abord enregistrées ensemble dans IndexedDB.</p>
+        </div>
+        <form id="v3ProOrderForm" class="v3ProForm">
+          <label class="v3SaleField v3ProWide"><span>Client existant, déjà synchronisé</span><select id="proClient" required><option value="">Chargement des clients…</option></select></label>
+          <label class="v3SaleField"><span>Type d’opération</span><select id="proType" required>
+            <option value="commande_ferme">Commande ferme</option>
+            <option value="depot_initial">Dépôt initial déjà facturé</option>
+            <option value="reassort_depot">Réassort de dépôt déjà facturé</option>
+            <option value="regularisation_depot">Régularisation de dépôt déjà facturée</option>
+          </select></label>
+          <label class="v3SaleField"><span>Date de commande</span><input id="proOrderDate" type="date" required /></label>
+          <label class="v3SaleField"><span>Date de livraison prévue</span><input id="proDeliveryDate" type="date" /></label>
+          <label class="v3SaleField"><span>Mode de paiement enregistré</span><select id="proPaymentMethod" required>
+            <option value="VIR">Virement</option><option value="CB">Carte bancaire</option>
+            <option value="ESP">Espèces</option><option value="CHQ">Chèque</option><option value="AUTRE">Autre</option>
+          </select></label>
+          <label class="v3SaleField"><span>État du règlement</span><select id="proPaymentStatus" required>
+            <option value="paye">Payé</option><option value="partiel">Partiellement payé</option><option value="non_paye">Non payé</option>
+          </select></label>
+
+          <div class="v3ProLinesHead v3ProWide">
+            <div><p class="sectionKicker">Détail de la facture existante</p><h3>Produits et montants</h3></div>
+            <button id="proAddLine" class="v3SaleButton ghost" type="button">Ajouter une ligne</button>
+          </div>
+          <div id="proLines" class="v3ProLines v3ProWide"></div>
+
+          <div class="v3ProTotal v3ProWide"><span>Total TTC (HT = TTC · TVA 0 %)</span><strong id="proTotal">0,00 €</strong></div>
+          <label class="v3SaleField"><span>Numéro de facture déjà émise</span><input id="proInvoiceNumber" type="text" maxlength="120" autocomplete="off" required /></label>
+          <label class="v3SaleField"><span>Date de facture</span><input id="proInvoiceDate" type="date" required /></label>
+          <label class="v3SaleField"><span>Date d’échéance, si indiquée</span><input id="proDueDate" type="date" /></label>
+          <label class="v3SaleField"><span>État de la facture</span><input id="proInvoiceStatus" type="text" value="Payée" readonly /></label>
+          <label class="v3SaleField v3ProWide"><span>Note interne</span><textarea id="proNote" rows="2" maxlength="1000"></textarea></label>
+          <div class="v3ProActions v3ProWide">
+            <button id="proReset" class="v3SaleButton ghost" type="reset">Effacer le formulaire</button>
+            <button id="proSave" class="v3SaleButton primary" type="submit">Enregistrer la saisie</button>
+          </div>
+          <p id="v3ProFormStatus" class="v3SaleStatus v3ProWide" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+
+      <section class="v3SalePanel v3ProPendingPanel" aria-labelledby="v3ProPendingTitle">
+        <div class="v3SaleSectionHeading"><p class="sectionKicker">IndexedDB</p><h2 id="v3ProPendingTitle">Saisies locales</h2></div>
+        <p class="v3SaleMuted">Une saisie locale en attente n’est pas confirmée dans D1. Le gate de synchronisation de préproduction est fermé par défaut.</p>
+        <div id="proPending" class="v3ProPending" aria-live="polite"><p class="v3ProEmpty">Aucune saisie locale.</p></div>
+      </section>
+    </main>
+
+    <section id="v3ProLocalOnlyError" class="v3SalePanel" hidden>
+      <h2>Prévisualisation V3 indisponible</h2>
+      <p>La prévisualisation V3 est disponible en local ou sur l’hôte Pages V3 autorisé.</p>
+    </section>
+  </div>
+</body>
+</html>

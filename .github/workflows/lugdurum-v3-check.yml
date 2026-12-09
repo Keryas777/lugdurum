@@ -1,0 +1,138 @@
+name: Contrôles de migration Lugdurum V3
+
+on:
+  pull_request:
+    paths:
+      - "db/migrations/**"
+      - "docs/**"
+      - "docs/lugdurum-api.js"
+      - "docs/lugdurum-storage-v3.js"
+      - "docs/lugdurum-sync-v3.js"
+      - "docs/vente-rapide-v3.*"
+      - "docs/preparation-stock-v3.*"
+      - "docs/stock-preparation-v3.css"
+      - "tests/e2e/v3-quick-sale-preview.spec.cjs"
+      - "tests/e2e/stock-preparation-v3.spec.cjs"
+      - "ops/**"
+      - "tests/v3-pages-package.test.cjs"
+      - "worker/**"
+      - "tests/v3-*.test.cjs"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/lugdurum-v3-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  migration-foundations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Construire et contrôler le paquet statique de préproduction
+        run: |
+          npm run build:v3:preprod
+          npm run test:v3:pages
+      - name: Vérifier la syntaxe des modules V3
+        run: |
+          node --check docs/lugdurum-api.js
+          node --check docs/lugdurum-storage-v3.js
+          node --check docs/lugdurum-sync-v3.js
+          node --check docs/preparation-stock-v3.js
+          node --check worker/index.mjs
+          node --check worker/source-schema.generated.mjs
+          node --check ops/generate-v3-schema.cjs
+          node --check ops/prepare-v3-import.cjs
+          node --check ops/apply-v3-import.cjs
+      - name: Vérifier la génération déterministe du schéma
+        run: |
+          npm run generate:v3:schema
+          git diff --exit-code -- db/migrations/0001_v3_schema.sql worker/source-schema.generated.mjs
+      - name: Valider les tests métier V2 et les fondations V3
+        run: node --test tests/*.test.cjs
+      - name: Vérifier la santé du Worker de préproduction
+        if: github.event_name == 'pull_request' && github.head_ref == 'work/lugdurum-v3-indexeddb-d1'
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const source = fs.readFileSync('worker/index.mjs', 'utf8');
+          const expected = source.match(/const API_VERSION = "([^"]+)";/)?.[1];
+          if (!expected) throw new Error('API_VERSION introuvable dans worker/index.mjs');
+          const migrationFiles = fs.readdirSync('db/migrations').filter(name => /^\d{4}_.+\.sql$/.test(name)).sort();
+          const expectedSchemaVersion = migrationFiles.at(-1)?.match(/^(\d{4})_/)?.[1];
+          if (!expectedSchemaVersion) throw new Error('Migration SQL version introuvable');
+          const url = 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/health';
+          let lastError;
+          for (let attempt = 1; attempt <= 3; attempt += 1) {
+            try {
+              const response = await fetch(url, {
+                headers: { accept: 'application/json' },
+                signal: AbortSignal.timeout(15000)
+              });
+              const body = await response.json();
+              if (!response.ok || body.environment !== 'development' ||
+                  body.api_version !== expected || body.schema_version !== expectedSchemaVersion ||
+                  body.database !== 'ready') {
+                throw new Error(JSON.stringify({
+                  status: response.status,
+                  environment: body.environment,
+                  api_version: body.api_version,
+                  expected_api_version: expected,
+                  expected_schema_version: expectedSchemaVersion,
+                  schema_version: body.schema_version,
+                  database: body.database
+                }));
+              }
+              console.log(JSON.stringify({
+                status: response.status,
+                environment: body.environment,
+                api_version: body.api_version,
+                schema_version: body.schema_version,
+                database: body.database
+              }));
+              lastError = null;
+              break;
+            } catch (error) {
+              lastError = error;
+              if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 1500));
+            }
+          }
+          if (lastError) throw lastError;
+          const allowedOrigins = [
+            'https://lugdurum-v3-preprod.pages.dev',
+            'https://v3-preprod.lugdurum-v3-preprod.pages.dev',
+            'https://a1b2c3d4.lugdurum-v3-preprod.pages.dev'
+          ];
+          for (const origin of allowedOrigins) {
+            const response = await fetch(url, {
+              method: 'OPTIONS',
+              headers: {
+                origin,
+                'access-control-request-method': 'POST',
+                'access-control-request-headers': 'authorization,content-type'
+              },
+              signal: AbortSignal.timeout(15000)
+            });
+            if (response.status !== 204 || response.headers.get('access-control-allow-origin') !== origin) {
+              throw new Error(`Préflight CORS refusé pour ${origin}: ${response.status} / ${response.headers.get('access-control-allow-origin')}`);
+            }
+          }
+          for (const origin of [
+            'https://lugdurum-v3-preprod.pages.dev.attacker.example',
+            'https://nested.a1b2c3d4.lugdurum-v3-preprod.pages.dev',
+            'http://a1b2c3d4.lugdurum-v3-preprod.pages.dev'
+          ]) {
+            const response = await fetch(url, { method: 'OPTIONS', headers: { origin } });
+            if (response.status !== 403 || response.headers.has('access-control-allow-origin')) {
+              throw new Error(`Origine CORS interdite acceptée: ${origin} (${response.status})`);
+            }
+          }
+          console.log(`CORS live validé: ${allowedOrigins.length} origines autorisées, 3 origines interdites`);
+          NODE

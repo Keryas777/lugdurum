@@ -1,0 +1,75 @@
+name: Déployer l’aperçu Lugdurum V3 sur Pages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lugdurum-v3-preprod-pages-preview
+  cancel-in-progress: false
+
+jobs:
+  deploy-preview:
+    if: github.ref == 'refs/heads/work/lugdurum-v3-indexeddb-d1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: lugdurum-v3-preprod
+      url: https://v3-preprod.lugdurum-v3-preprod.pages.dev
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: e2d01eb15dd9753c10ea381c46421cb6
+      CI: "true"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Vérifier la présence du jeton Cloudflare
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "Le secret CLOUDFLARE_API_TOKEN manque dans l’environnement GitHub lugdurum-v3-preprod."
+            exit 1
+          fi
+
+      - name: Construire le paquet statique V3 assaini
+        run: |
+          npm run build:v3:preprod
+          npm run test:v3:pages
+
+      - name: Déployer uniquement l’aperçu v3-preprod
+        run: >-
+          npx --yes wrangler@4.172.1 pages deploy dist/v3-preprod
+          --project-name=lugdurum-v3-preprod
+          --branch=v3-preprod
+
+      - name: Vérifier le challenge Access anonyme sur les fichiers clés
+        run: |
+          node --input-type=module <<'NODE'
+          const bases = [
+            "https://v3-preprod.lugdurum-v3-preprod.pages.dev",
+            "https://lugdurum-v3-preprod.pages.dev"
+          ];
+          const paths = ["/", "/index.html", "/lugdurum-api.js", "/sw-v3-preprod.js", "/manifest.webmanifest"];
+          for (const base of bases) {
+            for (const path of paths) {
+              const response = await fetch(new URL(path, base), { redirect: "manual" });
+              const location = response.headers.get("location") || "";
+              const challenged = [401, 403].includes(response.status) ||
+                (response.status >= 300 && response.status < 400 && /access|login/i.test(location));
+              if (!challenged) {
+                throw new Error(`L’accès anonyme n’est pas protégé pour ${base}${path} (HTTP ${response.status}).`);
+              }
+            }
+          }
+          console.log(`Challenge anonyme confirmé sur ${bases.length} domaines et ${paths.length} chemins statiques.`);
+          NODE

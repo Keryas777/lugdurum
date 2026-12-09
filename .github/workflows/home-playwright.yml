@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "docs/**"
+      - "!docs/architecture/**"
       - "tests/e2e/**"
       - "playwright.config.cjs"
       - "package.json"
@@ -27,6 +28,21 @@ jobs:
       - run: npm ci
       - name: Installer les navigateurs
         run: npx playwright install --with-deps chromium webkit
+      - name: Construire le paquet de préproduction V3
+        run: npm run build:v3:preprod
+      - name: Vérifier la PWA V3 mobile et desktop hors ligne
+        run: npx playwright test --config playwright.v3-package.config.cjs
+      - name: Valider le lien évènement V3 → préparation du stock
+        run: >-
+          npx playwright test
+          tests/e2e/event-plans-v3.spec.cjs
+          tests/e2e/stock-preparation-v3.spec.cjs
+          tests/e2e/v3-event-offline-shell.spec.cjs
+          tests/e2e/v3-sales-fees-offline-shell.spec.cjs
+          tests/e2e/v3-dashboard-offline.spec.cjs
+          tests/e2e/v3-home-offline.spec.cjs
+          --workers=1
+          --reporter=line
       - name: Reproduire un quota localStorage réel sur WebKit iPhone
         run: >-
           npx playwright test tests/e2e/sales-storage-quota.spec.cjs

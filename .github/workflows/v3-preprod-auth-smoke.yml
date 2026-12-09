@@ -1,0 +1,37 @@
+name: Smoke authentifié V3 préproduction (lecture seule)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - work/lugdurum-v3-indexeddb-d1
+    paths:
+      - "ops/smoke-v3-preprod.cjs"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "ops/smoke-v3-preprod.cjs"
+
+permissions:
+  contents: read
+
+jobs:
+  read-only-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Vérifier l’authentification, les lectures et les gates fermés
+        env:
+          V3_PREPROD_USER_ID: ${{ secrets.V3_PREPROD_USER_ID }}
+          V3_PREPROD_ACCESS_KEY: ${{ secrets.V3_PREPROD_ACCESS_KEY }}
+        run: |
+          if [ -z "$V3_PREPROD_USER_ID" ] || [ -z "$V3_PREPROD_ACCESS_KEY" ]; then
+            echo "::notice::Smoke ignoré : secrets de connexion synthétique non configurés."
+            exit 0
+          fi
+          node ops/smoke-v3-preprod.cjs
