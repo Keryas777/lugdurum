@@ -99,14 +99,22 @@ function verifyCounts(plan, status) {
   if (!status.import || status.import.status !== 'complete') {
     throw new Error('L’import n’est pas marqué complet dans D1.');
   }
+  if (String(status.import.import_id || '') !== String(plan.import_id || '') ||
+      String(status.import.source_name || '') !== String(plan.source_name || '') ||
+      (status.import.source_revision ?? null) !== (plan.source_revision ?? null)) {
+    throw new Error('L’identité de l’import dans D1 ne correspond pas au plan.');
+  }
   const batches = plan.record_batches || [];
   if (!Array.isArray(status.batches) || status.batches.length !== plan.total_record_batches ||
       batches.length !== plan.total_record_batches) {
     throw new Error('Le nombre de reçus de lots ne correspond pas au plan.');
   }
-  const receipts = new Map(status.batches.map((item) => [
-    String(item.table_name) + ':' + Number(item.batch_index), item
-  ]));
+  const receipts = new Map();
+  for (const item of status.batches) {
+    const key = String(item.table_name || '') + ':' + Number(item.batch_index);
+    if (receipts.has(key)) throw new Error('Un reçu de lot est dupliqué dans le statut D1.');
+    receipts.set(key, item);
+  }
   for (const batch of batches) {
     const batchId = batch.table + ':' + batch.batch_index;
     const receipt = receipts.get(batchId);
@@ -116,9 +124,21 @@ function verifyCounts(plan, status) {
       throw new Error('Vérification D1 des empreintes de lots en échec.');
     }
   }
-  const actual = new Map((status.tables || []).map((item) => [item.table_name, Number(item.row_count) || 0]));
-  const mismatches = (plan.table_reports || []).filter((item) =>
-    (actual.get(item.table) || 0) !== Number(item.prepared_rows));
+  if (!Array.isArray(status.tables)) throw new Error('La vérification D1 ne contient pas les nombres par table.');
+  const actual = new Map();
+  for (const item of status.tables) {
+    const table = String(item.table_name || '');
+    const count = Number(item.row_count);
+    if (!table || actual.has(table) || !Number.isSafeInteger(count) || count < 0) {
+      throw new Error('Les nombres par table dans D1 sont invalides.');
+    }
+    actual.set(table, count);
+  }
+  const mismatches = (plan.table_reports || []).filter((item) => {
+    const expected = Number(item.prepared_rows);
+    return !actual.has(item.table) || !Number.isSafeInteger(expected) || expected < 0 ||
+      actual.get(item.table) !== expected;
+  });
   if (mismatches.length) {
     throw new Error(`Vérification D1 en échec pour : ${mismatches.map((item) => item.table).join(', ')}.`);
   }

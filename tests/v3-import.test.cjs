@@ -354,7 +354,10 @@ test('import verification matches D1 batch fingerprints, counts and source owner
     table_reports: [{ table: 'transactions', prepared_rows: 1 }]
   };
   const status = {
-    import: { status: 'complete' },
+    import: {
+      import_id: plan.import_id, source_name: plan.source_name,
+      source_revision: plan.source_revision, status: 'complete'
+    },
     batches: [{
       table_name: batch.table,
       batch_index: batch.batch_index,
@@ -372,6 +375,18 @@ test('import verification matches D1 batch fingerprints, counts and source owner
   assert.throws(() => verifyCounts(plan, {
     ...status, tables: [{ table_name: 'transactions', row_count: 0 }]
   }), /transactions/);
+  assert.throws(() => verifyCounts(plan, {
+    ...status, import: { ...status.import, source_revision: 'fixture-v2' }
+  }), /identité de l’import/);
+  assert.throws(() => verifyCounts(plan, {
+    ...status, tables: []
+  }), /transactions/);
+  assert.throws(() => verifyCounts(plan, {
+    ...status, batches: [status.batches[0], status.batches[0]]
+  }), /nombre de reçus/);
+  assert.throws(() => verifyCounts(plan, {
+    ...status, tables: [status.tables[0], status.tables[0]]
+  }), /invalides/);
 });
 
 test('preflight fails closed when any D1 query result is missing or unsuccessful', () => {
