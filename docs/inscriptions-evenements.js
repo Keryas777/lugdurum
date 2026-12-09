@@ -1519,8 +1519,7 @@
             ? formatDisplayDate(item.date_debut)
             : `${formatDisplayDate(item.date_debut)} → ${formatDisplayDate(item.date_fin)}`;
 
-        const place = [item.lieu, item.ville].filter(Boolean).join(" · ");
-        const fullAddress = [item.adresse, item.ville].filter(Boolean).join(" · ");
+        const fullAddress = (api()?.buildAddressParts?.(item) || [item.adresse, item.ville, item.lieu].filter(Boolean)).join(" · ");
         const wazeUrl = buildWazeUrl(item);
         const statusLabel = STATUS_LABELS[item.statut] || item.statut;
         const statusClass = getStatusClass(item.statut);
@@ -1559,7 +1558,6 @@
             ${renderDayChips(item)}
 
             <div class="inscriptionMeta">
-              ${place ? `<span>📍 ${escapeHtml(place)}</span>` : ""}
               ${renderAddressLine(fullAddress, wazeUrl)}
               ${item.horaires ? `<span>🕒 ${escapeHtml(item.horaires)}</span>` : ""}
               ${item.mise_en_place ? `<span>🚚 ${escapeHtml(item.mise_en_place)}</span>` : ""}
