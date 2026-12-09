@@ -6,7 +6,7 @@ const D = { c: 'J_COMMUNAY', g: 'J_GENAS_J1', g2: 'J_GENAS_J2', ch: 'J_CHARLY', 
 const auth = (...ids) => JSON.stringify(ids.map(user_id => ({ user_id })));
 
 const events = [
-  { mission_id: E.c, nom: 'Marché de Noël de Communay', date_debut: '2026-11-28', date_fin: '2026-11-28', ville: 'Communay', adresse: 'Place de la Mairie, 69360 Communay', horaires: 'Samedi 11h - 19h', mise_en_place: 'Samedi 9h - 10h30' },
+  { mission_id: E.c, nom: 'Marché de Noël de Communay', date_debut: '2026-11-28', date_fin: '2026-11-28', ville: 'Communay', lieu: 'Place de la Mairie', adresse: 'Place de la Mairie, 69360 Communay', horaires: 'Samedi 11h - 19h', mise_en_place: 'Samedi 9h - 10h30' },
   { mission_id: E.g, nom: 'Marché de Noël de Genas', date_debut: '2026-12-05', date_fin: '2026-12-06', ville: 'Genas', lieu: 'Place Ronshausen', horaires: 'Samedi 10h - 18h Dimanche 10h - 17h', mise_en_place: 'Samedi 8h - 9h Dimanche 8h30 - 9h30' },
   { mission_id: E.ch, nom: 'Marché de Noël de Charly', date_debut: '2026-11-28', date_fin: '2026-11-28', ville: 'Charly' },
   { mission_id: E.t, nom: 'Marché de Noël de La Tour de Salvagny', date_debut: '2026-12-05', date_fin: '2026-12-06', lieu: 'La Tour de Salvagny' },
@@ -269,7 +269,8 @@ test('la tuile regroupe le sélecteur, l’adresse Waze et les horaires exacts d
   await expect(page.locator('#homePublicHours')).toHaveText('11h - 19h');
   const route = new URL(await page.locator('#homeAddressLink').getAttribute('href'));
   expect(route.hostname).toBe('waze.com');
-  expect(decodeURIComponent(route.searchParams.get('q'))).toContain('69360 Communay');
+  await expect(page.locator('#homeAddressText')).toHaveText('Place de la Mairie, 69360 Communay');
+  expect(route.searchParams.get('q')).toBe('Place de la Mairie, 69360 Communay');
   await page.screenshot({ path: test.info().outputPath(`accueil-pratique-${test.info().project.name}.png`), fullPage: true });
 
   await page.locator('#homeDaySelect').selectOption(D.g2);
@@ -280,6 +281,108 @@ test('la tuile regroupe le sélecteur, l’adresse Waze et les horaires exacts d
   await page.locator('#homeDaySelect').selectOption(D.g);
   await expect(page.locator('#homeDayDate')).toContainText('samedi 05 décembre 2026 · J1');
   expect(await page.evaluate(() => performance.getEntriesByType('navigation').length)).toBe(1);
+});
+
+test('les adresses et liens Waze suppriment les doublons sans perdre les compléments utiles', async ({ page }) => {
+  await page.goto('./index.html');
+  await expect(page.locator('#homeDaySelect')).toBeVisible();
+  const cases = [
+    [
+      {
+        "adresse": "Square du souvenir - Mairie Arnas, 69400 Arnas",
+        "ville": "Arnas",
+        "lieu": "Square du souvenir - Mairie Arnas"
+      },
+      [
+        "Square du souvenir - Mairie Arnas, 69400 Arnas"
+      ]
+    ],
+    [
+      {
+        "adresse": "Place de la Mairie, 69360 Communay",
+        "ville": "Communay",
+        "lieu": "place de la mairie"
+      },
+      [
+        "Place de la Mairie, 69360 Communay"
+      ]
+    ],
+    [
+      {
+        "adresse": "2 route de Pont de Chéruy, 69124 Colombier-Saugnieu",
+        "ville": "Colombier-Saugnieu",
+        "lieu": "Salle Dauphinoise"
+      },
+      [
+        "2 route de Pont de Chéruy, 69124 Colombier-Saugnieu",
+        "Salle Dauphinoise"
+      ]
+    ],
+    [
+      {
+        "adresse": "12 rue de Paris",
+        "ville": "Lyon",
+        "lieu": "Salle des fêtes"
+      },
+      [
+        "12 rue de Paris",
+        "Lyon",
+        "Salle des fêtes"
+      ]
+    ],
+    [
+      {
+        "adresse": "1 rue de Varnasse",
+        "ville": "Arnas"
+      },
+      [
+        "1 rue de Varnasse",
+        "Arnas"
+      ]
+    ],
+    [
+      {
+        "ville": "Genas",
+        "lieu": "Place Ronshausen"
+      },
+      [
+        "Genas",
+        "Place Ronshausen"
+      ]
+    ],
+    [
+      {
+        "ville": "Genas",
+        "lieu": "Mairie de Genas"
+      },
+      [
+        "Mairie de Genas"
+      ]
+    ],
+    [
+      {
+        "ville": "",
+        "adresse": " ",
+        "lieu": null
+      },
+      []
+    ],
+    [
+      {
+        "adresse": "2 rue de l'Église, 69000 Lyon",
+        "lieu": "Rue de l’Eglise",
+        "ville": "LYON"
+      },
+      [
+        "2 rue de l'Église, 69000 Lyon"
+      ]
+    ]
+  ];
+  const results = await page.evaluate(cases => cases.map(([item]) => ({
+    parts: window.LugdurumAPI.buildAddressParts(item),
+    query: window.LugdurumAPI.buildWazeUrl(item) ? new URL(window.LugdurumAPI.buildWazeUrl(item)).searchParams.get('q') : ''
+  })), cases);
+  expect(results).toEqual(cases.map(([, parts]) => ({ parts, query: parts.join(' ') })));
 });
 
 test('William voit Colombier J1 et J2 sans reporter les horaires absents', async ({ page }) => {
@@ -293,6 +396,7 @@ test('William voit Colombier J1 et J2 sans reporter les horaires absents', async
   const wazeQuery = new URL(await page.locator('#homeAddressLink').getAttribute('href')).searchParams.get('q');
   expect(decodeURIComponent(wazeQuery)).toContain('2 route de Pont de Chéruy');
   expect(decodeURIComponent(wazeQuery)).toContain('Colombier-Saugnieu');
+  await expect(page.locator('#homeAddressText')).toHaveText('2 route de Pont de Chéruy, 69124 Colombier-Saugnieu · Salle Dauphinoise');
 
   await page.locator('#homeDaySelect').selectOption(D.col2);
   await expect(page.locator('#homeDayDate')).toContainText('dimanche 29 novembre 2026 · J2');

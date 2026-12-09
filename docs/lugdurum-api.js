@@ -223,9 +223,27 @@
   let consecutiveSyncFailures = 0;
   let retryNotBefore = 0;
 
+  // Compare whole normalized words, not substrings (Arnas ≠ Varnasse).
+  const normalizeAddressPart = (value) => String(value || "").normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+  const buildAddressParts = (item = {}) => {
+    const [address, city, place] = [item.adresse, item.ville, item.lieu]
+      .map((part) => String(part || "").trim());
+    const contains = (full, part) => {
+      const key = normalizeAddressPart(part);
+      return Boolean(key) && ` ${normalizeAddressPart(full)} `.includes(` ${key} `);
+    };
+    return [
+      address,
+      city && !contains(address, city) && !contains(place, city) ? city : "",
+      place && !contains(address, place) ? place : ""
+    ].filter(Boolean);
+  };
+
   const buildWazeUrl = (item = {}) => {
-    const addressParts = [item.adresse, item.lieu, item.ville].filter(Boolean);
-    const query = addressParts.join(" ").trim();
+    const query = buildAddressParts(item).join(" ");
     if (!query) return "";
     return `https://waze.com/ul?q=${encodeURIComponent(query)}&navigate=yes`;
   };
@@ -2954,6 +2972,7 @@
   };
 
   window.LugdurumAPI = {
+    buildAddressParts,
     buildWazeUrl,
 
     ping() {
