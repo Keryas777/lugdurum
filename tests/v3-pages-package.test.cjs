@@ -33,6 +33,8 @@ test("le paquet Pages V3 est reproductible, autonome et sans données internes s
   assert.match(deployWorkflow, /wrangler@4\.172\.1\s+pages deploy dist\/v3-preprod[\s\S]*?--project-name=lugdurum-v3-preprod[\s\S]*?--branch=v3-preprod/);
   assert.doesNotMatch(deployWorkflow, /--branch(?:=|\s+)main\b/);
   assert.match(deployWorkflow, /Vérifier le challenge Access anonyme/);
+  assert.match(deployWorkflow, /https:\/\/v3-preprod\.lugdurum-v3-preprod\.pages\.dev/);
+  assert.match(deployWorkflow, /https:\/\/lugdurum-v3-preprod\.pages\.dev/);
 
   const allFiles = [];
   const visit = (directory) => {

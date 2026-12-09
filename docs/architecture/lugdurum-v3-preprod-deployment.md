@@ -34,7 +34,7 @@ Le plan Pages Free autorise jusqu’à 20 000 fichiers par site; le paquet est l
 
 ## Contrôles après publication
 
-Le workflow vérifie en accès anonyme les chemins `/`, `/index.html`, `/lugdurum-api.js`, `/sw-v3-preprod.js` et `/manifest.webmanifest`. Tous doivent renvoyer un challenge ou un refus Cloudflare Access. Il faut ensuite valider une ouverture authentifiée, la PWA et l’API sur le preview avant toute autre validation.
+Le workflow vérifie en accès anonyme les chemins `/`, `/index.html`, `/lugdurum-api.js`, `/sw-v3-preprod.js` et `/manifest.webmanifest` sur les deux hôtes actuellement configurés : l’alias preview déployé et le domaine Pages racine. Les dix combinaisons doivent renvoyer un challenge ou un refus Cloudflare Access; cela vérifie le domaine principal et un aperçu correspondant au wildcard. Il faut ensuite valider les URLs alternatives propres au déploiement, une ouverture authentifiée, la PWA et l’API sur le preview avant toute autre validation.
 
 ## Références officielles
 

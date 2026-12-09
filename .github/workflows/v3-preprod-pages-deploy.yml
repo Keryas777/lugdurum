@@ -55,16 +55,21 @@ jobs:
       - name: Vérifier le challenge Access anonyme sur les fichiers clés
         run: |
           node --input-type=module <<'NODE'
-          const base = "https://v3-preprod.lugdurum-v3-preprod.pages.dev";
+          const bases = [
+            "https://v3-preprod.lugdurum-v3-preprod.pages.dev",
+            "https://lugdurum-v3-preprod.pages.dev"
+          ];
           const paths = ["/", "/index.html", "/lugdurum-api.js", "/sw-v3-preprod.js", "/manifest.webmanifest"];
-          for (const path of paths) {
-            const response = await fetch(new URL(path, base), { redirect: "manual" });
-            const location = response.headers.get("location") || "";
-            const challenged = [401, 403].includes(response.status) ||
-              (response.status >= 300 && response.status < 400 && /access|login/i.test(location));
-            if (!challenged) {
-              throw new Error(`L’accès anonyme n’est pas protégé pour ${path} (HTTP ${response.status}).`);
+          for (const base of bases) {
+            for (const path of paths) {
+              const response = await fetch(new URL(path, base), { redirect: "manual" });
+              const location = response.headers.get("location") || "";
+              const challenged = [401, 403].includes(response.status) ||
+                (response.status >= 300 && response.status < 400 && /access|login/i.test(location));
+              if (!challenged) {
+                throw new Error(`L’accès anonyme n’est pas protégé pour ${base}${path} (HTTP ${response.status}).`);
+              }
             }
           }
-          console.log(`Challenge anonyme confirmé sur ${paths.length} routes statiques.`);
+          console.log(`Challenge anonyme confirmé sur ${bases.length} domaines et ${paths.length} chemins statiques.`);
           NODE
