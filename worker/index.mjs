@@ -3184,25 +3184,34 @@ function validateProductionBundle(body, authUser) {
     const materialsById = new Map(byTable("matieres_premieres").map((item) => [item.id, item]));
     const lotsById = new Map(byTable("matieres_lots").map((item) => [item.id, item]));
     const movements = byTable("mouvements_matieres");
-    for (const item of byTable("matieres_lots")) {
-      const materialId = String(item.row.matiere_id || "");
-      if (!materialId || (materialsById.size > 0 && !materialsById.has(materialId))) {
-        throw new TypeError("production_material_relation_mismatch");
+    const archiveOnly = rows.length === 1 && materialsById.size === 0 && lotsById.size === 1 && movements.length === 0;
+    if (archiveOnly) {
+      const [lot] = lotsById.values();
+      if (lot.expectedRevision < 1 || String(lot.row.statut || "") !== "archivee" ||
+          Number(lot.row.quantite_restante) !== 0) {
+        throw new TypeError("production_material_archive_requires_empty_lot");
       }
-    }
-    const movementByLot = new Map();
-    for (const item of movements) {
-      const lotId = String(item.row.lot_id || "");
-      const lot = lotsById.get(lotId);
-      if (!lot || String(item.row.matiere_id || "") !== String(lot.row.matiere_id || "") ||
-          String(item.row.type_mouvement || "") !== "achat" ||
-          String(item.row.source_type || "") !== "achat_lot" || String(item.row.source_id || "") !== lotId ||
-          movementByLot.has(lotId)) {
-        throw new TypeError("production_material_relation_mismatch");
+    } else {
+      for (const item of byTable("matieres_lots")) {
+        const materialId = String(item.row.matiere_id || "");
+        if (!materialId || (materialsById.size > 0 && !materialsById.has(materialId))) {
+          throw new TypeError("production_material_relation_mismatch");
+        }
       }
-      movementByLot.set(lotId, item);
+      const movementByLot = new Map();
+      for (const item of movements) {
+        const lotId = String(item.row.lot_id || "");
+        const lot = lotsById.get(lotId);
+        if (!lot || String(item.row.matiere_id || "") !== String(lot.row.matiere_id || "") ||
+            String(item.row.type_mouvement || "") !== "achat" ||
+            String(item.row.source_type || "") !== "achat_lot" || String(item.row.source_id || "") !== lotId ||
+            movementByLot.has(lotId)) {
+          throw new TypeError("production_material_relation_mismatch");
+        }
+        movementByLot.set(lotId, item);
+      }
+      if (movementByLot.size !== lotsById.size) throw new TypeError("production_material_relation_mismatch");
     }
-    if (movementByLot.size !== lotsById.size) throw new TypeError("production_material_relation_mismatch");
   }
   return { operationId, bundleType, rows, now };
 }
@@ -3270,7 +3279,21 @@ async function saveProductionBundle(request, env, authUser) {
       sql: "EXISTS (SELECT 1 FROM matieres_premieres WHERE matiere_id = ?)",
       params: [String(item.row.matiere_id || "")]
     })) : [];
-  const allGuards = [...guards, ...stockGuards, ...existingMaterialGuards];
+  const materialArchiveGuards = bundle.bundleType === "materials" ? bundle.rows
+    .filter((item) => item.table === "matieres_lots" && String(item.row.statut || "") === "archivee")
+    .map((item) => {
+      const immutableFields = SOURCE_TABLES.matieres_lots.columns
+        .filter((field) => !["statut", "updated_at", "quantite_restante"].includes(field));
+      const unchanged = immutableFields.map((field) =>
+        `COALESCE(current_lot.${quoteIdentifier(field)}, '') = ?`).join(" AND ");
+      return {
+        sql: "EXISTS (SELECT 1 FROM matieres_lots AS current_lot WHERE current_lot.lot_id = ? " +
+          "AND current_lot._revision = ? AND CAST(current_lot.quantite_restante AS REAL) = 0 " +
+          "AND current_lot.statut NOT IN ('archivee', 'archivée', 'archive') AND " + unchanged + ")",
+        params: [item.id, item.expectedRevision, ...immutableFields.map((field) => String(item.row[field] ?? ""))]
+      };
+    }) : [];
+  const allGuards = [...guards, ...stockGuards, ...existingMaterialGuards, ...materialArchiveGuards];
   const guardSql = allGuards.map((guard) => guard.sql).join(" AND ");
   const guardParams = allGuards.flatMap((guard) => guard.params);
   const statements = [env.DB.prepare("INSERT OR IGNORE INTO sync_operations " +

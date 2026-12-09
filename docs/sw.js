@@ -1,5 +1,5 @@
 /*
-  Lugdurum Service Worker V26_V3_HOME_OFFLINE_SNAPSHOT
+  Lugdurum Service Worker V27_V3_MATERIAL_LOT_ARCHIVE
 
   - Les shells de clôture, clients, commandes professionnelles, préparation du stock et inscriptions V3 sont versionnés, préchargés et servis réseau d’abord,
     avec le dernier fichier valide en secours hors ligne.
@@ -163,7 +163,7 @@ const V3_STOCK_PREP_SHELL_PATHS = [
 ];
 
 const V3_PRODUCTION_CACHE_PREFIX = "lugdurum-cache-v3-production-";
-const V3_PRODUCTION_CACHE_NAME = "lugdurum-cache-v3-production-v2";
+const V3_PRODUCTION_CACHE_NAME = "lugdurum-cache-v3-production-v3";
 const V3_PRODUCTION_SHELL_PATHS = [
   "production-dashboard-v3.html",
   "recipes-v3.html",

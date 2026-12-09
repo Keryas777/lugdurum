@@ -33,7 +33,7 @@
       let registrationPromise = null;
       window.registerLugdurumV3ProductionServiceWorker = () => {
         if (!registrationPromise) {
-          registrationPromise = navigator.serviceWorker.register('./sw.js?v=v22-v3-production-archive', {
+          registrationPromise = navigator.serviceWorker.register('./sw.js?v=v23-v3-material-lot-archive', {
             updateViaCache: 'none'
           }).catch(() => null);
         }

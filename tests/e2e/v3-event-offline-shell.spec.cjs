@@ -27,7 +27,7 @@ test('shell évènement V3 et reprise du profil IndexedDB après fermeture hors 
     ));
     const retained = await Promise.all([
       'lugdurum-cache-v3-stock-prep-v1',
-      'lugdurum-cache-v3-production-v2'
+      'lugdurum-cache-v3-production-v3'
     ].map((name) => caches.has(name)));
     return { entries, retained };
   });
@@ -47,7 +47,7 @@ test('shell évènement V3 et reprise du profil IndexedDB après fermeture hors 
   await page.reload();
   await expect.poll(() => page.evaluate(async () =>
     (await Promise.all(
-      ['lugdurum-cache-v3-stock-prep-v1', 'lugdurum-cache-v3-production-v2']
+      ['lugdurum-cache-v3-stock-prep-v1', 'lugdurum-cache-v3-production-v3']
         .map((name) => caches.has(name))
     )).every(Boolean)
   )).toBe(true);

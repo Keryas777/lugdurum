@@ -69,6 +69,29 @@
         row: { ...row, statut: "archivee", closed_at: closedAt, updated_at: closedAt },
         expected_revision: revision
       };
+    },
+    buildMaterialLotArchiveUpdate(lot, timestamp) {
+      if (!clean(lot?.lot_id)) throw new TypeError("Identifiant du lot manquant.");
+      const revision = Number(lot?._server_revision);
+      if (!Number.isSafeInteger(revision) || revision < 1 || clean(lot?._v3_sync_state) === "pending") {
+        throw new Error("Le lot doit d’abord être confirmé dans D1; son brouillon local est conservé.");
+      }
+      if (["archivee", "archivée", "archive"].includes(clean(lot?.statut).toLocaleLowerCase())) {
+        throw new Error("Ce lot est déjà archivé.");
+      }
+      const remaining = number(lot?.quantite_restante);
+      if (remaining === null || remaining !== 0) {
+        throw new RangeError("Seul un lot épuisé peut être archivé.");
+      }
+      const archivedAt = String(timestamp || "").trim();
+      if (!archivedAt || !Number.isFinite(Date.parse(archivedAt))) throw new TypeError("Date d’archivage invalide.");
+      const row = Object.fromEntries(Object.entries(lot)
+        .filter(([key]) => key !== "_server_revision" && key !== "_v3_sync_state"));
+      return {
+        table: "matieres_lots",
+        row: { ...row, statut: "archivee", updated_at: archivedAt },
+        expected_revision: revision
+      };
     }
   });
   globalThis.LugdurumProductionV3Math = math;
@@ -521,11 +544,18 @@
       ].map((item) => '<article class="v3pStat"><span>' + escapeHtml(item[0]) + '</span><strong>' + escapeHtml(item[1]) + '</strong></article>').join("");
       q("#v3MaterialLots").innerHTML = lots.length ? lots.map((lot) => {
         const material = materials.find((item) => String(item.matiere_id) === String(lot.matiere_id));
-        return '<article class="v3pCard"><div><strong>' + escapeHtml(material?.nom || lot.nom_lot || "Lot") + '</strong><p>' +
+        const status = clean(lot.statut).toLocaleLowerCase();
+        const canArchive = Number(lot.quantite_restante) === 0 &&
+          Number.isSafeInteger(Number(lot._server_revision)) && Number(lot._server_revision) >= 1 &&
+          clean(lot._v3_sync_state) !== "pending" &&
+          !["archivee", "archivée", "archive"].includes(status);
+        return '<article class="v3pCard v3pMaterialLotCard"><div><strong>' + escapeHtml(material?.nom || lot.nom_lot || "Lot") + '</strong><p>' +
           escapeHtml(lot.fournisseur || "Fournisseur non précisé") + " · " + escapeHtml(statusLabel(lot.statut)) +
           '</p><small>' + escapeHtml(qty(lot.quantite_restante)) + " " + escapeHtml(lot.unite || "") +
           " restant(s) · " + escapeHtml(money(lot.cout_unitaire)) + " / " + escapeHtml(lot.unite || "") + '</small></div>' +
-          '<span>' + escapeHtml(money((Number(lot.quantite_restante) || 0) * (Number(lot.cout_unitaire) || 0))) + '</span></article>';
+          '<span>' + escapeHtml(money((Number(lot.quantite_restante) || 0) * (Number(lot.cout_unitaire) || 0))) + '</span>' +
+          (canArchive ? '<button type="button" class="v3SaleButton ghost" data-material-lot-archive="' +
+            escapeHtml(lot.lot_id) + '">Archiver le lot épuisé</button>' : '') + '</article>';
       }).join("") : '<p class="v3pEmpty">Aucun lot de matière en cache.</p>';
       q("#v3MaterialCatalog").innerHTML = materials.length ? materials.map((item) =>
         '<article class="v3pCard"><div><strong>' + escapeHtml(item.nom) + '</strong><p>' + escapeHtml(item.categorie || "—") +
@@ -608,6 +638,22 @@
         showStatus("Lot et mouvement d’achat enregistrés dans IndexedDB; ils restent locaux tant que l’écriture Worker V3 n’est pas activée.", "pending");
       } catch (error) {
         showStatus(error?.message || "Enregistrement local impossible.", "error");
+      }
+    }
+
+    async function archiveMaterialLot(lotId) {
+      const lot = dataFor("matieres_lots").find((item) => String(item.lot_id) === String(lotId));
+      if (!lot) return showStatus("Ce lot n’est plus présent dans le cache courant.", "error");
+      let update;
+      try { update = math.buildMaterialLotArchiveUpdate(lot, nowIso()); }
+      catch (error) { return showStatus(error?.message || "Archivage du lot impossible.", "error"); }
+      if (!globalThis.confirm("Archiver le lot épuisé « " + clean(lot.nom_lot || lot.lot_id) + " » ? Il restera dans l’historique.")) return;
+      try {
+        await saveLocalBundle("materials", [update]);
+        renderMaterials();
+        showStatus("Archivage ajouté à IndexedDB. La synchronisation Worker reste soumise au gate de préproduction.", "pending");
+      } catch (error) {
+        showStatus(error?.message || "Archivage local impossible.", "error");
       }
     }
 
@@ -933,6 +979,10 @@
         if (button) beginRecipeVersion(button.dataset.recipeVersion);
       });
       q("#v3MaterialLotForm")?.addEventListener("submit", saveMaterialLot);
+      q("#v3MaterialLots")?.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-material-lot-archive]");
+        if (button && !button.disabled) archiveMaterialLot(button.dataset.materialLotArchive);
+      });
       q("#v3CuveeForm")?.addEventListener("submit", saveCuvee);
       q("#v3CuveeList")?.addEventListener("click", (event) => {
         const button = event.target.closest("[data-cuvee-archive]");

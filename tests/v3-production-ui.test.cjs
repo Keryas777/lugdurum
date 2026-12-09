@@ -61,6 +61,39 @@ test('cuvée confirmée produit un archivage versionné sans lignes de consommat
   });
 });
 
+test('lot matière épuisé confirmé produit un archivage versionné sans modifier le mouvement', () => {
+  const exhaustedLot = {
+    lot_id: 'TEST_LOT_ARCHIVE_001',
+    matiere_id: 'TEST_MAT_ARCHIVE_001',
+    quantite_initiale: '10',
+    quantite_restante: '0',
+    statut: 'epuise',
+    cout_unitaire: '10',
+    _server_revision: 2,
+    _v3_sync_state: 'confirmed'
+  };
+  const archived = math.buildMaterialLotArchiveUpdate(exhaustedLot, '2026-12-09T12:00:00.000Z');
+  assert.deepEqual(archived, {
+    table: 'matieres_lots',
+    row: {
+      lot_id: 'TEST_LOT_ARCHIVE_001',
+      matiere_id: 'TEST_MAT_ARCHIVE_001',
+      quantite_initiale: '10',
+      quantite_restante: '0',
+      statut: 'archivee',
+      cout_unitaire: '10',
+      updated_at: '2026-12-09T12:00:00.000Z'
+    },
+    expected_revision: 2
+  });
+  assert.throws(() => math.buildMaterialLotArchiveUpdate({ ...exhaustedLot, quantite_restante: '0.5' }, '2026-12-09T12:00:00.000Z'), /Seul un lot épuisé/);
+  assert.throws(() => math.buildMaterialLotArchiveUpdate({ ...exhaustedLot, statut: 'archivee' }, '2026-12-09T12:00:00.000Z'), /déjà archivé/);
+  assert.throws(() => math.buildMaterialLotArchiveUpdate({ ...exhaustedLot, _server_revision: 0 }, '2026-12-09T12:00:00.000Z'), /confirmé dans D1/);
+  assert.throws(() => math.buildMaterialLotArchiveUpdate({ ...exhaustedLot, _v3_sync_state: 'pending' }, '2026-12-09T12:00:00.000Z'), /confirmé dans D1/);
+  assert.throws(() => math.buildMaterialLotArchiveUpdate({ ...exhaustedLot, lot_id: '' }, '2026-12-09T12:00:00.000Z'), /Identifiant du lot/);
+  assert.throws(() => math.buildMaterialLotArchiveUpdate(exhaustedLot, 'invalid'), /Date d’archivage invalide/);
+});
+
 test('cuvée locale, révision absente, date invalide et cuvée déjà archivée sont refusées', () => {
   assert.throws(() => math.buildCuveeArchiveUpdate({ cuvee_id: 'LOCAL', _server_revision: 0 }, '2026-12-09T12:00:00.000Z'), /confirmée dans D1/);
   assert.throws(() => math.buildCuveeArchiveUpdate({ cuvee_id: 'MISSING_REVISION' }, '2026-12-09T12:00:00.000Z'), /confirmée dans D1/);
@@ -87,6 +120,13 @@ test('the event offline E2E tracks the production cache version defined by the s
     'le test doit contrôler le cache production actuel au premier chargement et après reload');
 });
 
+test('materials UI queues archive locally and renders the lot archive action', () => {
+  const source = fs.readFileSync(path.join(root, 'docs', 'production-v3.js'), 'utf8');
+  assert.match(source, /data-material-lot-archive/);
+  assert.match(source, /buildMaterialLotArchiveUpdate\(lot, nowIso\(\)\)/);
+  assert.match(source, /saveLocalBundle\("materials", \[update\]\)/);
+});
+
 test('every V3 preview page has the same isolated API origin and backend guard', () => {
   const pages = [
     'production-dashboard-v3.html', 'recipes-v3.html', 'materials-v3.html', 'cuvees-v3.html'
@@ -105,11 +145,11 @@ test('every V3 preview page has the same isolated API origin and backend guard',
 
 test('le lot d’archivage invalide le shell hors ligne et les assets de production', () => {
   const sw = fs.readFileSync(path.join(root, 'docs', 'sw.js'), 'utf8');
-  assert.match(sw, /V3_PRODUCTION_CACHE_NAME = "lugdurum-cache-v3-production-v2"/);
+  assert.match(sw, /V3_PRODUCTION_CACHE_NAME = "lugdurum-cache-v3-production-v3"/);
   for (const page of ['production-dashboard-v3.html', 'recipes-v3.html', 'cuvees-v3.html', 'materials-v3.html']) {
     const html = fs.readFileSync(path.join(root, 'docs', page), 'utf8');
     assert.match(html, /production-v3\.js\?v=2/);
     assert.match(html, /production-v3\.css\?v=2/);
-    assert.match(html, /sw\.js\?v=v22-v3-production-archive/);
+    assert.match(html, /sw\.js\?v=v23-v3-material-lot-archive/);
   }
 });

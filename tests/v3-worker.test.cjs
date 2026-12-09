@@ -2478,6 +2478,20 @@ function productionCuveeBundle(suffix, lot, { lotRevision = 1, quantity = 2, rem
   };
 }
 
+function productionMaterialArchiveBundle(suffix, lot, expectedRevision = 2) {
+  const timestamp = "2026-12-09T12:00:00.000Z";
+  const row = {
+    ...lot,
+    statut: "archivee",
+    updated_at: timestamp
+  };
+  return {
+    operation_id: "op:production-material-archive-" + suffix,
+    bundle_type: "materials",
+    rows: [{ table: "matieres_lots", row, expected_revision: expectedRevision }]
+  };
+}
+
 test("materials bundles atomically create a purchase lot and reject stale revisions", async () => {
   const h = await saleHarness({ productionWriteEnabled: true });
   const body = productionMaterialsBundle("ATOMIC");
@@ -2503,6 +2517,57 @@ test("materials bundles atomically create a purchase lot and reject stale revisi
   assert.equal((await conflict.json()).error, "production_revision_conflict");
   assert.equal(h.database.prepare("SELECT quantite_restante FROM matieres_lots WHERE lot_id=?")
     .get("TEST_LOT_V3_ATOMIC").quantite_restante, "10");
+});
+
+test("materials archive accepts only an empty confirmed lot and preserves its movement ledger", async () => {
+  const h = await saleHarness({ productionWriteEnabled: true });
+  const seed = productionMaterialsBundle("ARCHIVE");
+  const seedResponse = await adminRequest(h, seed, "/api/v3/sync/production");
+  assert.equal(seedResponse.status, 200, await seedResponse.clone().text());
+  const sourceLot = structuredClone(seed.rows.find((item) => item.table === "matieres_lots").row);
+  const consume = productionCuveeBundle("ARCHIVE", sourceLot, { lotRevision: 1, quantity: 10, remaining: 0 });
+  const consumed = await adminRequest(h, consume, "/api/v3/sync/production");
+  assert.equal(consumed.status, 200, await consumed.clone().text());
+  const emptyLot = { ...sourceLot, quantite_restante: "0", statut: "epuise" };
+  const movementCount = h.database.prepare("SELECT count(*) AS n FROM mouvements_matieres").get().n;
+  const archive = productionMaterialArchiveBundle("ARCHIVE", emptyLot, 2);
+
+  const tampered = structuredClone(archive);
+  tampered.operation_id = "op:production-material-archive-tampered";
+  tampered.rows[0].row.cout_total = "1";
+  const tamperedResponse = await adminRequest(h, tampered, "/api/v3/sync/production");
+  assert.equal(tamperedResponse.status, 409);
+  assert.equal((await tamperedResponse.json()).error, "production_revision_conflict");
+
+  const response = await adminRequest(h, archive, "/api/v3/sync/production");
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.equal((await response.json()).revisions["matieres_lots:TEST_LOT_V3_ARCHIVE"], 3);
+  const stored = h.database.prepare("SELECT statut, quantite_restante, _revision FROM matieres_lots WHERE lot_id=?")
+    .get("TEST_LOT_V3_ARCHIVE");
+  assert.deepEqual({ ...stored }, { statut: "archivee", quantite_restante: "0", _revision: 3 });
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM mouvements_matieres").get().n, movementCount);
+  const replay = await adminRequest(h, archive, "/api/v3/sync/production");
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).idempotent, true);
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM mouvements_matieres").get().n, movementCount);
+  const stale = productionMaterialArchiveBundle("ARCHIVE-STALE", emptyLot, 2);
+  const conflict = await adminRequest(h, stale, "/api/v3/sync/production");
+  assert.equal(conflict.status, 409);
+  assert.equal((await conflict.json()).error, "production_revision_conflict");
+});
+
+test("materials bundles reject archiving a lot that still has stock", async () => {
+  const h = await saleHarness({ productionWriteEnabled: true });
+  const seed = productionMaterialsBundle("ARCHIVE-NONEMPTY");
+  const created = await adminRequest(h, seed, "/api/v3/sync/production");
+  assert.equal(created.status, 200, await created.clone().text());
+  const lot = structuredClone(seed.rows.find((item) => item.table === "matieres_lots").row);
+  const archive = productionMaterialArchiveBundle("NONEMPTY", { ...lot, statut: "archivee" }, 1);
+  const response = await adminRequest(h, archive, "/api/v3/sync/production");
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "production_material_archive_requires_empty_lot");
+  assert.equal(h.database.prepare("SELECT statut, quantite_restante FROM matieres_lots WHERE lot_id=?")
+    .get("TEST_LOT_V3_ARCHIVE-NONEMPTY").statut, "actif");
 });
 
 test("cuvee bundles atomically consume a confirmed lot, increment revisions and replay once", async () => {

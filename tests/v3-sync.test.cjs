@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { IDBFactory } = require('fake-indexeddb');
 const storageApi = require('../docs/lugdurum-storage-v3.js');
 const syncApi = require('../docs/lugdurum-sync-v3.js');
+const productionMath = require('../docs/production-v3.js');
 
 let nextDatabase = 0;
 const FIXED_NOW = new Date('2026-12-05T22:00:00.000Z');
@@ -660,6 +661,80 @@ test('a cuvee archive revision conflict is retained for explicit intervention wi
   assert.equal(archived._server_revision, 2);
   assert.equal(archived._v3_sync_state, 'pending');
 
+  const replay = await sync.syncOnce({ operationType: 'production.save' });
+  assert.equal(replay.processed, 0);
+  assert.equal(replay.conflicts, 0);
+  assert.equal(requests, 1);
+});
+
+test('sync sends a depleted material-lot archive with its expected revision and no new movement', async () => {
+  const storage = makeStorage();
+  const lotId = 'TEST_LOT_ARCHIVE_SYNC_001';
+  const timestamp = '2026-12-09T14:00:00.000Z';
+  const lot = {
+    lot_id: lotId, matiere_id: 'TEST_MATERIAL_ARCHIVE_SYNC_001', nom_lot: 'Lot synthétique épuisé',
+    categorie: 'rhum', fournisseur: 'Fournisseur synthétique', date_achat: '2026-12-01',
+    quantite_initiale: '10', quantite_restante: '0', unite: 'L', cout_total: '100', cout_unitaire: '10',
+    statut: 'epuise', facture_reference: '', note: '', created_at: '2026-12-01T10:00:00.000Z',
+    updated_at: '2026-12-08T10:00:00.000Z', _server_revision: 2, _v3_sync_state: 'synced'
+  };
+  await storage.putEntity('matieres_lots', lot);
+  const archiveRow = productionMath.buildMaterialLotArchiveUpdate(lot, timestamp);
+  const operation = { operation_id: 'TEST_PROD_SYNC_LOT_ARCHIVE_001', type: 'production.save',
+    user_id: 'TEST_SYNC_ADMIN', created_at: FIXED_NOW.toISOString(), next_attempt_at: FIXED_NOW.toISOString() };
+  await storage.persistProductionBundle({ bundle_type: 'materials', rows: [archiveRow] }, operation);
+  let request;
+  const sync = createSync(storage, async (url, options) => {
+    request = { url, options };
+    return new Response(JSON.stringify({
+      ok: true, status: 'confirmed', idempotent: false, bundle_type: 'materials', server_cursor: 408,
+      updated_at: timestamp, revisions: { ['matieres_lots:' + lotId]: 3 }
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  });
+  const result = await sync.syncOnce({ operationType: 'production.save' });
+  assert.equal(result.processed, 1);
+  assert.equal(request.url, 'https://v3-dev.example/api/v3/sync/production');
+  const sent = JSON.parse(request.options.body);
+  assert.equal(sent.bundle_type, 'materials');
+  assert.deepEqual(sent.rows.map((item) => [item.table, item.expected_revision]), [['matieres_lots', 2]]);
+  assert.equal(sent.rows[0].row.statut, 'archivee');
+  assert.equal(sent.rows[0].row.quantite_restante, '0');
+  assert.equal(Object.hasOwn(sent.rows[0].row, '_server_revision'), false);
+  assert.equal(sent.rows.some((item) => item.table === 'mouvements_matieres'), false);
+  const archived = await storage.get('matieres_lots', lotId);
+  assert.equal(archived._server_revision, 3);
+  assert.equal(archived._v3_sync_state, 'synced');
+  assert.equal(archived.statut, 'archivee');
+  assert.equal(archived.quantite_restante, '0');
+  assert.equal((await storage.get('pending_operations', operation.operation_id)).state, 'confirmed');
+});
+
+test('material-lot archive conflict is kept for intervention without automatic retry', async () => {
+  const storage = makeStorage();
+  const lot = {
+    lot_id: 'TEST_LOT_ARCHIVE_CONFLICT_001', matiere_id: 'TEST_MAT_ARCHIVE_CONFLICT_001',
+    quantite_initiale: '4', quantite_restante: '0', unite: 'L', statut: 'epuise',
+    _server_revision: 2, _v3_sync_state: 'synced'
+  };
+  await storage.putEntity('matieres_lots', lot);
+  const archiveRow = productionMath.buildMaterialLotArchiveUpdate(lot, '2026-12-09T14:00:00.000Z');
+  const operation = { operation_id: 'TEST_PROD_SYNC_LOT_ARCHIVE_CONFLICT', type: 'production.save',
+    user_id: 'TEST_SYNC_ADMIN', created_at: FIXED_NOW.toISOString(), next_attempt_at: FIXED_NOW.toISOString() };
+  await storage.persistProductionBundle({ bundle_type: 'materials', rows: [archiveRow] }, operation);
+  let requests = 0;
+  const sync = createSync(storage, async () => {
+    requests += 1;
+    return new Response(JSON.stringify({ ok: false, error: 'production_revision_conflict', current_revision: 3 }), {
+      status: 409, headers: { 'content-type': 'application/json' }
+    });
+  });
+  const result = await sync.syncOnce({ operationType: 'production.save' });
+  assert.equal(result.conflicts, 1);
+  assert.equal(requests, 1);
+  const queued = await storage.get('pending_operations', operation.operation_id);
+  assert.equal(queued.state, 'conflict');
+  assert.equal(queued.last_error, 'production_revision_conflict');
+  assert.equal((await storage.get('matieres_lots', lot.lot_id))._v3_sync_state, 'pending');
   const replay = await sync.syncOnce({ operationType: 'production.save' });
   assert.equal(replay.processed, 0);
   assert.equal(replay.conflicts, 0);
