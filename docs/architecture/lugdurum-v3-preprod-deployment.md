@@ -4,7 +4,7 @@
 
 ## Choix retenu
 
-Le projet Cloudflare Pages `lugdurum-v3-preprod` est un projet Direct Upload sans dépôt Git lié. Sa branche de production reste `main`; il n’a encore aucun déploiement. Le compte Lugdurum ne contient actuellement que ce projet Pages.
+Le projet Cloudflare Pages `lugdurum-v3-preprod` est un projet Direct Upload sans dépôt Git lié. Sa branche de production reste `main`; il n’a encore aucun déploiement. Il reste l’unique projet Pages utilisé pour cette préproduction.
 
 La voie prise en charge retenue est GitHub Actions + Wrangler Direct Upload. Le workflow `.github/workflows/v3-preprod-pages-deploy.yml` est manuel, n’accepte que la branche `work/lugdurum-v3-indexeddb-d1`, déploie sous l’alias preview `v3-preprod`, reconstruit et rescane le paquet, puis vérifie que les pages et ressources clés restent derrière Cloudflare Access. Il ne déploie jamais sur `main`.
 
@@ -12,7 +12,7 @@ Wrangler récupère les actifs directement dans le dépôt et gère le jeton d�
 
 ## Intervention humaine unique
 
-Le jeton Cloudflare et la configuration des secrets GitHub ne sont pas accessibles par les connecteurs. Les saisir directement dans les consoles, sans les coller dans le dépôt ou la conversation :
+Le jeton Cloudflare et la configuration des secrets GitHub ne sont pas accessibles par les connecteurs. La permission Cloudflare `Pages:Edit` est au niveau du compte et n’est pas limitée à ce seul projet Pages; le jeton dédié exclut toutefois Workers, D1, Zones et Billing, tandis que l’environnement GitHub le réserve à cette branche et à ce workflow. Les saisir directement dans les consoles, sans les coller dans le dépôt ou la conversation :
 
 1. Dans le compte Cloudflare Lugdurum, créer un jeton API personnalisé `GitHub Lugdurum V3 preprod upload` avec seulement `Account → Cloudflare Pages → Edit`, limité au compte Lugdurum. N’ajouter aucune permission Workers, D1, Zone ou Billing.
 2. Dans GitHub, ouvrir `Keryas777/lugdurum → Settings → Environments`, créer l’environnement `lugdurum-v3-preprod`, et limiter ses branches de déploiement à `work/lugdurum-v3-indexeddb-d1`.
@@ -27,8 +27,8 @@ Le jeton est utilisé uniquement pour ce workflow et ne s’affiche pas dans les
 |---|---|
 | Wrangler depuis une machine connectée | Supporté par Cloudflare, mais exige une connexion locale et un jeton API à conserver sur la machine. Moins reproductible que le workflow déjà préparé. |
 | GitHub Actions + Wrangler | Retenu. Conserve le projet Direct Upload existant, utilise un secret d’environnement, cible seulement le projet préproduction et l’alias `v3-preprod`. |
-| Intégration Git Pages | Non retenue pour le projet existant : Cloudflare indique qu’un projet Direct Upload ne peut pas être converti ultérieurement en projet Git-integrated. Créer un deuxième projet serait inutile. |
-| Workers Static Assets | Alternative techniquement possible si Pages reste inaccessible. Les actifs statiques sont gratuits et illimités; un Worker séparé ajoute toutefois une ressource, une origine et une configuration Access à valider. Les invocations du Worker restent soumises aux quotas Free. Aucun Worker séparé n’est créé à ce stade. |
+| Intégration Git Pages | Non utilisable avec le projet existant : Cloudflare ne permet pas de convertir un projet Direct Upload en projet Git-integrated. Il faudrait créer un second projet, une nouvelle origine Pages et adapter Access; cela ne réduit pas le besoin d’identifiants. |
+| Workers Static Assets | Cloudflare le recommande pour les nouveaux sites statiques. Les requêtes d’actifs sont gratuites et illimitées, mais il faudrait créer un Worker, une nouvelle origine `workers.dev` ou un domaine personnalisé et une application/règle Access pour cette origine. L’Access existant ne protège que les hôtes Pages. Les appels exécutant le Worker sont soumis aux quotas du plan Workers Free; cette voie n’apporte donc pas de gain de sécurité ou de simplicité pour le projet existant. Aucun Worker supplémentaire n’est créé. |
 
 Le plan Pages Free autorise jusqu’à 20 000 fichiers par site; le paquet est largement sous ce plafond. Les requêtes d’actifs statiques Pages sont gratuites et illimitées. Le déploiement n’ajoute aucune option payante. Aucun plan, dépassement volontaire ou changement de facturation n’est autorisé.
 
@@ -41,5 +41,8 @@ Le workflow vérifie en accès anonyme les chemins `/`, `/index.html`, `/lugduru
 - [Cloudflare — Direct Upload avec Wrangler](https://developers.cloudflare.com/pages/get-started/direct-upload/)
 - [Cloudflare — Direct Upload depuis une CI](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/)
 - [Cloudflare — Intégration Git Pages](https://developers.cloudflare.com/pages/configuration/git-integration/)
+- [Cloudflare — GitHub Actions pour Workers](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/)
+- [Cloudflare — protection Access des Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)
+- [Cloudflare — actifs statiques Workers](https://developers.cloudflare.com/workers/static-assets/)
 - [Cloudflare — limites et facturation Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/)
 - [GitHub — environnements et secrets de déploiement](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)

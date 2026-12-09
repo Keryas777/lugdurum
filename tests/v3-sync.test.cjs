@@ -542,6 +542,130 @@ test('sync posts a production bundle and atomically confirms all local revisions
   assert.equal((await storage.get('pending_operations', operation.operation_id)).state, 'confirmed');
 });
 
+test('sync sends a cuvee archive as a revision-checked single-row update without replaying stock movements', async () => {
+  const storage = makeStorage();
+  const cuveeId = 'TEST_CUVEE_ARCHIVE_SYNC_001';
+  const timestamp = '2026-12-09T14:00:00.000Z';
+  await storage.putEntity('cuvees', {
+    cuvee_id: cuveeId,
+    nom: 'Cuvée synthétique à archiver',
+    statut: 'en_cours',
+    date_lancement: '2026-12-01',
+    created_at: '2026-12-01T10:00:00.000Z',
+    updated_at: '2026-12-08T10:00:00.000Z',
+    closed_at: '',
+    _server_revision: 1,
+    _v3_sync_state: 'synced'
+  });
+  const operation = {
+    operation_id: 'TEST_PROD_SYNC_ARCHIVE_001',
+    type: 'production.save',
+    user_id: 'TEST_SYNC_ADMIN',
+    created_at: FIXED_NOW.toISOString(),
+    next_attempt_at: FIXED_NOW.toISOString()
+  };
+  await storage.persistProductionBundle({
+    bundle_type: 'cuvee',
+    rows: [{
+      table: 'cuvees',
+      expected_revision: 1,
+      row: {
+        cuvee_id: cuveeId,
+        nom: 'Cuvée synthétique à archiver',
+        statut: 'archivee',
+        date_lancement: '2026-12-01',
+        created_at: '2026-12-01T10:00:00.000Z',
+        updated_at: timestamp,
+        closed_at: timestamp
+      }
+    }]
+  }, operation);
+
+  let request;
+  const sync = createSync(storage, async (url, options) => {
+    request = { url, options };
+    return new Response(JSON.stringify({
+      ok: true,
+      status: 'confirmed',
+      idempotent: false,
+      bundle_type: 'cuvee',
+      server_cursor: 407,
+      updated_at: timestamp,
+      revisions: { ['cuvees:' + cuveeId]: 2 }
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  });
+
+  const result = await sync.syncOnce({ operationType: 'production.save' });
+  assert.equal(result.processed, 1);
+  assert.equal(request.url, 'https://v3-dev.example/api/v3/sync/production');
+  const sent = JSON.parse(request.options.body);
+  assert.equal(sent.operation_id, operation.operation_id);
+  assert.equal(sent.bundle_type, 'cuvee');
+  assert.equal(sent.rows.length, 1);
+  assert.equal(sent.rows[0].table, 'cuvees');
+  assert.equal(sent.rows[0].expected_revision, 1);
+  assert.equal(sent.rows[0].row.statut, 'archivee');
+  assert.equal(Object.hasOwn(sent.rows[0].row, '_server_revision'), false);
+  assert.equal(sent.rows.some((item) => item.table === 'mouvements_matieres'), false);
+  const archived = await storage.get('cuvees', cuveeId);
+  assert.equal(archived._server_revision, 2);
+  assert.equal(archived._v3_sync_state, 'synced');
+  assert.equal(archived.closed_at, timestamp);
+  assert.equal((await storage.get('pending_operations', operation.operation_id)).state, 'confirmed');
+});
+
+test('a cuvee archive revision conflict is retained for explicit intervention without retry', async () => {
+  const storage = makeStorage();
+  const cuveeId = 'TEST_CUVEE_ARCHIVE_CONFLICT_001';
+  await storage.putEntity('cuvees', {
+    cuvee_id: cuveeId,
+    nom: 'Cuvée synthétique en conflit',
+    statut: 'en_cours',
+    _server_revision: 2,
+    _v3_sync_state: 'synced'
+  });
+  const operation = {
+    operation_id: 'TEST_PROD_SYNC_ARCHIVE_CONFLICT',
+    type: 'production.save',
+    user_id: 'TEST_SYNC_ADMIN',
+    created_at: FIXED_NOW.toISOString(),
+    next_attempt_at: FIXED_NOW.toISOString()
+  };
+  await storage.persistProductionBundle({
+    bundle_type: 'cuvee',
+    rows: [{ table: 'cuvees', expected_revision: 2, row: {
+      cuvee_id: cuveeId, nom: 'Cuvée synthétique en conflit', statut: 'archivee',
+      updated_at: '2026-12-09T14:00:00.000Z', closed_at: '2026-12-09T14:00:00.000Z'
+    } }]
+  }, operation);
+  let requests = 0;
+  const sync = createSync(storage, async () => {
+    requests += 1;
+    return new Response(JSON.stringify({
+      ok: false, error: 'production_revision_conflict', current_revision: 3
+    }), {
+      status: 409, headers: { 'content-type': 'application/json' }
+    });
+  });
+
+  const result = await sync.syncOnce({ operationType: 'production.save' });
+  assert.equal(result.conflicts, 1);
+  assert.equal(requests, 1);
+  const queued = await storage.get('pending_operations', operation.operation_id);
+  assert.equal(queued.state, 'conflict');
+  assert.equal(queued.last_error, 'production_revision_conflict');
+  assert.deepEqual(queued.conflict_details, { current_revision: 3 });
+  const archived = await storage.get('cuvees', cuveeId);
+  assert.equal(archived.statut, 'archivee');
+  assert.equal(archived._server_revision, 2);
+  assert.equal(archived._v3_sync_state, 'pending');
+
+  const replay = await sync.syncOnce({ operationType: 'production.save' });
+  assert.equal(replay.processed, 0);
+  assert.equal(replay.conflicts, 0);
+  assert.equal(requests, 1);
+});
+
 test('disabled production endpoint stops automatic retries and keeps the bundle for intervention', async () => {
   const storage = makeStorage();
   const operation = { operation_id: 'TEST_PROD_SYNC_OP_DISABLED', type: 'production.save',

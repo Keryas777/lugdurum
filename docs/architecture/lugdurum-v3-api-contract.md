@@ -686,11 +686,14 @@ collection. Le journal couvre les ventes, frais, clôtures et préparations de
 stock écrits par le Worker ; il ne contient pas encore les imports ni toutes
 les autres mutations métier.
 
-La configuration préproduction actuelle autorise uniquement les origines
-localhost sur le port 4173. Le health Worker a été vérifié en CI (HTTP 200, API
-.35, D1 `0005`). Le dernier smoke `47875845349` est vert mais son journal
-confirme qu'il a sauté l'authentification, faute de secrets synthétiques; aucun
-login réel préproduction n'est donc démontré. Le script
+La configuration CORS du Worker autorise les origines de développement
+localhost sur le port 4173, la racine Pages préproduction, l’alias `v3-preprod`
+et les previews Pages à un seul label. La CI valide les préflights permis et
+refuse les suffixes trompeurs, domaines imbriqués et origines HTTP. Le Worker
+répond `.45` et la D1 est en `0008`; le health CI courant vérifie ces versions.
+Le smoke `47875845349` (ancien SHA) est vert mais son journal confirme qu'il a
+sauté l'authentification, faute de secrets synthétiques; aucun login live n'est
+donc démontré. Le script
 [`ops/smoke-v3-preprod.cjs`](../../ops/smoke-v3-preprod.cjs) lit la clé depuis
 l'environnement du processus sans l'afficher. Le gate `BUSINESS_WRITE_ENABLED`
 avait été activé uniquement pendant un test synthétique antérieur de frais (0 €),
@@ -841,7 +844,7 @@ Les pages `production-dashboard-v3.html`, `recipes-v3.html`, `cuvees-v3.html` et
 
 L'interface crée des bundles locaux `production.save` via `persistProductionBundle`, limitées aux colonnes autorisées des tables recettes, cuvées et matières. Le contrôleur .46a n'appelle pas `syncOnce` et ne fait aucun POST de production. Les enregistrements restent en attente locale jusqu'à validation du Worker et ouverture intentionnelle du gate en environnement contrôlé. Pour la création d'une cuvée, un lot de matière ne peut être débité que si sa révision serveur est confirmée; sa quantité, le mouvement de consommation et la ligne de cuvée partagent le même bundle atomique. Un mixte de bouteilles est entré manuellement. Les calculs de coût ignorent explicitement les unités incompatibles ou les prix absents.
 
-Le lot .46b ajoute un archivage local des seules cuvées confirmées (`_server_revision >= 1`, sans état `pending`). La mise à jour conserve les données de coût et de recette, ajoute `statut=archivee`, `closed_at` et `updated_at`, et porte la révision serveur attendue. Elle n'ajoute pas de lignes de consommation ou de mouvement; aucun envoi Worker n'est déclenché. Les cuvées non confirmées restent en attente et ne peuvent pas être archivées par ce parcours. Un test du contrat Worker sur SQLite isolée vérifie la mise à jour de la révision 1 à 2, le rejeu idempotent, le refus d'une révision périmée et l'absence de mouvement ou consommation.
+Le lot .46b ajoute un archivage des seules cuvées confirmées (`_server_revision >= 1`, sans état `pending`). La mise à jour conserve les données de coût et de recette, ajoute `statut=archivee`, `closed_at` et `updated_at`, et porte la révision serveur attendue. Elle n'ajoute pas de lignes de consommation ou de mouvement. Le parcours enregistre d’abord une opération IndexedDB; le synchroniseur l’envoie uniquement après authentification et le Worker accepte l’écriture seulement si son gate de développement est explicitement actif. Les cuvées non confirmées restent en attente et ne peuvent pas être archivées par ce parcours. Un test du contrat Worker sur SQLite isolée vérifie la mise à jour de la révision 1 à 2, le rejeu idempotent, le refus d'une révision périmée et l'absence de mouvement ou consommation. Deux tests synchroniseur ciblés vérifient l’accusé de révision, puis l’arrêt sur conflit 409 sans retry aveugle. Aucun test n’écrit dans la D1 Cloudflare.
 
 Le benchmark .46c compare, sur données synthétiques, le cache JSON localStorage historique avec les opérations IndexedDB du navigateur. Les mesures de lecture, recherche par clé et ajout sont séparées par moteur et fournissent p50/p95 en pièce jointe Playwright. Elles n'incluent ni API, Worker/D1, affichage UI ni matériel physique; elles ne constituent pas une preuve de performance de bout en bout.
 
