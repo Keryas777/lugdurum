@@ -79,7 +79,7 @@ function parseArgs(argv) {
   return args;
 }
 
-function verifyBackup(inputPath, expectedVersion = latestSchemaVersion()) {
+function openBackupInMemory(inputPath, expectedVersion = latestSchemaVersion()) {
   const absolutePath = path.resolve(inputPath);
   const info = fs.statSync(absolutePath);
   if (!info.isFile() || info.size === 0 || info.size > MAX_DUMP_BYTES) {
@@ -107,19 +107,27 @@ function verifyBackup(inputPath, expectedVersion = latestSchemaVersion()) {
       "SELECT count(*) AS count FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
     ).get()?.count);
     return {
-      ok: true,
-      schema_version: String(version),
-      table_count: tableCount,
-      integrity_check: 'ok',
-      foreign_key_violations: 0,
-      dump_bytes: info.size
+      database,
+      metadata: {
+        ok: true,
+        schema_version: String(version),
+        table_count: tableCount,
+        integrity_check: 'ok',
+        foreign_key_violations: 0,
+        dump_bytes: info.size
+      }
     };
   } catch (error) {
+    database.close();
     if (/^(?:Échec de PRAGMA|La sauvegarde contient|La version de schéma|Le dump contient)/.test(String(error?.message || ''))) throw error;
     throw new Error('Le dump ne peut pas être restitué dans SQLite mémoire. Vérifie qu’il vient de Wrangler D1.');
-  } finally {
-    database.close();
   }
+}
+
+function verifyBackup(inputPath, expectedVersion = latestSchemaVersion()) {
+  const restored = openBackupInMemory(inputPath, expectedVersion);
+  try { return restored.metadata; }
+  finally { restored.database.close(); }
 }
 
 function run(argv) {
@@ -140,4 +148,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { latestSchemaVersion, parseArgs, verifyBackup };
+module.exports = { latestSchemaVersion, openBackupInMemory, parseArgs, verifyBackup };

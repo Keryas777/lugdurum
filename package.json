@@ -8,12 +8,14 @@
     "test:v3:sync": "node --test tests/v3-sync.test.cjs",
     "test:v3:worker": "node --test tests/v3-worker.test.cjs",
     "test:v3:import": "node --test tests/v3-import.test.cjs",
+    "test:v3:reconcile": "node --test tests/v3-reconciliation.test.cjs",
     "test:v3:pages": "node --test tests/v3-pages-package.test.cjs",
     "build:v3:preprod": "node ops/build-v3-pages.cjs",
     "prepare:v3:import": "node ops/prepare-v3-import.cjs",
     "apply:v3:import": "node ops/apply-v3-import.cjs",
     "rollback:v3:import": "node ops/apply-v3-import.cjs --rollback",
     "verify:v3:backup": "node ops/verify-v3-d1-backup.cjs",
+    "reconcile:v3:import": "node ops/reconcile-v3-import.cjs",
     "generate:v3:schema": "node ops/generate-v3-schema.cjs"
   },
   "devDependencies": {

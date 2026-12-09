@@ -49,6 +49,20 @@ Avant la commande, vérifier explicitement le compte Cloudflare actif, le nom et
 - Restaurer vers D1 avec `wrangler d1 execute --remote --file=...` réécrit des tables et peut détruire ou dupliquer des données. Cette commande n’est jamais une étape automatique de CI et ne doit viser qu’une base de développement explicitement réinitialisable après vérification de son UUID et de son état.
 - La restauration définitive demeure bloquée tant que la procédure de bascule et son retour arrière n’ont pas été répétées sur données synthétiques et documentées.
 
+## Réconciliation d’un import
+
+Après un import synthétique local, comparer l’export JSON source au dump SQL D1 avec :
+
+```sh
+node ops/reconcile-v3-import.cjs \
+  --source /chemin-securise/export.json \
+  --dump /chemin-securise/lugdurum-v3-dev.sql \
+  --import-id <identifiant-import> \
+  --expected-version 0008
+```
+
+Le script ne contacte ni Google Sheets ni Cloudflare. Il restaure le dump validé uniquement dans SQLite en mémoire, vérifie le schéma, le reçu complet et les empreintes des lots, l’identité/révision source, les éventuels tombstones, les lignes manquantes ou surnuméraires, puis compare toutes les colonnes métier et les valeurs brutes `_source_values_json`. Le rapport ne révèle aucune ligne, clé métier, valeur source ou empreinte : il se limite aux compteurs par table et aux noms de champs modifiés. Le comportement est couvert par quatre jeux de test synthétiques, incluant la ligne exacte, un champ altéré, un reçu incorrect et un import annulé. Ne jamais déposer les exports réels dans le dépôt ou un artefact CI.
+
 ## Quotas et limites de dépense
 
 Les sauvegardes Time Travel intégrées et les exports CLI ne constituent pas un plafond financier. Le connecteur ne peut pas lire Billing; aucune alerte disponible ne garantit une limite de dépense. Vérifier les quotas gratuits avant les exports, conserver le budget mensuel à 0 € et ne jamais activer d’option payante.

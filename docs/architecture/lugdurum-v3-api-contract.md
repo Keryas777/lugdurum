@@ -868,7 +868,7 @@ Le schéma D1 live avait une FK invalide de `sumup_payment_attempts.stock_missio
 
 Préflight lecture seule : 3 287 lignes, 27 onglets, 75 lots et sept orphelins historiques documentés. Aucune ligne source écrite.
 
-Le lot synthétique `TEST_V3_IMPORT_20261207` reste à annuler par le Worker : un reçu et une ligne `ingredients`. Le rollback antérieur échouait sur la FK désormais corrigée. `IMPORT_WRITE_ENABLED` est absent; le credential admin synthétique précédent a expiré. Prochaine étape : renouveler un credential temporaire strictement pour `TEST_IMPORT_ADMIN_20261207`, ouvrir le gate brièvement, valider rollback, rejeu bloqué par tombstone et nettoyage via le Worker, puis refermer le gate. Ne pas utiliser de suppression métier directe D1.
+Le lot synthétique historique `TEST_V3_IMPORT_20261207` reste à annuler par le Worker : un reçu et une ligne `ingredients`. Le rollback antérieur échouait sur la FK désormais corrigée. `IMPORT_WRITE_ENABLED` est absent et le credential admin synthétique précédent a expiré. Aucun gate distant ne doit être ouvert dans cette reprise. Les validations de rollback/rejeu/tombstone continuent dans SQLite et les tests Worker isolés; une écriture D1 distante n’est envisageable que dans un environnement synthétique explicitement autorisé et par le mécanisme de gate existant, jamais par contournement. `ops/reconcile-v3-import.cjs` fournit maintenant la comparaison locale entre source et dump; il n’a encore été exécuté que sur fixtures synthétiques.
 
 `ops/apply-v3-import.cjs` reste la seule voie d’import réel après preuve de rollback/rejeu/tombstone : préflight réussi, confirmation exacte, vérification de chaque reçu, fingerprint et compte.
 
