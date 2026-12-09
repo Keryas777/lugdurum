@@ -20,8 +20,19 @@ test("le paquet Pages V3 est reproductible, autonome et sans données internes s
 
   const generalPlaywrightConfig = fs.readFileSync(path.join(root, "playwright.config.cjs"), "utf8");
   const packagePlaywrightConfig = fs.readFileSync(path.join(root, "playwright.v3-package.config.cjs"), "utf8");
+  const deployWorkflow = fs.readFileSync(path.join(root, ".github/workflows/v3-preprod-pages-deploy.yml"), "utf8");
   assert.match(generalPlaywrightConfig, /testIgnore:\s*['"]v3-preprod-package\.spec\.cjs['"]/);
   assert.match(packagePlaywrightConfig, /testMatch:\s*['"]v3-preprod-package\.spec\.cjs['"]/);
+  const workflowTriggers = deployWorkflow.match(/^on:\s*\n([\s\S]*?)^permissions:/m)?.[1] || "";
+  assert.match(workflowTriggers, /^\s+workflow_dispatch:\s*$/m, "le déploiement doit rester manuel");
+  assert.doesNotMatch(workflowTriggers, /^\s+(?:push|pull_request|schedule):/m,
+    "un évènement Git ne doit jamais déclencher le déploiement Pages");
+  assert.match(deployWorkflow, /if:\s*github\.ref\s*==\s*'refs\/heads\/work\/lugdurum-v3-indexeddb-d1'/);
+  assert.match(deployWorkflow, /CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_API_TOKEN\s*\}\}/);
+  assert.match(deployWorkflow, /environment:\s*\n\s+name:\s*lugdurum-v3-preprod/);
+  assert.match(deployWorkflow, /wrangler@4\.172\.1\s+pages deploy dist\/v3-preprod[\s\S]*?--project-name=lugdurum-v3-preprod[\s\S]*?--branch=v3-preprod/);
+  assert.doesNotMatch(deployWorkflow, /--branch(?:=|\s+)main\b/);
+  assert.match(deployWorkflow, /Vérifier le challenge Access anonyme/);
 
   const allFiles = [];
   const visit = (directory) => {

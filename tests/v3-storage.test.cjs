@@ -398,6 +398,26 @@ test('copies legacy localStorage values durably, verifies them, and keeps the so
   assert.equal(localStorage.getItem('lugdurum_pending_writes'), raw);
 });
 
+test('preserves the first legacy snapshot when the localStorage source changes', async () => {
+  const firstValue = JSON.stringify({ pending: [{ operation_id: 'TEST_OP_SNAPSHOT_001' }] });
+  const changedValue = JSON.stringify({ pending: [{ operation_id: 'TEST_OP_SNAPSHOT_002' }] });
+  const localStorage = createLocalStorage({ lugdurum_pending_writes: firstValue });
+  const storage = makeStorage(localStorage);
+
+  assert.equal((await storage.migrateLegacyStorage(['lugdurum_pending_writes']))[0].state, 'verified');
+  localStorage.setItem('lugdurum_pending_writes', changedValue);
+
+  const conflict = (await storage.migrateLegacyStorage(['lugdurum_pending_writes']))[0];
+  const snapshot = await storage.get('legacy_imports', 'lugdurum_pending_writes');
+  const state = await storage.get('migration_state', 'localStorage:lugdurum_pending_writes');
+  assert.equal(conflict.state, 'source_changed');
+  assert.equal(snapshot.raw_value, firstValue);
+  assert.equal(localStorage.getItem('lugdurum_pending_writes'), changedValue);
+  assert.equal(state.state, 'source_changed');
+  assert.equal(state.snapshot_length, firstValue.length);
+  assert.equal(state.source_length, changedValue.length);
+});
+
 test('upserts event-plan snapshots atomically, preserves pending rows, and refreshes server revisions', async () => {
   const storage = makeStorage();
   const legacy = { inscription_id: 'TEST_PLAN_CACHE_001', nom: 'Cache local ancien' };

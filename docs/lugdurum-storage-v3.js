@@ -2781,6 +2781,32 @@
           results.push({ key: storageKey, state: "missing" });
           continue;
         }
+        const existing = await get("legacy_imports", storageKey);
+        if (existing && existing.raw_value !== String(rawValue)) {
+          const detectedAt = nowIso();
+          const db = await open();
+          await new Promise((resolve, reject) => {
+            const transaction = db.transaction("migration_state", "readwrite");
+            transaction.objectStore("migration_state").put({
+              key: `localStorage:${storageKey}`,
+              state: "source_changed",
+              imported_at: existing.imported_at,
+              detected_at: detectedAt,
+              snapshot_length: String(existing.raw_value).length,
+              source_length: String(rawValue).length
+            });
+            transaction.oncomplete = resolve;
+            transaction.onabort = () => reject(transaction.error || new Error(`Signalement du conflit ${storageKey} annulé.`));
+            transaction.onerror = () => {};
+          });
+          results.push({
+            key: storageKey,
+            state: "source_changed",
+            snapshot_length: String(existing.raw_value).length,
+            source_length: String(rawValue).length
+          });
+          continue;
+        }
         const importedAt = nowIso();
         const imported = {
           storage_key: storageKey,
