@@ -5,8 +5,8 @@ Dernière mise à jour : 9 décembre 2026. Document de passation pour reprendre 
 ## État distant à vérifier avant toute modification
 
 - Dépôt `Keryas777/lugdurum`, branche `work/lugdurum-v3-indexeddb-d1`, PR #78 ouverte en brouillon, jamais fusionnée.
-- Dernier HEAD connu : `d1f65c7f2b78dbdda429615dd1cc9e65fa5b7a30` (correction du nom du cache attendu dans un test E2E). Le commit précédent `14f4723ff8042425dfba2cee0f39fca6ccd8a67c` ajoute la réconciliation synthétique source→dump.
-- Au relevé précédent, PR #78 comptait 580 commits en avance, 0 en retard et 134 fichiers modifiés. Le statut GitHub et la tête de branche priment toujours sur ces nombres.
+- Dernier SHA de code/test vérifié : `d1f65c7f2b78dbdda429615dd1cc9e65fa5b7a30` (correction du nom du cache attendu dans un test E2E). Le commit précédent `14f4723ff8042425dfba2cee0f39fca6ccd8a67c` ajoute la réconciliation synthétique source→dump. Des commits de journalisation peuvent être plus récents : lire impérativement le HEAD GitHub avant d’agir.
+- Au relevé précédent, PR #78 comptait 580 commits en avance, 0 en retard et 134 fichiers modifiés. Ces nombres précèdent les commits de passation; le statut GitHub prime toujours.
 - Ne pas utiliser `git push`, `reset` ou un push forcé depuis un checkout de reprise potentiellement ancien. Créer les commits sur la branche existante avec une vérification `expected_sha`; si la tête a bougé, relire et rebaser le changement avant toute nouvelle tentative.
 
 ## Ressources isolées
