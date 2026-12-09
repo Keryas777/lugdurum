@@ -2777,11 +2777,34 @@
           results.push({ key: storageKey, state: "read_error", error: String(error?.message || error) });
           continue;
         }
+        const existing = await get("legacy_imports", storageKey);
         if (rawValue === null) {
-          results.push({ key: storageKey, state: "missing" });
+          if (!existing) {
+            results.push({ key: storageKey, state: "missing" });
+            continue;
+          }
+          const detectedAt = nowIso();
+          const db = await open();
+          await new Promise((resolve, reject) => {
+            const transaction = db.transaction("migration_state", "readwrite");
+            transaction.objectStore("migration_state").put({
+              key: `localStorage:${storageKey}`,
+              state: "source_missing",
+              imported_at: existing.imported_at,
+              detected_at: detectedAt,
+              snapshot_length: String(existing.raw_value).length
+            });
+            transaction.oncomplete = resolve;
+            transaction.onabort = () => reject(transaction.error || new Error(`Signalement de la source absente ${storageKey} annulé.`));
+            transaction.onerror = () => {};
+          });
+          results.push({
+            key: storageKey,
+            state: "source_missing",
+            snapshot_length: String(existing.raw_value).length
+          });
           continue;
         }
-        const existing = await get("legacy_imports", storageKey);
         if (existing && existing.raw_value !== String(rawValue)) {
           const detectedAt = nowIso();
           const db = await open();

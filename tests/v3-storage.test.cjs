@@ -418,6 +418,38 @@ test('preserves the first legacy snapshot when the localStorage source changes',
   assert.equal(state.source_length, changedValue.length);
 });
 
+test('preserves the first legacy snapshot when the localStorage source disappears', async () => {
+  const raw = JSON.stringify({ pending: [{ operation_id: 'TEST_OP_SNAPSHOT_MISSING' }] });
+  const localStorage = createLocalStorage({ lugdurum_pending_writes: raw });
+  const storage = makeStorage(localStorage);
+
+  assert.equal((await storage.migrateLegacyStorage(['lugdurum_pending_writes']))[0].state, 'verified');
+  localStorage.removeItem('lugdurum_pending_writes');
+
+  const missing = (await storage.migrateLegacyStorage(['lugdurum_pending_writes']))[0];
+  const snapshot = await storage.get('legacy_imports', 'lugdurum_pending_writes');
+  const interrupted = await storage.get('migration_state', 'localStorage:lugdurum_pending_writes');
+  assert.equal(missing.state, 'source_missing');
+  assert.equal(missing.snapshot_length, raw.length);
+  assert.equal(snapshot.raw_value, raw);
+  assert.equal(localStorage.getItem('lugdurum_pending_writes'), null);
+  assert.equal(interrupted.state, 'source_missing');
+  assert.equal(interrupted.snapshot_length, raw.length);
+
+  localStorage.setItem('lugdurum_pending_writes', raw);
+  const resumed = (await storage.migrateLegacyStorage(['lugdurum_pending_writes']))[0];
+  assert.equal(resumed.state, 'verified');
+  assert.equal((await storage.get('legacy_imports', 'lugdurum_pending_writes')).raw_value, raw);
+});
+
+test('reports an absent legacy key as missing before any snapshot exists', async () => {
+  const storage = makeStorage();
+  const result = await storage.migrateLegacyStorage(['lugdurum_pending_writes']);
+  assert.equal(result[0].state, 'missing');
+  assert.equal(await storage.get('legacy_imports', 'lugdurum_pending_writes'), undefined);
+  assert.equal(await storage.get('migration_state', 'localStorage:lugdurum_pending_writes'), undefined);
+});
+
 test('upserts event-plan snapshots atomically, preserves pending rows, and refreshes server revisions', async () => {
   const storage = makeStorage();
   const legacy = { inscription_id: 'TEST_PLAN_CACHE_001', nom: 'Cache local ancien' };
