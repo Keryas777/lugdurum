@@ -5,7 +5,7 @@ Dernière mise à jour : 9 décembre 2026. Document de passation pour reprendre 
 ## État distant à vérifier avant toute modification
 
 - Dépôt `Keryas777/lugdurum`, branche `work/lugdurum-v3-indexeddb-d1`, PR #78 ouverte en brouillon, jamais fusionnée.
-- Dernier SHA de code/test vérifié : `71efd5a57e3714664e2871a24834e79b296cd939`. `d1f65c7` corrige le nom du cache attendu dans un test E2E; `71efd5a` lie ce nom à une garde unitaire **10/10**. Le commit précédent `14f4723ff8042425dfba2cee0f39fca6ccd8a67c` ajoute la réconciliation synthétique source→dump. Des commits de journalisation peuvent être plus récents : lire impérativement le HEAD GitHub avant d’agir.
+- Dernier SHA de code vérifié : `e1e7873012fb6354c53fb8974f055b26104ff2c0`. Le lot .46d ajoute l’archivage local et révisionné des lots épuisés; Worker **91/91**, synchroniseur **21/21**, UI **12/12**, paquet Pages **1/1**. Le navigateur n’a pas été relancé faute de binaire Chromium local et aucun run Actions n’est associé à ce commit au dernier relevé. Des commits de journalisation peuvent être plus récents : lire impérativement le HEAD GitHub avant d’agir.
 - Au relevé précédent, PR #78 comptait 580 commits en avance, 0 en retard et 134 fichiers modifiés. Ces nombres précèdent les commits de passation; le statut GitHub prime toujours.
 - Ne pas utiliser `git push`, `reset` ou un push forcé depuis un checkout de reprise potentiellement ancien. Créer les commits sur la branche existante avec une vérification `expected_sha`; si la tête a bougé, relire et rebaser le changement avant toute nouvelle tentative.
 
@@ -23,8 +23,8 @@ Ces informations sont des derniers états vérifiés, pas des garanties de fraî
 
 - L’utilisateur a confirmé cinq workflows verts au SHA `5976c6ef846a248422d12d3eadd7b40e2e2400e7`.
 - Au run observable du SHA `7d20592da76f21491449bf0fa77a84f9dbfd5c52`, quatre workflows réussissaient; le navigateur échouait dans le test du shell évènement car il attendait le cache `production-v1` tandis que `docs/sw.js` utilise `production-v2`.
-- Le test a été corrigé dans `d1f65c7f2b78dbdda429615dd1cc9e65fa5b7a30`; sa cohérence avec le service worker est couverte par `tests/v3-production-ui.test.cjs` **10/10**. Aucun run Actions n’est associé à cette correction dans le dernier relevé. Le test Playwright local n’a pas démarré, car Chromium n’est pas installé. Ne pas annoncer le scénario E2E comme validé avant un nouveau run navigateur.
-- Contrôles synthétiques locaux : synchronisation **19/19**, réconciliation source→dump **4/4**, restauration de dump **3/3**, migration IndexedDB **38/38**, paquet Pages **1/1**, UI production **9/9**. Voir le journal et la matrice pour les limites de chaque résultat.
+- Le test avait été corrigé dans `d1f65c7`; le garde statique a été ajouté dans `71efd5a`. Le lot .46d incrémente ensuite le cache production à `v3` et met à jour l’E2E. Les tests Node UI passent **12/12**, mais aucun run navigateur ne vérifie encore le nouveau shell; le test Playwright local ne démarre pas, car Chromium n’est pas installé. Ne pas annoncer ce scénario E2E comme validé avant un nouveau run navigateur.
+- Contrôles synthétiques locaux : Worker **91/91**, synchronisation **21/21**, UI production **12/12**, réconciliation source→dump **4/4**, restauration **3/3**, migration IndexedDB **38/38**, import **12/12**, paquet Pages **1/1**. Voir le journal et la matrice pour les limites de chaque résultat.
 - La réconciliation est locale en SQLite mémoire. Aucun export réel Sheets, import distant, dump réel ou restore Cloudflare n’a été réalisé.
 
 ## Déploiement de la préproduction
