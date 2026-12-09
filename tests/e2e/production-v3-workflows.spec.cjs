@@ -289,6 +289,68 @@ test('cuvées V3 calcule les quantités réelles, les formats mixtes et garde un
   expectNoBusinessPost(calls);
 });
 
+test('cuvée confirmée peut être archivée localement sans rejouer les mouvements de matières', async ({ page }) => {
+  const cuvee = {
+    cuvee_id: 'TEST_CUVEE_CONFIRMED_001',
+    recette_id: 'TEST_RECIPE_001',
+    nom: 'Cuvée confirmée de test',
+    parfum_nom: 'Figue test',
+    statut: 'brouillon',
+    date_lancement: '2026-12-01',
+    cout_total: 12.5,
+    closed_at: '',
+    created_at: '2026-12-01T10:00:00.000Z',
+    updated_at: '2026-12-01T10:00:00.000Z',
+    _server_revision: 4
+  };
+  const calls = await openProductionPage(page, 'cuvees-v3.html', { data: { cuvees: [cuvee] } });
+  await expect(page.locator('#v3ProductionApp')).toBeVisible();
+  const archive = page.locator('[data-cuvee-archive="TEST_CUVEE_CONFIRMED_001"]');
+  await expect(archive).toBeVisible();
+  await archive.click();
+
+  await expect(page.locator('#v3ProductionStatus')).toContainText('Aucun mouvement de matière n’a été rejoué');
+  const saved = await readProductionStores(page, [
+    'cuvees', 'mouvements_matieres', 'cuvees_matieres_consommees', 'pending_operations'
+  ]);
+  expect(saved.cuvees).toHaveLength(1);
+  expect(saved.cuvees[0]).toMatchObject({
+    cuvee_id: 'TEST_CUVEE_CONFIRMED_001',
+    statut: 'archivee',
+    _server_revision: 4,
+    _v3_sync_state: 'pending'
+  });
+  expect(Date.parse(saved.cuvees[0].closed_at)).not.toBeNaN();
+  const operation = saved.pending_operations.find((item) => item.type === 'production.save');
+  expect(operation).toBeTruthy();
+  expect(operation.payload.bundle_type).toBe('cuvee');
+  expect(operation.payload.rows).toHaveLength(1);
+  expect(operation.payload.rows[0]).toMatchObject({
+    table: 'cuvees',
+    expected_revision: 4,
+    row: { cuvee_id: 'TEST_CUVEE_CONFIRMED_001', statut: 'archivee' }
+  });
+  expect(saved.mouvements_matieres).toEqual([]);
+  expect(saved.cuvees_matieres_consommees).toEqual([]);
+  expectNoBusinessPost(calls);
+});
+
+test('brouillon de cuvée non confirmé ne propose pas un archivage serveur', async ({ page }) => {
+  const cuvee = {
+    cuvee_id: 'TEST_CUVEE_PENDING_001',
+    nom: 'Brouillon de test',
+    statut: 'brouillon',
+    date_lancement: '2026-12-01',
+    _server_revision: 0,
+    _v3_sync_state: 'pending'
+  };
+  const calls = await openProductionPage(page, 'cuvees-v3.html', { data: { cuvees: [cuvee] } });
+  await expect(page.locator('#v3ProductionApp')).toBeVisible();
+  await expect(page.locator('[data-cuvee-archive="TEST_CUVEE_PENDING_001"]')).toHaveCount(0);
+  await expect(page.locator('#v3CuveeList')).toContainText('Archivage après confirmation dans D1');
+  expectNoBusinessPost(calls);
+});
+
 test('production V3 refuse le rôle vendeur avant toute lecture métier', async ({ page }) => {
   const calls = await openProductionPage(page, 'recipes-v3.html', { role: 'vendeur' });
   await expect(page.locator('#v3ProductionDenied')).toBeVisible();

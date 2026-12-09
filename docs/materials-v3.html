@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="./style.css?v=25" />
   <link rel="stylesheet" href="./vente-rapide-v3.css?v=2" />
   <link rel="stylesheet" href="./clients-v3.css?v=1" />
-  <link rel="stylesheet" href="./production-v3.css?v=1" />
+  <link rel="stylesheet" href="./production-v3.css?v=2" />
   <script>
     (() => {
       if ((window.LugdurumV3PreprodHost === true || ['localhost', '127.0.0.1'].includes(String(location.hostname || '').toLowerCase())) &&
@@ -33,7 +33,7 @@
       let registrationPromise = null;
       window.registerLugdurumV3ProductionServiceWorker = () => {
         if (!registrationPromise) {
-          registrationPromise = navigator.serviceWorker.register('./sw.js?v=v21-v3-shared-shell', {
+          registrationPromise = navigator.serviceWorker.register('./sw.js?v=v22-v3-production-archive', {
             updateViaCache: 'none'
           }).catch(() => null);
         }
@@ -45,7 +45,7 @@
   <script src="./lugdurum-v3-auth.js?v=2" defer></script>
   <script src="./lugdurum-api.js?v=31" defer></script>
   <script src="./lugdurum-sync-v3.js?v=3" defer></script>
-  <script src="./production-v3.js?v=1" defer></script>
+  <script src="./production-v3.js?v=2" defer></script>
 </head>
 <body class="page-v3-production">
   <div class="v3SaleShell" data-v3-production-page="materials">

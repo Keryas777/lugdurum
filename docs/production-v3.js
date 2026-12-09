@@ -51,6 +51,24 @@
         throw new RangeError("Le lot doit contenir entre 1 et " + maxRows + " lignes.");
       }
       return rows.length;
+    },
+    buildCuveeArchiveUpdate(batch, timestamp) {
+      const revision = Number(batch?._server_revision);
+      if (!Number.isSafeInteger(revision) || revision < 1 || clean(batch?._v3_sync_state) === "pending") {
+        throw new Error("La cuvée doit d’abord être confirmée dans D1; son brouillon local est conservé.");
+      }
+      if (["archivee", "archivée", "archive"].includes(clean(batch?.statut).toLocaleLowerCase())) {
+        throw new Error("Cette cuvée est déjà archivée.");
+      }
+      const closedAt = String(timestamp || "").trim();
+      if (!closedAt || !Number.isFinite(Date.parse(closedAt))) throw new TypeError("Date d’archivage invalide.");
+      const row = Object.fromEntries(Object.entries(batch)
+        .filter(([key]) => key !== "_server_revision" && key !== "_v3_sync_state"));
+      return {
+        table: "cuvees",
+        row: { ...row, statut: "archivee", closed_at: closedAt, updated_at: closedAt },
+        expected_revision: revision
+      };
     }
   });
   globalThis.LugdurumProductionV3Math = math;
@@ -665,10 +683,41 @@
         : "Aucun lot confirmé dans D1 : les lots locaux ne sont pas proposés pour éviter les débits concurrents.";
       const latest = sortNewest(dataFor("cuvees"), "date_lancement").slice(0, 8);
       q("#v3CuveeList").innerHTML = latest.length ? latest.map((batch) =>
-        '<article class="v3pCard"><div><strong>' + escapeHtml(batch.nom || batch.parfum_nom) + '</strong><p>' +
+        '<article class="v3pCard"><div class="v3pCardMain"><strong>' + escapeHtml(batch.nom || batch.parfum_nom) + '</strong><p>' +
         escapeHtml(batch.date_lancement || "—") + " · " + escapeHtml(statusLabel(batch.statut)) +
-        '</p></div><span>' + escapeHtml(money(batch.cout_total)) + '</span></article>'
+        '</p><small>' + escapeHtml(money(batch.cout_total)) + '</small></div>' + renderCuveeArchiveAction(batch) + '</article>'
       ).join("") : '<p class="v3pEmpty">Aucune cuvée en cache.</p>';
+    }
+
+    function renderCuveeArchiveAction(batch) {
+      const status = clean(batch.statut).toLocaleLowerCase();
+      if (["archivee", "archivée", "archive"].includes(status)) return '<span class="v3pCuveeArchived">Archivée</span>';
+      const revision = Number(batch._server_revision);
+      const isConfirmed = Number.isSafeInteger(revision) && revision > 0 && clean(batch._v3_sync_state) !== "pending";
+      if (!isConfirmed) {
+        return '<small class="v3pCuveeArchiveHint">Archivage après confirmation dans D1</small>';
+      }
+      return '<button type="button" class="v3SaleButton ghost" data-cuvee-archive="' +
+        escapeHtml(batch.cuvee_id) + '">Archiver</button>';
+    }
+
+    async function archiveCuvee(cuveeId) {
+      const session = currentSession();
+      if (!session || session.user?.role !== "admin") return showStatus("Compte administrateur requis.", "error");
+      const batch = dataFor("cuvees").find((item) => String(item.cuvee_id) === String(cuveeId));
+      if (!batch) return showStatus("Cette cuvée n’est plus disponible dans le cache.", "error");
+      let update;
+      try { update = math.buildCuveeArchiveUpdate(batch, nowIso()); }
+      catch (error) {
+        return showStatus(error?.message || "Archivage impossible.", "pending");
+      }
+      try {
+        await saveLocalBundle("cuvee", [update]);
+        renderCuvees();
+        showStatus("Archivage conservé dans IndexedDB avec la révision D1 " + update.expected_revision + ". Aucun mouvement de matière n’a été rejoué; la synchronisation serveur reste verrouillée.", "pending");
+      } catch (error) {
+        showStatus(error?.message || "Archivage local impossible.", "error");
+      }
     }
 
     async function saveCuvee(event) {
@@ -885,6 +934,10 @@
       });
       q("#v3MaterialLotForm")?.addEventListener("submit", saveMaterialLot);
       q("#v3CuveeForm")?.addEventListener("submit", saveCuvee);
+      q("#v3CuveeList")?.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-cuvee-archive]");
+        if (button) archiveCuvee(button.dataset.cuveeArchive);
+      });
       q("#v3CuveeRecipe")?.addEventListener("change", renderCuveeIngredientRows);
       q("#v3CuveeRumVolume")?.addEventListener("input", () => {
         const volume = number(q("#v3CuveeRumVolume").value) || 0;

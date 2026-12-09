@@ -862,6 +862,10 @@ Les pages `production-dashboard-v3.html`, `recipes-v3.html`, `cuvees-v3.html` et
 
 L'interface crée des bundles locaux `production.save` via `persistProductionBundle`, limitées aux colonnes autorisées des tables recettes, cuvées et matières. Le contrôleur .46a n'appelle pas `syncOnce` et ne fait aucun POST de production. Les enregistrements restent en attente locale jusqu'à validation du Worker et ouverture intentionnelle du gate en environnement contrôlé. Pour la création d'une cuvée, un lot de matière ne peut être débité que si sa révision serveur est confirmée; sa quantité, le mouvement de consommation et la ligne de cuvée partagent le même bundle atomique. Un mixte de bouteilles est entré manuellement. Les calculs de coût ignorent explicitement les unités incompatibles ou les prix absents.
 
+### Archivage de cuvée — lot .46b
+
+La liste V3 permet d'archiver une cuvée uniquement si elle porte une révision D1 positive et n'a pas d'opération locale en attente. L'opération `production.save` ne met à jour que la ligne `cuvees`, avec `expected_revision`, `statut=archivee`, `closed_at` et `updated_at`; elle ne recrée ni consommation ni mouvement de matière. Un brouillon non confirmé reste visible et indique que l'archivage attend sa confirmation D1. Cette action est conservée localement dans IndexedDB et aucun POST n'est envoyé tant que le synchroniseur de production et son gate restent fermés. Tests unitaires production V3 **9/9**; deux cas navigateur ciblés sont ajoutés, sans résultat local car les exécutables Playwright ne sont pas installés dans l'environnement.
+
 
 ## Service worker et cache des pages de production — .46a
 

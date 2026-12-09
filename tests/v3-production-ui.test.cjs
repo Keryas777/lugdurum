@@ -40,6 +40,35 @@ test('production bundle cap rejects too many atomic rows', () => {
   assert.throws(() => math.assertBundleRows(Array.from({ length: 41 }, () => ({}))), /entre 1 et 40/);
 });
 
+test('cuvée confirmée produit un archivage versionné sans lignes de consommation', () => {
+  const archived = math.buildCuveeArchiveUpdate({
+    cuvee_id: 'TEST_CUVEE_001',
+    statut: 'brouillon',
+    cout_total: 12.5,
+    _server_revision: 4,
+    _v3_sync_state: 'confirmed'
+  }, '2026-12-09T12:00:00.000Z');
+  assert.deepEqual(archived, {
+    table: 'cuvees',
+    row: {
+      cuvee_id: 'TEST_CUVEE_001',
+      statut: 'archivee',
+      cout_total: 12.5,
+      closed_at: '2026-12-09T12:00:00.000Z',
+      updated_at: '2026-12-09T12:00:00.000Z'
+    },
+    expected_revision: 4
+  });
+});
+
+test('cuvée locale, révision absente, date invalide et cuvée déjà archivée sont refusées', () => {
+  assert.throws(() => math.buildCuveeArchiveUpdate({ cuvee_id: 'LOCAL', _server_revision: 0 }, '2026-12-09T12:00:00.000Z'), /confirmée dans D1/);
+  assert.throws(() => math.buildCuveeArchiveUpdate({ cuvee_id: 'MISSING_REVISION' }, '2026-12-09T12:00:00.000Z'), /confirmée dans D1/);
+  assert.throws(() => math.buildCuveeArchiveUpdate({ cuvee_id: 'PENDING', _server_revision: 3, _v3_sync_state: 'pending' }, '2026-12-09T12:00:00.000Z'), /confirmée dans D1/);
+  assert.throws(() => math.buildCuveeArchiveUpdate({ cuvee_id: 'ARCHIVED', statut: 'archivee', _server_revision: 3 }, '2026-12-09T12:00:00.000Z'), /déjà archivée/);
+  assert.throws(() => math.buildCuveeArchiveUpdate({ cuvee_id: 'INVALID_DATE', _server_revision: 3 }, 'not-a-date'), /Date d’archivage invalide/);
+});
+
 test('production V3 shell assets are precached and matched by the shared offline worker', () => {
   const sw = fs.readFileSync(path.join(root, 'docs', 'sw.js'), 'utf8');
   for (const asset of ['production-dashboard-v3.html', 'recipes-v3.html', 'cuvees-v3.html', 'materials-v3.html', 'production-v3.js', 'production-v3.css']) {
@@ -62,5 +91,16 @@ test('every V3 preview page has the same isolated API origin and backend guard',
     assert.doesNotMatch(html, /<form[^>]*>(?:(?!<\/form>)[\s\S])*<form[^>]*>/);
     const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
     assert.equal(new Set(ids).size, ids.length, page + " doit avoir des id uniques");
+  }
+});
+
+test('le lot d’archivage invalide le shell hors ligne et les assets de production', () => {
+  const sw = fs.readFileSync(path.join(root, 'docs', 'sw.js'), 'utf8');
+  assert.match(sw, /V3_PRODUCTION_CACHE_NAME = "lugdurum-cache-v3-production-v2"/);
+  for (const page of ['production-dashboard-v3.html', 'recipes-v3.html', 'cuvees-v3.html', 'materials-v3.html']) {
+    const html = fs.readFileSync(path.join(root, 'docs', page), 'utf8');
+    assert.match(html, /production-v3\.js\?v=2/);
+    assert.match(html, /production-v3\.css\?v=2/);
+    assert.match(html, /sw\.js\?v=v22-v3-production-archive/);
   }
 });

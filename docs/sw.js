@@ -163,7 +163,7 @@ const V3_STOCK_PREP_SHELL_PATHS = [
 ];
 
 const V3_PRODUCTION_CACHE_PREFIX = "lugdurum-cache-v3-production-";
-const V3_PRODUCTION_CACHE_NAME = "lugdurum-cache-v3-production-v1";
+const V3_PRODUCTION_CACHE_NAME = "lugdurum-cache-v3-production-v2";
 const V3_PRODUCTION_SHELL_PATHS = [
   "production-dashboard-v3.html",
   "recipes-v3.html",

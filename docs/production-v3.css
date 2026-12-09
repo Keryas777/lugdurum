@@ -32,6 +32,10 @@
 .v3pCard small { display:block; color:#645746; font-size:.78rem; line-height:1.45; }
 .v3pRecipeCard { align-items:center; }
 .v3pRecipeCard button { min-height:40px; padding:8px 10px; font-size:.78rem; }
+.v3pCuveeArchiveHint { max-width:12rem; color:#756653; font-size:.75rem; line-height:1.35; text-align:right; }
+.v3pCuveeArchived { flex:0 0 auto; padding:6px 9px; border-radius:999px; background:#e9efe8; color:#3f6f4f; font-size:.76rem; font-weight:800; }
+.v3pCard > button[data-cuvee-archive] { min-height:40px; flex:0 0 auto; padding:8px 11px; font-size:.8rem; }
+.v3pCard > .v3pCuveeArchiveHint,.v3pCard > .v3pCuveeArchived { align-self:center; }
 .v3pEmpty { margin:0; padding:12px; color:#756653; font-size:.9rem; line-height:1.45; }
 .v3pNextActions { display:flex; flex-wrap:wrap; gap:9px; }
 .v3pForm { display:grid; gap:12px; }
