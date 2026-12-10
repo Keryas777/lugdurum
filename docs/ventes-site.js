@@ -264,12 +264,19 @@
       };
       const paidMapped = optionalAmount("amountPaid");
       const refundMapped = optionalAmount("amountRefunded");
-      const partialRefund =
-        ["partially refunded", "partially_refunded", "partiellement rembourse"].includes(normalizeText(payment));
+      const paymentState = normalizeText(payment);
+      const partialRefund = [
+        "partially refunded", "partiellement rembourse"
+      ].includes(paymentState);
+      const fullRefund = [
+        "refunded", "fully refunded", "rembourse", "remboursee", "entierement rembourse"
+      ].includes(paymentState);
       const amountPaid = paidMapped !== null
-        ? paidMapped
+        ? Math.abs(paidMapped)
         : ((fullyPaidStatus(payment) || (partialRefund && refundMapped !== null)) ? total : 0);
-      const amountRefunded = refundMapped === null ? 0 : Math.abs(refundMapped);
+      const amountRefunded = refundMapped !== null
+        ? Math.abs(refundMapped)
+        : (fullRefund ? (amountPaid || total) : 0);
       const externalLineId = get("externalLine");
       const signature = externalLineId || (sku || product
         ? [sku, product].join("|")
@@ -402,7 +409,12 @@
       const paid = paidRaw !== "" && paidRaw !== null && paidRaw !== undefined
         ? (Number(paidRaw) || 0)
         : (paidStatus(row.statut_paiement) ? total : 0);
-      const refunded = Number(row.montant_rembourse_ttc) || 0;
+      const paymentState = normalizeText(row.statut_paiement);
+      let refunded = Number(row.montant_rembourse_ttc) || 0;
+      const partialRefund = ["partially refunded", "partiellement rembourse"].includes(paymentState);
+      const fullRefund = ["refunded", "fully refunded", "rembourse", "remboursee", "entierement rembourse"].includes(paymentState);
+      if (fullRefund && refunded <= 0) refunded = paid;
+      if (partialRefund && refunded <= 0) return;
       const net = Math.max(0, paid - refunded);
       if (net <= 0) return;
       if (!orders.has(id)) {
