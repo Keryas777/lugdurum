@@ -223,9 +223,9 @@
       const lineTotalValue = get("lineTotal");
       const lineTotal = lineTotalValue ? parseAmount(lineTotalValue) : null;
       const externalLineId = get("externalLine");
-      const signature = externalLineId || [
-        sku, product, quantity, lineTotal === null ? "" : lineTotal
-      ].join("|");
+      const signature = externalLineId || (sku || product
+        ? [sku, product].join("|")
+        : "row-" + (index + 2));
       const occurrenceKey = orderId + "|" + signature;
       const occurrence = (seen.get(occurrenceKey) || 0) + 1;
       seen.set(occurrenceKey, occurrence);
@@ -321,7 +321,9 @@
 
   const getPaidOrders = (year = "") => {
     const orders = new Map();
-    state.data.filter((row) => paidStatus(row.statut_paiement)).forEach((row) => {
+    state.data.filter((row) =>
+      paidStatus(row.statut_paiement) && String(row.devise || "EUR").toUpperCase() === "EUR"
+    ).forEach((row) => {
       const rowYear = yearOf(row);
       if (year && rowYear !== Number(year)) return;
       const id = String(row.commande_wix_id || "").trim();
