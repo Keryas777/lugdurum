@@ -377,17 +377,43 @@
     return Number.isFinite(year) && year > 1900 ? year : null;
   };
 
+  const addressFromRow = (row) => [
+    row.adresse_livraison_ligne1,
+    row.adresse_livraison_ligne2,
+    [row.code_postal_livraison, row.ville_livraison].filter(Boolean).join(" "),
+    row.pays_livraison
+  ].filter(Boolean).join(", ");
+
   const getPaidOrders = (year = "") => {
     const orders = new Map();
-    state.data.filter((row) =>
-      paidStatus(row.statut_paiement) && String(row.devise || "EUR").toUpperCase() === "EUR"
-    ).forEach((row) => {
+    state.data.forEach((row) => {
+      if (String(row.devise || "EUR").toUpperCase() !== "EUR") return;
       const rowYear = yearOf(row);
       if (year && rowYear !== Number(year)) return;
       const id = String(row.commande_wix_id || "").trim();
       if (!id) return;
+      const total = Number(row.montant_total_ttc) || 0;
+      const paidRaw = row.montant_regle_ttc;
+      const paid = paidRaw !== "" && paidRaw !== null && paidRaw !== undefined
+        ? (Number(paidRaw) || 0)
+        : (paidStatus(row.statut_paiement) ? total : 0);
+      const refunded = Number(row.montant_rembourse_ttc) || 0;
+      const net = Math.max(0, paid - refunded);
+      if (net <= 0) return;
       if (!orders.has(id)) {
-        orders.set(id, { id, number: row.numero_commande || id, date: row.date_commande || "", total: Number(row.montant_total_ttc) || 0, items: 0 });
+        orders.set(id, {
+          id,
+          number: row.numero_commande || id,
+          date: row.date_commande || "",
+          total,
+          net,
+          items: 0,
+          shipping: row.frais_port_client_ttc === "" || row.frais_port_client_ttc === null || row.frais_port_client_ttc === undefined ? null : Number(row.frais_port_client_ttc) || 0,
+          boxtal: row.cout_expedition_boxtal_ttc === "" || row.cout_expedition_boxtal_ttc === null || row.cout_expedition_boxtal_ttc === undefined ? null : Number(row.cout_expedition_boxtal_ttc) || 0,
+          paymentMethod: row.mode_reglement || "",
+          customer: [row.client_prenom, row.client_nom].filter(Boolean).join(" "),
+          address: addressFromRow(row)
+        });
       }
       const quantity = Number(String(row.quantite ?? "").replace(",", "."));
       if (Number.isFinite(quantity)) orders.get(id).items += quantity;
@@ -403,20 +429,32 @@
     els.year.innerHTML = years.map((year) => '<option value="' + year + '"' +
       (year === chosenYear ? " selected" : "") + ">" + year + "</option>").join("");
     const orders = getPaidOrders(chosenYear);
-    const total = orders.reduce((sum, order) => sum + order.total, 0);
+    const total = orders.reduce((sum, order) => sum + order.net, 0);
+    const shippingRows = orders.filter((order) => order.shipping !== null);
+    const boxtalRows = orders.filter((order) => order.boxtal !== null);
     els.revenue.textContent = currency(total);
     els.orders.textContent = String(orders.length);
     els.items.textContent = String(orders.reduce((sum, order) => sum + order.items, 0));
+    els.shipping.textContent = shippingRows.length
+      ? currency(shippingRows.reduce((sum, order) => sum + order.shipping, 0))
+      : "—";
+    els.boxtal.textContent = boxtalRows.length
+      ? currency(boxtalRows.reduce((sum, order) => sum + order.boxtal, 0))
+      : "—";
     const visibleOrders = orders.slice(0, 100);
     els.table.innerHTML = visibleOrders.length
-      ? '<table><thead><tr><th>Date</th><th>Commande</th><th>Articles</th><th>Total payé</th></tr></thead><tbody>' +
+      ? '<table><thead><tr><th>Date / commande</th><th>Client / livraison</th><th>Articles</th><th>Règlement net</th><th>Port client</th><th>Boxtal</th><th>Total commande</th></tr></thead><tbody>' +
         visibleOrders.map((order) => '<tr><td>' +
           escapeHtml(order.date ? new Intl.DateTimeFormat("fr-FR").format(new Date(order.date)) : "—") +
-          '</td><td>' + escapeHtml(order.number) + '</td><td>' +
-          escapeHtml(order.items || "—") + '</td><td>' +
-          escapeHtml(currency(order.total)) + "</td></tr>").join("") +
+          '<br>' + escapeHtml(order.number) + '</td><td>' +
+          escapeHtml(order.customer || "—") + '<br>' + escapeHtml(order.address || "Adresse non renseignée") +
+          '</td><td>' + escapeHtml(order.items || "—") + '</td><td>' +
+          escapeHtml(currency(order.net)) + (order.paymentMethod ? '<br>' + escapeHtml(order.paymentMethod) : "") +
+          '</td><td>' + escapeHtml(order.shipping === null ? "—" : currency(order.shipping)) +
+          '</td><td>' + escapeHtml(order.boxtal === null ? "—" : currency(order.boxtal)) +
+          '</td><td>' + escapeHtml(currency(order.total)) + "</td></tr>").join("") +
         "</tbody></table>"
-      : '<p class="websiteSalesEmpty">Aucune commande payée sur cette période.</p>';
+      : '<p class="websiteSalesEmpty">Aucune commande avec règlement net sur cette période.</p>';
   };
 
   const importRows = async () => {
