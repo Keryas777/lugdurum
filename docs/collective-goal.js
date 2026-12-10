@@ -226,8 +226,18 @@
       contributions, payload.daily_contributions, payload.daily_date, targets);
   };
 
+  const renderOfflineCollectiveGoal = () => {
+    const cached = lastPayload || readCollectiveGoalCache();
+    if (cached) renderCollectiveGoal(cached, { cached: true });
+  };
+
   const refreshCollectiveGoal = async ({ force = false } = {}) => {
-    if (!initialized || document.visibilityState === "hidden" || !navigator.onLine || !canRefresh()) return;
+    if (!initialized || document.visibilityState === "hidden" || !canRefresh()) return;
+    if (!navigator.onLine) {
+      // Update the pending indicator without making a network request.
+      renderOfflineCollectiveGoal();
+      return;
+    }
     if (collectiveGoalRequest) {
       if (force) collectiveGoalRefreshPending = true;
       return collectiveGoalRequest;
@@ -404,8 +414,9 @@
     if (initialized || !qs("#collectiveGoal")) return;
     initialized = true;
     if (typeof guard === "function") canRefresh = guard;
-    window.addEventListener("offline", () => {
-      if (lastPayload) renderCollectiveGoal(lastPayload, { cached: true });
+    window.addEventListener("offline", renderOfflineCollectiveGoal);
+    window.addEventListener("lugdurum:sync-status", () => {
+      if (!navigator.onLine) renderOfflineCollectiveGoal();
     });
     const toggle = qs("#collectiveGoalToggle");
     const details = qs("#collectiveGoalDetails");
