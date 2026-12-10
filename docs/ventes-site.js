@@ -188,7 +188,8 @@
   };
 
   const paidStatus = (value) => [
-    "paid", "payé", "payee", "paye", "completed", "complete", "paid in full"
+    "paid", "payé", "payee", "paye", "completed", "complete", "paid in full",
+    "partially refunded", "partially_refunded", "partiellement rembourse"
   ].includes(normalizeText(value));
 
   const hash = (value) => {
@@ -254,6 +255,16 @@
       const quantity = Number.isFinite(parsedQuantity) && parsedQuantity >= 0 ? parsedQuantity : "";
       const lineTotalValue = get("lineTotal");
       const lineTotal = lineTotalValue ? parseAmount(lineTotalValue) : null;
+      const optionalAmount = (key) => {
+        const raw = get(key);
+        return raw ? parseAmount(raw) : null;
+      };
+      const paidMapped = optionalAmount("amountPaid");
+      const refundMapped = optionalAmount("amountRefunded");
+      const isPaidOrRefunded =
+        paidStatus(payment) || ["partially refunded", "partiellement rembourse"].includes(normalizeText(payment));
+      const amountPaid = paidMapped !== null ? paidMapped : (isPaidOrRefunded ? total : 0);
+      const amountRefunded = refundMapped === null ? 0 : refundMapped;
       const externalLineId = get("externalLine");
       const signature = externalLineId || (sku || product
         ? [sku, product].join("|")
@@ -272,6 +283,21 @@
         statut_paiement: payment,
         devise: (get("currency") || "EUR").toUpperCase(),
         montant_total_ttc: total,
+        montant_produits_ttc: optionalAmount("productSubtotal") ?? "",
+        frais_port_client_ttc: optionalAmount("shippingBuyer") ?? "",
+        cout_expedition_boxtal_ttc: optionalAmount("boxtalCost") ?? "",
+        remise_ttc: optionalAmount("discount") ?? "",
+        montant_tva_ttc: optionalAmount("tax") ?? "",
+        montant_regle_ttc: amountPaid,
+        montant_rembourse_ttc: amountRefunded,
+        mode_reglement: get("paymentMethod"),
+        client_prenom: get("customerFirst"),
+        client_nom: get("customerLast"),
+        adresse_livraison_ligne1: get("address1"),
+        adresse_livraison_ligne2: get("address2"),
+        code_postal_livraison: get("postalCode"),
+        ville_livraison: get("city"),
+        pays_livraison: get("country"),
         ligne_externe_id: externalLineId,
         sku,
         produit: product,
