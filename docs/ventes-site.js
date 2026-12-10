@@ -191,7 +191,6 @@
         options + "</select></label>";
     }).join("");
     els.mapping.hidden = false;
-    els.mappingGrid.addEventListener("change", renderPreview, { once: true });
     renderPreview();
   };
 
@@ -219,7 +218,8 @@
       const product = get("product");
       const sku = get("sku");
       const quantityRaw = get("quantity");
-      const quantity = quantityRaw ? Number(quantityRaw.replace(",", ".")) : (product || sku ? 1 : "");
+      const parsedQuantity = quantityRaw ? Number(quantityRaw.replace(",", ".")) : (product || sku ? 1 : "");
+      const quantity = Number.isFinite(parsedQuantity) && parsedQuantity >= 0 ? parsedQuantity : "";
       const lineTotalValue = get("lineTotal");
       const lineTotal = lineTotalValue ? parseAmount(lineTotalValue) : null;
       const externalLineId = get("externalLine");
@@ -396,6 +396,8 @@
       els.import.disabled = false;
     }
   };
+
+  els.mappingGrid.addEventListener("change", renderPreview);
 
   els.file.addEventListener("change", async () => {
     const file = els.file.files?.[0];
