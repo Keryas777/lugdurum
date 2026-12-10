@@ -269,7 +269,7 @@
       const amountPaid = paidMapped !== null
         ? paidMapped
         : ((fullyPaidStatus(payment) || (partialRefund && refundMapped !== null)) ? total : 0);
-      const amountRefunded = refundMapped === null ? 0 : refundMapped;
+      const amountRefunded = refundMapped === null ? 0 : Math.abs(refundMapped);
       const externalLineId = get("externalLine");
       const signature = externalLineId || (sku || product
         ? [sku, product].join("|")
