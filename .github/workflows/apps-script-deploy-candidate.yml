@@ -14,7 +14,7 @@ on:
       expected_production_version:
         description: "Version Apps Script de production avant changement"
         required: true
-        default: "26"
+        default: "30"
         type: string
       action:
         description: "Préflight sans écriture ou déploiement contrôlé"
