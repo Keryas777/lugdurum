@@ -268,6 +268,10 @@ function invokePostAction_(action, payload, context) {
     return handleBatchActions_(payload);
   }
 
+  if (action === "prepareWixSalesSheet") {
+    return callRequiredFunction_("prepareWixSalesSheet_");
+  }
+
   if (action === "batchUpsert") {
     return handleBatchUpsert_(payload);
   }
