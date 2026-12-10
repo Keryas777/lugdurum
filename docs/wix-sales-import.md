@@ -26,7 +26,7 @@ Les données sont conservées séparément :
 - `cout_expedition_boxtal_ttc` : coût réel du bordereau acheté par Lugdurum ;
 - `montant_produits_ttc`, `remise_ttc` et `montant_tva_ttc` : sous-total et détails du prix lorsqu’ils sont présents dans le CSV.
 
-La tuile affiche les règlements nets reçus, les ports facturés aux clients et les coûts Boxtal dans des indicateurs distincts. Elle ne comptabilise pas le port facturé au client comme un coût transporteur, et ne déduit pas le coût Boxtal du montant encaissé.
+La tuile affiche les paiements des clients moins les remboursements recensés, les ports facturés et les coûts Boxtal dans des indicateurs distincts. Il ne s’agit pas du virement net du prestataire de paiement : les commissions et éventuels décalages de versement restent à rapprocher du relevé du prestataire. Elle ne comptabilise pas le port facturé au client comme un coût transporteur, et ne déduit pas le coût Boxtal du montant encaissé.
 
 Boxtal sert à importer les commandes Wix dans son espace d’expédition et à acheter les étiquettes. Le prix de transport payé par le client dans la commande Wix et le prix du bordereau facturé à Lugdurum sont deux montants différents. Le coût Boxtal n’est pas déduit du CSV Wix par défaut : il ne sera affiché que s’il est fourni dans le fichier importé. Une future importation Boxtal pourra le rapprocher au numéro de commande ou à l’identifiant d’expédition.
 
