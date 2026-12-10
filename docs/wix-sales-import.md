@@ -30,7 +30,7 @@ La tuile affiche les règlements nets reçus, les ports facturés aux clients et
 
 Boxtal sert à importer les commandes Wix dans son espace d’expédition et à acheter les étiquettes. Le prix de transport payé par le client dans la commande Wix et le prix du bordereau facturé à Lugdurum sont deux montants différents. Le coût Boxtal n’est pas déduit du CSV Wix par défaut : il ne sera affiché que s’il est fourni dans le fichier importé. Une future importation Boxtal pourra le rapprocher au numéro de commande ou à l’identifiant d’expédition.
 
-Pour la synchronisation API future, Wix expose le détail des prix de commande dans `priceSummary` (produits, port, remise, taxes, total) et les transactions de règlement/remboursement via l’Order Transactions API. Le statut « payé » seul ne constitue donc pas le relevé bancaire du prestataire de paiement.
+Pour la synchronisation API future, Wix expose le détail des prix de commande dans [`priceSummary`](https://dev.wix.com/docs/api-reference/business-solutions/e-commerce/orders/orders/get-order) (produits, port, remise, taxes, total) et les transactions de règlement/remboursement via l’[Order Transactions API](https://dev.wix.com/docs/api-reference/business-solutions/e-commerce/orders/order-transactions/list-transactions-for-single-order). Le statut « payé » seul ne constitue donc pas le relevé bancaire du prestataire de paiement. La documentation Boxtal confirme son connecteur Wix pour importer les commandes dans son espace d’expédition : [connecteurs Boxtal](https://www.boxtal.com/fr/fr/preuves/integrations-marketplaces).
 
 ## Structure de l’onglet `ventes_site_wix`
 
