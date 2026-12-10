@@ -1,44 +1,57 @@
-# Historique des ventes Wix — import CSV
+# Ventes du site Wix — historique et comptabilisation
 
-La page `ventes-site.html` ajoute un canal de vente distinct des ventes terrain. Les commandes Wix ne sont rattachées ni à une journée de vente, ni à une mission de vente, ni à une mission de stock.
+Le module `ventes-site.html` est accessible depuis l’accueil, entre les tuiles **Facturation pro** et **Atelier recettes**, et depuis le dashboard. Les commandes en ligne restent séparées des ventes terrain, journées, missions et stocks.
 
-## Fonctionnement
+## Import historique CSV
 
-1. Depuis le dashboard, ouvrir **Ventes du site**.
-2. Choisir le CSV exporté depuis Wix.
-3. Vérifier les associations automatiques d’en-têtes ; corriger les quatre champs obligatoires : identifiant de commande, date, statut de paiement, total TTC.
-4. Contrôler l’aperçu puis lancer l’import.
-5. Les lignes sont écrites dans `ventes_site_wix` par lots de 100. Le même fichier peut être réimporté : les lignes existantes sont mises à jour par `vente_site_id`.
+1. Choisir le CSV exporté depuis Wix.
+2. Associer les colonnes obligatoires : identifiant de commande, date, statut de paiement, total TTC.
+3. Associer les champs disponibles pour le client, le règlement, les produits et la livraison.
+4. Vérifier l’aperçu puis lancer l’import.
+5. Les lignes sont écrites dans `ventes_site_wix` par lots de 100 et mises à jour par `vente_site_id`.
 
-Le lecteur accepte les séparateurs virgule, point-virgule et tabulation. Il n’importe aucune donnée client. Les statuts sont conservés ; seuls les statuts de paiement reconnus comme payés alimentent les indicateurs. Les commandes remboursées et les paiements partiels ne sont pas inclus dans le chiffre d’affaires payé.
+Le lecteur accepte les séparateurs virgule, point-virgule et tabulation. Les données client conservées sont le prénom, le nom et l’adresse de livraison (lignes d’adresse, code postal, ville et pays). Les champs de contact non demandés, notamment l’e-mail et le téléphone, ne sont pas importés.
 
-L’identifiant de ligne est déterministe à partir de la commande et de l’identifiant de ligne Wix lorsqu’il existe ; sinon le SKU et le produit sont utilisés, avec un numéro d’occurrence pour les lignes identiques. Si aucun détail produit n’est présent, l’ordre de la ligne dans le CSV sert de repère. Les exports répétés de même contenu ne créent donc pas de doublons.
+L’identifiant de ligne est déterministe à partir de l’identifiant de commande et de l’identifiant de ligne Wix lorsqu’il est disponible ; sinon le SKU/produit et son occurrence sont utilisés. Si le CSV ne donne aucune ligne produit, le numéro de ligne sert de repère. Réimporter le même fichier met à jour les mêmes lignes.
 
-## Structure de l’onglet
+## Paiement et port : ne pas confondre les montants
 
-Le nouvel onglet `ventes_site_wix` est préparé à la première action de configuration ou au premier import.
+Wix distingue le statut de paiement et les transactions de paiement/remboursement. Le CSV peut fournir le montant réglé, le montant remboursé et le moyen de paiement. Si aucun montant de paiement n’est fourni, le total de commande n’est considéré comme encaissé que pour un statut « payé » complet. Un statut de remboursement partiel sans montant de remboursement explicite n’est pas estimé.
+
+Les données sont conservées séparément :
+
+- `montant_total_ttc` : total de la commande ;
+- `montant_regle_ttc` et `montant_rembourse_ttc` : encaissements et remboursements ;
+- `frais_port_client_ttc` : livraison facturée au client ;
+- `cout_expedition_boxtal_ttc` : coût réel du bordereau acheté par Lugdurum ;
+- `montant_produits_ttc`, `remise_ttc` et `montant_tva_ttc` : sous-total et détails du prix lorsqu’ils sont présents dans le CSV.
+
+La tuile affiche les règlements nets reçus, les ports facturés aux clients et les coûts Boxtal dans des indicateurs distincts. Elle ne comptabilise pas le port facturé au client comme un coût transporteur, et ne déduit pas le coût Boxtal du montant encaissé.
+
+Boxtal sert à importer les commandes Wix dans son espace d’expédition et à acheter les étiquettes. Le prix de transport payé par le client dans la commande Wix et le prix du bordereau facturé à Lugdurum sont deux montants différents. Le coût Boxtal n’est pas déduit du CSV Wix par défaut : il ne sera affiché que s’il est fourni dans le fichier importé. Une future importation Boxtal pourra le rapprocher au numéro de commande ou à l’identifiant d’expédition.
+
+Pour la synchronisation API future, Wix expose le détail des prix de commande dans `priceSummary` (produits, port, remise, taxes, total) et les transactions de règlement/remboursement via l’Order Transactions API. Le statut « payé » seul ne constitue donc pas le relevé bancaire du prestataire de paiement.
+
+## Structure de l’onglet `ventes_site_wix`
 
 | Colonne | Usage |
 | --- | --- |
 | `vente_site_id` | Clé d’upsert générée par l’importeur |
-| `commande_wix_id` | Identifiant stable de commande Wix |
-| `numero_commande` | Numéro lisible de commande |
-| `date_commande` | Date de la commande en ISO 8601 |
-| `statut_commande` | Statut de commande importé |
-| `statut_paiement` | Statut de paiement importé |
-| `devise` | Devise, EUR par défaut |
-| `montant_total_ttc` | Total de commande, utilisé une seule fois par commande dans les indicateurs |
-| `ligne_externe_id` | Identifiant de ligne Wix lorsqu’il est présent dans le CSV |
-| `sku` | Référence produit si associée |
-| `produit` | Libellé de produit si associé |
-| `quantite` | Quantité de la ligne |
-| `montant_ligne_ttc` | Montant de la ligne si présent dans l’export |
-| `source_import` | Origine `WIX_CSV` |
-| `fichier_import` | Nom du fichier source |
-| `imported_at` | Date de l’import |
+| `commande_wix_id`, `numero_commande` | Identifiant stable et numéro lisible de commande |
+| `date_commande`, `statut_commande`, `statut_paiement` | Date et états de la commande |
+| `devise`, `montant_total_ttc` | Devise et total de commande |
+| `montant_regle_ttc`, `montant_rembourse_ttc`, `mode_reglement` | Détail du règlement |
+| `montant_produits_ttc`, `remise_ttc`, `montant_tva_ttc` | Détail du prix |
+| `frais_port_client_ttc`, `cout_expedition_boxtal_ttc` | Port facturé et dépense d’expédition distincts |
+| `client_prenom`, `client_nom` | Identité du destinataire |
+| `adresse_livraison_ligne1`, `adresse_livraison_ligne2`, `code_postal_livraison`, `ville_livraison`, `pays_livraison` | Adresse de livraison |
+| `ligne_externe_id`, `sku`, `produit`, `quantite`, `montant_ligne_ttc` | Détail d’article |
+| `source_import`, `fichier_import`, `imported_at` | Traçabilité de l’import |
 
-## Mise en service
+L’action `prepareWixSalesSheet` crée l’onglet à la première configuration. Si l’onglet existe déjà, elle ajoute à droite les nouveaux en-têtes sans supprimer ni déplacer les données existantes.
 
-Le changement de branche ajoute le mapping de table dans Apps Script et l’action `prepareWixSalesSheet`, qui crée l’onglet et ses en-têtes sans données. Pour utiliser le module après fusion, synchroniser puis déployer les fichiers Apps Script modifiés (`00_config.js`, `01_http_router.js` et `15_wix_sales.js`) avant de charger la page web.
+## Déploiement Apps Script depuis GitHub
 
-L’import est volontairement synchrone et n’utilise pas la file locale offline : un export historique ne doit pas remplir le stockage local du téléphone en cas de réseau indisponible. Si une importation s’interrompt entre deux lots, relancer le même CSV est idempotent.
+Le dépôt a déjà un workflow de déploiement contrôlé : `.github/workflows/apps-script-deploy-candidate.yml`. Depuis GitHub Actions, il prend le SHA exact de la PR, vérifie le numéro de version de production et offre les modes `preflight`, `verify` et `deploy`. Le mode `deploy` publie sur le déploiement Apps Script de production existant avec confirmation du SHA complet.
+
+Le workflow `.github/workflows/apps-script-deploy.yml` historique déploie depuis `main` avec la confirmation `DEPLOYER_LUGDURUM`. Le déploiement de cette PR doit suivre le workflow candidat contrôlé, pas une mise à jour Apps Script manuelle.
