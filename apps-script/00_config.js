@@ -56,7 +56,7 @@ const SHEETS = {
   mouvementsMatieres: "mouvements_matieres"
 };
 
-const API_VERSION = "V19_WIX_SITE_SALES";
+const API_VERSION = "V20_WIX_SITE_SALES_SETTLEMENTS";
 
 const SHEET_CONFIG = {
   inscriptions: {
