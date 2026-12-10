@@ -31,7 +31,9 @@
     sku: "SKU",
     product: "Produit",
     quantity: "Quantité",
-    lineTotal: "Total de ligne TTC"
+    lineTotal: "Total de ligne TTC",
+    skuWix: "Référence Wix d’origine",
+    productOptions: "Choix des parfums du coffret 20 cL"
   };
   const FIELD_ALIASES = {
     orderId: ["order id", "id commande", "identifiant commande", "id de commande"],
@@ -60,7 +62,9 @@
     sku: ["sku", "product sku", "reference"],
     product: ["product name", "item name", "product", "produit", "nom du produit"],
     quantity: ["quantity", "qty", "quantite"],
-    lineTotal: ["line total", "item total", "line amount", "montant ligne", "total ligne"]
+    lineTotal: ["line total", "item total", "line amount", "montant ligne", "total ligne"],
+    skuWix: ["sku wix", "wix sku", "sku source", "reference wix"],
+    productOptions: ["product options", "options produit", "options produits", "choix parfums", "variantes"]
   };
 
   const els = {
@@ -315,6 +319,8 @@
         produit: product,
         quantite: quantity,
         montant_ligne_ttc: lineTotal === null ? "" : lineTotal,
+        sku_wix: get("skuWix"),
+        options_produit_wix: get("productOptions"),
         source_import: "WIX_CSV",
         fichier_import: state.fileName.slice(0, 180),
         imported_at: new Date().toISOString(),
