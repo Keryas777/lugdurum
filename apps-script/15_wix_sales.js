@@ -1,6 +1,7 @@
 /*
   Préparation de l’onglet dédié aux commandes du site Wix.
-  Les données importées ne contiennent aucune donnée personnelle client.
+  Les données importées incluent les coordonnées de livraison du client
+  (nom, prénom et adresse) lorsqu’elles sont présentes dans le CSV.
 */
 
 const WIX_SALES_HEADERS_ = [
