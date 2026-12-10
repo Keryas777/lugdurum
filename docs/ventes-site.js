@@ -460,7 +460,7 @@
       : "—";
     const visibleOrders = orders.slice(0, 100);
     els.table.innerHTML = visibleOrders.length
-      ? '<table><thead><tr><th>Date / commande</th><th>Client / livraison</th><th>Articles</th><th>Règlement net</th><th>Port client</th><th>Boxtal</th><th>Total commande</th></tr></thead><tbody>' +
+      ? '<table><thead><tr><th>Date / commande</th><th>Client / livraison</th><th>Articles</th><th>Payé net remboursements</th><th>Port client</th><th>Boxtal</th><th>Total commande</th></tr></thead><tbody>' +
         visibleOrders.map((order) => '<tr><td>' +
           escapeHtml(order.date ? new Intl.DateTimeFormat("fr-FR").format(new Date(order.date)) : "—") +
           '<br>' + escapeHtml(order.number) + '</td><td>' +
