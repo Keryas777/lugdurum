@@ -32,6 +32,7 @@ const SHEETS = {
 
   transactions: "transactions",
   ventesLignes: "ventes_lignes",
+  ventesSiteWix: "ventes_site_wix",
   frais: "frais",
 
   clotures: "clotures_journees",
@@ -55,7 +56,7 @@ const SHEETS = {
   mouvementsMatieres: "mouvements_matieres"
 };
 
-const API_VERSION = "V18_MIXED_PAYMENT_CAPABILITY";
+const API_VERSION = "V20_WIX_SITE_SALES_SETTLEMENTS";
 
 const SHEET_CONFIG = {
   inscriptions: {
@@ -85,6 +86,10 @@ const SHEET_CONFIG = {
   ventesLignes: {
     sheetName: SHEETS.ventesLignes,
     idKey: "ligne_id"
+  },
+  ventesSiteWix: {
+    sheetName: SHEETS.ventesSiteWix,
+    idKey: "vente_site_id"
   },
   frais: {
     sheetName: SHEETS.frais,
@@ -226,6 +231,9 @@ const CORE_DATA_TABLES = {
 
   ventesLignes: SHEETS.ventesLignes,
   ventes_lignes: SHEETS.ventesLignes,
+
+  ventesSiteWix: SHEETS.ventesSiteWix,
+  ventes_site_wix: SHEETS.ventesSiteWix,
 
   frais: SHEETS.frais,
 
