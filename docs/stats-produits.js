@@ -74,6 +74,7 @@
     "ventesLignes",
     "catalogue",
     "journees",
+    "missions",
     "commandesPro",
     "commandesLignes"
   ];
@@ -94,6 +95,7 @@
     lignes: [],
     catalogue: [],
     journees: [],
+    missions: [],
     commandesPro: [],
     commandesLignes: [],
     filters: {
@@ -117,7 +119,11 @@
 
     formatList: document.getElementById("productFormatBreakdown"),
     list: document.getElementById("productCards"),
-    status: document.getElementById("statsProductsStatus")
+    status: document.getElementById("statsProductsStatus"),
+    detailDialog: document.getElementById("productDetailsDialog"),
+    detailTitle: document.getElementById("productDetailsTitle"),
+    detailContent: document.getElementById("productDetailsContent"),
+    detailClose: document.getElementById("productDetailsClose")
   };
 
   const api = () => window.LugdurumAPI || null;
@@ -823,12 +829,14 @@
       });
   };
 
+  const productKey = (line) => line.sku_id || `${line.parfum_code}_${line.format_cl}`;
+
   const computeByProduct = (lines = getFilteredLines()) => {
     const catalogueByCode = getCatalogueByParfumCode();
     const map = new Map();
 
     lines.forEach((line) => {
-      const key = line.sku_id || `${line.parfum_code}_${line.format_cl}`;
+      const key = productKey(line);
       const catalogueFallback = catalogueByCode.get(line.parfum_code) || null;
 
       const current = map.get(key) || {
@@ -983,29 +991,104 @@
     const hasImage = Boolean(imageUrl);
 
     return `
-      <article class="productVisualRow ${hasImage ? "hasImage" : ""}"${getImageStyle(imageUrl)}>
-        <div class="productVisualMedia" aria-hidden="true">
+      <button type="button" class="productVisualRow ${hasImage ? "hasImage" : ""}" data-product-key="${escapeAttr(product.sku_id)}" data-product-format="${escapeAttr(product.format_cl)}" aria-haspopup="dialog"${getImageStyle(imageUrl)}>
+        <span class="productVisualMedia" aria-hidden="true">
           <span class="productVisualRank">${escapeHtml(getRankLabel(rank))}</span>
-        </div>
+        </span>
 
-        <div class="productVisualMain">
-          <div class="productVisualTitle">
+        <span class="productVisualMain">
+          <span class="productVisualTitle">
             <strong>${escapeHtml(product.parfum_code)}</strong>
             <span>${escapeHtml(product.parfum_nom || product.parfum_code)}</span>
-          </div>
+          </span>
 
-          <div class="productVisualBar" aria-hidden="true">
+          <span class="productVisualBar" aria-hidden="true">
             <span style="width: ${percent}%"></span>
-          </div>
+          </span>
 
-          <div class="productVisualFooter">
+          <span class="productVisualFooter">
             <span class="productVisualRevenue">${escapeHtml(formatCurrency(product.ca))}</span>
-          </div>
-        </div>
+          </span>
+        </span>
 
         <strong class="productVisualQty">${escapeHtml(String(product.quantite))}</strong>
-      </article>
+      </button>
     `;
+  };
+
+  // Match exactly the same SKU, format and filtered lines as the selected tile.
+  // A stock mission can cover several events: only a sales-day link or a known
+  // sales mission may identify an event. Never use a stock mission as its name.
+  const buildProductBreakdown = (lines, journeeMap, missionMap) => {
+    const groups = new Map();
+    lines.forEach((line) => {
+      const dayId = String(line.journee_id || "").trim();
+      const day = journeeMap.get(dayId);
+      const date = String(line.business_date || "").slice(0, 10);
+      let eventId = "";
+      let label = "Cavistes / commandes pro";
+      let identity = "CAVISTES";
+      if (line.sales_channel === SALES_CHANNELS.MARCHES) {
+        const dayEventId = String(day?.mission_id || "").trim();
+        const rawMissionId = String(line.mission_id || "").trim();
+        eventId = dayEventId || (missionMap.has(rawMissionId) ? rawMissionId : "");
+        const mission = missionMap.get(eventId);
+        label = String(mission?.nom || mission?.evenement || mission?.libelle || "").trim()
+          || (eventId ? `Évènement non renseigné (${eventId})` : "Évènement non identifié");
+        identity = eventId || dayId || "INCONNU";
+      }
+      const key = JSON.stringify([line.sales_channel, date, identity]);
+      const current = groups.get(key) || { date, label, channel: line.sales_channel, quantite: 0 };
+      current.quantite += toNumber(line.quantite, 0);
+      groups.set(key, current);
+    });
+    return [...groups.values()].sort((a, b) =>
+      b.date.localeCompare(a.date) || a.label.localeCompare(b.label, "fr")
+    );
+  };
+
+  const formatDetailDate = (date) => {
+    const match = String(date || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return match ? `${match[3]}/${match[2]}/${match[1]}` : "Date non renseignée";
+  };
+
+  let detailTrigger = null;
+
+  const openProductDetails = (button) => {
+    const lines = getFilteredLines().filter((line) =>
+      productKey(line) === button.dataset.productKey &&
+      String(line.format_cl) === button.dataset.productFormat
+    );
+    const product = computeByProduct(lines)[0];
+    if (!product || !els.detailDialog || els.detailDialog.open) return;
+
+    const missionMap = new Map(state.missions.map((mission) => [
+      String(mission?.mission_id || mission?.evenement_id || "").trim(), mission
+    ]).filter(([id]) => id));
+    const groups = buildProductBreakdown(lines, getJourneeById(), missionMap);
+    const format = product.format_cl ? `${product.format_cl} cL` : "Format non renseigné";
+    const year = state.filters.year === "ALL" ? "Toutes les années" : state.filters.year;
+    setText(els.detailTitle, `${product.parfum_nom || product.parfum_code} · ${format}`);
+    els.detailContent.innerHTML = `
+      <p class="productDetailsScope">${escapeHtml(year)} · ${escapeHtml(getSalesChannelLabel())}</p>
+      ${state.source === "local" ? '<p class="productDetailsScope" role="status">Données locales : historique potentiellement incomplet.</p>' : ""}
+      <div class="productKpis productDetailsKpis">
+        <article><span>Bouteilles vendues</span><strong>${escapeHtml(product.quantite)}</strong></article>
+        <article><span>CA produits</span><strong>${escapeHtml(formatCurrency(product.ca))}</strong></article>
+      </div>
+      <div class="productDetailsRows">
+        ${groups.map((group) => `
+          <article class="productDetailsRow">
+            <div class="productDetailsEvent">
+              <strong>${escapeHtml(group.label)}</strong>
+              <span>${escapeHtml(formatDetailDate(group.date))}</span>
+            </div>
+            <strong class="productDetailsQuantity" aria-label="${escapeAttr(group.quantite)} bouteilles">${escapeHtml(group.quantite)}</strong>
+          </article>`).join("")}
+      </div>`;
+    detailTrigger = button;
+    els.detailDialog.showModal();
+    els.detailContent.scrollTop = 0;
   };
 
   const renderProductGroup = ({ title, subtitle, products, empty }) => {
@@ -1175,6 +1258,7 @@
       lignes: normalizeCoreArray(coreData, ["ventesLignes", "ventes_lignes"]),
       catalogue: normalizeCoreArray(coreData, "catalogue"),
       journees: normalizeCoreArray(coreData, ["journees", "journees_vente"]),
+      missions: normalizeCoreArray(coreData, ["missions", "missions_vente"]),
       commandesPro: normalizeCoreArray(coreData, ["commandesPro", "commandes_pro"]),
       commandesLignes: normalizeCoreArray(coreData, ["commandesLignes", "commandes_lignes"])
     };
@@ -1186,6 +1270,7 @@
       lignes,
       catalogue,
       journees,
+      missions,
       commandesPro,
       commandesLignes
     ] = await Promise.all([
@@ -1193,6 +1278,7 @@
       callArray("getVentesLignes"),
       callArray("getCatalogue"),
       callArray("getJournees"),
+      optionalCallArray("getMissions"),
       optionalCallArray("getCommandesPro"),
       optionalCallArray("getCommandesLignes")
     ]);
@@ -1202,6 +1288,7 @@
       lignes,
       catalogue,
       journees,
+      missions,
       commandesPro,
       commandesLignes
     };
@@ -1234,6 +1321,7 @@
     state.lignes = data.lignes;
     state.catalogue = data.catalogue;
     state.journees = data.journees;
+    state.missions = data.missions;
     state.commandesPro = data.commandesPro;
     state.commandesLignes = data.commandesLignes;
     state.source = "api";
@@ -1251,6 +1339,7 @@
     state.lignes = partialSalesCache ? [] : readFirstArray(LEGACY_KEYS.ventesLignes);
     state.catalogue = readFirstArray(LEGACY_KEYS.catalogue);
     state.journees = readFirstArray(LEGACY_KEYS.journees);
+    state.missions = readFirstArray(["lugdurum_missions_vente_cache", "lugdurum_missions_cache", "lugdurum_missions_vente"]);
     state.commandesPro = readFirstArray(LEGACY_KEYS.commandesPro);
     state.commandesLignes = readFirstArray(LEGACY_KEYS.commandesLignes);
     state.source = "local";
@@ -1261,6 +1350,24 @@
   };
 
   const bindEvents = () => {
+    els.list?.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-product-key]");
+      if (button && els.list.contains(button)) openProductDetails(button);
+    });
+    els.detailClose?.addEventListener("click", () => els.detailDialog.close());
+    els.detailDialog?.addEventListener("click", (event) => {
+      if (event.target !== els.detailDialog) return;
+      const rect = els.detailDialog.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right ||
+          event.clientY < rect.top || event.clientY > rect.bottom) {
+        els.detailDialog.close();
+      }
+    });
+    els.detailDialog?.addEventListener("close", () => {
+      detailTrigger?.focus({ preventScroll: true });
+      detailTrigger = null;
+    });
+
     if (els.year) {
       els.year.addEventListener("change", () => {
         state.filters.year = els.year.value || "ALL";

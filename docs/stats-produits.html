@@ -19,13 +19,13 @@
     <title>Lugdurum — Stats produits</title>
 
     <link rel="stylesheet" href="./style.css?v=25" />
-    <link rel="stylesheet" href="./stats-produits.css?v=7" />
+    <link rel="stylesheet" href="./stats-produits.css?v=8" />
 
     <script src="./lugdurum-api.js?v=30" defer></script>
     <script src="./home-cache-optimizer.js?v=3" defer></script>
     <script src="./sales-cache-cleanup.js?v=6" defer></script>
     <script src="./lugdurum-payment.js?v=1" defer></script>
-    <script src="./stats-produits.js?v=5" defer></script>
+    <script src="./stats-produits.js?v=6" defer></script>
     <script src="./pwa.js?v=7" defer></script>
   </head>
 
@@ -207,5 +207,15 @@
         <p id="statsProductsStatus" class="statsProductsStatus" role="status"></p>
       </main>
     </div>
+    <dialog class="productDetailsDialog" id="productDetailsDialog" aria-labelledby="productDetailsTitle">
+      <header class="productDetailsHeader">
+        <div>
+          <p class="sectionEyebrow">Détail des ventes</p>
+          <h2 id="productDetailsTitle"></h2>
+        </div>
+        <button class="productDetailsClose" id="productDetailsClose" type="button" autofocus>Fermer</button>
+      </header>
+      <div class="productDetailsContent" id="productDetailsContent"></div>
+    </dialog>
   </body>
 </html>

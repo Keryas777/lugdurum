@@ -1083,12 +1083,21 @@ test('conserve le dernier agrégat hors ligne et signale les ventes en attente d
     }));
   });
   await expect(page.locator('#collectiveGoalAmount')).toContainText('0');
+  await expect(page.locator('#collectiveGoalSyncState')).toContainText('ventes à synchroniser');
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('lugdurum:sync-status', {
     detail: { status: 'synced', synced_count: 1, pending_count: 1 }
   })));
   await expect(page.locator('#collectiveGoalSyncState')).toContainText('ventes à synchroniser');
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect(page.locator('#collectiveGoalSyncState')).toContainText('ventes à synchroniser');
+  await page.evaluate(() => {
+    // Fixture only: simulate an empty queue, without sending a network request.
+    window.localStorage.removeItem('lugdurum_pending_writes');
+    window.dispatchEvent(new CustomEvent('lugdurum:sync-status', {
+      detail: { status: 'idle', pending_count: 0 }
+    }));
+  });
+  await expect(page.locator('#collectiveGoalSyncState')).toHaveText('Dernier total connu');
 });
 
 
