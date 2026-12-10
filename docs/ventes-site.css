@@ -64,7 +64,7 @@
 .websiteSalesYear { display:grid; gap:4px; min-width:92px; color:var(--muted); font-size:.74rem; font-weight:800; }
 .websiteSalesEmpty { margin:0; padding:16px; color:var(--muted); text-align:center; }
 @media (max-width:520px) {
-  .websiteSalesStats { gap:6px; }
+  .websiteSalesStats { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
   .websiteSalesStat { padding:10px 8px; }
   .websiteSalesStat span { font-size:.7rem; }
   .websiteSalesMappingGrid { grid-template-columns:1fr; }
