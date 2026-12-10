@@ -12,6 +12,21 @@ const WIX_SALES_HEADERS_ = [
   "statut_paiement",
   "devise",
   "montant_total_ttc",
+  "montant_produits_ttc",
+  "frais_port_client_ttc",
+  "cout_expedition_boxtal_ttc",
+  "remise_ttc",
+  "montant_tva_ttc",
+  "montant_regle_ttc",
+  "montant_rembourse_ttc",
+  "mode_reglement",
+  "client_prenom",
+  "client_nom",
+  "adresse_livraison_ligne1",
+  "adresse_livraison_ligne2",
+  "code_postal_livraison",
+  "ville_livraison",
+  "pays_livraison",
   "ligne_externe_id",
   "sku",
   "produit",
@@ -53,16 +68,21 @@ function prepareWixSalesSheet_() {
     };
   }
 
-  const headers = sheet
+  let headers = sheet
     .getRange(1, 1, 1, lastColumn)
     .getDisplayValues()[0]
     .map((value) => String(value || "").trim());
-  const missing = WIX_SALES_HEADERS_.filter((header) => !headers.includes(header));
 
-  if (missing.length) {
+  if (!headers.includes("vente_site_id")) {
     throw new Error(
-      `L’onglet ${sheetName} existe avec une structure incompatible. Colonnes manquantes : ${missing.join(", ")}.`
+      `L’onglet ${sheetName} existe, mais sa colonne clé vente_site_id est absente.`
     );
+  }
+
+  const missing = WIX_SALES_HEADERS_.filter((header) => !headers.includes(header));
+  if (missing.length) {
+    sheet.getRange(1, lastColumn + 1, 1, missing.length).setValues([missing]);
+    headers = headers.concat(missing);
   }
 
   return {
