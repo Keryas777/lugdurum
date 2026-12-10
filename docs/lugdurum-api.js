@@ -56,6 +56,11 @@
       sheetName: "ventes_lignes",
       keyField: "ligne_id"
     },
+    ventesSiteWix: {
+      sheetKey: "ventesSiteWix",
+      sheetName: "ventes_site_wix",
+      keyField: "vente_site_id"
+    },
     mouvementsStock: {
       sheetKey: "mouvementsStock",
       sheetName: "mouvements_stock",
@@ -151,6 +156,7 @@
 
     transactions: ["transactions"],
     ventesLignes: ["ventesLignes", "ventes_lignes"],
+    ventesSiteWix: ["ventesSiteWix", "ventes_site_wix"],
 
     catalogue: ["catalogue"],
     offresVente: ["offresVente", "offres_vente"],
@@ -2988,6 +2994,9 @@
     },
 
     post,
+    postImmediate(action, payload = {}) {
+      return requestPost(action, payload, { queueIfUnavailable: false });
+    },
     request,
     call,
     runUserWrite,
