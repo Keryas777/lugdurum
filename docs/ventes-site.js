@@ -187,8 +187,11 @@
     return Number.isNaN(date.getTime()) ? "" : date.toISOString();
   };
 
-  const paidStatus = (value) => [
-    "paid", "payé", "payee", "paye", "completed", "complete", "paid in full",
+  const fullyPaidStatus = (value) => [
+    "paid", "payé", "payee", "paye", "completed", "complete", "paid in full"
+  ].includes(normalizeText(value));
+
+  const paidStatus = (value) => fullyPaidStatus(value) || [
     "partially refunded", "partially_refunded", "partiellement rembourse"
   ].includes(normalizeText(value));
 
@@ -261,9 +264,11 @@
       };
       const paidMapped = optionalAmount("amountPaid");
       const refundMapped = optionalAmount("amountRefunded");
-      const isPaidOrRefunded =
-        paidStatus(payment) || ["partially refunded", "partiellement rembourse"].includes(normalizeText(payment));
-      const amountPaid = paidMapped !== null ? paidMapped : (isPaidOrRefunded ? total : 0);
+      const partialRefund =
+        ["partially refunded", "partially_refunded", "partiellement rembourse"].includes(normalizeText(payment));
+      const amountPaid = paidMapped !== null
+        ? paidMapped
+        : ((fullyPaidStatus(payment) || (partialRefund && refundMapped !== null)) ? total : 0);
       const amountRefunded = refundMapped === null ? 0 : refundMapped;
       const externalLineId = get("externalLine");
       const signature = externalLineId || (sku || product
