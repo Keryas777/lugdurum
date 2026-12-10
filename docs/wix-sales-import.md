@@ -12,7 +12,7 @@ La page `ventes-site.html` ajoute un canal de vente distinct des ventes terrain.
 
 Le lecteur accepte les séparateurs virgule, point-virgule et tabulation. Il n’importe aucune donnée client. Les statuts sont conservés ; seuls les statuts de paiement reconnus comme payés alimentent les indicateurs. Les commandes remboursées et les paiements partiels ne sont pas inclus dans le chiffre d’affaires payé.
 
-L’identifiant de ligne est déterministe à partir de la commande et des détails de ligne ; en l’absence d’identifiant Wix de ligne, le contenu de la ligne est utilisé. Les exports répétés de même contenu ne créent donc pas de doublons.
+L’identifiant de ligne est déterministe à partir de la commande et de l’identifiant de ligne Wix lorsqu’il existe ; sinon le SKU et le produit sont utilisés, avec un numéro d’occurrence pour les lignes identiques. Si aucun détail produit n’est présent, l’ordre de la ligne dans le CSV sert de repère. Les exports répétés de même contenu ne créent donc pas de doublons.
 
 ## Structure de l’onglet
 
