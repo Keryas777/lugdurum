@@ -201,8 +201,8 @@ jobs:
           }
           (async()=>{
             const ping=await read('ping',{});
-            if(String(ping.version||ping.api_version||'')!=='V18_MIXED_PAYMENT_CAPABILITY') throw new Error('Backend incapable du paiement mixte.');
-            console.log('ping OK; capacité V18_MIXED_PAYMENT_CAPABILITY confirmée.');
+            if(String(ping.version||ping.api_version||'')!=='V20_WIX_SITE_SALES_SETTLEMENTS') throw new Error('Backend incapable du paiement mixte.');
+            console.log('ping OK; capacité V20_WIX_SITE_SALES_SETTLEMENTS confirmée.');
             const payload=await read('getCollectiveGoal',{goal_id:'noel-2026'});
             const data=payload.goal||payload.data||payload.result||payload;
             if(data.available===false || !Number.isFinite(Number(data.amount)) ||
