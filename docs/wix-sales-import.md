@@ -54,4 +54,4 @@ L’action `prepareWixSalesSheet` crée l’onglet à la première configuration
 
 Le dépôt a déjà un workflow de déploiement contrôlé : `.github/workflows/apps-script-deploy-candidate.yml`. Depuis GitHub Actions, il prend le SHA exact de la PR, vérifie le numéro de version de production et offre les modes `preflight`, `verify` et `deploy`. Le mode `deploy` publie sur le déploiement Apps Script de production existant avec confirmation du SHA complet.
 
-Le workflow `.github/workflows/apps-script-deploy.yml` historique déploie depuis `main` avec la confirmation `DEPLOYER_LUGDURUM`. Le déploiement de cette PR doit suivre le workflow candidat contrôlé, pas une mise à jour Apps Script manuelle.
+Le workflow `.github/workflows/apps-script-deploy.yml` historique déploie depuis `main` avec la confirmation `DEPLOYER_LUGDURUM`. Le workflow candidat utilise par défaut la version de production 30, dernier état connu au 6 décembre 2026 ; si une version a été publiée depuis, il faut saisir la version réellement affichée par le déploiement. Le déploiement de cette PR suit le workflow candidat contrôlé, sans mise à jour Apps Script manuelle.
