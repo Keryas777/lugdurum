@@ -127,7 +127,7 @@ async function installFixture(page, { selected = D.ch, offline = false, delayed 
           return {
           available: true,
           goal_id: 'noel-2026',
-          targets: [15000, 16000, 17500],
+          targets: [15000, 16000, 17000, 18000, 19000, 20000],
           amount: fixtureState.collectiveGoalAmount,
           contributions: fixtureState.collectiveGoalContributions,
           daily_contributions: fixtureState.collectiveGoalDailyContributions,
