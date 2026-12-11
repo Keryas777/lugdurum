@@ -48,7 +48,7 @@ test("retourne un zéro disponible quand aucune vente n'est encore enregistrée"
   assert.equal(result.available, true);
   assert.equal(result.amount, 0);
   assert.equal(result.percent, 0);
-  assert.deepEqual(Array.from(result.targets), [15000, 16000, 17000, 18000, 19000, 20000]);
+  assert.deepEqual(Array.from(result.targets), [15000, 17500, 20000]);
   assert.equal(result.target_index, 1);
   assert.equal(result.target, 15000);
   assert.deepEqual([result.starts_on, result.ends_on], ["2026-11-28", "2026-12-13"]);
@@ -62,12 +62,12 @@ test("retourne un zéro disponible quand aucune vente n'est encore enregistrée"
 test("bascule exactement entre les trois seuils et conserve le CA au-delà du dernier", () => {
   for (const [amount, targetIndex, target, percent, remaining, complete] of [
     [14999.99, 1, 15000, 99, 0.01, false],
-    [15000, 2, 16000, 93, 1000, false],
-    [15999.99, 2, 16000, 99, 0.01, false],
-    [16000, 3, 17500, 91, 1500, false],
-    [17499.99, 3, 17500, 99, 0.01, false],
-    [17500, 3, 17500, 100, 0, true],
-    [19250, 3, 17500, 110, 0, true]
+    [15000, 2, 17500, 85, 2500, false],
+    [17499.99, 2, 17500, 99, 0.01, false],
+    [17500, 3, 20000, 87, 2500, false],
+    [19999.99, 3, 20000, 99, 0.01, false],
+    [20000, 3, 20000, 100, 0, true],
+    [22000, 3, 20000, 110, 0, true]
   ]) {
     const result = calculate([transaction("TX_" + amount, FIRST_DAY, amount)]);
     assert.equal(result.amount, amount);
