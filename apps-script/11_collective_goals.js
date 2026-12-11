@@ -9,7 +9,7 @@ var COLLECTIVE_GOALS_CONFIG_ = {
     title: "Objectif Noël 2026",
     starts_on: "2026-11-28",
     ends_on: "2026-12-13",
-    targets: [15000, 16000, 17000, 18000, 19000, 20000],
+    targets: [15000, 17500, 20000],
     mission_type: "MARCHE_DE_NOEL",
     journee_ids: [
   "J_NOEL_2026_20261128_CHARLY",
