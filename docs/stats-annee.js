@@ -49,6 +49,7 @@
     MARCHE_DE_NOEL: "Marché de Noël",
     FOIRE: "Foire",
     CAVISTE: "Caviste / pro",
+    SITE_WEB: "Site web",
     COMMANDE_DIRECTE: "Commande directe",
     AUTRE: "Autre"
   };
@@ -72,6 +73,7 @@
     journees: [],
     missionsStock: [],
     missions: [],
+    ventesSiteWix: [],
     selectedYear: "ALL",
     selectedType: "ALL"
   };
@@ -506,6 +508,67 @@
         }
       });
 
+    const wixOrders = new Map();
+    state.ventesSiteWix.forEach((row) => {
+      const orderId = String(row?.commande_wix_id || "").trim();
+      const orderStatus = normalizeText(row?.statut_commande);
+      const paymentStatus = normalizeText(row?.statut_paiement);
+      if (!orderId ||
+          ["canceled", "cancelled", "annule", "annulee"].includes(orderStatus) ||
+          ["refunded", "fully refunded", "fully_refunded", "rembourse", "remboursee", "entierement rembourse"].includes(paymentStatus)) {
+        return;
+      }
+
+      const paid = toNumber(row?.montant_regle_ttc, 0);
+      const refunded = toNumber(row?.montant_rembourse_ttc, 0);
+      const net = paid > 0 ? Math.max(0, paid - refunded) : 0;
+      if (net <= 0 || !["paid", "partially refunded", "partially_refunded", "partiellement rembourse"].includes(paymentStatus)) return;
+
+      if (!wixOrders.has(orderId)) {
+        wixOrders.set(orderId, {
+          orderId,
+          date: String(row?.date_commande || "").slice(0, 10),
+          net,
+          number: row?.numero_commande || orderId
+        });
+      }
+    });
+
+    wixOrders.forEach((order) => {
+      if (!order.date || !getYearFromDate(order.date)) return;
+      const key = "WIX_" + order.date;
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          journee_id: "",
+          mission_id: "",
+          date: order.date,
+          year: getYearFromDate(order.date),
+          label: "Commandes du site",
+          ville: "",
+          type: "SITE_WEB",
+          typeLabel: EVENT_TYPE_LABELS.SITE_WEB,
+          statut: "cloture",
+          ca: 0,
+          frais: 0,
+          encaissements: 0,
+          paiements: new Map()
+        });
+      }
+      const summary = map.get(key);
+      summary.ca += order.net;
+      summary.encaissements += 1;
+      const payment = summary.paiements.get("SITE_WEB") || {
+        key: "SITE_WEB",
+        label: "Site web",
+        total: 0,
+        count: 0
+      };
+      payment.total += order.net;
+      payment.count += 1;
+      summary.paiements.set("SITE_WEB", payment);
+    });
+
     state.frais
       .filter(isValidStatus)
       .forEach((item) => {
@@ -782,6 +845,15 @@
     state.journees = journees;
     state.missionsStock = missionsStock;
     state.missions = missions;
+    state.ventesSiteWix = [];
+    if (typeof api().getCoreTable === "function") {
+      try {
+        const wixOrders = await api().getCoreTable("ventesSiteWix");
+        state.ventesSiteWix = Array.isArray(wixOrders) ? wixOrders : [];
+      } catch {
+        state.ventesSiteWix = [];
+      }
+    }
     state.source = "api";
 
     writeJson(CACHE_KEYS.frais, frais);
@@ -797,6 +869,7 @@
     state.journees = readFirstArray(LEGACY_KEYS.journees);
     state.missionsStock = readFirstArray(LEGACY_KEYS.missionsStock);
     state.missions = readFirstArray(LEGACY_KEYS.missions);
+    state.ventesSiteWix = [];
     state.source = "local";
     if (partialSalesCache) {
       state.frais = [];
