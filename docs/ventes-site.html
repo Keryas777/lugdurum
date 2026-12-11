@@ -11,9 +11,9 @@
     <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
     <title>Lugdurum — Ventes du site</title>
     <link rel="stylesheet" href="./style.css?v=29" />
-    <link rel="stylesheet" href="./ventes-site.css?v=2" />
+    <link rel="stylesheet" href="./ventes-site.css?v=3" />
     <script src="./lugdurum-api.js?v=34" defer></script>
-    <script src="./ventes-site.js?v=2" defer></script>
+    <script src="./ventes-site.js?v=3" defer></script>
     <script src="./pwa.js?v=7" defer></script>
   </head>
   <body class="page-website-sales">
@@ -38,7 +38,18 @@
           <p>Un historique dédié, séparé des journées de marché, des stocks terrain et des ventes rapides.</p>
         </section>
 
-        <section class="websiteSalesStats" aria-label="Indicateurs des ventes et expéditions">
+        <section class="websiteSalesPeriodBar" aria-label="Période des ventes">
+          <label for="websiteSalesPeriod">Période affichée</label>
+          <select id="websiteSalesPeriod" aria-label="Choisir la période des ventes">
+            <option value="all">Depuis le début</option>
+          </select>
+        </section>
+
+        <section class="websiteSalesStats" aria-label="Résumé des ventes du site">
+          <div class="websiteSalesStatsHeading">
+            <h2 id="websiteSalesSummaryTitle">Résumé — depuis le début de l’historique</h2>
+            <p id="websiteSalesSummaryCaption">Toutes les ventes du site enregistrées dans Lugdurum.</p>
+          </div>
           <article class="websiteSalesStat"><span>Payé par les clients, net des remboursements</span><strong id="websiteSalesRevenue">—</strong></article>
           <article class="websiteSalesStat"><span>Commandes avec règlement</span><strong id="websiteSalesOrders">—</strong></article>
           <article class="websiteSalesStat"><span>Articles vendus</span><strong id="websiteSalesItems">—</strong></article>
@@ -49,41 +60,9 @@
         <section class="websiteSalesPanel">
           <div class="websiteSalesPanelHead">
             <div>
-              <p class="sectionKicker">Historique</p>
-              <h2>Importer un export Wix</h2>
-            </div>
-          </div>
-          <p class="websiteSalesHelp">Choisis un export CSV, associe ses colonnes aux champs utiles, vérifie l’aperçu puis lance l’import. Les commandes déjà présentes sont mises à jour par identifiant de ligne. Le prénom, le nom et l’adresse de livraison peuvent être importés. Les champs sont configurables dans l’écran de correspondance.</p>
-          <p class="websiteSalesHelp">Le montant affiché correspond aux paiements clients moins les remboursements recensés ; il ne tient pas compte des commissions du prestataire ni des virements nets figurant sur son relevé.</p>
-          <div class="websiteSalesFileRow">
-            <label class="websiteSalesFile">
-              <span>Fichier CSV Wix</span>
-              <input id="websiteSalesFile" type="file" accept=".csv,text/csv" />
-            </label>
-            <button class="websiteSalesButton secondary" id="websiteSalesSetup" type="button" hidden>Configurer l’onglet de données</button>
-          </div>
-          <p class="websiteSalesNotice" id="websiteSalesNotice" role="status" aria-live="polite">Chargement de l’historique…</p>
-          <div class="websiteSalesMapping" id="websiteSalesMapping" hidden>
-            <h3>Colonnes à importer</h3>
-            <div class="websiteSalesMappingGrid" id="websiteSalesMappingGrid"></div>
-            <div class="websiteSalesPreviewHead">
-              <h3>Aperçu</h3>
-              <span id="websiteSalesPreviewCount"></span>
-            </div>
-            <div class="websiteSalesPreviewTable" id="websiteSalesPreview"></div>
-            <button class="websiteSalesButton" id="websiteSalesImport" type="button" disabled>Importer les lignes valides</button>
-          </div>
-        </section>
-
-        <section class="websiteSalesPanel">
-          <div class="websiteSalesPanelHead">
-            <div>
               <p class="sectionKicker">Commandes</p>
-              <h2>Dernières commandes avec règlement</h2>
+              <h2>Commandes avec règlement</h2>
             </div>
-            <label class="websiteSalesYear">Année
-              <select id="websiteSalesYear" aria-label="Filtrer par année"></select>
-            </label>
           </div>
           <div class="websiteSalesTableWrap" id="websiteSalesTable"><p class="websiteSalesEmpty">Chargement…</p></div>
         </section>
