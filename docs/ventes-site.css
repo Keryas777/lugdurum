@@ -70,3 +70,11 @@
   .websiteSalesMappingGrid { grid-template-columns:1fr; }
   .websiteSalesPanelHead { align-items:flex-start; }
 }
+
+.websiteSalesPeriodBar { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:14px 18px; border:1px solid var(--border); border-radius:18px; background:rgba(255,250,241,.94); box-shadow:0 6px 18px rgba(75,48,22,.06); }
+.websiteSalesPeriodBar label { color:var(--text); font-weight:850; }
+.websiteSalesPeriodBar select { min-width:170px; min-height:44px; border:1px solid var(--border-strong); border-radius:12px; padding:8px 12px; color:var(--text); background:#fffaf1; font:inherit; font-weight:800; }
+.websiteSalesStatsHeading { grid-column:1/-1; padding:2px 2px 4px; }
+.websiteSalesStatsHeading h2 { margin:0 0 4px; font-size:clamp(1.05rem,4.5vw,1.35rem); }
+.websiteSalesStatsHeading p { margin:0; color:var(--muted); font-size:.88rem; line-height:1.35; }
+@media (max-width:520px) { .websiteSalesPeriodBar { align-items:flex-start; flex-direction:column; gap:8px; } .websiteSalesPeriodBar select { width:100%; } }
