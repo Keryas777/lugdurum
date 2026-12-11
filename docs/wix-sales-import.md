@@ -1,6 +1,6 @@
 # Ventes du site Wix — historique et comptabilisation
 
-Le module `ventes-site.html` est accessible depuis l’accueil, entre les tuiles **Facturation pro** et **Atelier recettes**, et depuis le dashboard. Les commandes en ligne restent séparées des ventes terrain, journées, missions et stocks.
+Le module `ventes-site.html` est accessible depuis l’accueil, entre les tuiles **Facturation pro** et **Atelier recettes**. Les commandes en ligne restent séparées des ventes terrain, journées, missions et stocks.
 
 ## Import historique CSV
 
