@@ -48,7 +48,7 @@ test("retourne un zéro disponible quand aucune vente n'est encore enregistrée"
   assert.equal(result.available, true);
   assert.equal(result.amount, 0);
   assert.equal(result.percent, 0);
-  assert.deepEqual(Array.from(result.targets), [15000, 16000, 17500]);
+  assert.deepEqual(Array.from(result.targets), [15000, 16000, 17000, 18000, 19000, 20000]);
   assert.equal(result.target_index, 1);
   assert.equal(result.target, 15000);
   assert.deepEqual([result.starts_on, result.ends_on], ["2026-11-28", "2026-12-13"]);
