@@ -4,6 +4,10 @@
 }
 .websiteSalesShell > .topbar { display:flex; align-items:flex-start; gap:14px; }
 .websiteSalesLayout { display:grid; gap:14px; }
+/* En-tête compact sur cette page, en conservant la safe area du shell. */
+.page-website-sales .websiteSalesShell > main.websiteSalesLayout {
+  padding-top: calc(var(--topbar-space) - 36px);
+}
 .websiteSalesIntro,
 .websiteSalesPanel {
   border:1px solid var(--border);
