@@ -1,27 +1,33 @@
-## État de couverture — 9 décembre 2026 — PR #78
+Warning: truncated output (original token count: 23125)
+Total output lines: 952
 
-- Dernier SHA de code/test `e1e7873012fb6354c53fb8974f055b26104ff2c0`; consulter GitHub pour les commits de journalisation ultérieurs. PR #78 ouverte en brouillon/non fusionnée. Worker `.45`, D1 `0008`, Access et l’absence de déploiement Pages restent inchangés. Les cinq workflows du SHA communiqué `5976c6e` sont verts. Le dernier lot Actions observable (`7d20592`) compte quatre succès et un échec navigateur dû à l’attente d’un cache `production-v1` obsolète. Le test attend désormais `production-v3`, l’UI de contrôle passe **12/12**, et aucun run Actions n’est associé à ces derniers commits. Playwright local est bloqué par l’absence du binaire Chromium; la réussite navigateur reste non prouvée. Le smoke précédent a sauté l’auth faute de secrets synthétiques.
+## État de couverture — 12 décembre 2026 — PR #78
+
+- HEAD GitHub vérifié : `a8a145f4e9344331a713851762bef87d3bf00293`, code métier `e1e7873012fb6354c53fb8974f055b26104ff2c0`; PR #78 toujours en brouillon et non fusionnée. `main` courant `3f709e90364d0aecfe749c4cf1fae5436679485b` contient 86 commits depuis la base de PR. Les cinq workflows verts confirmés par l’utilisateur au SHA `5976c6e` ne valident pas ce HEAD. Le dernier run navigateur observé à `7d20592` a échoué sur une attente de cache obsolète; un nouveau run doit valider les corrections suivantes. Le rattrapage fonctionnel #86–#97 est suivi dans [la matrice main→V3](lugdurum-v3-main-catchup.md).
 - `npm run build:v3:preprod` produit une page d’entrée neutre et onze pages V3 en liste blanche. Le test de paquet vérifie les données internes interdites (identifiants/noms, objectifs, e-mails, clés/tokens, JWT et clés privées), les références locales et deux builds octet pour octet identiques. Les scripts V2 d’accueil, d’inscription et de frais ne sont pas inclus.
 - Le service worker V3 isolé est injecté sur toutes les pages. Le navigateur #573 passe l’ensemble du workflow au dernier SHA vérifié, y compris les six tests du paquet sur WebKit iPhone, Chromium Android et desktop; les scénarios événement→stock, quota WebKit, cinq cycles offline et cinq reprises après réouverture sont verts. Le run précédent #565 a échoué sur six tests V3 exécutés par erreur depuis la racine V2; `playwright.config.cjs` isole maintenant ces tests, et le test Node du paquet protège cette configuration.
-- Access OTP protège la racine Pages et le wildcard de preview, avec deux adresses autorisées et une session de 8 h; les challenges anonymes ont été observés. Le projet `lugdurum-v3-preprod` existe, sa branche de production est `main`, et la liste des déploiements est vide. Accès authentifié et ressources après publication restent à valider.
+- La lecture Cloudflare du 12 décembre confirme les deux applications Access existantes, l’IdP OTP, les adresses autorisées et les sessions de 8 h. Les challenges anonymes ont été observés. Le projet `lugdurum-v3-preprod` garde `main` comme branche de production et n’a aucun déploiement. L’environnement GitHub/secret a été configuré par l’utilisateur; le workflow vérifiera le jeton sans le lire ni l’afficher.
 - Le job smoke #327 a réussi en sautant explicitement le parcours authentifié, faute de secrets de connexion synthétique. Il ne prouve donc aucun login ni lecture authentifiée. Aucune donnée réelle n’est importée; aucun contenu Pages n’est publié; les gates d’écriture, d’import et de paiement restent fermés. Billing demeure inaccessible au connecteur (403); les alertes ne plafonnent pas la dépense.
 - Le contrôle ciblé de migration localStorage→IndexedDB passe désormais **38/38** localement : une source modifiée ou supprimée après snapshot conserve le premier snapshot; la source absente avant migration reste un état neutre; la réapparition de la source initiale permet la reprise. Ces contrôles ne suppriment jamais la donnée source.
-- Le workflow de publication contrôlera désormais cinq chemins statiques sur l’alias déployé et le domaine Pages racine; cela vérifie l’application Access principale et un hôte d’aperçu correspondant au wildcard avant de considérer le déploiement protégé.
+- Le workflow de publication, corrigé dans cette reprise, écoute seulement le push du marqueur dédié sur la branche V3. Il construit et rescane avant l’installation de Wrangler; le secret n’est injecté qu’à l’étape de déploiement. Le contrôle anonyme couvrira les URL issues de Wrangler, l’alias et le domaine racine pour six chemins, dont le dashboard et les ressources PWA.
 - Le CLI d’import vérifie maintenant que le statut de fin D1 correspond au même import/source/révision, contient un seul reçu pour chaque lot et un compte valide pour chaque table prévue. Tests ciblés locaux : import **12/12**, migration IndexedDB **38/38**, paquet Pages **1/1**; aucun appel d’écriture vers D1 distante.
 - `ops/reconcile-v3-import.cjs` compare les valeurs métier et brutes, les identifiants/source, les reçus de lots et les tombstones, en SQLite mémoire à partir d’un export source et d’un dump. Rapport agrégé sans lignes ni valeurs métier; tests synthétiques **4/4**. Aucun dump réel ni export Sheets n’a été lu.
 - La réconciliation locale n’ouvre aucun gate et ne contacte ni Sheets ni Cloudflare; ses résultats ne prouvent pas l’import distant.
 - Une procédure de sauvegarde D1 est documentée : Time Travel Free sur sept jours, export Wrangler vers un dossier local ignoré, répétition SQLite isolée et limites Billing/quota. Le vérificateur de dump synthétique passe **3/3** sans exposer de lignes métier. Aucune sauvegarde réelle ou restauration distante n’a été faite.
 - Archivage cuvée : Worker SQLite synthétique vérifié (révision, rejeu idempotent, conflit et zéro mouvement); synchroniseur local **21/21**, dont l’update à révision attendue et le conflit conservé sans retry.
 - Archivage lot matière : UI ne propose l’action que pour un lot épuisé et confirmé; l’opération `materials` met à jour une seule ligne `matieres_lots`. Le Worker vérifie la révision, le solde nul et l’absence de modification des autres colonnes, sans écrire de mouvement. Worker SQLite **91/91**, UI **12/12**; gate fermé et aucune écriture Cloudflare. Le nouveau shell production utilise le cache `production-v3`; l’E2E correspondant reste à exécuter sur navigateur.
+- Le paquet a été reconstruit localement et le test `npm run test:v3:pages` passe **1/1** sur les sources à `a8a145f`; ses assertions vérifient la branche et le marqueur uniques, l’ordre build/test → Wrangler épinglé, et le secret limité à l’étape de publication. Cela ne constitue pas un résultat CI ni un déploiement.
 
 ### Points de couverture restants
 
-- Mettre à jour et valider le workflow preview Wrangler après ajout manuel du secret Cloudflare Pages limité.
-- Obtenir une preuve de login et lecture authentifiés avec une identité synthétique, sans ouvrir les gates métier.
-- Publier le paquet de sondage Pages après CI verte; vérifier challenge anonyme et authentifié, ressources et hôtes alternatifs.
+- Committer le workflow et ses tests, puis déclencher le déploiement par un commit dédié du marqueur; vérifier indépendamment le nouveau déploiement Cloudflare.
+- Obtenir une preuve de login et lecture authentifiés avec une identité synthétique, sans ouvrir les gates métier; vérifier chaque URL et les ressources sous Access.
+- Ajouter le parcours Ventes site Wix et ses agrégats SQL, détail par produit, filtres de période/canal et résultats annuels. Synchroniser les cibles D1 vers `15 000 / 17 500 / 20 000` et valider les jours ajoutés tardivement.
 - Valider API, PWA, service worker et IndexedDB en préproduction protégée avec des données synthétiques.
 - Ajouter progressivement les parcours absents du paquet après retrait des données internes statiques et tests d’accès authentifiés.
 - Continuer la synchronisation, conflits, idempotence, import/rollback/rejeu synthétiques, lecture seule Sheets, réconciliation et benchmarks sans toucher aux données réelles.
+
+La matrice des changements V2 compare également les corrections d’évènements, l’état d’import historique Wix, les accès UI et la correction du chargement coreData : [lugdurum-v3-main-catchup.md](lugdurum-v3-main-catchup.md).
 
 ---
 
@@ -384,199 +390,7 @@ et le vendeur doit les resynchroniser après retour du réseau.
 - `GET /api/v3/home-data` reprend la projection métier de `04_home_data.js` :
   évènements à venir (avec priorité aux éléments reliés au vendeur), inscriptions,
   sélection courante, progression, action suivante, contexte de journée, résumé
-  et éléments de diagnostic. Le calcul de la date du jour reste côté Worker en
-  `Europe/Paris` ; `user_id` vient du jeton et n'est jamais accepté en paramètre.
-- Les requêtes D1 ne récupèrent pas l'historique complet des ventes : journées
-  futures/assignées et journées liées au contexte sont bornées, transactions et
-  mouvements ne sont chargés que pour le contexte actif, et le cumul d'un
-  évènement est calculé en SQL. Un résultat dépassant les limites explicites
-  renvoie `home_data_too_large` au lieu d'être tronqué.
-- La compatibilité conserve les clés de projection V2 et les marqueurs de
-  source ; `transaction_ids_complete` et `remote_transaction_index_complete`
-  restent `false`. En V3, l'IndexedDB et les identifiants idempotents remplacent
-  le téléchargement de tous les identifiants historiques. La façade
-  `LugdurumAPI.getHomeData(params, { backend: "v3" })` transmet seulement les
-  indices de sélection et n'utilise jamais Apps Script en repli.
-- `index.html?backend=v3` active l'aperçu uniquement sur `localhost` ou
-  `127.0.0.1`, avec une configuration locale de développement. Après login,
-  l'accueil récupère cette projection et l'objectif collectif par le Worker,
-  et transmet la sélection d'une journée au Worker. Le détail de l'objectif
-  utilise aussi les routes de détail du vendeur. La session vient de
-  `LugdurumV3Auth`; aucun choix de vendeur local n'est pris comme identité.
-- L'aperçu de l'accueil est en lecture seule : les liens d'actions V2 sont
-  neutralisés, sauf le lien Frais qui ouvre son aperçu V3 local. Après une
-  lecture Worker réussie, l'accueil conserve dans IndexedDB une projection
-  autorisée, indexée par utilisateur et journée et expirant après sept jours.
-  Il emploie le compacteur commun lorsqu'il peut produire un instantané sûr;
-  sinon il garde la projection Worker bornée, jusqu'à 1 Mio sérialisé. Aucun
-  identifiant de session, clé d'accès, JWT ni secret n'est stocké. Le service
-  worker met en cache le shell PWA v26 dans
-  `lugdurum-cache-v3-home-v2`; les routes Worker demeurent réseau uniquement.
-  Hors ligne, la page exige le profil local validé, vérifie l'identité et la
-  journée, puis affiche l'instantané sans appeler le Worker. Les actions métier
-  demeurent en lecture seule. Le parcours V2 reste le défaut.
-- La façade API reconnaît explicitement ce mode local `?backend=v3` et bloque
-  la lecture, la reprise, la planification et l'écriture de la file V2 ainsi que
-  les appels V2 par défaut. Les états de synchronisation V2 ne sont ni lus ni
-  écrits. Une opération métier V3 doit être appelée explicitement et ne retombe
-  pas sur Apps Script.
-
-### Objectifs collectifs
-
-- La migration `0002_collective_goals.sql` ajoute `objectifs_collectifs`, une
-  table de configuration V3 ; les objectifs ne sont pas codés dans le Worker.
-  La ligne `noel-2026` reproduit les seuils, les 21 journées et les trois
-  vendeurs de la configuration Apps Script actuelle. Les prochains objectifs
-  pourront utiliser d'autres journées, dates, seuils et vendeurs.
-- `GET /api/v3/collective-goal` renvoie les champs de compatibilité
-  `available`, `goal_id`, `targets`, `target_index`, `target`, `amount`,
-  `contributions`, `daily_contributions`, `daily_date`, `percent`, `remaining`,
-  `eligible_day_count` et `transaction_count`. Le jour courant est calculé en
-  Europe/Paris. Ventes annulées, refusées, remboursées et paiements en attente
-  sont exclus. Les totaux monétaires sont agrégés en centimes.
-- `GET /api/v3/collective-goal/seller-details` n'accepte qu'un vendeur référencé
-  par la configuration de l'objectif. Il reprend `periods.total` et
-  `periods.daily`, les totaux par moyen de paiement et les bouteilles 20/50 cL ;
-  les coffrets sont décomposés à partir de `detail_ticket` comme en V2.
-- La façade `LugdurumAPI.getCollectiveGoal(params, { backend: "v3" })` et
-  `getCollectiveGoalSellerDetails` utilisent uniquement le Worker de
-  développement, omettent les cookies et n'envoient pas de `user_id` client.
-  Le dashboard n'est pas encore basculé.
-
-### Clôture
-
-- `GET /api/v3/cloture-data` exige `journee_id` et `stock_mission_id`. Le lien
-  explicite `journees_vente.stock_mission_id` est requis ; le Worker ne déduit
-  pas une mission de stock depuis `mission_id`, qui désigne l'évènement.
-- Le contrôle vendeur est appliqué à la journée avant toute lecture. Les
-  requêtes suivantes sont indexées et limitées à cette journée ou à cette
-  mission de stock ; le Worker ne parcourt pas les ventes globales.
-- Les mouvements historiques dont `stock_mission_id` est vide gardent la
-  compatibilité V2 uniquement si leur ancienne colonne `mission_id` correspond
-  à la mission de stock demandée. Les tickets sont renvoyés pour la journée,
-  et les lignes ne sont lues que si un ticket éligible n'a pas de détail
-  produit complet. Une ligne manquante renvoie `closure_sale_detail_missing`.
-- Chaque collection est bornée à 2 000 lignes. Une lecture trop volumineuse
-  renvoie `closure_data_too_large` au lieu de tronquer silencieusement le stock
-  ou l'historique de la journée. La façade
-  `LugdurumAPI.getClotureData(context, { backend: "v3" })` utilise le Worker
-  de développement sans cookie ni repli vers Apps Script. Les snapshots de
-  clôture, journées, missions de stock et mouvements incluent leur
-  `_server_revision` pour les futurs upserts concurrents. La page clôture
-  n'est pas encore basculée.
-
-### Synchronisation d'une clôture
-
-- `LugdurumAPI.saveCloture(bundle, { backend: "v3" })` ou
-  `saveClotureBundleV3` copie dans une transaction IndexedDB le snapshot, les
-  mouvements de comptage, les états révisés de journée et de mission de stock,
-  ainsi que l'opération `closure.save`. L'absence de jeton conserve le lot
-  local pour une reprise ultérieure.
-- Le Worker exige les liens explicites `salon_id = journee_id`,
-  `journee_id -> stock_mission_id` et `journee_id -> mission_id`; le vendeur
-  doit être affecté à cette journée. Les montants comptés, encaissés et l'écart
-  sont validés au centime. Un paiement invalide, un contexte non autorisé ou une
-  révision obsolète ne crée aucune partie du lot.
-- Une clôture définitive comprend obligatoirement les patches de journée et de
-  mission de stock. Les mouvements doivent être de type `CLOTURE_COMPTE` et
-  pointer vers cette clôture, cette journée et cette mission. Un brouillon ne
-  peut pas modifier le stock ni clôturer la journée.
-- Le batch D1 met à jour le snapshot, les mouvements, les statuts, le journal
-  différentiel et le résultat d'idempotence dans la même transaction. Une
-  erreur d'écriture du journal annule toutes les mutations. Les conflits
-  `closure_revision_conflict` restent dans la file et ne sont pas rejoués
-  automatiquement.
-- À réception d'un accusé confirmé, IndexedDB marque ensemble le snapshot,
-  chaque mouvement, la journée, la mission de stock et l'opération de queue.
-  La route reste verrouillée par `BUSINESS_WRITE_ENABLED` et n'est pas utilisée
-  par la page V2.
-
-### Préparation stock V3 et synchronisation
-
-- `preparation-stock-v3.html?backend=v3` est un aperçu local opt-in accessible
-  seulement sur `localhost` ou `127.0.0.1`. Le rôle admin est exigé avant
-  toute lecture. La page récupère par pagination catalogue, missions stock,
-  journées, évènements et mouvements avec leurs révisions.
-- Le cache et les modifications sont écrits dans IndexedDB. Chaque brouillon,
-  validation, report ou réapprovisionnement est une opération atomique
-  `stock-preparation.save`. La page ne déclenche pas de POST métier; une ligne
-  en attente n'est jamais présentée comme confirmée dans D1. Le shell public est
-  précaché par le service worker, tandis que les données restent dans IndexedDB.
-- Une mission de stock peut réunir des journées de plusieurs évènements :
-  `journees_vente.mission_id` garde l'évènement d'origine et
-  `journees_vente.stock_mission_id` porte la mission de stock. Le report ajoute
-  seulement le lien de journée et n'ajoute pas de mouvement.
-- La préparation initiale est bloquée après le démarrage d'une mission ou d'une
-  journée liée. Le réapprovisionnement doit désigner exactement une journée,
-  qui devient la cible des mouvements `REAPPROVISIONNEMENT`. Les doublons
-  historiques de `PREPARATION` sont annulés dans le bundle de correction afin
-  de préserver une seule préparation active par SKU.
-- Le stockage local peut coalescer une opération encore en attente ou bloquée
-  uniquement par `business_write_disabled`; il conserve l'identifiant
-  d'opération et les révisions optimistes. Les autres conflits ne sont pas
-  écrasés.
-
-### Synchronisation D1 d'une préparation de stock
-
-- `LugdurumAPI.saveStockPreparationBundleV3(bundle)` et
-  `LugdurumStorageV3.persistStockPreparationBundle(bundle, operation)`
-  regroupent en une transaction IndexedDB la mission de stock, les journées,
-  les mouvements et l'opération `stock-preparation.save`. Sans jeton
-  disponible, le lot reste durablement en attente locale.
-- Le Worker n'écrit que dans `missions_stock`, `journees_vente` et
-  `mouvements_stock`. Il exige une mission ouverte, des identifiants stables,
-  des révisions explicites et des quantités entières bornées. Les mouvements
-  `PREPARATION` et `REAPPROVISIONNEMENT` ont le sens `ENTREE`; une ligne
-  annulée `annule/annulee` a une quantité zéro et n'est pas comptée pour
-  l'unicité du SKU.
-- Le contexte serveur vérifie le lien entre chaque journée, son évènement
-  d'origine et la mission de stock, ainsi que l'autorisation du vendeur sur
-  chaque journée. Les révisions évitent qu'un lot ancien écrase un changement
-  concurrent.
-- Les écritures et le journal différentiel sont atomiques. Le Worker renvoie les
-  révisions attribuées; IndexedDB confirme ensemble les lignes et la file. Un
-  rejeu du même `operation_id` et contenu retourne la confirmation existante.
-  La route reste sous `BUSINESS_WRITE_ENABLED`, absent en préproduction.
-
-### Synchronisation inscription, évènement et journées
-
-- `LugdurumAPI.saveInscriptionEventBundle(bundle, { backend: "v3" })` persiste
-  l'inscription, l'évènement lié éventuel, ses journées et une seule opération
-  `event-plan.save` dans une transaction IndexedDB. La façade n'appelle pas la
-  V2 en repli; si l'authentification n'est pas disponible, le bundle reste dans
-  la file locale pour reprise.
-- Le Worker réserve cette écriture aux administrateurs et exige le lien
-  `inscriptions_evenements.evenement_id = missions_vente.mission_id`, ainsi que
-  `missions_vente.inscription_id = inscriptions_evenements.inscription_id`.
-  Une nouvelle mission requiert `statut = ACCEPTE` ou un indicateur
-  `acceptation` vrai. Chaque journée conserve `mission_id` et
-  `evenement_id` vers l'évènement; elle ne reçoit pas de mission de stock dans
-  cette étape. Les dates doivent être des jours calendaires ISO valides; les
-  journées prévues doivent rester dans la plage de l'évènement et ne pas se
-  dupliquer.
-- L'upsert complet des enregistrements et les entrées `change_log` sont
-  atomiques. Les révisions empêchent les écrasements concurrents. Le Worker
-  refuse une modification de dates qui rendrait incohérente une journée déjà
-  utilisée et refuse l'écrasement d'une journée dont le stock est affecté, qui
-  a commencé ou qui est clôturée. Les conflits restent dans la file et ne sont
-  pas rejoués automatiquement.
-- `BUSINESS_WRITE_ENABLED` demeure absent sur le Worker; cette route est
-  testée localement et reste inutilisable en écriture en préproduction tant
-  que le verrou de développement n'est pas explicitement activé. La page
-  `inscriptions-evenements` reste sur V2.
-
-### Frais
-
-- `GET /api/v3/frais-data` exige l'identifiant explicite de la mission de
-  stock. Un vendeur ne peut lire que si une journée de cette mission lui est
-  affectée ; la mission est vérifiée avant de lire les jours ou les frais.
-- Le Worker renvoie la mission, ses journées liées et les frais dont
-  `stock_mission_id` correspond exactement. Pour la compatibilité historique,
-  il inclut aussi les lignes sans `stock_mission_id` dont `mission_id` désigne
-  cette mission de stock. Les lignes d'un autre stock ou d'un évènement sans
-  lien de stock ne sont pas incluses. Chaque frais expose `_server_revision`
-  (version D1) pour protéger les modifications concurrentes.
-- Les collections sont limitées à 2 000 lignes et provoquent
+  et éléments de diagnostic. Le calcul de la date du jour…3125 tokens truncated…ns sont limitées à 2 000 lignes et provoquent
   `expense_data_too_large` au dépassement. La façade
   `LugdurumAPI.getFraisData(context, { backend: "v3" })` transmet uniquement
   l'identifiant de mission au Worker et n'utilise pas Apps Script en cas

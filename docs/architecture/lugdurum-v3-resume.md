@@ -1,55 +1,50 @@
 # Reprise autonome Lugdurum V3
 
-Dernière mise à jour : 9 décembre 2026. Document de passation pour reprendre PR #78 sans répéter les contrôles historiques ni perdre les garde-fous.
+Dernière mise à jour : 12 décembre 2026. Document de passation PR #78; vérifier les têtes GitHub avant chaque mutation.
 
-## État distant à vérifier avant toute modification
+## Références courantes
 
-- Dépôt `Keryas777/lugdurum`, branche `work/lugdurum-v3-indexeddb-d1`, PR #78 ouverte en brouillon, jamais fusionnée.
-- Dernier SHA de code vérifié : `e1e7873012fb6354c53fb8974f055b26104ff2c0`. Le lot .46d ajoute l’archivage local et révisionné des lots épuisés; Worker **91/91**, synchroniseur **21/21**, UI **12/12**, paquet Pages **1/1**. Le navigateur n’a pas été relancé faute de binaire Chromium local et aucun run Actions n’est associé à ce commit au dernier relevé. Des commits de journalisation peuvent être plus récents : lire impérativement le HEAD GitHub avant d’agir.
-- Au relevé précédent, PR #78 comptait 580 commits en avance, 0 en retard et 134 fichiers modifiés. Ces nombres précèdent les commits de passation; le statut GitHub prime toujours.
-- Ne pas utiliser `git push`, `reset` ou un push forcé depuis un checkout de reprise potentiellement ancien. Créer les commits sur la branche existante avec une vérification `expected_sha`; si la tête a bougé, relire et rebaser le changement avant toute nouvelle tentative.
+- Dépôt `Keryas777/lugdurum`, branche `work/lugdurum-v3-indexeddb-d1`.
+- HEAD GitHub : `a8a145f4e9344331a713851762bef87d3bf00293`; dernier code métier antérieur `e1e7873012fb6354c53fb8974f055b26104ff2c0`.
+- PR #78 ouverte en brouillon, non fusionnée; base `main` au SHA `3f709e90364d0aecfe749c4cf1fae5436679485b`.
+- `main` contient 86 commits depuis la base de la PR (`9a006f95ea1820f4b5811ae0e97d9d7e349d4d3e`). Lire `lugdurum-v3-main-catchup.md` pour les PR #86–#97 et le rattrapage fonctionnel.
+- Worker isolé `lugdurum-api-v3-dev` `.45`; D1 `lugdurum-v3-dev`, schéma `0008`.
+- Cloudflare Pages `lugdurum-v3-preprod` existe, aucun déploiement au relevé du 12 décembre; sa branche Cloudflare de production reste `main`.
 
-## Ressources isolées
+## État des validations
 
-- Compte Cloudflare autorisé : celui de `lugdurum@gmail.com` uniquement.
-- Worker `lugdurum-api-v3-dev`, dernière version vérifiée `.45`.
-- D1 `lugdurum-v3-dev`, schéma `0008`.
-- Access OTP protège `lugdurum-v3-preprod.pages.dev` et `*.lugdurum-v3-preprod.pages.dev`; deux adresses autorisées, durée de session 8 heures.
-- Projet Pages `lugdurum-v3-preprod` existant, Direct Upload, sans déploiement. Sa branche Pages de production configurée reste `main`; le workflow prévu n’envoie que l’alias preview `v3-preprod`.
+- Les cinq workflows au SHA `5976c6ef846a248422d12d3eadd7b40e2e2400e7` ont été confirmés verts par l’utilisateur. Le lot observé à `7d20592...` a quatre succès et un échec navigateur sur une attente de cache obsolète; ce résultat ne valide pas les commits ultérieurs.
+- Contrôles précédemment enregistrés : Worker SQLite synthétique 91/91, synchroniseur 21/21, UI 12/12, IndexedDB 38/38, import 12/12, réconciliation SQLite mémoire 4/4, restauration de dump synthétique 3/3, paquet Pages 1/1. Ces nombres ne doivent pas être extrapolés aux commits ultérieurs ni à D1 distante.
+- Cette reprise a exécuté `npm run build:v3:preprod` puis `npm run test:v3:pages` sur l’arbre exact `a8a145f`, avec les nouvelles assertions de workflow : **1/1 réussi**. Le résultat navigateur actuel doit venir d’un workflow GitHub associé au commit corrigé.
+- Le checkout déjà présent était divergent du HEAD GitHub et contenait des changements non publiés; ne pas le pousser. Toute écriture distante doit être construite à partir du HEAD vérifié et l’update de branche doit utiliser `expected_sha`.
 
-Ces informations sont des derniers états vérifiés, pas des garanties de fraîcheur. Lire le journal de migration avant toute action Cloudflare. Ne jamais utiliser le compte MSF.
+## Cloudflare Access et secret de déploiement
 
-## Contrôles et résultats à ne pas confondre
+Le connecteur Cloudflare est lié explicitement au compte `lugdurum@gmail.com`. Les lectures confirment les deux applications Access existantes : domaine Pages racine et wildcard preview; elles autorisent les deux adresses configurées, utilisent One-time PIN et des sessions de huit heures. Les challenges anonymes ont été observés avant publication. Ne pas recréer ou modifier ces applications.
 
-- L’utilisateur a confirmé cinq workflows verts au SHA `5976c6ef846a248422d12d3eadd7b40e2e2400e7`.
-- Au run observable du SHA `7d20592da76f21491449bf0fa77a84f9dbfd5c52`, quatre workflows réussissaient; le navigateur échouait dans le test du shell évènement car il attendait le cache `production-v1` tandis que `docs/sw.js` utilise `production-v2`.
-- Le test avait été corrigé dans `d1f65c7`; le garde statique a été ajouté dans `71efd5a`. Le lot .46d incrémente ensuite le cache production à `v3` et met à jour l’E2E. Les tests Node UI passent **12/12**, mais aucun run navigateur ne vérifie encore le nouveau shell; le test Playwright local ne démarre pas, car Chromium n’est pas installé. Ne pas annoncer ce scénario E2E comme validé avant un nouveau run navigateur.
-- Contrôles synthétiques locaux : Worker **91/91**, synchronisation **21/21**, UI production **12/12**, réconciliation source→dump **4/4**, restauration **3/3**, migration IndexedDB **38/38**, import **12/12**, paquet Pages **1/1**. Voir le journal et la matrice pour les limites de chaque résultat.
-- La réconciliation est locale en SQLite mémoire. Aucun export réel Sheets, import distant, dump réel ou restore Cloudflare n’a été réalisé.
+L’utilisateur confirme avoir créé le jeton `Cloudflare Pages:Edit`, l’environnement GitHub `lugdurum-v3-preprod` limité à la branche V3 et le secret d’environnement `CLOUDFLARE_API_TOKEN`. Ne jamais demander ou lire la valeur. Le connecteur GitHub n’expose pas les secrets; la commande Wrangler prouvera la présence/validité sans afficher la valeur.
 
-## Déploiement de la préproduction
+## Déploiement Pages
 
-Le projet Pages est en Direct Upload. Cloudflare ne permet pas de convertir ce projet en projet Git-integrated. Le chemin retenu est le workflow GitHub Actions manuel qui reconstruit et rescane le paquet, puis cible uniquement le projet préproduction et l’alias `v3-preprod`. Il n’écrit ni dans `main`, ni dans le Worker/D1.
+Le projet est en Direct Upload. Le workflow `.github/workflows/v3-preprod-pages-deploy.yml` ne repose plus sur `workflow_dispatch` (absent de la branche par défaut). Il utilise uniquement `push` sur `work/lugdurum-v3-indexeddb-d1` et le chemin dédié `.github/v3-preprod-deploy.trigger`. Les autres commits ne déploient pas.
 
-La seule manipulation humaine encore nécessaire pour lancer ce workflow est la création et le dépôt sécurisé du jeton :
+Séquence requise :
 
-1. Dans le compte Cloudflare Lugdurum, créer un API token personnalisé avec uniquement la permission `Account → Cloudflare Pages → Edit`. Ce droit est au niveau du compte et peut agir sur les projets Pages du compte; il n’est pas limité au seul projet préproduction. Il ne donne pas accès à Workers, D1, Zones ou Billing.
-2. Dans GitHub, ouvrir `Keryas777/lugdurum → Settings → Environments`, créer `lugdurum-v3-preprod`, limiter les branches à `work/lugdurum-v3-indexeddb-d1` et enregistrer le token sous le secret `CLOUDFLARE_API_TOKEN`.
-3. Ne pas placer le jeton dans le dépôt, un artefact, une issue ou cette conversation. Lancer ensuite manuellement `Déployer l’aperçu Lugdurum V3 sur Pages`.
-4. Après le déploiement, vérifier le challenge Access anonyme, le parcours OTP autorisé, les chemins statiques, l’hôte Pages racine et un alias preview, puis l’API, le service worker, l’offline et IndexedDB. Utiliser uniquement des données synthétiques.
+1. Construire et rescanner `dist/v3-preprod`, tester les liens locaux et la reproductibilité, sans secret Cloudflare.
+2. Installer Wrangler exactement `4.172.1`, puis vérifier sa version.
+3. Fournir le secret uniquement à l’étape `wrangler pages deploy`, ciblée sur le projet existant et l’alias preview `v3-preprod`; masquer la sortie brute.
+4. Vérifier anonymement l’alias, le domaine principal, toutes les URL générées et leurs ressources statiques avec Access.
+5. Vérifier séparément l’entrée de déploiement Cloudflare, le parcours OTP authentifié, l’API, CORS, PWA, service worker, IndexedDB et les scénarios mobiles synthétiques.
 
-Workers Static Assets est un autre produit, mais le remplacerait par un Worker et une origine distincts, qui exigeraient une nouvelle application Access. Ce n’est pas un remplacement transparent du projet Pages existant. Ne pas créer cette ressource sans raison technique démontrée. Aucune option payante ni dépense n’est permise; une alerte ne constitue pas un plafond financier.
+La première modification du workflow et des tests doit être committée sans toucher au marqueur. Après réussite des tests, créer un commit séparé qui ajoute/modifie `.github/v3-preprod-deploy.trigger` pour provoquer l’upload. Aucune étape ne doit ouvrir les écritures métier, paiements ou import réel.
 
-## Ordre de reprise
+## Prochaine réalisation
 
-1. Lire `lugdurum-v3-migration-status.md`, `lugdurum-v3-coverage-matrix.md`, `lugdurum-v3-api-contract.md`, `lugdurum-v3-backup-restore.md` et `lugdurum-v3-preprod-deployment.md`.
-2. Lire l’état courant de la branche, de la PR et des workflows une fois; ne pas interroger les workflows en boucle.
-3. Relancer le test navigateur corrigé sur le nouveau SHA dès qu’un run est disponible ou qu’un moyen de dispatch autorisé existe. Ne pas relancer les suites anciennes inchangées.
-4. Poursuivre les parcours partiels, la synchronisation IndexedDB→D1, les conflits/idempotence, l’import/rollback/tombstones et la migration navigateur dans les tests synthétiques isolés.
-5. Continuer l’export Sheets en lecture seule, les benchmarks comparatifs, la surveillance des quotas gratuits, les sauvegardes/restauration et les procédures de bascule/retour arrière.
-6. Après l’étape humaine de secret, déployer et valider l’aperçu protégé. Ne pas ouvrir les gates métier ou paiement pour réussir le déploiement.
-7. Mettre à jour ce document, le journal, la matrice et la description de la PR après chaque checkpoint significatif. Conserver la PR #78 en brouillon.
+1. Rattraper les fonctionnalités V2 actuelles : Ventes site Wix et historique, intégration aux stats produits/détail et stats annuelles, périodes/canaux, objectifs `15 000 / 17 500 / 20 000`, journées ajoutées tardivement et résilience à une lecture Wix absente.
+2. Concevoir l’ingestion Wix exclusivement côté Worker : secrets côté serveur, webhooks vérifiés, lecture initiale/différentielle officielle, déduplication CSV/API, statuts/remboursements, reprise et erreurs. Ne pas modifier le site Wix ou ses webhooks V2 pendant la préproduction.
+3. Continuer les parcours incomplets, synchronisation IDB→D1, authentification synthétique, conflits/idempotence, import/rollback/tombstones, migration des appareils, export Sheets en lecture seule, benchmarks, quotas, sauvegardes/restauration et procédures de bascule/retour arrière.
+4. Actualiser le journal, la matrice fonctionnelle, la matrice main→V3, les décisions et ce document après tout checkpoint significatif.
 
 ## Interdictions permanentes
 
-Pas de fusion dans `main`, modification ou redéploiement de la production, écriture Google Sheets, déploiement Apps Script, paiement réel SumUp, dépense, compte Cloudflare MSF, donnée réelle en préproduction, ni ouverture de gate en contournant ses protections. La seule approbation humaine volontairement réservée est la bascule définitive en production.
+Aucune fusion dans `main`, modification ou publication de production, écriture Sheets, redéploiement Apps Script, paiement réel SumUp, changement de configuration Wix ou de webhook V2, import réel, ouverture de gate en contournant ses protections, dépense ou utilisation du compte Cloudflare MSF. Le marché des 12–13 décembre reste sur Lugdurum V2. La bascule définitive nécessite toujours une autorisation explicite, même après fin des marchés et validation complète.

@@ -24,15 +24,28 @@ test("le paquet Pages V3 est reproductible, autonome et sans données internes s
   assert.match(generalPlaywrightConfig, /testIgnore:\s*['"]v3-preprod-package\.spec\.cjs['"]/);
   assert.match(packagePlaywrightConfig, /testMatch:\s*['"]v3-preprod-package\.spec\.cjs['"]/);
   const workflowTriggers = deployWorkflow.match(/^on:\s*\n([\s\S]*?)^permissions:/m)?.[1] || "";
-  assert.match(workflowTriggers, /^\s+workflow_dispatch:\s*$/m, "le déploiement doit rester manuel");
-  assert.doesNotMatch(workflowTriggers, /^\s+(?:push|pull_request|schedule):/m,
-    "un évènement Git ne doit jamais déclencher le déploiement Pages");
+  assert.match(workflowTriggers, /^\s+push:\s*$/m, "le déploiement doit répondre à un push dédié");
+  assert.match(workflowTriggers, /^\s+branches:\s*\n\s+- work\/lugdurum-v3-indexeddb-d1\s*$/m);
+  assert.match(workflowTriggers, /^\s+paths:\s*\n\s+- \.github\/v3-preprod-deploy\.trigger\s*$/m);
+  assert.doesNotMatch(workflowTriggers, /^\s+(?:workflow_dispatch|pull_request|schedule):/m);
   assert.match(deployWorkflow, /if:\s*github\.ref\s*==\s*'refs\/heads\/work\/lugdurum-v3-indexeddb-d1'/);
-  assert.match(deployWorkflow, /CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_API_TOKEN\s*\}\}/);
   assert.match(deployWorkflow, /environment:\s*\n\s+name:\s*lugdurum-v3-preprod/);
-  assert.match(deployWorkflow, /wrangler@4\.172\.1\s+pages deploy dist\/v3-preprod[\s\S]*?--project-name=lugdurum-v3-preprod[\s\S]*?--branch=v3-preprod/);
+  const deployStepIndex = deployWorkflow.indexOf("      - name: Déployer uniquement l’aperçu v3-preprod");
+  assert.ok(deployStepIndex > 0);
+  const beforeDeploy = deployWorkflow.slice(0, deployStepIndex);
+  const deployStepAndAfter = deployWorkflow.slice(deployStepIndex);
+  assert.doesNotMatch(beforeDeploy, /CLOUDFLARE_API_TOKEN|secrets\.CLOUDFLARE_API_TOKEN/,
+    "le secret ne doit pas être accessible à npm ci, au build ou aux tests");
+  assert.match(deployStepAndAfter, /CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_API_TOKEN\s*\}\}/);
+  assert.equal((deployWorkflow.match(/secrets\.CLOUDFLARE_API_TOKEN/g) || []).length, 1,
+    "le secret d’environnement ne doit être injecté que dans l’étape de déploiement");
+  assert.match(beforeDeploy, /npm run build:v3:preprod[\s\S]*npm run test:v3:pages/);
+  assert.match(beforeDeploy, /npm install --global wrangler@4\.172\.1[\s\S]*wrangler --version[\s\S]*4\.172\.1/);
+  assert.match(deployStepAndAfter, /wrangler pages deploy dist\/v3-preprod[\s\S]*--project-name=lugdurum-v3-preprod[\s\S]*--branch=v3-preprod/);
+  assert.doesNotMatch(deployWorkflow, /npx\s+--yes\s+wrangler/);
   assert.doesNotMatch(deployWorkflow, /--branch(?:=|\s+)main\b/);
   assert.match(deployWorkflow, /Vérifier le challenge Access anonyme/);
+  assert.match(deployWorkflow, /DEPLOYMENT_URLS/);
   assert.match(deployWorkflow, /https:\/\/v3-preprod\.lugdurum-v3-preprod\.pages\.dev/);
   assert.match(deployWorkflow, /https:\/\/lugdurum-v3-preprod\.pages\.dev/);
 
