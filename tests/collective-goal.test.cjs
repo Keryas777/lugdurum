@@ -197,3 +197,45 @@ test("le client expose une lecture GET détaillée sans vider ni planifier la fi
   assert.match(apiSource, /"getCollectiveGoalSellerDetails"/);
   assert.match(apiSource, /flushBeforeRead: false, schedulePendingFlush: false/);
 });
+
+test("Noël : Chozeau et les nouvelles journées sont inclus dans le total, le jour et le détail vendeur sans double comptage", () => {
+  const chozeau = "J_NOEL_2026_20261211_CHOZEAU";
+  const missions = [
+    {mission_id:"EVT_CHOZEAU",type_evenement:"MARCHE_DE_NOEL"},
+    {mission_id:"EVT_NOUVEAU",type_evenement:"MARCHE_DE_NOEL"},
+    {mission_id:"EVT_ARTISANAL",type_evenement:"MARCHE_ARTISANAL"}
+  ];
+  const days = [
+    {journee_id:FIRST_DAY,mission_id:"EVT_NOUVEAU",date:"2026-11-28"},
+    {journee_id:chozeau,mission_id:"EVT_CHOZEAU",date:"2026-12-11"},
+    {journee_id:"J_GENERIQUE",mission_id:"EVT_NOUVEAU",date:"2026-12-13"},
+    {journee_id:"J_AVANT",mission_id:"EVT_NOUVEAU",date:"2026-11-27"},
+    {journee_id:"J_APRES",mission_id:"EVT_NOUVEAU",date:"2026-12-14"},
+    {journee_id:"J_ARTISANAL",mission_id:"EVT_ARTISANAL",date:"2026-12-11"},
+    {journee_id:"J_ORPHELIN",mission_id:"INCONNU",date:"2026-12-11"}
+  ];
+  const rows = [
+    transaction("HIST", FIRST_DAY, 15331.21, {user_id:"U_ANTHONY"}),
+    transaction("CHO", chozeau, 29.99, {user_id:"U_ANTHONY",mode_paiement:"CB",detail_ticket:JSON.stringify([{parfum_code:"VT",format_cl:50,quantite:1}])}),
+    transaction("NOUVEAU", "J_GENERIQUE", 10, {user_id:"U_WILL"}),
+    transaction("PENDING", chozeau, 80, {user_id:"U_ANTHONY",paiement_statut:"SUMUP_LANCE"}),
+    ...["J_AVANT","J_APRES","J_ARTISANAL","J_ORPHELIN"].map(id=>transaction(id,id,1000,{user_id:"U_ANTHONY"}))
+  ];
+  const ctx = {readSheetRows_: name=>({missions_vente:missions,journees_vente:days,transactions:rows,catalogue:[]}[name] || []),
+    Utilities:{formatDate:()=>"2026-12-11"},Date,Number,isFinite};
+  vm.runInNewContext(source,ctx);
+  const goal = ctx.getCollectiveGoal_({goal_id:"noel-2026"});
+  assert.equal(goal.eligible_day_count,23);
+  assert.equal(goal.amount,15371.20);
+  assert.equal(goal.contributions.U_ANTHONY,15361.20);
+  assert.equal(goal.daily_contributions.U_ANTHONY,29.99);
+  assert.equal(goal.contributions.U_WILL,10);
+  assert.equal(goal.daily_contributions.U_WILL,0);
+  assert.equal(goal.transaction_count,3);
+  assert.equal(goal.remaining,628.80);
+  const details = ctx.getCollectiveGoalSellerDetails_({goal_id:"noel-2026",seller_id:"U_ANTHONY"}).periods;
+  assert.equal(details.total.revenue,goal.contributions.U_ANTHONY);
+  assert.equal(details.daily.revenue,29.99);
+  assert.equal(details.daily.card,29.99);
+  assert.equal(details.daily.bottles["50"],1);
+});

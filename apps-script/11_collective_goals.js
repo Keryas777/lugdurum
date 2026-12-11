@@ -1,6 +1,7 @@
 /**
  * Objectifs collectifs réutilisables calculés côté serveur.
- * Le périmètre Noël 2026 référence les 21 journees_id existants dans journees_vente.
+ * Noël 2026 conserve le périmètre historique et inclut les nouvelles journées
+ * des marchés de Noël comprises dans la période de l'objectif.
  */
 var COLLECTIVE_GOALS_CONFIG_ = {
   "noel-2026": {
@@ -9,6 +10,7 @@ var COLLECTIVE_GOALS_CONFIG_ = {
     starts_on: "2026-11-28",
     ends_on: "2026-12-13",
     targets: [15000, 16000, 17500],
+    mission_type: "MARCHE_DE_NOEL",
     journee_ids: [
   "J_NOEL_2026_20261128_CHARLY",
   "J_NOEL_2026_20261128_COLOMBIER_SAUGNIEU",
@@ -35,15 +37,39 @@ var COLLECTIVE_GOALS_CONFIG_ = {
   }
 };
 
+// Une seule résolution du périmètre pour les totaux et les détails vendeur.
+function collectiveGoalScope_(goal) {
+  var dayIds = Object.create(null);
+  var dayDates = Object.create(null);
+  goal.journee_ids.forEach(function (id) { dayIds[id] = true; });
+  var missionIds = Object.create(null);
+  if (goal.mission_type) {
+    readSheetRows_("missions_vente").forEach(function (mission) {
+      var id = String(mission && mission.mission_id || "").trim();
+      if (id && String(mission.type_evenement || "").trim() === goal.mission_type) missionIds[id] = true;
+    });
+  }
+  readSheetRows_("journees_vente").forEach(function (day) {
+    var id = String(day && day.journee_id || "").trim();
+    if (!id) return;
+    var date = String(day.date || "").slice(0, 10);
+    var missionId = String(day.mission_id || "").trim();
+    if (missionIds[missionId] && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+        date >= goal.starts_on && date <= goal.ends_on) dayIds[id] = true;
+    if (dayIds[id]) dayDates[id] = date;
+  });
+  return { dayIds: dayIds, dayDates: dayDates };
+}
+
 function getCollectiveGoal_(params) {
   var goalId = String(params && (params.goal_id || params.goalId) || "").trim();
   var goal = COLLECTIVE_GOALS_CONFIG_[goalId];
   if (!goal) throw new Error("Objectif collectif inconnu.");
 
-  var dayIds = {};
-  goal.journee_ids.forEach(function (id) { dayIds[id] = true; });
+  var scope = collectiveGoalScope_(goal);
+  var dayIds = scope.dayIds;
 
-  // La feuille reste côté serveur : seules les lignes correspondant aux 21 jours
+  // La feuille reste côté serveur : seules les transactions du périmètre
   // sont agrégées et renvoyées au client sous forme d'un total compact.
   var rows = readSheetRows_("transactions");
   var latestById = {};
@@ -65,9 +91,8 @@ function getCollectiveGoal_(params) {
   var contributions = { U_ANTHONY: 0, U_JEROME: 0, U_WILL: 0 };
   var today = collectiveGoalToday_();
   var todayDays = {};
-  readSheetRows_("journees_vente").forEach(function (day) {
-    var id = String(day && day.journee_id || "").trim();
-    if (dayIds[id] && String(day.date || "").slice(0, 10) === today) todayDays[id] = true;
+  Object.keys(scope.dayDates).forEach(function (id) {
+    if (scope.dayDates[id] === today) todayDays[id] = true;
   });
   var dailyContributions = { U_ANTHONY: 0, U_JEROME: 0, U_WILL: 0 };
   var amount = eligible.reduce(function (total, transaction) {
@@ -104,7 +129,7 @@ function getCollectiveGoal_(params) {
     daily_date: today,
     percent: percent,
     remaining: Math.max(0, Math.round((target - amount + Number.EPSILON) * 100) / 100),
-    eligible_day_count: goal.journee_ids.length,
+    eligible_day_count: Object.keys(dayIds).length,
     transaction_count: eligible.length,
     updated_at: new Date().toISOString()
   };
@@ -132,13 +157,9 @@ function getCollectiveGoalSellerDetails_(params) {
   var sellerId = String(params && (params.seller_id || params.sellerId) || "").trim();
   if (["U_ANTHONY", "U_JEROME", "U_WILL"].indexOf(sellerId) < 0) throw new Error("Vendeur invalide.");
   var today = collectiveGoalToday_();
-  var allowed = {};
-  goal.journee_ids.forEach(function (id) { allowed[id] = true; });
-  var dayDates = {};
-  readSheetRows_("journees_vente").forEach(function (day) {
-    var id = String(day && day.journee_id || "").trim();
-    if (allowed[id]) dayDates[id] = String(day.date || "").slice(0, 10);
-  });
+  var scope = collectiveGoalScope_(goal);
+  var allowed = scope.dayIds;
+  var dayDates = scope.dayDates;
   var latest = {};
   readSheetRows_("transactions").forEach(function (row) {
     var id = String(row && (row.transaction_id || row.id) || "").trim();
