@@ -845,10 +845,15 @@
     state.journees = journees;
     state.missionsStock = missionsStock;
     state.missions = missions;
-    state.ventesSiteWix = typeof api().getCoreTable === "function"
-      ? await api().getCoreTable("ventesSiteWix").catch(() => [])
-      : [];
-    if (!Array.isArray(state.ventesSiteWix)) state.ventesSiteWix = [];
+    state.ventesSiteWix = [];
+    if (typeof api().getCoreTable === "function") {
+      try {
+        const wixOrders = await api().getCoreTable("ventesSiteWix");
+        state.ventesSiteWix = Array.isArray(wixOrders) ? wixOrders : [];
+      } catch {
+        state.ventesSiteWix = [];
+      }
+    }
     state.source = "api";
 
     writeJson(CACHE_KEYS.frais, frais);
