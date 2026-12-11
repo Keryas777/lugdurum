@@ -805,12 +805,25 @@
   const getCatalogProductForWixOption = (option, catalogueMap) => {
     const target = compactProductName(option);
     if (!target) return null;
+    const canonicalTarget = target.startsWith("clementinecorse")
+      ? target.replace("clementinecorse", "clementine")
+      : target;
     const candidates = [...catalogueMap.values()].filter(item =>
-      compactProductName(item?.parfum_nom) === target
+      compactProductName(item?.parfum_nom) === canonicalTarget
     );
-    return candidates.find(item => toNumber(item?.format_cl, 0) === 20) ||
+    const matched = candidates.find(item => toNumber(item?.format_cl, 0) === 20) ||
       candidates.find(item => String(item?.sku_id || "").includes("_20")) ||
-      candidates[0] || null;
+      candidates[0];
+    if (matched) return matched;
+    if (canonicalTarget === "vanille") {
+      return {
+        sku_id: "WIX_UNMAPPED_VANILLE_20",
+        parfum_code: "VANILLE",
+        parfum_nom: "Vanille (référence à confirmer)",
+        format_cl: 20
+      };
+    }
+    return null;
   };
 
   const getNormalizedWixLines = () => {
@@ -833,6 +846,7 @@
         if (sourceSku) {
           const catalogueItem = catalogueMap.get(sourceSku) || null;
           const parsed = parseSku(sourceSku);
+          const unresolvedPremium = !catalogueItem && sourceSku.toUpperCase() === "VANIPREM500";
           const product = {
             ligne_id: String(rawLine?.vente_site_id || ""),
             transaction_id: "",
@@ -844,9 +858,9 @@
             sales_channel: SALES_CHANNELS.WIX,
             sales_channel_label: "Site web",
             sku_id: sourceSku,
-            parfum_code: String(catalogueItem?.parfum_code || parsed.parfum_code || "?").toUpperCase(),
-            parfum_nom: String(catalogueItem?.parfum_nom || rawLine?.produit || parsed.parfum_code || "Produit").trim(),
-            format_cl: toNumber(catalogueItem?.format_cl, parsed.format_cl),
+            parfum_code: String(catalogueItem?.parfum_code || (unresolvedPremium ? "VANIPREM" : parsed.parfum_code) || "?").toUpperCase(),
+            parfum_nom: String(catalogueItem?.parfum_nom || (unresolvedPremium ? "Vanille Premium (référence Wix à rapprocher)" : rawLine?.produit || parsed.parfum_code || "Produit")).trim(),
+            format_cl: toNumber(catalogueItem?.format_cl, unresolvedPremium ? 50 : parsed.format_cl),
             quantite: quantity,
             total_ttc: toNumber(rawLine?.montant_ligne_ttc, 0),
             image_url: "",
@@ -882,7 +896,7 @@
             parfum_nom: String(catalogueItem.parfum_nom || option).trim(),
             format_cl: 20,
             quantite,
-            total_ttc: amountPerBottle * quantity,
+            total_ttc: amountPerBottle,
             image_url: "",
             source: "WIX_COFFRET",
             statut: "valide"
