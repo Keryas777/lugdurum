@@ -78,3 +78,6 @@
 .websiteSalesStatsHeading h2 { margin:0 0 4px; font-size:clamp(1.05rem,4.5vw,1.35rem); }
 .websiteSalesStatsHeading p { margin:0; color:var(--muted); font-size:.88rem; line-height:1.35; }
 @media (max-width:520px) { .websiteSalesPeriodBar { align-items:flex-start; flex-direction:column; gap:8px; } .websiteSalesPeriodBar select { width:100%; } }
+
+.websiteSalesNotice { margin:0; min-height:1.35em; color:var(--muted); font-size:.88rem; line-height:1.35; }
+.websiteSalesNotice.isError { color:var(--red); font-weight:850; }
