@@ -10,7 +10,7 @@
 
   const COLLECTIVE_GOAL = {
     id: "noel-2026",
-    targets: [15000, 16000, 17500],
+    targets: [15000, 17500, 20000],
     cacheKey: "lugdurum_collective_goal_cache_v1"
   };
   let initialized = false;

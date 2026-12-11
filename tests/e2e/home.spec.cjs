@@ -127,7 +127,7 @@ async function installFixture(page, { selected = D.ch, offline = false, delayed 
           return {
           available: true,
           goal_id: 'noel-2026',
-          targets: [15000, 16000, 17500],
+          targets: [15000, 17500, 20000],
           amount: fixtureState.collectiveGoalAmount,
           contributions: fixtureState.collectiveGoalContributions,
           daily_contributions: fixtureState.collectiveGoalDailyContributions,
@@ -766,14 +766,14 @@ test('les trois paliers Noël restent compacts, proportionnels et recalculés au
 
   const milestones = [
     { amount: 14999.99, percent: '99 %', index: 'Objectif 1/3', target: '15 000', remaining: '0,01', previous: [], screenshot: 'objectif-noel-1-sur-3-iphone.png' },
-    { amount: 15000, percent: '93 %', index: 'Objectif 2/3', target: '16 000', remaining: '1 000', previous: [15000], screenshot: 'objectif-noel-2-sur-3-iphone.png' },
-    { amount: 15999.99, percent: '99 %', index: 'Objectif 2/3', target: '16 000', remaining: '0,01', previous: [15000] },
-    { amount: 16000, percent: '91 %', index: 'Objectif 3/3', target: '17 500', remaining: '1 500', previous: [15000, 16000], screenshot: 'objectif-noel-3-sur-3-iphone.png' },
-    { amount: 17499.99, percent: '99 %', index: 'Objectif 3/3', target: '17 500', remaining: '0,01', previous: [15000, 16000] },
-    { amount: 17500, percent: '100 %', index: 'Objectif 3/3', target: '17 500', previous: [15000, 16000], complete: true, screenshot: 'objectif-noel-challenge-termine-iphone.png' },
-    { amount: 18000, percent: '102 %', index: 'Objectif 3/3', target: '17 500', previous: [15000, 16000], complete: true },
-    { amount: 15999.99, percent: '99 %', index: 'Objectif 2/3', target: '16 000', remaining: '0,01', previous: [15000], complete: false },
-    { amount: 18000, percent: '102 %', index: 'Objectif 3/3', target: '17 500', previous: [15000, 16000], complete: true }
+    { amount: 15000, percent: '85 %', index: 'Objectif 2/3', target: '17 500', remaining: '2 500', previous: [15000], screenshot: 'objectif-noel-2-sur-3-iphone.png' },
+    { amount: 17499.99, percent: '99 %', index: 'Objectif 2/3', target: '17 500', remaining: '0,01', previous: [15000] },
+    { amount: 17500, percent: '87 %', index: 'Objectif 3/3', target: '20 000', remaining: '2 500', previous: [15000, 17500], screenshot: 'objectif-noel-3-sur-3-iphone.png' },
+    { amount: 19999.99, percent: '99 %', index: 'Objectif 3/3', target: '20 000', remaining: '0,01', previous: [15000, 17500] },
+    { amount: 20000, percent: '100 %', index: 'Objectif 3/3', target: '20 000', previous: [15000, 17500], complete: true, screenshot: 'objectif-noel-challenge-termine-iphone.png' },
+    { amount: 22000, percent: '110 %', index: 'Objectif 3/3', target: '20 000', previous: [15000, 17500], complete: true },
+    { amount: 14999.99, percent: '99 %', index: 'Objectif 1/3', target: '15 000', remaining: '0,01', previous: [], complete: false },
+    { amount: 22000, percent: '110 %', index: 'Objectif 3/3', target: '20 000', previous: [15000, 17500], complete: true }
   ];
   let expectedCalls = await page.evaluate(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalCalls);
   for (const milestone of milestones) {
