@@ -875,7 +875,30 @@
         }
         if (String(rawLine?.sku_wix || "").trim().toUpperCase() !== "COFFRE3X20") return;
         const options = getWixBoxOptions(rawLine?.options_produit_wix);
-        if (!options.length) return;
+        if (!options.length) {
+          const product = {
+            ligne_id: String(rawLine?.vente_site_id || "") + "_COMPOSITION",
+            transaction_id: "",
+            commande_id: String(rawLine?.commande_wix_id || ""),
+            mission_id: "",
+            journee_id: "",
+            business_date: date,
+            business_year: year,
+            sales_channel: SALES_CHANNELS.WIX,
+            sales_channel_label: "Site web",
+            sku_id: "WIX_COFFRET_COMPOSITION_A_CONFIRMER",
+            parfum_code: "COFFRET",
+            parfum_nom: "Coffret 3 × 20 cL (parfums non renseignés)",
+            format_cl: 20,
+            quantite: quantity * 3,
+            total_ttc: toNumber(rawLine?.montant_ligne_ttc, 0),
+            image_url: "",
+            source: "WIX_COFFRET",
+            statut: "valide"
+          };
+          lines.push(product);
+          return;
+        }
         const amountPerBottle = toNumber(rawLine?.montant_ligne_ttc, 0) / options.length;
         options.forEach(option => {
           const catalogueItem = getCatalogProductForWixOption(option, catalogueMap);
