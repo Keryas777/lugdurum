@@ -9,7 +9,7 @@ import { syncWixOrdersPage } from "./wix-sync.mjs";
 import { receiveWixOrderWebhook } from "./wix-webhook.mjs";
 import { importWixCsvBatch, readWixCsvImportStatus } from "./wix-import.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.45";
+const API_VERSION = "lugdurum-api-v3-dev.46";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
