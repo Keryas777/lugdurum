@@ -286,7 +286,7 @@ test("le préflight CSV reste local et bloque tout envoi si le gate Worker est f
   }));
   await page.goto("/wix-csv-import-v3.html?backend=v3");
   await expect(page.getByRole("heading", { name: "Préflight CSV Wix" })).toBeVisible();
-  await expect(page.locator("#v3WixCsvGate")).toContainText("gate CSV fermé");
+  await expect(page.locator("#v3WixCsvGate")).toContainText("Gate CSV fermé");
   await page.locator("#v3WixCsvFile").setInputFiles({ name: "fixture.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
   await page.locator("#v3WixCsvPreview").click();
   await expect(page.locator("#v3WixCsvOrders")).toHaveText("1");
