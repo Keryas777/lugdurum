@@ -115,7 +115,8 @@ test("l'historique des commandes ne se charge pas pour un compte vendeur", async
 });
 
 test("les statistiques produits agrègent les canaux et ouvrent un détail paginé sans historique brut", async ({ page }) => {
-  await page.addInitScript(() => { window.__productQueries = []; });
+  const productQueries = [];
+  let lastProductDetailQuery = null;
   await page.route("**/lugdurum-v3-preprod-host.js*", (route) => route.fulfill({
     contentType: "application/javascript", body: "window.LugdurumV3PreprodHost = true;"
   }));
@@ -126,7 +127,7 @@ test("les statistiques produits agrègent les canaux et ouvrent un détail pagin
   await page.route("https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/product-stats**", async (route) => {
     const url = new URL(route.request().url());
     const channel = url.searchParams.get("channel") || "ALL";
-    await page.evaluate((params) => window.__productQueries.push(params), Object.fromEntries(url.searchParams.entries()));
+    productQueries.push(Object.fromEntries(url.searchParams.entries()));
     const payload = {
       ok: true, source: "d1_aggregate", period: { from: null, to: null, year: url.searchParams.get("year") === "ALL" ? null : 2026 },
       // Keep this test focused on channel filtering; year auto-selection has a
@@ -141,7 +142,7 @@ test("les statistiques produits agrègent les canaux et ouvrent un détail pagin
   });
   await page.route("https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/product-stats/details**", async (route) => {
     const url = new URL(route.request().url());
-    await page.evaluate((params) => { window.__lastProductDetailQuery = params; }, Object.fromEntries(url.searchParams.entries()));
+    lastProductDetailQuery = Object.fromEntries(url.searchParams.entries());
     const offset = Number(url.searchParams.get("offset") || 0);
     const rows = [
       { date: "2026-04-02", channel: "WIX", event_id: "", event_name: "Ventes internet", quantite: 1, ca_cents: 1200 },
@@ -162,8 +163,8 @@ test("les statistiques produits agrègent les canaux et ouvrent un détail pagin
   await expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").some((entry) => entry.name.includes("/api/v3/core-data")))).toBe(false);
 
   await page.locator("[data-channel='WIX']").click();
+  await expect.poll(() => productQueries.some((query) => query.channel === "WIX")).toBe(true);
   await expect(page.locator("#productTotalRevenue")).toHaveText("12,00 €");
-  await expect.poll(() => page.evaluate(() => window.__productQueries.some((query) => query.channel === "WIX"))).toBe(true);
   await page.locator("[data-channel='ALL']").click();
   await expect(page.locator("#productTotalRevenue")).toHaveText("84,50 €");
   await page.locator("#productRows .productVisualRow").click();
@@ -174,7 +175,7 @@ test("les statistiques produits agrègent les canaux et ouvrent un détail pagin
   await expect(page.locator("#productDetailsMore")).toBeVisible();
   await page.locator("#productDetailsMore").click();
   await expect(dialog).toContainText("Marché synthétique");
-  await expect.poll(() => page.evaluate(() => window.__lastProductDetailQuery?.sku === "VB_20" && window.__lastProductDetailQuery?.offset === "2")).toBe(true);
+  await expect.poll(() => lastProductDetailQuery?.sku === "VB_20" && lastProductDetailQuery?.offset === "2").toBe(true);
 });
 
 test("une indisponibilité du Worker affiche un état fini dans les statistiques produits", async ({ page }) => {
