@@ -115,11 +115,38 @@ test("l'historique des commandes ne se charge pas pour un compte vendeur", async
 });
 
 test("les statistiques produits agrègent les canaux et ouvrent un détail paginé sans historique brut", async ({ page }) => {
-  const productQueries = [];
-  const productRequests = [];
-  let lastProductDetailQuery = null;
-  page.on("request", (request) => {
-    if (request.url().includes("/api/v3/product-stats")) productRequests.push(request.url());
+  await page.addInitScript(() => {
+    const apiOrigin = "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev";
+    const originalFetch = window.fetch.bind(window);
+    window.__productQueries = [];
+    window.__lastProductDetailQuery = null;
+    window.fetch = async (input, init) => {
+      const requestUrl = typeof input === "string" || input instanceof URL ? String(input) : input.url;
+      const url = new URL(requestUrl, location.href);
+      if (url.origin !== apiOrigin || !url.pathname.startsWith("/api/v3/product-stats")) return originalFetch(input, init);
+      const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.pathname === "/api/v3/product-stats/details") {
+        window.__lastProductDetailQuery = Object.fromEntries(url.searchParams.entries());
+        const offset = Number(url.searchParams.get("offset") || 0);
+        const rows = [
+          { date: "2026-04-02", channel: "WIX", event_id: "", event_name: "Ventes internet", quantite: 1, ca_cents: 1200 },
+          { date: "2026-03-10", channel: "CAVISTES", event_id: "", event_name: "Commandes professionnelles", quantite: 3, ca_cents: 4500 },
+          { date: "2026-01-02", channel: "MARCHES", event_id: "EVT-SYNTH", event_name: "Marché synthétique", quantite: 3, ca_cents: 2750 }
+        ];
+        return json({ ok: true, source: "d1_aggregate", product: { sku_id: "VB_20", format_cl: "20" },
+          summary: { groupes: 3, quantite: 7, ca_cents: 8450 }, rows: rows.slice(offset, offset + 2),
+          page: { limit: 2, offset, has_more: offset === 0, next_offset: offset === 0 ? 2 : null }, wix_available: true });
+      }
+      const channel = url.searchParams.get("channel") || "ALL";
+      window.__productQueries.push(Object.fromEntries(url.searchParams.entries()));
+      const quantity = channel === "WIX" ? 1 : 7;
+      const revenue = channel === "WIX" ? 1200 : 8450;
+      return json({ ok: true, source: "d1_aggregate", period: { from: null, to: null, year: null },
+        wix_available: true, years: [],
+        summary: { quantite: quantity, ca_cents: revenue, reference_count: 1, products_truncated: false,
+          formats: [{ format_cl: "20", quantite: quantity, ca_cents: revenue }] },
+        products: [{ sku_id: "VB_20", parfum_code: "VB", parfum_nom: "Vanille bleue", format_cl: "20", quantite: quantity, ca_cents: revenue }] });
+    };
   });
   await page.route("**/lugdurum-v3-preprod-host.js*", (route) => route.fulfill({
     contentType: "application/javascript", body: "window.LugdurumV3PreprodHost = true;"
@@ -128,38 +155,6 @@ test("les statistiques produits agrègent les canaux et ouvrent un détail pagin
     contentType: "application/javascript",
     body: "window.LugdurumV3Auth = { isAuthenticated: () => true, getAccessToken: async () => 'synthetic.jwt.token', getSession: () => ({ user: { user_id: 'ADMIN_SYNTH', nom: 'Admin synthétique', role: 'admin' }, offline: false }) };"
   }));
-  await page.route("https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/product-stats**", async (route) => {
-    const url = new URL(route.request().url());
-    const channel = url.searchParams.get("channel") || "ALL";
-    productQueries.push(Object.fromEntries(url.searchParams.entries()));
-    const payload = {
-      ok: true, source: "d1_aggregate", period: { from: null, to: null, year: url.searchParams.get("year") === "ALL" ? null : 2026 },
-      // Keep this test focused on channel filtering; year auto-selection has a
-      // separate contract and would introduce a second concurrent request.
-      wix_available: true, years: [],
-      summary: { quantite: channel === "WIX" ? 1 : 7, ca_cents: channel === "WIX" ? 1200 : 8450, reference_count: 1,
-        products_truncated: false, formats: [{ format_cl: "20", quantite: channel === "WIX" ? 1 : 7, ca_cents: channel === "WIX" ? 1200 : 8450 }] },
-      products: [{ sku_id: "VB_20", parfum_code: "VB", parfum_nom: "Vanille bleue", format_cl: "20",
-        quantite: channel === "WIX" ? 1 : 7, ca_cents: channel === "WIX" ? 1200 : 8450 }]
-    };
-    await route.fulfill({ contentType: "application/json", body: JSON.stringify(payload) });
-  });
-  await page.route("https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/product-stats/details**", async (route) => {
-    const url = new URL(route.request().url());
-    lastProductDetailQuery = Object.fromEntries(url.searchParams.entries());
-    const offset = Number(url.searchParams.get("offset") || 0);
-    const rows = [
-      { date: "2026-04-02", channel: "WIX", event_id: "", event_name: "Ventes internet", quantite: 1, ca_cents: 1200 },
-      { date: "2026-03-10", channel: "CAVISTES", event_id: "", event_name: "Commandes professionnelles", quantite: 3, ca_cents: 4500 },
-      { date: "2026-01-02", channel: "MARCHES", event_id: "EVT-SYNTH", event_name: "Marché synthétique", quantite: 3, ca_cents: 2750 }
-    ];
-    await route.fulfill({ contentType: "application/json", body: JSON.stringify({
-      ok: true, source: "d1_aggregate", product: { sku_id: "VB_20", format_cl: "20" },
-      summary: { groupes: 3, quantite: 7, ca_cents: 8450 }, rows: rows.slice(offset, offset + 2),
-      page: { limit: 2, offset, has_more: offset === 0, next_offset: offset === 0 ? 2 : null }, wix_available: true
-    }) });
-  });
-
   await page.goto("/stats-produits-v3.html?backend=v3");
   await expect(page.getByRole("heading", { name: "Stats produits" })).toBeVisible();
   await expect(page.locator("#productTotalRevenue")).toHaveText("84,50 €");
@@ -170,16 +165,7 @@ test("les statistiques produits agrègent les canaux et ouvrent un détail pagin
   const wixFilter = page.locator("[data-channel='WIX']");
   await wixFilter.click();
   await expect(wixFilter).toHaveAttribute("aria-pressed", "true");
-  await expect.poll(async () => {
-    if (productQueries.some((query) => query.channel === "WIX")) return true;
-    const state = await page.evaluate(() => ({
-      online: navigator.onLine,
-      session: window.LugdurumV3Auth?.getSession?.(),
-      notice: document.querySelector("#productStatsNotice")?.textContent,
-      refreshDisabled: document.querySelector("#productRefresh")?.disabled
-    }));
-    return { requests: productRequests, state };
-  }).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__productQueries.some((query) => query.channel === "WIX"))).toBe(true);
   await expect(page.locator("#productTotalRevenue")).toHaveText("12,00 €");
   await page.locator("[data-channel='ALL']").click();
   await expect(page.locator("#productTotalRevenue")).toHaveText("84,50 €");
@@ -191,7 +177,7 @@ test("les statistiques produits agrègent les canaux et ouvrent un détail pagin
   await expect(page.locator("#productDetailsMore")).toBeVisible();
   await page.locator("#productDetailsMore").click();
   await expect(dialog).toContainText("Marché synthétique");
-  await expect.poll(() => lastProductDetailQuery?.sku === "VB_20" && lastProductDetailQuery?.offset === "2").toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__lastProductDetailQuery?.sku === "VB_20" && window.__lastProductDetailQuery?.offset === "2")).toBe(true);
 });
 
 test("une indisponibilité du Worker affiche un état fini dans les statistiques produits", async ({ page }) => {
