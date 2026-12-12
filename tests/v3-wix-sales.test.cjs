@@ -31,6 +31,10 @@ function fixture() {
       ('order-3','W-3','2026-12-03T10:00:00Z','CANCELED','FULFILLED','paid','EUR',2000,2000,0,'Synthetic','Customer'),
       ('order-4','W-4','2026-12-04T10:00:00Z','FULFILLED','FULFILLED','paid','USD',2000,2000,0,'Synthetic','Customer'),
       ('order-5','W-5','2025-12-01T10:00:00Z','FULFILLED','FULFILLED','paid','EUR',2000,2000,0,'Synthetic','Customer');
+    UPDATE wix_orders SET products_cents = 10000, customer_shipping_cents = 1000,
+      boxtal_shipping_cost_cents = 500, discount_cents = 0, tax_cents = 0 WHERE wix_order_id = 'order-1';
+    UPDATE wix_orders SET products_cents = 2000, customer_shipping_cents = NULL,
+      boxtal_shipping_cost_cents = 0 WHERE wix_order_id = 'order-2';
     INSERT INTO wix_order_lines (line_key, wix_order_id, sku_id, sku, product_name, quantity, line_total_cents, mapping_status) VALUES
       ('L-1','order-1','VB_20','VB_20','Vanille Bleue',2,6000,'mapped'),
       ('L-2','order-1',NULL,'COFFRE3X20','Coffret à rapprocher',1,4000,'review'),
@@ -72,12 +76,12 @@ test('Wix summary filters eligible paid EUR orders and aggregates in D1', async 
     order_count: 2,
     net_paid_cents: 10500,
     total_cents: 14000,
-    products_cents: 0,
+    products_cents: 12000,
     item_quantity: 4,
-    customer_shipping_cents: 0,
-    customer_shipping_orders: 0,
-    boxtal_shipping_cost_cents: 0,
-    boxtal_shipping_orders: 0,
+    customer_shipping_cents: 1000,
+    customer_shipping_orders: 1,
+    boxtal_shipping_cost_cents: 500,
+    boxtal_shipping_orders: 2,
     unmapped_line_count: 1
   });
   assert.deepEqual(body.products, [{
@@ -117,6 +121,9 @@ test('site-sales history pages include the V2 customer and order fields only for
   assert.equal(body.orders[0].wix_order_id, 'order-2');
   assert.equal(body.orders[0].client.prenom, 'Synthetic');
   assert.equal(body.orders[0].lignes[0].sku_id, 'VB_20');
+  assert.equal(body.orders[0].port_client_cents, null);
+  assert.equal(body.orders[0].cout_boxtal_cents, 0);
+  assert.equal(body.orders[0].montant_rembourse_cents, 0);
   assert.deepEqual(body.page, { limit: 1, offset: 0, has_more: true, next_offset: 1 });
   const forbidden = await readWixSalesOrders(new URL('https://worker/api/v3/wix-sales/orders'), env, { role: 'vendeur' });
   assert.equal(forbidden.status, 403);

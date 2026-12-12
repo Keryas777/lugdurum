@@ -32,13 +32,13 @@ La page neutre et les onze pages de la liste blanche sont bâties depuis les sou
 
 Le push dédié du marqueur `.github/v3-preprod-deploy.trigger` au commit `bbb6cfe54c4f4054a57a3dfc7bfb3ab49476d3b1` a lancé le workflow `48898706727`, terminé avec succès. Les étapes observées incluent build assaini, Wrangler épinglé, upload Pages et vérification anonyme des ressources statiques. L’appel Cloudflare indépendant référence le déploiement `a9204836-a4d9-4652-9c2f-f3a7a16c792c`, URL par commit `https://a9204836.lugdurum-v3-preprod.pages.dev`, alias `https://v3-preprod.lugdurum-v3-preprod.pages.dev`, commit exact `bbb6cfe54c4f4054a57a3dfc7bfb3ab49476d3b1` et étape de déploiement `success`.
 
-L’ouverture anonyme de l’alias dans le navigateur atteint bien le formulaire Cloudflare Access de l’application « toutes les previews ». Un code OTP a été demandé à l’adresse autorisée; l’accès authentifié reste en attente de ce code. Ne pas considérer le test anonyme comme une validation de session authentifiée.
+L’ouverture anonyme de l’alias dans le navigateur atteint bien le formulaire Cloudflare Access de l’application « toutes les previews ». Le 12 décembre, une session OTP autorisée a ouvert l’accueil sur l’alias et l’URL par commit. Le navigateur cloud a refusé la navigation suivante par un lien interne avec une règle de protocole; aucune page module n’est déclarée vérifiée en session. Le contenu publié reste le paquet initial, sans la page Wix en cours.
 
 ## Contrôles encore nécessaires après l’upload
 
-Un workflow vert ne suffit pas à valider le site. Après publication, contrôler indépendamment dans Cloudflare la nouvelle entrée de déploiement, son alias et ses URL par commit. Refaire les requêtes anonymes aux chemins statiques, puis valider le parcours OTP autorisé et l’accès authentifié aux mêmes ressources. Vérifier ensuite l’API, CORS, PWA, service worker, IndexedDB, hors ligne et parcours mobiles avec des données synthétiques. Ne pas activer les écritures métier, paiements ou import réel pour ces contrôles.
+Un workflow vert ne suffit pas à valider le site. Pour le déploiement initial, l’API Cloudflare confirme l’alias et l’URL par commit; l’Access anonyme et la session OTP sur les deux URL ont été observés. Il reste à vérifier les pages/modules, les ressources authentifiées, l’API, CORS, PWA, service worker, IndexedDB, hors ligne et parcours mobiles avec des données synthétiques. Ne pas activer les écritures métier, paiements ou import réel pour ces contrôles.
 
-Restent à exécuter après authentification : lecture réelle des pages et fichiers dans la session, API/CORS, enregistrement et contrôle du service worker, IndexedDB/hors ligne et parcours mobiles avec données synthétiques. Le déploiement courant est le paquet initial; toute publication d’un paquet corrigé doit repasser par build/tests puis un commit dédié du marqueur.
+Restent à exécuter : lecture des pages/modules en session, API/CORS, enregistrement et contrôle du service worker, IndexedDB/hors ligne et parcours mobiles avec données synthétiques. Le déploiement courant est le paquet initial; toute publication d’un paquet corrigé doit repasser par build/tests CI puis un commit dédié du marqueur.
 
 ## Coût et alternatives
 

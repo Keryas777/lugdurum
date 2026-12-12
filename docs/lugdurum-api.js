@@ -2160,6 +2160,8 @@
       ? ["journee_id", "stock_mission_id"]
       : path === "/api/v3/frais-data"
         ? ["stock_mission_id"]
+        : path.startsWith("/api/v3/wix-sales/")
+          ? ["year", "from", "to", "sku", "limit", "offset"]
         : ["goal_id", "seller_id"];
     for (const key of queryKeys) {
       const value = String(params[key] || "").trim();
@@ -3803,6 +3805,15 @@
         },
         { ...options, flushBeforeRead: false, schedulePendingFlush: false, timeoutMs: options.timeoutMs || 15000 }
       );
+    },
+    getWixSalesSummary(params = {}, options = {}) {
+      return requestV3ReadData("/api/v3/wix-sales/summary", "getWixSalesSummary", params, options);
+    },
+    getWixSalesOrders(params = {}, options = {}) {
+      return requestV3ReadData("/api/v3/wix-sales/orders", "getWixSalesOrders", params, options);
+    },
+    getWixProductDetails(params = {}, options = {}) {
+      return requestV3ReadData("/api/v3/wix-sales/product-details", "getWixProductDetails", params, options);
     },
     getVenteRapideData,
 

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#a88f68" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Lugdurum" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
+  <title>Lugdurum — Ventes du site V3</title>
+  <script src="./lugdurum-v3-preprod-host.js?v=1"></script>
+  <link rel="stylesheet" href="./style.css?v=29" />
+  <link rel="stylesheet" href="./vente-rapide-v3.css?v=2" />
+  <link rel="stylesheet" href="./ventes-site-v3.css?v=1" />
+  <script>
+    (() => {
+      if ((window.LugdurumV3PreprodHost === true || ['localhost', '127.0.0.1'].includes(String(location.hostname || '').toLowerCase())) &&
+          new URLSearchParams(location.search).get('backend') === 'v3') {
+        window.LugdurumV3Config = {
+          environment: 'development',
+          apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev',
+          modules: { wixSales: 'v3' }
+        };
+      }
+    })();
+  </script>
+  <script src="./lugdurum-storage-v3.js?v=2" defer></script>
+  <script src="./lugdurum-v3-auth.js?v=2" defer></script>
+  <script src="./lugdurum-api.js?v=35" defer></script>
+  <script src="./pwa.js?v=7" defer></script>
+  <script src="./ventes-site-v3.js?v=1" defer></script>
+</head>
+<body class="page-v3-website-sales">
+  <div class="v3SaleShell">
+    <header class="v3SaleHeader">
+      <a class="v3SaleBack" href="./index.html?backend=v3" aria-label="Retour à l’accueil V3">←</a>
+      <div><p class="sectionKicker">Administration · préproduction</p><h1>Ventes du site</h1></div>
+      <img src="./assets/icons/icon-180.png" alt="" width="44" height="44" />
+    </header>
+
+    <section id="v3AuthPanel" class="v3SalePanel v3AuthPanel" aria-labelledby="v3AuthTitle" hidden>
+      <div class="v3SaleSectionHeading"><p class="sectionKicker">Session temporaire</p><h2 id="v3AuthTitle">Connexion V3</h2></div>
+      <p class="v3AuthIntro">Connecte-toi avec un compte administrateur. Les commandes et les coordonnées clients sont lues en privé depuis D1 et ne sont pas gardées hors ligne.</p>
+      <form id="v3AuthForm" class="v3AuthForm">
+        <label class="v3SaleField"><span>Identifiant utilisateur</span><input id="v3AuthUserId" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required /></label>
+        <label class="v3SaleField"><span>Clé d’accès</span><input id="v3AuthAccessKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" pattern="(?:[A-Za-z0-9_]|-){43}" required /></label>
+        <button id="v3AuthSubmit" class="v3SaleButton primary" type="submit">Se connecter</button>
+      </form>
+      <button id="v3AuthOffline" class="v3SaleButton ghost" type="button" hidden>Reprendre le cache hors ligne</button>
+      <p id="v3AuthSession" class="v3AuthSession" hidden></p>
+      <button id="v3AuthLogout" class="v3SaleButton ghost" type="button" hidden>Se déconnecter</button>
+      <p id="v3AuthStatus" class="v3AuthStatus" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="v3WebsiteSalesDenied" class="v3SalePanel" hidden>
+      <p class="sectionKicker">Accès restreint</p>
+      <h2>Compte administrateur requis</h2>
+      <p>L’historique des commandes et les coordonnées de livraison sont réservés aux administrateurs.</p>
+      <button id="v3WebsiteSalesDeniedLogout" class="v3SaleButton ghost" type="button">Changer de compte</button>
+    </section>
+
+    <main id="v3WebsiteSalesApp" class="v3WebsiteSalesApp" hidden>
+      <p class="v3SaleNotice"><strong>Canal Wix.</strong> L’historique et ses agrégats sont interrogés par période. Aucun import technique CSV n’est exposé dans cet écran.</p>
+      <section class="v3SalePanel v3WebsiteSalesSummary" aria-labelledby="v3WebsiteSalesTitle">
+        <div class="v3SaleSectionHeading"><p class="sectionKicker">Commandes du site</p><h2 id="v3WebsiteSalesTitle">Résumé</h2></div>
+        <label class="v3SaleField"><span>Période affichée</span><select id="v3WebsiteSalesPeriod"><option value="ALL">Chargement…</option></select></label>
+        <p id="v3WebsiteSalesStatus" class="v3SaleStatus" role="status" aria-live="polite">Connexion requise.</p>
+        <div class="v3WebsiteSalesStats" aria-label="Résumé des ventes Wix">
+          <article><span>Payé net remboursements</span><strong id="v3WebsiteSalesRevenue">—</strong></article>
+          <article><span>Commandes payées</span><strong id="v3WebsiteSalesOrderCount">—</strong></article>
+          <article><span>Articles vendus</span><strong id="v3WebsiteSalesItems">—</strong></article>
+          <article><span>Références à rapprocher</span><strong id="v3WebsiteSalesUnmapped">—</strong></article>
+          <article><span>Port facturé</span><strong id="v3WebsiteSalesShipping">—</strong></article>
+          <article><span>Coût Boxtal</span><strong id="v3WebsiteSalesBoxtal">—</strong></article>
+        </div>
+      </section>
+      <section class="v3SalePanel" aria-labelledby="v3WebsiteSalesProductsTitle">
+        <div class="v3SaleSectionHeading"><p class="sectionKicker">Statistiques produits · Site internet</p><h2 id="v3WebsiteSalesProductsTitle">Produits vendus</h2></div>
+        <p class="v3SaleMuted">Les quantités et montants sont filtrés sur la même période. Les références à rapprocher sont signalées séparément.</p>
+        <div id="v3WebsiteSalesProducts" class="v3WebsiteSalesProducts" aria-live="polite"><p>Chargement…</p></div>
+      </section>
+      <section class="v3SalePanel" aria-labelledby="v3WebsiteSalesOrdersTitle">
+        <div class="v3SaleSectionHeading"><p class="sectionKicker">Historique</p><h2 id="v3WebsiteSalesOrdersTitle">Commandes avec règlement</h2></div>
+        <div id="v3WebsiteSalesOrders" class="v3WebsiteSalesOrderList" aria-live="polite"><p>Connexion requise.</p></div>
+        <button id="v3WebsiteSalesMore" class="v3SaleButton ghost" type="button" hidden>Charger les suivantes</button>
+      </section>
+    </main>
+    <section id="v3WebsiteSalesProductDialog" class="v3WebsiteSalesOverlay" role="dialog" aria-modal="true" aria-labelledby="v3WebsiteSalesProductDialogTitle" hidden>
+      <div class="v3WebsiteSalesDialog">
+        <header><div><p class="sectionKicker">Site internet · détail produit</p><h2 id="v3WebsiteSalesProductDialogTitle">Détail des ventes</h2></div><button id="v3WebsiteSalesProductClose" class="v3SaleButton ghost" type="button" aria-label="Fermer le détail">×</button></header>
+        <p id="v3WebsiteSalesProductDialogSummary" class="v3SaleMuted"></p>
+        <div id="v3WebsiteSalesProductDialogRows" class="v3WebsiteSalesProductDetails" aria-live="polite"></div>
+      </div>
+    </section>
+    <section id="v3WebsiteSalesUnavailable" class="v3SalePanel" hidden>
+      <h2>Ventes du site indisponibles</h2>
+      <p>La lecture Wix V3 est en cours de migration. La page n’appelle pas l’API V2 en repli.</p>
+    </section>
+  </div>
+</body>
+</html>

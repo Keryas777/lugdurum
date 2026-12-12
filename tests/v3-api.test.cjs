@@ -600,6 +600,38 @@ test('V3 collective-goal facade requests configured goal and seller aggregates o
   }
 });
 
+test('V3 Wix facade sends only bounded period/product filters to the private Worker', async () => {
+  const calls = [];
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    fetchImpl: async (url, options) => {
+      calls.push({ url: new URL(url), options });
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
+  });
+
+  await api.getWixSalesSummary({ year: '2026', user_id: 'UNTRUSTED', backend: 'v2' });
+  await api.getWixSalesOrders({ from: '2026-12-01', to: '2026-12-31', limit: 50, offset: 25 });
+  await api.getWixProductDetails({ sku: 'VB_20', year: '2026', limit: 100, offset: 0 });
+  assert.deepEqual(calls.map(({ url }) => url.pathname), [
+    '/api/v3/wix-sales/summary', '/api/v3/wix-sales/orders', '/api/v3/wix-sales/product-details'
+  ]);
+  assert.equal(calls[0].url.searchParams.get('year'), '2026');
+  assert.equal(calls[0].url.searchParams.has('user_id'), false);
+  assert.equal(calls[1].url.searchParams.get('from'), '2026-12-01');
+  assert.equal(calls[1].url.searchParams.get('to'), '2026-12-31');
+  assert.equal(calls[1].url.searchParams.get('offset'), '25');
+  assert.equal(calls[2].url.searchParams.get('sku'), 'VB_20');
+  assert.equal(calls[2].url.searchParams.get('limit'), '100');
+  for (const call of calls) {
+    assert.equal(call.options.credentials, 'omit');
+    assert.equal(call.options.cache, 'no-store');
+    assert.equal(call.options.headers.Authorization, 'Bearer synthetic-access-token');
+  }
+});
+
 test('V3 cloture facade sends only day and stock context and does not fall back', async () => {
   let call;
   const api = createApi({
