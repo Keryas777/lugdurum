@@ -20,9 +20,9 @@ Le vérificateur teste la racine et chaque ressource statique sur chaque URL de 
 
 ## Dernier déploiement confirmé — 12 décembre 2026
 
-Le workflow GitHub Actions `49000518787` a publié le paquet assaini pour le commit `41bebeffdc1240db039a87d496453288b4e9fe2a`. Le déploiement `7097ec10-8c37-45f6-af47-b3cceb933565` a réussi sur l’environnement `preview`; la branche Pages de production reste `main`. Le lot Wix diagnostics `.50`, en cours de validation sur PR, n’est pas encore inclus dans ce déploiement.
+Le workflow GitHub Actions `49004821991` a publié le paquet assaini pour le commit marqueur `fd2612658db6cd4717962740df41219bfc3254fe`, qui embarque le code fonctionnel `.50` du commit `6ac5d2f1ff43600f7c8e932698e106ca31ea073a`. Le déploiement `44f0b625-4fd4-42fc-bd98-c4b71999e671` a réussi sur l’environnement `preview`; la branche Pages de production reste `main`.
 
-- URL directe : https://7097ec10.lugdurum-v3-preprod.pages.dev
+- URL directe : https://44f0b625.lugdurum-v3-preprod.pages.dev
 - Alias preview : https://v3-preprod.lugdurum-v3-preprod.pages.dev
 - Branche de production configurée : `main`, inchangée
 - Paquet : 67 fichiers source reproductibles et assainis; le module Statistiques produits est le 13ᵉ module du hub.
@@ -32,11 +32,11 @@ La page et ses ressources sont protégées. La dernière navigation authentifié
 
 ## Worker développement et vérifications API/CORS
 
-Le Worker `lugdurum-api-v3-dev` est au code `.50`, publié uniquement par remplacement de contenu en développement. Déploiement `02204526-fe71-4125-85e6-acbeba14895d`, version `3ed55b68-ca6d-4ce4-953e-e8e4f840e528`. Les bindings `AUTH_SECRET`, `CORS_ORIGINS`, `DB` et `ENVIRONMENT` sont restés présents; aucun secret Wix ni gate supplémentaire n’a été ajouté. Le contrôle CI health/CORS `.50` attend le push du lot.
+Le Worker `lugdurum-api-v3-dev` est au code `.50`, publié uniquement par remplacement de contenu en développement. Déploiement `02204526-fe71-4125-85e6-acbeba14895d`, version `3ed55b68-ca6d-4ce4-953e-e8e4f840e528`. Les bindings `AUTH_SECRET`, `CORS_ORIGINS`, `DB` et `ENVIRONMENT` sont restés présents; aucun secret Wix ni gate supplémentaire n’a été ajouté. Le workflow fondations `49003869990` valide health `.50`, D1 `0009` et CORS.
 
-La migration additive `0009` est appliquée à la D1 de développement `lugdurum-v3-dev` après réussite des tests SQLite. Le workflow fondations précédent `48995543905` a validé le schéma et CORS pour `.48`; le nouveau workflow doit revalider `.50` et les origines preview. Aucun gate d’écriture n’a été ouvert.
+La migration additive `0009` est appliquée à la D1 de développement `lugdurum-v3-dev` après réussite des tests SQLite. Le workflow fondations `49003869990` valide le schéma `0009` et CORS du Worker `.50`. Aucun gate d’écriture n’a été ouvert.
 
-Les résultats annuels Wix et les statistiques produits utilisent des agrégats SQL et isolent les erreurs Wix. La barre d’objectif collective est présente sur l’accueil V3; les seuils `[15000,17500,20000]`, le périmètre des journées tardives/annulées et les contributions sont testés côté Worker. Le nouveau lot ajoute le diagnostic de synchronisation Wix et attend ses workflows fondations/navigateur avant le prochain Pages preview.
+Les résultats annuels Wix et les statistiques produits utilisent des agrégats SQL et isolent les erreurs Wix. La barre d’objectif collective est présente sur l’accueil V3; les seuils `[15000,17500,20000]`, le périmètre des journées tardives/annulées et les contributions sont testés côté Worker. Le panneau diagnostics Wix `.50` est inclus dans le preview. Le navigateur `49003870004` passe **366/366** sur WebKit mobile, Chromium mobile et desktop; la publication Pages est verte.
 
 ## Historique du premier upload
 
