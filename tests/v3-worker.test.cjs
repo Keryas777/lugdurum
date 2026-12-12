@@ -138,7 +138,7 @@ function seedCollectiveGoalSales(database) {
   const outsideDayId = `GOAL_DAY_OUTSIDE_${outsideDate.replaceAll('-', '')}`;
   const otherTypeDayId = `GOAL_DAY_OTHER_TYPE_${lateDate.replaceAll('-', '')}`;
 
-  // Migration 0009 is applied to this in-memory fixture only; remote D1 stays at 0008.
+  // Migration 0009 is applied only to this in-memory fixture in this test.
   database.exec(wixOrdersSql);
   database.prepare(`UPDATE objectifs_collectifs
     SET starts_on=?, ends_on=?, targets_json=?, journee_ids_json=?, seller_ids_json=?, updated_at=?
@@ -2346,7 +2346,7 @@ test('dashboard summary is admin-only and aggregates current business-year metri
     "('TEST_DASH_PRO_PENDING', '2026-12-02', '2026-12-08', 'en_preparation', '900.00', 'EN_ATTENTE', 0, '{}', 'dashboard-summary-test')"
   ).run();
 
-  // Migration 0009 is applied to this in-memory fixture only; the remote development D1 stays at 0008.
+  // Migration 0009 is applied only to this in-memory fixture in this test.
   harness.database.exec(wixOrdersSql);
   const addWixOrder = ({ id, status = 'FULFILLED', payment = 'PAID', currency = 'EUR', paid, refunded = 0 }) => {
     harness.database.prepare(

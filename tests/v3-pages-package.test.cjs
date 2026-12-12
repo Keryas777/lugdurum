@@ -133,16 +133,16 @@ test("les validations CI se déclenchent sur les pushes filtrés de la seule bra
   }
 });
 
-test("le CI contrôle le schéma effectivement appliqué à D1, pas la dernière migration locale", () => {
+test("le CI épingle explicitement le schéma D1 appliqué sans le déduire du dernier fichier local", () => {
   const workflow = fs.readFileSync(path.join(root, ".github/workflows/lugdurum-v3-check.yml"), "utf8");
   const migrations = fs.readdirSync(path.join(root, "db/migrations"))
     .filter((name) => /^\d{4}_.+\.sql$/.test(name)).sort();
   const latestMigration = migrations.at(-1)?.match(/^(\d{4})_/)?.[1];
   const expectedRemote = workflow.match(/const expectedSchemaVersion = '(\d{4})';/)?.[1];
-  assert.equal(expectedRemote, "0008");
+  assert.equal(expectedRemote, "0009");
   assert.equal(latestMigration, "0009");
-  assert.notEqual(expectedRemote, latestMigration,
-    "la migration 0009 reste locale tant qu’elle n’a pas été appliquée et vérifiée sur D1 dev");
+  assert.equal(expectedRemote, latestMigration,
+    "le workflow doit épingler le schéma 0009 appliqué à D1 dev");
   assert.doesNotMatch(workflow, /migrationFiles\.at\(-1\)/,
     "le schéma distant ne doit pas être déduit du dernier fichier SQL du checkout");
 });
