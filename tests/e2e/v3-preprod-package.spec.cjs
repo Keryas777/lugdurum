@@ -129,7 +129,9 @@ test("les statistiques produits agrègent les canaux et ouvrent un détail pagin
     await page.evaluate((params) => window.__productQueries.push(params), Object.fromEntries(url.searchParams.entries()));
     const payload = {
       ok: true, source: "d1_aggregate", period: { from: null, to: null, year: url.searchParams.get("year") === "ALL" ? null : 2026 },
-      wix_available: true, years: ["2026"],
+      // Keep this test focused on channel filtering; year auto-selection has a
+      // separate contract and would introduce a second concurrent request.
+      wix_available: true, years: [],
       summary: { quantite: channel === "WIX" ? 1 : 7, ca_cents: channel === "WIX" ? 1200 : 8450, reference_count: 1,
         products_truncated: false, formats: [{ format_cl: "20", quantite: channel === "WIX" ? 1 : 7, ca_cents: channel === "WIX" ? 1200 : 8450 }] },
       products: [{ sku_id: "VB_20", parfum_code: "VB", parfum_nom: "Vanille bleue", format_cl: "20",
@@ -167,7 +169,7 @@ test("les statistiques produits agrègent les canaux et ouvrent un détail pagin
   await page.locator("#productRows .productVisualRow").click();
   const dialog = page.getByRole("dialog", { name: /Vanille bleue/ });
   await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText("Commandes professionnelles");
+  await expect(dialog).toContainText("Cavistes");
   await expect(dialog).toContainText("84,50 €");
   await expect(page.locator("#productDetailsMore")).toBeVisible();
   await page.locator("#productDetailsMore").click();
