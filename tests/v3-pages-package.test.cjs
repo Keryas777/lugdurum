@@ -122,6 +122,16 @@ test("le paquet Pages V3 est reproductible, autonome et sans données internes s
   assert.deepEqual(secondHashTree, firstBuild, "deux constructions produisent des octets différents");
 });
 
+test("les validations CI se déclenchent sur les pushes filtrés de la seule branche V3", () => {
+  const foundation = fs.readFileSync(path.join(root, ".github/workflows/lugdurum-v3-check.yml"), "utf8");
+  const browser = fs.readFileSync(path.join(root, ".github/workflows/home-playwright.yml"), "utf8");
+  for (const [name, workflow] of [["fondations", foundation], ["navigateur", browser]]) {
+    const push = workflow.split("\n  pull_request:", 1)[0];
+    assert.match(push, /^  push:\s*\n\s+branches:\s*\n\s+- work\/lugdurum-v3-indexeddb-d1\s*$/m, `${name}: branche push restreinte`);
+    assert.match(push, /^\s+paths:\s*\n/m, `${name}: filtres de chemins requis`);
+  }
+});
+
 test("le CI contrôle le schéma effectivement appliqué à D1, pas la dernière migration locale", () => {
   const workflow = fs.readFileSync(path.join(root, ".github/workflows/lugdurum-v3-check.yml"), "utf8");
   const migrations = fs.readdirSync(path.join(root, "db/migrations"))

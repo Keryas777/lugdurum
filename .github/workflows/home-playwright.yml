@@ -1,6 +1,17 @@
 name: Validation navigateur accueil vendeur
 
 on:
+  push:
+    branches:
+      - work/lugdurum-v3-indexeddb-d1
+    paths:
+      - "docs/**"
+      - "!docs/architecture/**"
+      - "tests/e2e/**"
+      - "playwright.config.cjs"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/home-playwright.yml"
   pull_request:
     paths:
       - "docs/**"

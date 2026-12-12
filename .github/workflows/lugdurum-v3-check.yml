@@ -1,6 +1,27 @@
 name: Contrôles de migration Lugdurum V3
 
 on:
+  push:
+    branches:
+      - work/lugdurum-v3-indexeddb-d1
+    paths:
+      - "db/migrations/**"
+      - "docs/**"
+      - "docs/lugdurum-api.js"
+      - "docs/lugdurum-storage-v3.js"
+      - "docs/lugdurum-sync-v3.js"
+      - "docs/vente-rapide-v3.*"
+      - "docs/preparation-stock-v3.*"
+      - "docs/stock-preparation-v3.css"
+      - "tests/e2e/v3-quick-sale-preview.spec.cjs"
+      - "tests/e2e/stock-preparation-v3.spec.cjs"
+      - "ops/**"
+      - "tests/v3-pages-package.test.cjs"
+      - "worker/**"
+      - "tests/v3-*.test.cjs"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/lugdurum-v3-check.yml"
   pull_request:
     paths:
       - "db/migrations/**"
