@@ -35,16 +35,22 @@ test('dashboard V3 reprend les agrégats utilisateur depuis IndexedDB après rel
     await storage.putMeta('v3:offline-profile:v1', {
       user_id: 'U_JEROME', nom: 'Jay', role: 'admin', saved_at: cachedAt
     });
-    await storage.putMeta('v3:dashboard-cache:v1:U_JEROME:2026', {
+    await storage.putMeta('v3:dashboard-cache:v2:U_JEROME:2026', {
       user_id: 'U_JEROME',
       year: 2026,
       cached_at: cachedAt,
       summary: {
         ca_total_ttc: 2345.67, frais_total_ttc: 45.67, tickets: 24, frais_count: 3,
+        ca_par_canal_cents: { MARCHES: 234567, CAVISTES: 0, WIX: 0 },
+        commandes_par_canal: { MARCHES: 24, CAVISTES: 0, WIX: 0 },
+        wix_available: true, wix_status: 'ready',
         product_references: 8, missions_stock_count: 2, stock_prepare: 64, journees_cloturees: 4
       },
       details: {
-        monthly: [{ month: 12, revenue_cents: 234567, ticket_count: 24, expenses_cents: 4567, fee_count: 3 }],
+        wix_available: true, wix_status: 'ready',
+        monthly: [{ month: 12, revenue_cents: 234567, cavistes_revenue_cents: 0, wix_revenue_cents: 0,
+          total_revenue_cents: 234567, ticket_count: 24, cavistes_order_count: 0, wix_order_count: 0,
+          expenses_cents: 4567, fee_count: 3 }],
         days: [{ journee_id: 'DAY_CACHE_1', date: '2026-12-08', jour_label: 'J1', event_name: 'Marché local', revenue_cents: 234567, ticket_count: 24, expenses_cents: 4567 }],
         products: [{ sku_id: 'SKU_CACHE_1', parfum_nom: 'Vanille', format_cl: 50, quantite: 8 }]
       }
