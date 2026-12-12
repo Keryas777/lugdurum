@@ -116,7 +116,11 @@ test("l'historique des commandes ne se charge pas pour un compte vendeur", async
 
 test("les statistiques produits agrègent les canaux et ouvrent un détail paginé sans historique brut", async ({ page }) => {
   const productQueries = [];
+  const productRequests = [];
   let lastProductDetailQuery = null;
+  page.on("request", (request) => {
+    if (request.url().includes("/api/v3/product-stats")) productRequests.push(request.url());
+  });
   await page.route("**/lugdurum-v3-preprod-host.js*", (route) => route.fulfill({
     contentType: "application/javascript", body: "window.LugdurumV3PreprodHost = true;"
   }));
@@ -161,9 +165,14 @@ test("les statistiques produits agrègent les canaux et ouvrent un détail pagin
   await expect(page.locator("#productTotalRevenue")).toHaveText("84,50 €");
   await expect(page.locator("#productRows .productVisualRow")).toHaveCount(1);
   await expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").some((entry) => entry.name.includes("/api/v3/core-data")))).toBe(false);
+  await expect(page.locator("#productRefresh")).toBeEnabled();
 
-  await page.locator("[data-channel='WIX']").click();
-  await expect.poll(() => productQueries.some((query) => query.channel === "WIX")).toBe(true);
+  const wixFilter = page.locator("[data-channel='WIX']");
+  await wixFilter.click();
+  await expect(wixFilter).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => productQueries.some((query) => query.channel === "WIX"), {
+    message: `Requêtes observées : ${JSON.stringify(productRequests)}`
+  }).toBe(true);
   await expect(page.locator("#productTotalRevenue")).toHaveText("12,00 €");
   await page.locator("[data-channel='ALL']").click();
   await expect(page.locator("#productTotalRevenue")).toHaveText("84,50 €");
