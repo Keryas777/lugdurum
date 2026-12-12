@@ -1,1 +1,1 @@
-v3-preprod-wix-webhook-inbox-api-049-2026-12-12
+v3-preprod-wix-sync-diagnostics-api-050-2026-12-12
