@@ -887,3 +887,19 @@ test("diagnostic SumUp : aucune route HTTP publique ajoutée pour le code natif"
   );
   assert.ok(!router.includes("lugdurumDiagnoseSumupCorrelation"));
 });
+
+
+test("LugdurumAPI : capacité mixte explicite, versions historiques auditées et refus par défaut", () => {
+  const { api } = createApiQueueHarness();
+  for (const version of ["V18_MIXED_PAYMENT_CAPABILITY", "V19_WIX_SITE_SALES", "V20_WIX_SITE_SALES_SETTLEMENTS"]) {
+    assert.equal(api.supportsMixedPayment({ version }), true, version);
+    assert.equal(api.supportsMixedPayment({ version, capabilities: { mixed_payment: false } }), false, version);
+  }
+  assert.equal(api.supportsMixedPayment({ version: "V99_FUTURE", capabilities: { mixed_payment: true } }), true);
+  assert.equal(api.supportsMixedPayment({ version: "V99_FUTURE" }), false);
+  assert.equal(api.supportsMixedPayment({ version: "V17_HOME_EVENT_SELECTOR_FIX_NAMES" }), false);
+  assert.equal(api.supportsMixedPayment({ version: "V20_WIX_SITE_SALES_SETTLEMENTS", capabilities: {} }), false);
+  assert.equal(api.supportsMixedPayment({ capabilities: { mixed_payment: "true" } }), false);
+  assert.equal(api.supportsMixedPayment({ capabilities: null }), false);
+  assert.equal(api.supportsMixedPayment(null), false);
+});
