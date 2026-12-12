@@ -34,6 +34,13 @@ const primaryKeys = Object.freeze({
   mouvements_matieres: 'mouvement_matiere_id'
 });
 
+const specialSourceSheets = Object.freeze({
+  ventes_site_wix: Object.freeze({
+    keyField: 'vente_site_id',
+    canonicalTables: Object.freeze(['wix_orders', 'wix_order_lines'])
+  })
+});
+
 const indexes = Object.freeze({
   catalogue: ['parfum_code'],
   offres_vente: ['type_offre', 'actif'],
@@ -83,28 +90,45 @@ function sqlText(value) {
 
 function parseInventory(markdown) {
   const tables = [];
+  const specialSources = [];
   for (const line of markdown.split(/\r?\n/)) {
     if (!/^\|\s*`[a-z0-9_]+`\s*\|/.test(line)) continue;
     const cells = line.split('|');
     const name = cells[1].match(/`([^`]+)`/)?.[1];
     const headers = [...(cells[4] || '').matchAll(/`([^`]+)`/g)].map((match) => match[1]);
-    if (!name || !headers.length) throw new Error(`Ligne d'inventaire non reconnue : ${line}`);
+    if (!name || !headers.length) throw new Error('Ligne d’inventaire non reconnue : ' + line);
     const occurrences = new Map();
     const columns = headers.map((header, ordinal) => {
       const count = (occurrences.get(header) || 0) + 1;
       occurrences.set(header, count);
-      return { header, target: count === 1 ? header : `${header}_${count}`, ordinal };
+      return { header, target: count === 1 ? header : header + '_' + count, ordinal };
     });
+    if (Object.prototype.hasOwnProperty.call(specialSourceSheets, name)) {
+      const definition = specialSourceSheets[name];
+      if (!columns.some((column) => column.header === definition.keyField)) {
+        throw new Error('Clé ' + definition.keyField + ' absente de la source spécialisée ' + name + '.');
+      }
+      specialSources.push({
+        name,
+        keyField: definition.keyField,
+        columns,
+        canonicalTables: [...definition.canonicalTables]
+      });
+      continue;
+    }
     const keyField = primaryKeys[name] || null;
     if (keyField && !columns.some((column) => column.header === keyField)) {
-      throw new Error(`Clé ${keyField} absente de l'inventaire ${name}.`);
+      throw new Error('Clé ' + keyField + ' absente de l’inventaire ' + name + '.');
     }
     tables.push({ name, columns, keyField });
   }
-  if (tables.length !== 27) throw new Error(`27 onglets attendus, ${tables.length} trouvés.`);
+  const expectedSpecial = Object.keys(specialSourceSheets).length;
+  if (tables.length !== 27 || specialSources.length !== expectedSpecial) {
+    throw new Error('27 tables sources génériques et ' + expectedSpecial + ' source(s) spécialisée(s) attendues; ' + tables.length + ' et ' + specialSources.length + ' trouvées.');
+  }
+  tables.specialSources = specialSources;
   return tables;
 }
-
 function buildMigration(tables) {
   const statements = [
     '-- Généré par npm run generate:v3:schema à partir des en-têtes lus dans le classeur production.',
@@ -157,14 +181,15 @@ function buildWorkerSchema(tables) {
     keyField: table.keyField,
     columns: table.columns.map((column) => column.target)
   }]));
+  const specialSources = tables.specialSources || [];
   return [
     '// Généré par npm run generate:v3:schema à partir de l’inventaire réel des onglets.',
     `export const SOURCE_TABLES = Object.freeze(${JSON.stringify(sourceTables, null, 2)});`,
+    `export const SPECIAL_SOURCE_SHEETS = Object.freeze(${JSON.stringify(specialSources, null, 2)});`,
     `export const MONEY_FIELDS = Object.freeze(${JSON.stringify(moneyFields, null, 2)});`,
     ''
   ].join('\n');
 }
-
 if (require.main === module) {
   const inventory = fs.readFileSync(inventoryPath, 'utf8');
   const tables = parseInventory(inventory);

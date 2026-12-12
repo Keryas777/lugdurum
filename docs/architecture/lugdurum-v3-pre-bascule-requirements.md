@@ -74,7 +74,7 @@ Qualifier les états acceptés, refusés, interrompus, annulés, mixtes, sans r�
 
 ### Wix
 
-Préserver import historique CSV, commandes nouvelles, coordonnées/adresse, lignes, montants, frais de port et Boxtal, remboursements et annulations, statistiques produit et canaux. Dédupliquer de manière déterministe CSV, API et webhooks par identifiant externe; les ambiguïtés restent à arbitrer. Une indisponibilité Wix doit produire un échec borné isolé, sans bloquer les autres vues. Intégrer les onglets et colonnes Wix réels; l’inventaire a été complété avec la définition Apps Script actuelle, sans supposer que le compteur live a été lu.
+Préserver import historique CSV, commandes nouvelles, coordonnées/adresse, lignes, montants, frais de port et Boxtal, remboursements et annulations, statistiques produit et canaux. Dédupliquer de manière déterministe CSV, API et webhooks par identifiant externe; les ambiguïtés restent à arbitrer. Une indisponibilité Wix doit produire un échec borné isolé, sans bloquer les autres vues. L’inventaire comprend désormais 27 sources génériques et la source spécialisée ventes_site_wix (33 colonnes). Le générateur conserve les 27 tables historiques; la fiche spécialisée référence les destinations normalisées wix_orders et wix_order_lines. Le transformateur d’historique de cette feuille vers ces tables, ainsi que son rapprochement, reste un gate bloquant; son volume live n’a pas été relu.
 
 ### Compte Cloudflare dédié
 

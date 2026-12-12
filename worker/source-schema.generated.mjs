@@ -637,6 +637,183 @@ export const SOURCE_TABLES = Object.freeze({
     ]
   }
 });
+export const SPECIAL_SOURCE_SHEETS = Object.freeze([
+  {
+    "name": "ventes_site_wix",
+    "keyField": "vente_site_id",
+    "columns": [
+      {
+        "header": "vente_site_id",
+        "target": "vente_site_id",
+        "ordinal": 0
+      },
+      {
+        "header": "commande_wix_id",
+        "target": "commande_wix_id",
+        "ordinal": 1
+      },
+      {
+        "header": "numero_commande",
+        "target": "numero_commande",
+        "ordinal": 2
+      },
+      {
+        "header": "date_commande",
+        "target": "date_commande",
+        "ordinal": 3
+      },
+      {
+        "header": "statut_commande",
+        "target": "statut_commande",
+        "ordinal": 4
+      },
+      {
+        "header": "statut_paiement",
+        "target": "statut_paiement",
+        "ordinal": 5
+      },
+      {
+        "header": "devise",
+        "target": "devise",
+        "ordinal": 6
+      },
+      {
+        "header": "montant_total_ttc",
+        "target": "montant_total_ttc",
+        "ordinal": 7
+      },
+      {
+        "header": "montant_produits_ttc",
+        "target": "montant_produits_ttc",
+        "ordinal": 8
+      },
+      {
+        "header": "frais_port_client_ttc",
+        "target": "frais_port_client_ttc",
+        "ordinal": 9
+      },
+      {
+        "header": "cout_expedition_boxtal_ttc",
+        "target": "cout_expedition_boxtal_ttc",
+        "ordinal": 10
+      },
+      {
+        "header": "remise_ttc",
+        "target": "remise_ttc",
+        "ordinal": 11
+      },
+      {
+        "header": "montant_tva_ttc",
+        "target": "montant_tva_ttc",
+        "ordinal": 12
+      },
+      {
+        "header": "montant_regle_ttc",
+        "target": "montant_regle_ttc",
+        "ordinal": 13
+      },
+      {
+        "header": "montant_rembourse_ttc",
+        "target": "montant_rembourse_ttc",
+        "ordinal": 14
+      },
+      {
+        "header": "mode_reglement",
+        "target": "mode_reglement",
+        "ordinal": 15
+      },
+      {
+        "header": "client_prenom",
+        "target": "client_prenom",
+        "ordinal": 16
+      },
+      {
+        "header": "client_nom",
+        "target": "client_nom",
+        "ordinal": 17
+      },
+      {
+        "header": "adresse_livraison_ligne1",
+        "target": "adresse_livraison_ligne1",
+        "ordinal": 18
+      },
+      {
+        "header": "adresse_livraison_ligne2",
+        "target": "adresse_livraison_ligne2",
+        "ordinal": 19
+      },
+      {
+        "header": "code_postal_livraison",
+        "target": "code_postal_livraison",
+        "ordinal": 20
+      },
+      {
+        "header": "ville_livraison",
+        "target": "ville_livraison",
+        "ordinal": 21
+      },
+      {
+        "header": "pays_livraison",
+        "target": "pays_livraison",
+        "ordinal": 22
+      },
+      {
+        "header": "ligne_externe_id",
+        "target": "ligne_externe_id",
+        "ordinal": 23
+      },
+      {
+        "header": "sku",
+        "target": "sku",
+        "ordinal": 24
+      },
+      {
+        "header": "sku_wix",
+        "target": "sku_wix",
+        "ordinal": 25
+      },
+      {
+        "header": "produit",
+        "target": "produit",
+        "ordinal": 26
+      },
+      {
+        "header": "options_produit_wix",
+        "target": "options_produit_wix",
+        "ordinal": 27
+      },
+      {
+        "header": "quantite",
+        "target": "quantite",
+        "ordinal": 28
+      },
+      {
+        "header": "montant_ligne_ttc",
+        "target": "montant_ligne_ttc",
+        "ordinal": 29
+      },
+      {
+        "header": "source_import",
+        "target": "source_import",
+        "ordinal": 30
+      },
+      {
+        "header": "fichier_import",
+        "target": "fichier_import",
+        "ordinal": 31
+      },
+      {
+        "header": "imported_at",
+        "target": "imported_at",
+        "ordinal": 32
+      }
+    ],
+    "canonicalTables": [
+      "wix_orders",
+      "wix_order_lines"
+    ]
+  }
+]);
 export const MONEY_FIELDS = Object.freeze({
   "offres_vente": [
     "prix_ttc",
