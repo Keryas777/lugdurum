@@ -11,7 +11,7 @@ Total output lines: 958
 - Le workflow de déploiement ne répond qu’au push du marqueur dédié sur la branche V3. Le secret est injecté uniquement dans l’étape de déploiement après build, scan et Wrangler épinglé. Le workflow vérifie récursivement tous les fichiers de chaque URL et échoue si une ressource est publique.
 - Le run de fondation 48920182429 sur 1f82d0b exécute avec succès le health Worker (.45, development, D1 0008, ready), quatre préflights CORS autorisés (URL f626961b, alias, domaine racine, preview synthétique) et trois origines interdites rejetées.
 - D1 reste au schéma distant 0008; migration 0009 Wix/objectifs présente seulement dans la branche et testée localement. Aucun import réel, webhook Wix, écriture métier, paiement ou changement Sheets n’a eu lieu. Les gates restent fermés.
-- Wix et son détail mobile sont présents dans le paquet et testés avec fixtures. Les statistiques communes multi-canal, dashboard annuel, ventilation terrain/évènement, import CSV V3 et réconciliation restent incomplets. Les autres divergences de main sont détaillées ligne par ligne dans la matrice dédiée.
+- Wix et son détail mobile sont présents dans le paquet et testés avec fixtures. Les statistiques communes multi-canal, dashboard annuel, ventilation terrain/évènement et validation distante de l’import CSV/réconciliation restent incomplets; le préflight et la route gated existent dans le code. Les autres divergences de main sont détaillées ligne par ligne dans la matrice dédiée.
 - Les protections de coût ne changent pas : Cloudflare Lugdurum exclusivement, budget 0 €, pas d’option payante. Les alertes disponibles ne plafonnent pas les coûts; les permissions Billing demeurent hors de portée.
 
 ### Points de couverture restants
@@ -19,7 +19,7 @@ Total output lines: 958
 - Consulter une seule fois le run de fondation lancé par le checkpoint documentaire courant; 48920182429 a déjà prouvé le health Worker, le schéma D1 réellement appliqué et le CORS live sur le code/workflow parent.
 - Compléter l’authentification applicative V3 et les lectures API authentifiées avec des identifiants synthétiques; la session Cloudflare Access ne constitue pas un login métier.
 - Depuis le navigateur cloud, une restriction de politique a bloqué la navigation par lien interne. Garder ce contrôle en attente sans contourner la règle; poursuivre les validations disponibles par tests automatisés et contrôle des ressources.
-- Terminer import CSV V3, rapprochement par identifiant Wix, consommation de l’inbox, agrégats Wix + terrain + cavistes, canaux/filtres, résultats annuels, détails produit/évènement et reprise des objectifs/journées tardives.
+- Valider le préflight CSV/importeur synthétique gated dans D1 dev après déploiement distinct et revue de 0009; terminer rapprochement CSV/API, consommation de l’inbox, agrégats Wix + terrain + cavistes, canaux/filtres, résultats annuels, détails produit/évènement et objectifs/journées tardives.
 - Continuer synchronisation IndexedDB→D1, authentification, révisions/conflits, idempotence, reprise après interruption, tests synthétiques d’écriture protégée, rollback/tombstones/rejeu, sauvegardes/restauration, export Sheets lecture seule, benchmarks, quotas et procédure de bascule/retour arrière.
 - Refaire la comparaison avec main avant la fin et compléter la matrice avec chaque évolution récente. Ne jamais fusionner, basculer la production ou ouvrir les gates sans autorisation explicite appropriée.
 

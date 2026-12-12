@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS wix_import_batches (
   source_file TEXT NOT NULL DEFAULT '',
   source_fingerprint TEXT NOT NULL,
   row_count INTEGER NOT NULL DEFAULT 0 CHECK (row_count >= 0),
+  batch_count INTEGER NOT NULL DEFAULT 1 CHECK (batch_count > 0),
   created_at TEXT NOT NULL,
   completed_at TEXT,
   state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'completed', 'failed')),
@@ -111,6 +112,17 @@ CREATE TABLE IF NOT EXISTS wix_webhook_inbox (
 
 CREATE INDEX IF NOT EXISTS idx_wix_webhook_inbox_retry
   ON wix_webhook_inbox(state, next_attempt_at, received_at);
+
+-- One receipt per immutable CSV batch makes interrupted retries safe.
+CREATE TABLE IF NOT EXISTS wix_import_batch_receipts (
+  import_id TEXT NOT NULL,
+  batch_index INTEGER NOT NULL CHECK (batch_index >= 0),
+  payload_fingerprint TEXT NOT NULL,
+  order_count INTEGER NOT NULL CHECK (order_count > 0),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (import_id, batch_index),
+  FOREIGN KEY (import_id) REFERENCES wix_import_batches(import_id) ON DELETE CASCADE
+);
 
 INSERT OR IGNORE INTO schema_versions(version, applied_at, checksum)
 VALUES ('0009', strftime('%Y-%m-%dT%H:%M:%fZ','now'), 'v3-schema-0009-wix-orders-current-goal');

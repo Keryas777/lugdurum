@@ -68,9 +68,11 @@ jobs:
           node --check docs/lugdurum-sync-v3.js
           node --check docs/preparation-stock-v3.js
           node --check worker/index.mjs
+          node --check worker/wix-import.mjs
           node --check worker/source-schema.generated.mjs
           node --check ops/generate-v3-schema.cjs
           node --check ops/prepare-v3-import.cjs
+          node --check ops/prepare-v3-wix-csv.cjs
           node --check ops/apply-v3-import.cjs
           node --check ops/check-v3-preprod-access.cjs
       - name: Vérifier la génération déterministe du schéma

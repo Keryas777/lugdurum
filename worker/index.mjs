@@ -6,6 +6,7 @@ import { readDashboardSummary, readDashboardDetails } from "./dashboard-summary.
 import { readWixSalesSummary, readWixSalesOrders, readWixProductDetails } from "./wix-sales.mjs";
 import { syncWixOrdersPage } from "./wix-sync.mjs";
 import { receiveWixOrderWebhook } from "./wix-webhook.mjs";
+import { importWixCsvBatch, readWixCsvImportStatus } from "./wix-import.mjs";
 
 const API_VERSION = "lugdurum-api-v3-dev.45";
 const MAX_PAGE_SIZE = 500;
@@ -4472,6 +4473,10 @@ export async function handleRequest(request, env = {}) {
     response = await readWixProductDetails(url, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/admin/wix/sync") {
     response = await syncWixOrdersPage(request, env, databaseUser.user);
+  } else if (request.method === "POST" && url.pathname === "/api/v3/admin/wix/import") {
+    response = await importWixCsvBatch(request, env, databaseUser.user);
+  } else if (request.method === "GET" && url.pathname === "/api/v3/admin/wix/import-status") {
+    response = await readWixCsvImportStatus(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/cloture-data") {
     response = await readClosureData(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/frais-data") {
