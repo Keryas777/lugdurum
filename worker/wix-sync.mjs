@@ -247,13 +247,13 @@ function normalizedOrder(order, tx, lines, syncedAt) {
   };
 }
 
-async function wixRequest(env, pathname, payload) {
+async function wixRequest(env, pathname, payload, method = "POST") {
   const fetcher = typeof env.WIX_FETCH === "function" ? env.WIX_FETCH : fetch;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
-    const response = await fetcher(`${WIX_API_BASE}${pathname}`, {
-      method: "POST",
+    const init = {
+      method,
       redirect: "error",
       cache: "no-store",
       signal: controller.signal,
@@ -261,10 +261,16 @@ async function wixRequest(env, pathname, payload) {
         authorization: env.WIX_API_KEY,
         "wix-site-id": env.WIX_SITE_ID,
         "content-type": "application/json"
-      },
-      body: JSON.stringify(payload)
-    });
-    if (!response.ok) throw new Error("wix_api_unavailable");
+      }
+    };
+    if (method !== "GET") init.body = JSON.stringify(payload);
+    const response = await fetcher(`${WIX_API_BASE}${pathname}`, init);
+    if (!response.ok) {
+      if (method === "GET" && response.status === 404 && pathname.startsWith("/orders/")) {
+        throw new Error("wix_order_not_found");
+      }
+      throw new Error("wix_api_unavailable");
+    }
     const result = await response.json();
     if (!result || typeof result !== "object") throw new Error("wix_api_invalid_response");
     return result;
@@ -356,6 +362,24 @@ async function saveOrder(env, order, transactions, index, syncedAt) {
   ];
   await env.DB.batch(statements);
   return lines.filter((line) => line.mapping_status !== "mapped").length;
+}
+
+export async function syncWixOrderById(env, wixOrderIdValue) {
+  if (env.ENVIRONMENT !== "development") throw new Error("wix_sync_disabled");
+  if (!env.DB) throw new Error("d1_binding_missing");
+  if (!env.WIX_API_KEY || !env.WIX_SITE_ID) throw new Error("wix_credentials_not_configured");
+  const orderId = text(wixOrderIdValue, 100);
+  if (!/^[A-Za-z0-9._:-]{1,100}$/.test(orderId)) throw new Error("wix_order_identity_invalid");
+  const [response, catalog] = await Promise.all([
+    wixRequest(env, "/orders/" + encodeURIComponent(orderId), undefined, "GET"),
+    env.DB.prepare("SELECT sku_id, parfum_code, parfum_nom, format_cl FROM catalogue").all()
+  ]);
+  const order = response?.order;
+  if (!order || wixOrderId(order) !== orderId) throw new Error("wix_order_identity_invalid");
+  const paymentResponse = await wixRequest(env, "/payments/list-by-ids", { orderIds: [orderId] });
+  const transactions = Array.isArray(paymentResponse.orderTransactions) ? paymentResponse.orderTransactions : [];
+  const unmappedLineCount = await saveOrder(env, order, transactions, catalogIndex(catalog.results || []), new Date().toISOString());
+  return { unmappedLineCount };
 }
 
 async function updateSyncState(env, state, syncedAt, { cursor = "", watermark = "", success = false, errorCode = "", pageCount = 0, orderCount = 0 } = {}) {

@@ -20,7 +20,7 @@ Le vérificateur teste la racine et chaque ressource statique sur chaque URL de 
 
 ## Déploiement courant — 12 décembre 2026
 
-Le workflow GitHub Actions `48986302753` a publié le paquet assaini pour le commit `73bb42203768c948ca4b902de796e76f25f08c9b`. L’API Cloudflare confirme l’environnement `preview`, le statut `success`, la branche Pages `v3-preprod` et l’identifiant `b218192b-4712-4a4f-b3ac-33209d046c3e`.
+Le workflow GitHub Actions `48986302753` a publié le paquet assaini pour le commit `73bb42203768c948ca4b902de796e76f25f08c9b`. La liste Cloudflare relue le 12 décembre place le déploiement `b218192b-4712-4a4f-b3ac-33209d046c3e` en tête, avec environnement `preview` et statut `success`. Le déploiement `f626961b-0529-453e-8dc3-c56f8567725d` du checkpoint est antérieur; la branche Pages de production reste `main`.
 
 - URL directe : https://b218192b.lugdurum-v3-preprod.pages.dev
 - Alias preview : https://v3-preprod.lugdurum-v3-preprod.pages.dev
@@ -40,7 +40,7 @@ Les résultats annuels Wix et les statistiques produits utilisent des agrégats 
 
 ## Historique du premier upload
 
-Le premier marqueur bbb6cfe54c4f4054a57a3dfc7bfb3ab49476d3b1 a lancé le run 48898706727 et le déploiement a9204836-a4d9-4652-9c2f-f3a7a16c792c. Ce paquet initial a été remplacé par le déploiement courant f626961b; ne pas le confondre avec la version servie actuelle.
+Le premier marqueur `bbb6cfe54c4f4054a57a3dfc7bfb3ab49476d3b1` a lancé le run `48898706727` et le déploiement `a9204836-a4d9-4652-9c2f-f3a7a16c792c`. Le déploiement `f626961b` est ensuite apparu, puis a été remplacé par le plus récent `b218192b`; ne pas les confondre avec la version servie actuelle.
 
 ## Coût et limites
 

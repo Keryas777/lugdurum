@@ -31,6 +31,18 @@
   const API_URL =
     "https://script.google.com/macros/s/AKfycbzPnUPJsS-cdZk15j8J1cp_jSeE4yv0ki-I9mKt6sO9iPTsAsLMyeY7EBt_Uv954NXd/exec";
 
+  const LEGACY_MIXED_BACKEND_VERSIONS = new Set([
+    "V18_MIXED_PAYMENT_CAPABILITY",
+    "V19_WIX_SITE_SALES",
+    "V20_WIX_SITE_SALES_SETTLEMENTS"
+  ]);
+  const supportsMixedPayment = (response) => {
+    if (response?.capabilities !== undefined) {
+      return response.capabilities?.mixed_payment === true;
+    }
+    return LEGACY_MIXED_BACKEND_VERSIONS.has(response?.version);
+  };
+
   const LOCAL_V3_PREVIEW = Boolean(
     window.LugdurumV3Config?.environment === "development" &&
     Object.values(window.LugdurumV3Config?.modules || {}).includes("v3") &&
@@ -3764,6 +3776,7 @@
   };
 
   window.LugdurumAPI = {
+    supportsMixedPayment,
     buildAddressParts,
     buildWazeUrl,
 

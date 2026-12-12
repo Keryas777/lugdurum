@@ -6,10 +6,10 @@ import { readDashboardSummary, readDashboardDetails, notCancelledSql } from "./d
 import { readWixSalesSummary, readWixSalesOrders, readWixProductDetails } from "./wix-sales.mjs";
 import { readProductStats, readProductStatsDetails } from "./product-stats.mjs";
 import { syncWixOrdersPage } from "./wix-sync.mjs";
-import { receiveWixOrderWebhook } from "./wix-webhook.mjs";
+import { processWixWebhookInbox, receiveWixOrderWebhook } from "./wix-webhook.mjs";
 import { importWixCsvBatch, readWixCsvImportStatus } from "./wix-import.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.48";
+const API_VERSION = "lugdurum-api-v3-dev.49";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -4504,6 +4504,8 @@ export async function handleRequest(request, env = {}) {
     response = await readProductStatsDetails(url, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/admin/wix/sync") {
     response = await syncWixOrdersPage(request, env, databaseUser.user);
+  } else if (request.method === "POST" && url.pathname === "/api/v3/admin/wix/webhook-process") {
+    response = await processWixWebhookInbox(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/admin/wix/import") {
     response = await importWixCsvBatch(request, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/admin/wix/import-status") {

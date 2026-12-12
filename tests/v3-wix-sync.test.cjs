@@ -47,7 +47,8 @@ async function signedToken(role = 'admin') {
   return `${content}.${Buffer.from(signature).toString('base64url')}`;
 }
 
-async function harness({ role = 'admin', enabled = true, environment = 'development', wixFetch } = {}) {
+async function harness({ role = 'admin', enabled = true, processEnabled = false,
+  environment = 'development', wixFetch } = {}) {
   const database = new DatabaseSync(':memory:');
   database.exec(schemaSql);
   database.exec(goalsSql);
@@ -69,12 +70,17 @@ async function harness({ role = 'admin', enabled = true, environment = 'developm
   const env = {
     DB: d1For(database), AUTH_SECRET: secret, ENVIRONMENT: environment,
     WIX_SYNC_ENABLED: enabled ? 'true' : 'false', WIX_API_KEY: 'synthetic-api-key-never-log',
-    WIX_SITE_ID: 'synthetic-site-id', WIX_FETCH: wixFetch
+    WIX_SITE_ID: 'synthetic-site-id', WIX_FETCH: wixFetch,
+    WIX_WEBHOOK_PROCESS_ENABLED: processEnabled ? 'true' : 'false'
   };
   const post = () => handleRequest(new Request('https://worker.example/api/v3/admin/wix/sync', {
     method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: '{}'
   }), env);
-  return { database, env, post };
+  const processInbox = (body = {}) => handleRequest(new Request('https://worker.example/api/v3/admin/wix/webhook-process', {
+    method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: typeof body === 'string' ? body : JSON.stringify(body)
+  }), env);
+  return { database, env, post, processInbox };
 }
 
 function jsonResponse(body, status = 200) {
@@ -241,6 +247,122 @@ test('Wix sync rejects oversized saved cursors before making an external request
   assert.deepEqual(await response.json(), { ok: false, error: 'wix_cursor_invalid' });
   assert.equal(calls, 0);
   assert.equal(fixture.database.prepare("SELECT cursor FROM wix_sync_state WHERE sync_name='orders'").get().cursor, oversized);
+  fixture.database.close();
+});
+
+test('Wix webhook inbox processing stays gated and admin-only', async () => {
+  let calls = 0;
+  const fetcher = async () => { calls += 1; return jsonResponse({}); };
+  const closed = await harness({ wixFetch: fetcher });
+  closed.database.prepare(`INSERT INTO wix_webhook_inbox
+    (event_id, event_type, wix_order_id, payload_digest, received_at)
+    VALUES ('SYNTH_EVENT_CLOSED', 'wix.ecom.v1.order_created', 'SYNTH_WIX_ORDER_001',
+      'synthetic-digest', '2026-12-12T00:00:00.000Z')`).run();
+  const deniedByGate = await closed.processInbox();
+  assert.equal(deniedByGate.status, 503);
+  assert.deepEqual(await deniedByGate.json(), { ok: false, error: 'wix_webhook_processing_disabled' });
+  assert.equal(calls, 0);
+  closed.env.WIX_WEBHOOK_PROCESS_ENABLED = 'true';
+  const oversized = await closed.processInbox('x'.repeat(1025));
+  assert.equal(oversized.status, 413);
+  assert.deepEqual(await oversized.json(), { ok: false, error: 'wix_webhook_process_request_invalid' });
+
+  const seller = await harness({ role: 'vendeur', processEnabled: true, wixFetch: fetcher });
+  assert.equal((await seller.processInbox()).status, 403);
+  assert.equal(calls, 0);
+  closed.database.close(); seller.database.close();
+});
+
+test('Wix webhook inbox writes one canonical order and safely replays processed events', async () => {
+  const requests = [];
+  const fixture = await harness({ processEnabled: true, wixFetch: async (url, init) => {
+    requests.push({ url: String(url), method: init.method, body: init.body, headers: init.headers });
+    if (init.method === 'GET' && String(url).endsWith('/orders/SYNTH_WIX_ORDER_001')) {
+      return jsonResponse({ order: sampleOrder });
+    }
+    if (String(url).endsWith('/payments/list-by-ids')) {
+      return jsonResponse({ orderTransactions: [{ orderId: 'SYNTH_WIX_ORDER_001', payments: [{
+        status: 'APPROVED', amount: { amount: '100.00' },
+        regularPaymentDetails: { paymentMethodName: { siteLanguageName: 'Carte bancaire' } }
+      }], refunds: [{ transactions: [{ refundStatus: 'SUCCEEDED', amount: { amount: '10.00' } }] }] }] });
+    }
+    throw new Error('unexpected synthetic Wix request');
+  } });
+  fixture.database.prepare(`INSERT INTO wix_webhook_inbox
+    (event_id, event_type, wix_order_id, payload_digest, received_at)
+    VALUES ('SYNTH_EVENT_PROCESS', 'wix.ecom.v1.order_updated', 'SYNTH_WIX_ORDER_001',
+      'synthetic-digest', '2026-12-12T00:00:00.000Z')`).run();
+
+  const first = await fixture.processInbox({ limit: 3 });
+  assert.equal(first.status, 200);
+  assert.deepEqual(await first.json(), {
+    ok: true, claimed: 1, processed: 1, retried: 0, rejected: 0, remaining: 0
+  });
+  assert.deepEqual(requests.map(({ method, url }) => ({ method, path: new URL(url).pathname })), [
+    { method: 'GET', path: '/ecom/v1/orders/SYNTH_WIX_ORDER_001' },
+    { method: 'POST', path: '/ecom/v1/payments/list-by-ids' }
+  ]);
+  assert.equal(requests[0].body, undefined);
+  assert.equal(requests[0].headers.authorization, 'synthetic-api-key-never-log');
+  assert.equal(requests[1].body, JSON.stringify({ orderIds: ['SYNTH_WIX_ORDER_001'] }));
+  const inbox = fixture.database.prepare('SELECT * FROM wix_webhook_inbox').get();
+  assert.equal(inbox.state, 'processed');
+  assert.equal(inbox.attempt_count, 1);
+  assert.equal(inbox.last_error_code, '');
+  const order = fixture.database.prepare('SELECT * FROM wix_orders').get();
+  assert.equal(order.wix_order_id, 'SYNTH_WIX_ORDER_001');
+  assert.equal(order.total_cents, 10000);
+  assert.equal(order.refunded_cents, 1000);
+  assert.equal(fixture.database.prepare('SELECT COUNT(*) AS count FROM wix_order_lines').get().count, 4);
+  const responseText = JSON.stringify(await (await fixture.processInbox()).json());
+  assert.equal(responseText.includes('synthetic-api-key-never-log'), false);
+  assert.equal(responseText.includes('private@example.invalid'), false);
+  assert.equal(requests.length, 2);
+  fixture.database.close();
+});
+
+test('Wix webhook inbox retries failures and resumes an expired processing lease', async () => {
+  let succeed = false;
+  let calls = 0;
+  const fixture = await harness({ processEnabled: true, wixFetch: async (url, init) => {
+    calls += 1;
+    if (!succeed) throw new Error('synthetic-api-key-never-log leaked in provider error');
+    if (init.method === 'GET' && String(url).endsWith('/orders/SYNTH_WIX_ORDER_001')) {
+      return jsonResponse({ order: sampleOrder });
+    }
+    if (String(url).endsWith('/payments/list-by-ids')) return jsonResponse({ orderTransactions: [] });
+    throw new Error('unexpected synthetic Wix request');
+  } });
+  fixture.database.prepare(`INSERT INTO wix_webhook_inbox
+    (event_id, event_type, wix_order_id, payload_digest, received_at)
+    VALUES ('SYNTH_EVENT_RETRY', 'wix.ecom.v1.order_updated', 'SYNTH_WIX_ORDER_001',
+      'synthetic-digest', '2026-12-12T00:00:00.000Z')`).run();
+
+  const failed = await fixture.processInbox();
+  const failedBody = await failed.json();
+  assert.deepEqual(failedBody, {
+    ok: true, claimed: 1, processed: 0, retried: 1, rejected: 0, remaining: 1
+  });
+  let inbox = fixture.database.prepare('SELECT * FROM wix_webhook_inbox').get();
+  assert.equal(inbox.state, 'retry');
+  assert.equal(inbox.attempt_count, 1);
+  assert.equal(inbox.last_error_code, 'wix_sync_unavailable');
+  assert.equal(failed.status, 200);
+  const safeFailure = JSON.stringify(failedBody);
+  assert.equal(safeFailure.includes('synthetic-api-key-never-log'), false);
+
+  fixture.database.prepare(`UPDATE wix_webhook_inbox SET state='processing', next_attempt_at=?
+    WHERE event_id='SYNTH_EVENT_RETRY'`).run('2026-12-12T00:00:00.000Z');
+  succeed = true;
+  const resumed = await fixture.processInbox();
+  assert.deepEqual(await resumed.json(), {
+    ok: true, claimed: 1, processed: 1, retried: 0, rejected: 0, remaining: 0
+  });
+  inbox = fixture.database.prepare('SELECT * FROM wix_webhook_inbox').get();
+  assert.equal(inbox.state, 'processed');
+  assert.equal(inbox.attempt_count, 2);
+  assert.equal(calls, 3);
+  assert.equal(fixture.database.prepare('SELECT COUNT(*) AS count FROM wix_orders').get().count, 1);
   fixture.database.close();
 });
 

@@ -70,6 +70,19 @@ test('normalise les adresses d’évènements sans doublons partiels ni perte de
   assert.equal(api.buildWazeUrl({ adresse: ' ', ville: '', lieu: null }), '');
 });
 
+test('la capacité Mixte explicite prévaut sur la version et les versions historiques auditées restent compatibles', () => {
+  const api = createApi();
+  for (const version of ['V18_MIXED_PAYMENT_CAPABILITY', 'V19_WIX_SITE_SALES', 'V20_WIX_SITE_SALES_SETTLEMENTS']) {
+    assert.equal(api.supportsMixedPayment({ version }), true);
+    assert.equal(api.supportsMixedPayment({ version, capabilities: { mixed_payment: false } }), false);
+  }
+  assert.equal(api.supportsMixedPayment({ version: 'V99_FUTURE', capabilities: { mixed_payment: true } }), true);
+  assert.equal(api.supportsMixedPayment({ version: 'V99_FUTURE' }), false);
+  assert.equal(api.supportsMixedPayment({ version: 'V17_HOME_EVENT_SELECTOR_FIX_NAMES' }), false);
+  assert.equal(api.supportsMixedPayment({ capabilities: { mixed_payment: 'true' } }), false);
+  assert.equal(api.supportsMixedPayment(null), false);
+});
+
 function createFeeStorage() {
   const rows = { missions_stock: [], journees_vente: [], frais: [] };
   return {
