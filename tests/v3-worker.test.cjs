@@ -130,21 +130,44 @@ async function saleHarness({ enabled = true, businessWritesEnabled = false, clie
 function seedCollectiveGoalSales(database) {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date());
   const dayId = `GOAL_DAY_${today.replaceAll('-', '')}`;
-  database.prepare(`UPDATE objectifs_collectifs SET targets_json=?, journee_ids_json=?, seller_ids_json=?, updated_at=? WHERE goal_id=?`)
-    .run(JSON.stringify([10, 20, 30]), JSON.stringify([dayId]),
+  const dateAtOffset = (offset) => new Date(Date.parse(`${today}T00:00:00.000Z`) + offset * 86400000).toISOString().slice(0, 10);
+  const lateDate = dateAtOffset(1);
+  const outsideDate = dateAtOffset(2);
+  const lateDayId = `GOAL_DAY_LATE_${lateDate.replaceAll('-', '')}`;
+  const cancelledDayId = `GOAL_DAY_CANCELLED_${lateDate.replaceAll('-', '')}`;
+  const outsideDayId = `GOAL_DAY_OUTSIDE_${outsideDate.replaceAll('-', '')}`;
+  const otherTypeDayId = `GOAL_DAY_OTHER_TYPE_${lateDate.replaceAll('-', '')}`;
+
+  // Migration 0009 is applied to this in-memory fixture only; remote D1 stays at 0008.
+  database.exec(wixOrdersSql);
+  database.prepare(`UPDATE objectifs_collectifs
+    SET starts_on=?, ends_on=?, targets_json=?, journee_ids_json=?, seller_ids_json=?, updated_at=?
+    WHERE goal_id=?`)
+    .run(dateAtOffset(-1), lateDate, JSON.stringify([10, 20, 40]), JSON.stringify([dayId]),
       JSON.stringify(['U_ANTHONY', 'U_JEROME', 'U_WILL']), new Date().toISOString(), 'noel-2026');
-  database.prepare(`INSERT INTO journees_vente
+
+  const insertMission = database.prepare(`INSERT INTO missions_vente
+    (mission_id, type_evenement, statut, _source_row_number, _source_values_json, _source_import_id)
+    VALUES (?, ?, 'confirmee', 0, '{}', 'worker-goal-test')`);
+  insertMission.run('GOAL_EVENT', 'MARCHE_DE_NOEL');
+  insertMission.run('GOAL_OTHER_EVENT', 'SALON');
+
+  const insertDay = database.prepare(`INSERT INTO journees_vente
     (journee_id, mission_id, stock_mission_id, date, statut, vendeurs_autorises,
      _source_row_number, _source_values_json, _source_import_id)
-    VALUES (?, 'GOAL_EVENT', 'GOAL_STOCK', ?, 'EN_COURS', '[]', 0, '{}', 'worker-goal-test')`)
-    .run(dayId, today);
+    VALUES (?, ?, 'GOAL_STOCK', ?, ?, '[]', 0, '{}', 'worker-goal-test')`);
+  insertDay.run(dayId, 'GOAL_EVENT', today, 'EN_COURS');
+  insertDay.run(lateDayId, 'GOAL_EVENT', lateDate, 'EN_COURS');
+  insertDay.run(cancelledDayId, 'GOAL_EVENT', lateDate, 'ANNULEE');
+  insertDay.run(outsideDayId, 'GOAL_EVENT', outsideDate, 'EN_COURS');
+  insertDay.run(otherTypeDayId, 'GOAL_OTHER_EVENT', lateDate, 'EN_COURS');
 
   const insert = database.prepare(`INSERT INTO transactions
     (transaction_id, mission_id, stock_mission_id, journee_id, user_id, mode_paiement,
      paiement_statut, total_encaisse_ttc, montant_esp, montant_cb, montant_chq,
      statut, detail_ticket, _source_row_number, _source_values_json, _source_import_id)
-    VALUES (?, 'GOAL_EVENT', 'GOAL_STOCK', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '{}', 'worker-goal-test')`);
-  insert.run('GOAL_TX_JEROME', dayId, 'U_JEROME', 'MIXTE', 'PAYE', '15.67', '5.67', '10.00', '0.00', 'validee',
+    VALUES (?, ?, 'GOAL_STOCK', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '{}', 'worker-goal-test')`);
+  insert.run('GOAL_TX_JEROME', 'GOAL_EVENT', dayId, 'U_JEROME', 'MIXTE', 'PAYE', '15.67', '5.67', '10.00', '0.00', 'validee',
     JSON.stringify([
       { parfum_code: 'TEST_OC', parfum_nom: 'Orange test', format_cl: 50, quantite: 1 },
       { type: 'box', format_cl: 20, composition: [
@@ -152,10 +175,15 @@ function seedCollectiveGoalSales(database) {
         { parfum_code: 'TEST_AT', parfum_nom: 'Abricot test' }
       ] }
     ]));
-  insert.run('GOAL_TX_ANTHONY', dayId, 'U_ANTHONY', 'ESP', 'PAYE', '12.00', '', '', '', 'validee',
+  insert.run('GOAL_TX_ANTHONY', 'GOAL_EVENT', dayId, 'U_ANTHONY', 'ESP', 'PAYE', '12.00', '', '', '', 'validee',
     JSON.stringify([{ parfum_code: 'TEST_OC', format_cl: 50, quantite: 2 }]));
-  insert.run('GOAL_TX_CANCELLED', dayId, 'U_WILL', 'ESP', 'PAYE', '99.00', '', '', '', 'vente_annulée', '[]');
-  return { today, dayId };
+  insert.run('GOAL_TX_CANCELLED', 'GOAL_EVENT', dayId, 'U_WILL', 'ESP', 'PAYE', '99.00', '', '', '', 'vente_annulée', '[]');
+  insert.run('GOAL_TX_LATE', 'GOAL_EVENT', lateDayId, 'U_WILL', 'ESP', 'PAYE', '8.00', '', '', '', 'validee',
+    JSON.stringify([{ parfum_code: 'TEST_AT', parfum_nom: 'Abricot test', format_cl: 20, quantite: 1 }]));
+  insert.run('GOAL_TX_CANCELLED_DAY', 'GOAL_EVENT', cancelledDayId, 'U_WILL', 'ESP', 'PAYE', '50.00', '', '', '', 'validee', '[]');
+  insert.run('GOAL_TX_OUTSIDE_PERIOD', 'GOAL_EVENT', outsideDayId, 'U_WILL', 'ESP', 'PAYE', '70.00', '', '', '', 'validee', '[]');
+  insert.run('GOAL_TX_OTHER_TYPE', 'GOAL_OTHER_EVENT', otherTypeDayId, 'U_WILL', 'ESP', 'PAYE', '90.00', '', '', '', 'validee', '[]');
+  return { today, dayId, lateDayId };
 }
 
 test('collective-goal migration 0002 is idempotent and preserves later goal edits', () => {
@@ -167,6 +195,29 @@ test('collective-goal migration 0002 is idempotent and preserves later goal edit
   assert.equal(database.prepare('SELECT count(*) AS n FROM objectifs_collectifs').get().n, 1);
   assert.equal(database.prepare('SELECT title FROM objectifs_collectifs WHERE goal_id=?').get('noel-2026').title, 'Fixture éditée');
   assert.equal(database.prepare("SELECT count(*) AS n FROM schema_versions WHERE version='0002'").get().n, 1);
+  database.close();
+});
+
+test('migration 0009 applies the current goal defaults and event scope without replacing custom targets', () => {
+  const database = new DatabaseSync(':memory:');
+  database.exec(schemaSql);
+  database.exec(collectiveGoalsSql);
+  database.prepare("UPDATE objectifs_collectifs SET targets_json='[15000,16000,17500]' WHERE goal_id='noel-2026'").run();
+  database.prepare(`INSERT INTO objectifs_collectifs
+    (goal_id, title, starts_on, ends_on, targets_json, journee_ids_json, seller_ids_json, actif, created_at, updated_at)
+    VALUES ('synthetic-custom', 'Objectif synthétique', '2026-01-01', '2026-01-31', '[100,250,500]',
+      '["SYNTH_DAY"]', '["U_JEROME"]', 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`).run();
+  database.exec(wixOrdersSql);
+  const columns = new Set(database.prepare('PRAGMA table_info(objectifs_collectifs)').all().map(row => row.name));
+  assert.ok(database.prepare("SELECT mission_type FROM objectifs_collectifs_scope WHERE goal_id='noel-2026'")
+    .all().some(row => row.mission_type === 'MARCHE_DE_NOEL'));
+  assert.equal(database.prepare("SELECT targets_json FROM objectifs_collectifs WHERE goal_id='noel-2026'").get().targets_json,
+    '[15000,17500,20000]');
+  assert.equal(database.prepare("SELECT targets_json FROM objectifs_collectifs WHERE goal_id='synthetic-custom'").get().targets_json,
+    '[100,250,500]');
+  assert.equal(database.prepare("SELECT count(*) AS n FROM schema_versions WHERE version='0009'").get().n, 1);
+  database.exec(wixOrdersSql);
+  assert.equal(database.prepare("SELECT count(*) AS n FROM objectifs_collectifs_scope WHERE goal_id='noel-2026'").get().n, 1);
   database.close();
 });
 
@@ -187,7 +238,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.47');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.48');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 1);
 });
@@ -1921,7 +1972,7 @@ test('quick-sale totals stay complete when the transaction preview is capped at 
   assert.equal(next.resume.nb_transactions, 501);
 });
 
-test('collective-goal summary uses D1 configuration, exact cents, eligible sales and Paris-day contributions', async () => {
+test('collective-goal summary includes late matching days and excludes cancelled, out-of-range and other event days', async () => {
   const h = await saleHarness();
   const { today } = seedCollectiveGoalSales(h.database);
   const response = await handleRequest(new Request(
@@ -1932,15 +1983,16 @@ test('collective-goal summary uses D1 configuration, exact cents, eligible sales
   const result = await response.json();
   assert.equal(result.available, true);
   assert.equal(result.goal_id, 'noel-2026');
-  assert.equal(result.amount, 27.67);
+  assert.equal(result.amount, 35.67);
   assert.equal(result.target_index, 3);
-  assert.equal(result.target, 30);
-  assert.equal(result.percent, 92);
-  assert.equal(result.remaining, 2.33);
+  assert.equal(result.target, 40);
+  assert.equal(result.percent, 89);
+  assert.equal(result.remaining, 4.33);
   assert.equal(result.complete, false);
-  assert.equal(result.transaction_count, 2);
+  assert.equal(result.transaction_count, 3);
+  assert.equal(result.eligible_day_count, 2);
   assert.equal(result.daily_date, today);
-  assert.deepEqual(result.contributions, { U_ANTHONY: 12, U_JEROME: 15.67, U_WILL: 0 });
+  assert.deepEqual(result.contributions, { U_ANTHONY: 12, U_JEROME: 15.67, U_WILL: 8 });
   assert.deepEqual(result.daily_contributions, { U_ANTHONY: 12, U_JEROME: 15.67, U_WILL: 0 });
 });
 
@@ -1962,6 +2014,16 @@ test('collective-goal seller detail preserves mixed-payment legacy totals and co
   assert.deepEqual(result.periods.total.bottles, { '20': 2, '50': 1 });
   assert.equal(result.periods.total.products.length, 3);
   assert.equal(result.periods.daily.revenue, 15.67);
+
+  const willResponse = await handleRequest(new Request(
+    'https://dev.example/api/v3/collective-goal/seller-details?goal_id=noel-2026&seller_id=U_WILL',
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  assert.equal(willResponse.status, 200);
+  const will = await willResponse.json();
+  assert.equal(will.periods.total.revenue, 8);
+  assert.equal(will.periods.daily.revenue, 0);
+  assert.deepEqual(will.periods.total.bottles, { '20': 1, '50': 0 });
 
   const denied = await handleRequest(new Request(
     'https://dev.example/api/v3/collective-goal/seller-details?goal_id=noel-2026&seller_id=U_OTHER',

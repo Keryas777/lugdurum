@@ -400,9 +400,15 @@ et le vendeur doit les resynchroniser après retour du réseau.
 
 - La migration `0002_collective_goals.sql` ajoute `objectifs_collectifs`, une
   table de configuration V3 ; les objectifs ne sont pas codés dans le Worker.
-  La ligne `noel-2026` reproduit les seuils, les 21 journées et les trois
-  vendeurs de la configuration Apps Script actuelle. Les prochains objectifs
-  pourront utiliser d'autres journées, dates, seuils et vendeurs.
+  La migration additive et rejouable `0009` conserve les seuils personnalisés,
+  fait passer le défaut Noël à `[15000,17500,20000]` et ajoute la relation
+  `objectifs_collectifs_scope` pour les types d'évènement concernés.
+- Le périmètre comprend les `journee_ids` explicitement configurés et les
+  journées liées à un type d'évènement configuré, dans l'intervalle inclusif
+  `starts_on`–`ends_on`. Les journées annulées et celles sans date exploitable
+  sont exclues. Le Worker calcule le même périmètre pour le total, le nombre de
+  journées éligibles et les détails vendeur; aucune liste complète de ventes
+  n'est envoyée au client.
 - `GET /api/v3/collective-goal` renvoie les champs de compatibilité
   `available`, `goal_id`, `targets`, `target_index`, `target`, `amount`,
   `contributions`, `daily_contributions`, `daily_date`, `percent`, `remaining`,
@@ -925,3 +931,16 @@ Le shell PWA pro v6 précache les fichiers HTML/CSS/JS locaux; les API restent r
 ## Validation du shell documents hors ligne — navigateur #549 (8 décembre 2026)
 
 Run GitHub Actions `48004663673` sur le HEAD `481cad5518dd8219664b32208f1094e90cefc21d` : **357/357** tests navigateur réussis. Contrôles ciblés : parcours évènement→préparation stock `45/45`, quota WebKit iPhone `1/1`, shell offline `5/5`, reprise de file `5/5`. Le mock de l’API Worker dans `window.fetch` stabilise le test lorsque le vrai service worker contrôle la page; le shell et la reprise offline conservent le service worker réel. Ce run valide le browser simulé, pas le login live du Worker ni la disponibilité du frontend sur Pages.
+
+
+## Résultats annuels par canal — Worker .47
+
+`GET /api/v3/dashboard-summary?year=YYYY` et `GET /api/v3/dashboard-details?year=YYYY` sont réservés au rôle `admin`. Les deux routes renvoient uniquement des agrégats D1; aucun historique de commande, ticket, identifiant Wix ou champ client n’est sérialisé.
+
+Le CA annuel est ventilé dans `summary.ca_par_canal_cents` sous `MARCHES`, `CAVISTES` et `WIX`. `ca_total_ttc` est la somme des canaux disponibles. `commandes_par_canal` fournit les nombres de tickets/commandes, et `wix_available`/`wix_status` distingue une valeur zéro d’un canal indisponible. Les frais, préparations de stock, journées, tickets détaillés et produits restent des indicateurs terrain; aucune commande Wix ou caviste n’est rattachée artificiellement à une journée de marché ou une mission de stock.
+
+Les commandes professionnelles ne contribuent que si le statut de paiement indique un paiement complet et que la commande n’est pas annulée/refusée. Leur année/mois métier se base sur `date_livraison_prevue`, avec repli sur `date_commande`, puis `created_at`. Le canal Wix utilise `created_at`, limite les lignes à EUR, déduit `refunded_cents` de `paid_cents`, exclut annulations et lignes sans paiement net, et compte les remboursements partiels sur leur net conservé. Les agrégations sont SQL D1; aucun chargement complet des commandes n’est fait.
+
+La lecture Wix est optionnelle pour permettre le fonctionnement sur le schéma `0008`. Sans la table `wix_orders`, les réponses indiquent `wix_status=schema_missing`; si le schéma existe mais que la requête est invalide/indisponible, le statut devient `unavailable`. Dans les deux cas, les autres canaux et le code HTTP 200 restent disponibles. La UI annuelle affiche un état fini distinct de zéro. Les détails mensuels gardent `revenue_cents` pour le terrain, puis ajoutent `cavistes_revenue_cents`, `wix_revenue_cents`, `total_revenue_cents` et les nombres de commandes par canal.
+
+L’application locale de la migration 0009 dans les tests n’affecte que la base SQLite éphémère. La D1 Cloudflare reste au schéma `0008`; aucune requête métier live ni écriture de commande n’a été effectuée. La suite Node `511/511` valide l’absence Wix, le schéma incomplet, les commandes payées, les exclusions de statut et devise, les remboursements partiels/totaux et les sommes mensuelles. Le test Playwright navigateur annuel couvre l’affichage multi-canal, le statut Wix indisponible et le maintien des chiffres terrain; l’exécution CI est la preuve navigateur requise puisque l’exécuteur local ne possède pas WebKit/Chromium.

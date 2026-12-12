@@ -32,15 +32,11 @@ La page et ses ressources sont protégées. La dernière navigation authentifié
 
 ## Worker développement et vérifications API/CORS
 
-Le Worker `lugdurum-api-v3-dev` a été remplacé par le code .46 via l’endpoint de contenu du seul Worker de développement. Les bindings existants et le secret serveur n’ont pas été modifiés; l’endpoint health live n’expose aucune donnée métier.
+Le Worker `lugdurum-api-v3-dev` a été remplacé par le code `.48` via l’endpoint de contenu du seul Worker de développement. Déploiement `557e08fc-f07f-4ac0-8cad-5cbc7fe2c458`, version `9c2487a7-e4fa-47bd-850a-584acf38ae94`. L’upload a remplacé uniquement le contenu; les bindings `AUTH_SECRET`, `CORS_ORIGINS`, `DB` et `ENVIRONMENT` sont restés présents. Aucun secret n’a été lu ni réaffiché.
 
-Le run de fondation `48985993227`, relancé après le déploiement Worker, confirme HTTP 200, environnement `development`, API .46, D1 réellement appliquée `0008` et base prête. Le CORS accepte quatre origines prévues — URL b218192b, alias, domaine racine et sous-domaine conforme — et rejette trois origines interdites sans ACAO. Le premier passage de ce run a vu `.45` car il s’est achevé avant l’upload .46; le rerun post-déploiement est vert.
+La migration additive `0009` a été appliquée à la D1 de développement `lugdurum-v3-dev` après réussite des tests SQLite; health doit confirmer le schéma `0009`. Le nouveau workflow fondations validera l’API `.48`, le CORS de l’alias preview, du domaine racine, de l’URL `b218192b` et d’un sous-domaine conforme, plus trois origines interdites. Aucun gate d’écriture n’a été ouvert.
 
-Les endpoints produit sont présents en préproduction, mais aucune requête métier agrégée n’a été faite sur D1 distante. Les tests SQLite synthétiques vérifient les tables absentes, les canaux, les coffrets, les filtres, la pagination et les erreurs Wix finies. D1 reste en `0008`; la migration `0009` n’a pas été appliquée et aucun gate d’écriture n’a été ouvert.
-
-## Prochain jalon non publié — résultats annuels Wix
-
-Le dashboard annuel V3 doit encore intégrer les agrégats Wix du canal `internet`, conserver les filtres multi-canaux V2 et isoler une indisponibilité Wix des résultats marchés/cavistes. La prochaine étape est l’implémentation et les tests SQL synthétiques, sans historique complet ni requête Wix réelle. La publication privée suivante dépendra de CI vert et ne modifiera que la branche preview `v3-preprod`.
+Les résultats annuels Wix et les statistiques produits utilisent des agrégats SQL et isolent les erreurs Wix. La barre d’objectif collective est présente sur l’accueil V3; les seuils `[15000,17500,20000]`, le périmètre des journées tardives/annulées et les contributions sont maintenant testés côté Worker. Le run navigateur `48989115437` avait trois erreurs dues à un ancien fixture de dashboard; celui-ci est corrigé et un nouveau CI est attendu avant le prochain Pages preview.
 
 ## Historique du premier upload
 

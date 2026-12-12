@@ -91,7 +91,7 @@ jobs:
           if (!expected) throw new Error('API_VERSION introuvable dans worker/index.mjs');
           // Pin the schema actually applied to the isolated remote D1. A newer
           // checked-in migration must not imply that it has been run remotely.
-          const expectedSchemaVersion = '0008';
+          const expectedSchemaVersion = '0009';
           const url = 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/health';
           let lastError;
           for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -132,7 +132,7 @@ jobs:
           const allowedOrigins = [
             'https://lugdurum-v3-preprod.pages.dev',
             'https://v3-preprod.lugdurum-v3-preprod.pages.dev',
-            'https://f626961b.lugdurum-v3-preprod.pages.dev',
+            'https://b218192b.lugdurum-v3-preprod.pages.dev',
             'https://a1b2c3d4.lugdurum-v3-preprod.pages.dev'
           ];
           for (const origin of allowedOrigins) {

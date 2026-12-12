@@ -1,6 +1,17 @@
 -- V3 Wix order foundation and current collective-goal milestones.
 -- Apply only to the isolated development D1 after the migration rehearsal.
 
+CREATE TABLE IF NOT EXISTS objectifs_collectifs_scope (
+  goal_id TEXT NOT NULL,
+  mission_type TEXT NOT NULL,
+  PRIMARY KEY (goal_id, mission_type),
+  FOREIGN KEY (goal_id) REFERENCES objectifs_collectifs(goal_id) ON DELETE CASCADE
+);
+
+INSERT OR IGNORE INTO objectifs_collectifs_scope (goal_id, mission_type)
+SELECT 'noel-2026', 'MARCHE_DE_NOEL'
+WHERE EXISTS (SELECT 1 FROM objectifs_collectifs WHERE goal_id = 'noel-2026');
+
 -- Update only the original default. Operator-edited target arrays remain intact.
 UPDATE objectifs_collectifs
 SET targets_json = '[15000,17500,20000]',

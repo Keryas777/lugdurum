@@ -121,7 +121,7 @@ test('accueil V3 reprend journée et objectif depuis IndexedDB sans appeler le W
       payload: {
         available: true,
         goal_id: 'noel-2026',
-        targets: [15000, 16000, 17500],
+        targets: [15000, 17500, 20000],
         amount: 1589.54,
         contributions: { U_ANTHONY: 463.86, U_JEROME: 125.96, U_WILL: 999.72 },
         daily_contributions: { U_ANTHONY: 463.86, U_JEROME: 125.96, U_WILL: 999.72 },

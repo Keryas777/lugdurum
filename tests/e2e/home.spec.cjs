@@ -127,7 +127,7 @@ async function installFixture(page, { selected = D.ch, offline = false, delayed 
           return {
           available: true,
           goal_id: 'noel-2026',
-          targets: [15000, 16000, 17500],
+          targets: [15000, 17500, 20000],
           amount: fixtureState.collectiveGoalAmount,
           contributions: fixtureState.collectiveGoalContributions,
           daily_contributions: fixtureState.collectiveGoalDailyContributions,
@@ -664,14 +664,14 @@ test('les trois paliers Noël restent compacts, proportionnels et recalculés au
 
   const milestones = [
     { amount: 14999.99, percent: '99 %', index: 'Objectif 1/3', target: '15 000', remaining: '0,01', previous: [], screenshot: 'objectif-noel-1-sur-3-iphone.png' },
-    { amount: 15000, percent: '93 %', index: 'Objectif 2/3', target: '16 000', remaining: '1 000', previous: [15000], screenshot: 'objectif-noel-2-sur-3-iphone.png' },
-    { amount: 15999.99, percent: '99 %', index: 'Objectif 2/3', target: '16 000', remaining: '0,01', previous: [15000] },
-    { amount: 16000, percent: '91 %', index: 'Objectif 3/3', target: '17 500', remaining: '1 500', previous: [15000, 16000], screenshot: 'objectif-noel-3-sur-3-iphone.png' },
-    { amount: 17499.99, percent: '99 %', index: 'Objectif 3/3', target: '17 500', remaining: '0,01', previous: [15000, 16000] },
-    { amount: 17500, percent: '100 %', index: 'Objectif 3/3', target: '17 500', previous: [15000, 16000], complete: true, screenshot: 'objectif-noel-challenge-termine-iphone.png' },
-    { amount: 18000, percent: '102 %', index: 'Objectif 3/3', target: '17 500', previous: [15000, 16000], complete: true },
-    { amount: 15999.99, percent: '99 %', index: 'Objectif 2/3', target: '16 000', remaining: '0,01', previous: [15000], complete: false },
-    { amount: 18000, percent: '102 %', index: 'Objectif 3/3', target: '17 500', previous: [15000, 16000], complete: true }
+    { amount: 15000, percent: '85 %', index: 'Objectif 2/3', target: '17 500', remaining: '2 500', previous: [15000], screenshot: 'objectif-noel-2-sur-3-iphone.png' },
+    { amount: 17499.99, percent: '99 %', index: 'Objectif 2/3', target: '17 500', remaining: '0,01', previous: [15000] },
+    { amount: 17500, percent: '87 %', index: 'Objectif 3/3', target: '20 000', remaining: '2 500', previous: [15000, 17500], screenshot: 'objectif-noel-3-sur-3-iphone.png' },
+    { amount: 19999.99, percent: '99 %', index: 'Objectif 3/3', target: '20 000', remaining: '0,01', previous: [15000, 17500] },
+    { amount: 20000, percent: '100 %', index: 'Objectif 3/3', target: '20 000', previous: [15000, 17500], complete: true, screenshot: 'objectif-noel-challenge-termine-iphone.png' },
+    { amount: 22000, percent: '110 %', index: 'Objectif 3/3', target: '20 000', previous: [15000, 17500], complete: true },
+    { amount: 17499.99, percent: '99 %', index: 'Objectif 2/3', target: '17 500', remaining: '0,01', previous: [15000], complete: false },
+    { amount: 22000, percent: '110 %', index: 'Objectif 3/3', target: '20 000', previous: [15000, 17500], complete: true }
   ];
   let expectedCalls = await page.evaluate(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalCalls);
   for (const milestone of milestones) {
@@ -720,14 +720,14 @@ test('les trois paliers Noël restent compacts, proportionnels et recalculés au
         labelValues,
         expectedValues: expectedPrevious.map(value => String(value)),
         tickPositions,
-        expectedTickPositions: [15000, 16000].map(value => value / finalTarget * 100),
+        expectedTickPositions: [15000, 17500].map(value => value / finalTarget * 100),
         tickStyles,
         fillWidth: Number.parseFloat(fill.style.width),
         expectedFillWidth: Math.min(100, Math.max(0, Number(document.querySelector('#collectiveGoalAmount').textContent.replace(/[^0-9,]/g, '').replace(',', '.')) / finalTarget * 100)),
         blue3d: getComputedStyle(fill).backgroundImage.includes('52, 125, 200') && getComputedStyle(fill).boxShadow.includes('inset'),
         green: card.classList.contains('is-complete') && getComputedStyle(fill).backgroundImage.includes('63, 111, 79')
       };
-    }, { expectedPrevious: milestone.previous, finalTarget: 17500 });
+    }, { expectedPrevious: milestone.previous, finalTarget: 20000 });
     expect(visualState.documentWidth).toBeLessThanOrEqual(visualState.viewportWidth);
     expect(visualState.cardScrollWidth).toBeLessThanOrEqual(visualState.cardWidth);
     expect(visualState.titleVisible && visualState.indexVisible && visualState.percentVisible).toBe(true);
@@ -749,9 +749,9 @@ test('les trois paliers Noël restent compacts, proportionnels et recalculés au
   }
 
   await expect(page.locator('#collectiveGoalRemaining')).toContainText('Félicitations');
-  await expect(page.locator('#collectiveGoalProgress')).toHaveAttribute('aria-valuenow', '17500');
-  await expect(page.locator('#collectiveGoalProgress')).toHaveAttribute('aria-valuemax', '17500');
-  await expect(page.locator('#collectiveGoalAmount')).toContainText('18 000');
+  await expect(page.locator('#collectiveGoalProgress')).toHaveAttribute('aria-valuenow', '20000');
+  await expect(page.locator('#collectiveGoalProgress')).toHaveAttribute('aria-valuemax', '20000');
+  await expect(page.locator('#collectiveGoalAmount')).toContainText('22 000');
   await expect(page.locator('#collectiveGoal')).toHaveClass(/is-complete/);
   await page.reload();
   await expect(page.locator('#collectiveGoalPercent')).toHaveText('0 %');
@@ -804,9 +804,9 @@ test('le nouveau frontend garde les trois paliers avec la réponse legacy de pro
   await page.waitForFunction(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalRequestsInFlight === 0);
   await expect(page.locator('#collectiveGoalAmount')).toContainText('15 000');
   await expect(page.locator('#collectiveGoalIndex')).toHaveText('Objectif 2/3');
-  await expect(page.locator('#collectiveGoalTarget')).toContainText('16 000');
+  await expect(page.locator('#collectiveGoalTarget')).toContainText('17 500');
   await expect(page.locator('#collectiveGoalMilestones')).toContainText('15 000');
-  await expect(page.locator('#collectiveGoalMilestones')).not.toContainText('17 500');
+  await expect(page.locator('#collectiveGoalMilestones')).not.toContainText('20 000');
 });
 
 test('total du jour : zéro valide, données incomplètes et cache de la veille', async ({ page }) => {
@@ -847,11 +847,11 @@ test('un ancien cache de progression reste cohérent hors ligne sans nouvelle re
   await page.goto('./index.html');
   await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
   await expect(page.locator('#collectiveGoalAmount')).toContainText('16 000');
-  await expect(page.locator('#collectiveGoalIndex')).toHaveText('Objectif 3/3');
+  await expect(page.locator('#collectiveGoalIndex')).toHaveText('Objectif 2/3');
   await expect(page.locator('#collectiveGoalTarget')).toContainText('17 500');
-  await expect(page.locator('#collectiveGoalMilestones .collectiveGoalMilestone')).toHaveCount(2);
+  await expect(page.locator('#collectiveGoalMilestones .collectiveGoalMilestone')).toHaveCount(1);
   await expect(page.locator('#collectiveGoalMilestones')).toContainText('15 000');
-  await expect(page.locator('#collectiveGoalMilestones')).toContainText('16 000');
+  await expect(page.locator('#collectiveGoalMilestones')).not.toContainText('17 500');
   expect(await page.evaluate(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalCalls)).toBe(0);
 });
 
@@ -1051,7 +1051,7 @@ test('régression accueil : contexte vendeur en ligne malgré objectif déjà en
   await page.addInitScript(() => {
     localStorage.setItem('__lugdurum_e2e_today', '2026-12-06');
     localStorage.setItem('lugdurum_collective_goal_cache_v1', JSON.stringify({
-      amount: 9065.75, targets: [15000,16000,17500], milestone: 50
+      amount: 9065.75, targets: [15000,17500,20000], milestone: 50
     }));
   });
   const errors = [];

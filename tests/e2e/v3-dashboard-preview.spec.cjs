@@ -56,13 +56,16 @@ async function installMocks(page, role, calls) {
           details: {
             monthly: Array.from({ length: 12 }, (_, index) => ({
               month: index + 1, revenue_cents: index === 11 ? 123450 : 0,
+              cavistes_revenue_cents: 0, wix_revenue_cents: 0,
+              total_revenue_cents: index === 11 ? 123450 : 0,
               ticket_count: index === 11 ? 42 : 0, expenses_cents: index === 11 ? 6789 : 0,
-              fee_count: index === 11 ? 7 : 0
+              fee_count: index === 11 ? 7 : 0, cavistes_order_count: 0, wix_order_count: 0
             })),
             days: [{ journee_id: 'TEST_DAY_DASH', date: '2026-12-06', jour_label: 'J1',
               event_name: 'Marché synthétique', revenue_cents: 123450, ticket_count: 42,
               expenses_cents: 6789, fee_count: 7 }],
-            products: [{ sku_id: 'TEST_SKU_DASH', parfum_nom: 'Vanille test', format_cl: 50, quantite: 4 }]
+            products: [{ sku_id: 'TEST_SKU_DASH', parfum_nom: 'Vanille test', format_cl: 50, quantite: 4 }],
+            wix_available: false, wix_status: 'schema_missing'
           }
         })
       });
@@ -87,7 +90,10 @@ async function installMocks(page, role, calls) {
           year: Number(url.searchParams.get('year')),
           summary: {
             ca_total_ttc: 1234.5, frais_total_ttc: 67.89, tickets: 42, frais_count: 7,
-            product_references: 9, missions_stock_count: 3, stock_prepare: 128.5, journees_cloturees: 5
+            product_references: 9, missions_stock_count: 3, stock_prepare: 128.5, journees_cloturees: 5,
+            ca_par_canal_cents: { MARCHES: 123450, CAVISTES: 0, WIX: 0 },
+            commandes_par_canal: { MARCHES: 42, CAVISTES: 0, WIX: 0 },
+            wix_available: false, wix_status: 'schema_missing'
           }
         })
       });

@@ -2,14 +2,14 @@ import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 import { buildHomeDataResponse_ } from "./home-data.mjs";
 import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
-import { readDashboardSummary, readDashboardDetails } from "./dashboard-summary.mjs";
+import { readDashboardSummary, readDashboardDetails, notCancelledSql } from "./dashboard-summary.mjs";
 import { readWixSalesSummary, readWixSalesOrders, readWixProductDetails } from "./wix-sales.mjs";
 import { readProductStats, readProductStatsDetails } from "./product-stats.mjs";
 import { syncWixOrdersPage } from "./wix-sync.mjs";
 import { receiveWixOrderWebhook } from "./wix-webhook.mjs";
 import { importWixCsvBatch, readWixCsvImportStatus } from "./wix-import.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.47";
+const API_VERSION = "lugdurum-api-v3-dev.48";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -1167,6 +1167,27 @@ async function loadCollectiveGoal(env, goalId) {
   return goal ? { ok: true, goal } : { ok: false, status: 503, error: "goal_config_invalid" };
 }
 
+function collectiveGoalScopeCteSql() {
+  return `WITH configured_goal_days AS (
+      SELECT d.journee_id
+      FROM journees_vente AS d
+      JOIN json_each(?) AS configured ON configured.value = d.journee_id
+    ), goal_types AS (
+      SELECT trim(mission_type) AS mission_type
+      FROM objectifs_collectifs_scope
+      WHERE goal_id = ? AND trim(COALESCE(mission_type, '')) <> ''
+    ), eligible_goal_days AS (
+      SELECT d.journee_id, substr(COALESCE(d.date, ''), 1, 10) AS journee_date
+      FROM journees_vente AS d
+      LEFT JOIN missions_vente AS m ON m.mission_id = d.mission_id
+      WHERE ${notCancelledSql("COALESCE(NULLIF(d.statut, ''), 'validee')")}
+        AND substr(trim(COALESCE(d.date, '')), 1, 10) >= ?
+        AND substr(trim(COALESCE(d.date, '')), 1, 10) <= ?
+        AND (EXISTS (SELECT 1 FROM configured_goal_days AS configured WHERE configured.journee_id = d.journee_id)
+          OR EXISTS (SELECT 1 FROM goal_types WHERE goal_types.mission_type = trim(COALESCE(m.type_evenement, ''))))
+    )`;
+}
+
 function goalPeriod() {
   return { revenueCents: 0, cardCents: 0, cashCents: 0, otherCents: 0,
     bottles: { "50": 0, "20": 0 }, products: [] };
@@ -1222,16 +1243,21 @@ async function readCollectiveGoal(url, env) {
     const { goal } = loaded;
     const today = currentParisDate();
     const total = `COALESCE(NULLIF(t.total_encaisse_ttc, ''), NULLIF(t.total_catalogue_ttc, ''), '0')`;
-    const rows = await env.DB.prepare(`SELECT COALESCE(t.user_id, '') AS user_id,
+    const [rows, eligibleDays] = await Promise.all([
+      env.DB.prepare(`${collectiveGoalScopeCteSql()}
+        SELECT COALESCE(t.user_id, '') AS user_id,
         COUNT(*) AS tickets,
         COALESCE(SUM(${centsSql(total)}), 0) AS total_cents,
-        COALESCE(SUM(CASE WHEN substr(COALESCE(d.date, ''), 1, 10) = ? THEN ${centsSql(total)} ELSE 0 END), 0) AS daily_cents
+        COALESCE(SUM(CASE WHEN d.journee_date = ? THEN ${centsSql(total)} ELSE 0 END), 0) AS daily_cents
       FROM transactions AS t
-      JOIN json_each(?) AS goal_day ON goal_day.value = t.journee_id
-      LEFT JOIN journees_vente AS d ON d.journee_id = t.journee_id
+      JOIN eligible_goal_days AS d ON d.journee_id = t.journee_id
       WHERE ${collectiveGoalTransactionFilterSql("t")}
       GROUP BY COALESCE(t.user_id, '')`)
-      .bind(today, JSON.stringify(goal.journeeIds)).all();
+        .bind(JSON.stringify(goal.journeeIds), goal.id, goal.starts_on, goal.ends_on, today).all(),
+      env.DB.prepare(`${collectiveGoalScopeCteSql()}
+        SELECT COUNT(*) AS eligible_day_count FROM eligible_goal_days`)
+        .bind(JSON.stringify(goal.journeeIds), goal.id, goal.starts_on, goal.ends_on).first()
+    ]);
     const contributions = Object.fromEntries(goal.sellerIds.map((id) => [id, 0]));
     const dailyContributions = Object.fromEntries(goal.sellerIds.map((id) => [id, 0]));
     let amountCents = 0;
@@ -1264,7 +1290,7 @@ async function readCollectiveGoal(url, env) {
       amount, contributions, daily_contributions: dailyContributions, daily_date: today,
       percent: targetCents ? Math.floor(amountCents / targetCents * 100) : 0,
       remaining: Math.max(0, targetCents - amountCents) / 100,
-      eligible_day_count: goal.journeeIds.length, transaction_count: ticketCount,
+      eligible_day_count: Number(eligibleDays?.eligible_day_count) || 0, transaction_count: ticketCount,
       updated_at: new Date().toISOString() });
   } catch {
     return json({ ok: false, error: "goal_data_unavailable" }, 503);
@@ -1284,15 +1310,15 @@ async function readCollectiveGoalSellerDetails(url, env) {
     const { goal } = loaded;
     if (!goal.sellerIds.includes(sellerId)) return json({ ok: false, error: "seller_not_available" }, 400);
     const [rows, catalogueRows] = await Promise.all([
-      env.DB.prepare(`SELECT t.user_id, t.journee_id, t.mode_paiement, t.paiement_statut,
+      env.DB.prepare(`${collectiveGoalScopeCteSql()}
+        SELECT t.user_id, t.journee_id, t.mode_paiement, t.paiement_statut,
           t.statut, t.total_encaisse_ttc, t.total_catalogue_ttc,
           t.montant_esp, t.montant_cb, t.montant_chq, t.detail_ticket,
-          substr(COALESCE(d.date, ''), 1, 10) AS journee_date
+          d.journee_date
         FROM transactions AS t
-        JOIN json_each(?) AS goal_day ON goal_day.value = t.journee_id
-        LEFT JOIN journees_vente AS d ON d.journee_id = t.journee_id
+        JOIN eligible_goal_days AS d ON d.journee_id = t.journee_id
         WHERE t.user_id = ? AND ${collectiveGoalTransactionFilterSql("t")}`)
-        .bind(JSON.stringify(goal.journeeIds), sellerId).all(),
+        .bind(JSON.stringify(goal.journeeIds), goal.id, goal.starts_on, goal.ends_on, sellerId).all(),
       readEntityRows(env, "catalogue", "", [], 1000)
     ]);
     const catalogueByCode = new Map(catalogueRows.map((item) => [String(item.parfum_code || "").trim(), item]));

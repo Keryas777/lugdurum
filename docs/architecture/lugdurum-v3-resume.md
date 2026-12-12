@@ -1,11 +1,11 @@
 # Reprise autonome Lugdurum V3
 
-Dernière mise à jour : 12 décembre 2026, après publication des statistiques produits. Document de passation PR #78; vérifier la tête GitHub avant chaque mutation.
+Dernière mise à jour : 12 décembre 2026, migration 0009 en D1 développement et objectifs collectifs. Document de passation PR #78; vérifier la tête GitHub avant chaque mutation.
 
 ## Références courantes
 
-- Dépôt `Keryas777/lugdurum`, branche `work/lugdurum-v3-indexeddb-d1`; HEAD PR #78 `73bb42203768c948ca4b902de796e76f25f08c9b`. PR ouverte, en brouillon et non fusionnée. `main` reste `3f709e90364d0aecfe749c4cf1fae5436679485b`; aucun commit V2 nouveau n’est apparu depuis le checkpoint.
-- Worker isolé `lugdurum-api-v3-dev` .46; D1 `lugdurum-v3-dev` schéma réellement appliqué `0008`; migration additive `0009` non appliquée.
+- Dépôt `Keryas777/lugdurum`, branche `work/lugdurum-v3-indexeddb-d1`; HEAD avant ce lot `169fa72239b41f5a2a87243dca9fbda94fdd3cec`. PR ouverte, en brouillon et non fusionnée. `main` reste `3f709e90364d0aecfe749c4cf1fae5436679485b`.
+- Migration `0009` appliquée uniquement à `lugdurum-v3-dev` (`9d65d0be-1e1b-440a-8c37-fa927956800a`), après les tests SQLite. D1 indique maintenant `0009` et les seuils Noël `[15000,17500,20000]`; une transaction préexistante est restée inchangée. Worker `.48` publié; health/CORS live reste à confirmer par GitHub Actions.
 - Pages preview `b218192b-4712-4a4f-b3ac-33209d046c3e`, https://b218192b.lugdurum-v3-preprod.pages.dev; alias https://v3-preprod.lugdurum-v3-preprod.pages.dev; branche Pages preview `v3-preprod`, branche de production inchangée `main`.
 - Le 13ᵉ module Statistiques produits est publié dans le paquet V3 privé. Pas de login métier live ni de lecture/écriture des agrégats D1 distante validés. Navigation interne cloud encore bloquée par sa politique.
 - Aucun changement de production, Sheets, Apps Script, Wix, paiements ou PWA installée. Budget strict : `0 €`; aucune bascule sans autorisation explicite.
@@ -13,10 +13,11 @@ Dernière mise à jour : 12 décembre 2026, après publication des statistiques 
 ## Validations acquises et limites
 
 - Workflow Pages `48986302753` : build assaini, Wrangler `4.172.1`, déploiement preview success, 67 chemins vérifiés sur trois origines (201 challenges Access).
-- Worker .46 : workflow fondations `48985993227` vert après publication du code; health `development`, D1 `0008` prête, CORS quatre origines autorisées/trois refusées. Aucune donnée métier n’a été lue ni écrite en live.
-- Statistiques produits : tests SQLite synthétiques `4/4`; navigateur CI `48985042317` réussi sur WebKit mobile, Chromium mobile et desktop. Suite Node complète `510/510`; tests du paquet Pages `3/3`.
+- Worker .48 : déploiement `557e08fc-f07f-4ac0-8cad-5cbc7fe2c458`, version `9c2487a7-e4fa-47bd-850a-584acf38ae94`; upload content-only, bindings préexistants conservés. Le prochain workflow fondations doit prouver health/CORS contre D1 `0009`.
+- Résultats annuels Wix : SQL par canal et par mois; commandes professionnelles payées, net Wix EUR après remboursement. Les pannes et l’absence de schéma Wix sont isolées, et Wix ne crée aucune journée/mission terrain. Tests Worker synthétiques inclus dans la suite Node `512/512`; paquet Pages `3/3`. Run navigateur `48989115437` avait trois échecs dus à un ancien fixture; le fixture est corrigé, nouveau CI en attente. Pages n’a pas encore reçu cette révision.
+- Statistiques produits : tests SQLite synthétiques `4/4`; navigateur CI `48985042317` réussi sur WebKit mobile, Chromium mobile et desktop.
 - Session Access OTP et accueil avec 12 modules avaient été vérifiés sur l’ancienne publication. Le nouveau déploiement a 13 modules dans le paquet, mais sa navigation live n’est pas déclarée validée : la politique URL du navigateur a bloqué le clic interne, et aucun workaround n’a été tenté.
-- D1 est toujours en `0008`. 0009 non appliquée. Aucun import, webhook, paiement, appel Wix réel, synchronisation métier distante ou ouverture de gate.
+- Aucun import, webhook, paiement, appel Wix réel, synchronisation métier distante ou ouverture de gate. Aucune vente ni aucun mouvement D1 modifié; la migration ajoute le schéma Wix et le périmètre d’objectif. Le préflight n’a lu que les versions de schéma, les seuils configurés et le nombre de transactions.
 
 ## Cloudflare Access et secret de déploiement
 
@@ -32,12 +33,12 @@ Le Worker de développement .46 est publié séparément; le run fondations `489
 
 ## Prochaine réalisation
 
-1. Intégrer Wix au dashboard annuel V3 via des agrégats SQL D1, garder les filtres multi-canaux et isoler les pannes Wix; tester avec fixtures synthétiques.
-2. Finaliser les objectifs collectifs, les journées tardives/annulées et la barre d’objectif d’accueil.
-3. Terminer l’import CSV/API/webhook Wix idempotent et reprenable, sans secrets ni appels réels.
-4. Achever les essais synthétiques autorisés d’auth applicative, IndexedDB/file, synchronisation Worker/D1, idempotence, conflits, reprise, migration/réconciliation, rollback et sauvegardes.
-5. Mesurer les benchmarks V2/V3 et documenter quotas gratuits, bascule et retour arrière.
-6. Mettre à jour la matrice V2→V3. Garder PR #78 en brouillon; ne jamais fusionner/basculer la production sans autorisation explicite.
+1. Confirmer le CI navigateur des agrégats annuels et le rerun santé/CORS Worker .47.
+2. Après CI vert, publier ce lot sur l’aperçu privé par le marqueur de déploiement et enregistrer le nouveau déploiement.
+3. Finaliser les objectifs collectifs, journées tardives/annulées et barre d’accueil.
+4. Terminer l’import CSV/API/webhook Wix idempotent et reprenable, sans secrets ni appels réels.
+5. Achever les essais synthétiques autorisés d’auth applicative, IndexedDB/file, synchronisation Worker/D1, idempotence, conflits, reprise, migration/réconciliation, rollback et sauvegardes.
+6. Mesurer les benchmarks V2/V3 et documenter quotas gratuits, bascule et retour arrière. Garder PR #78 en brouillon; ne jamais fusionner/basculer la production sans autorisation explicite.
 
 ## Interdictions permanentes
 

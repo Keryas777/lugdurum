@@ -8,7 +8,7 @@ var COLLECTIVE_GOALS_CONFIG_ = {
     title: "Objectif Noël 2026",
     starts_on: "2026-11-28",
     ends_on: "2026-12-13",
-    targets: [15000, 16000, 17500],
+    targets: [15000, 17500, 20000],
     journee_ids: [
   "J_NOEL_2026_20261128_CHARLY",
   "J_NOEL_2026_20261128_COLOMBIER_SAUGNIEU",
