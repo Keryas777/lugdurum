@@ -96,9 +96,21 @@ test('mesure les caches synthétiques localStorage V2 et IndexedDB V3', async ({
     localStorage.removeItem(storageKey);
     await new Promise((resolve, reject) => {
       const request = indexedDB.deleteDatabase(databaseName);
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error || new Error('Nettoyage IndexedDB benchmark impossible.'));
-      request.onblocked = () => reject(new Error('Suppression IndexedDB benchmark bloquée.'));
+      const timeout = setTimeout(() => {
+        reject(new Error('Nettoyage IndexedDB benchmark toujours bloqué après 5 secondes.'));
+      }, 5000);
+      request.onerror = () => {
+        clearTimeout(timeout);
+        reject(request.error || new Error('Nettoyage IndexedDB benchmark impossible.'));
+      };
+      request.onsuccess = () => {
+        clearTimeout(timeout);
+        resolve();
+      };
+      // `blocked` is informational: close() may still be draining the last
+      // IndexedDB transaction. Wait for success, with a bound, instead of
+      // turning that transient event into a flaky test failure.
+      request.onblocked = () => {};
     });
     return report;
   }, { projectName: testInfo.project.name, rowCount: ROW_COUNT, rounds: ROUNDS });
