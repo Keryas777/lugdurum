@@ -20,27 +20,27 @@ Le vérificateur teste la racine et chaque ressource statique sur chaque URL de 
 
 ## Déploiement courant — 12 décembre 2026
 
-Le run GitHub Actions 48919034738 a terminé avec succès sur bf8faf916aba8b0292601feb784d79d185ab3277. La lecture Cloudflare indépendante confirme le projet lugdurum-v3-preprod, l’environnement preview, le commit source et l’étape de déploiement success pour l’identifiant f626961b-0529-453e-8dc3-c56f8567725d.
+Le workflow GitHub Actions `48986302753` a publié le paquet assaini pour le commit `73bb42203768c948ca4b902de796e76f25f08c9b`. L’API Cloudflare confirme l’environnement `preview`, le statut `success`, la branche Pages `v3-preprod` et l’identifiant `b218192b-4712-4a4f-b3ac-33209d046c3e`.
 
-- URL par commit : https://f626961b.lugdurum-v3-preprod.pages.dev
+- URL directe : https://b218192b.lugdurum-v3-preprod.pages.dev
 - Alias preview : https://v3-preprod.lugdurum-v3-preprod.pages.dev
-- Branche de production configurée : main, inchangée
-- Protection anonyme : 48 chemins sur les trois origines, soit 144 réponses challengées. Les 48 chemins comprennent la racine et 47 fichiers statiques.
-- Session OTP : identité autorisée lugdurum@gmail.com confirmée; l’accueil avec douze modules, dont Ventes du site, s’affiche sur l’alias et l’URL par commit.
+- Branche de production configurée : `main`, inchangée
+- Paquet : 67 fichiers source reproductibles et assainis; le module Statistiques produits est le 13ᵉ module du hub.
+- Challenge Access : 67 chemins sur les trois origines, soit 201 requêtes anonymes challengées. Wrangler était épinglé à `4.172.1`; le jeton restait limité à cette étape.
 
-La navigation depuis l’accueil vers un lien interne de module a été bloquée par la politique d’URL du navigateur cloud. Aucun contournement n’a été tenté et aucun module n’est déclaré validé en live. Les tests navigateur synthétiques du paquet Wix/PWA restent verts sur WebKit iPhone, Chromium Android et desktop; ils ne prouvent ni login métier ni lecture de données live.
+La page et ses ressources sont protégées. La dernière navigation authentifiée vers un lien interne reste bloquée par la politique d’URL du navigateur cloud; il n’y a pas eu de contournement. Les E2E synthétiques du nouveau module sont verts sur WebKit mobile, Chromium mobile et desktop. Ils ne prouvent pas le login métier ni la lecture live des statistiques D1.
 
-## Prochain jalon non publié — statistiques produits
+## Worker développement et vérifications API/CORS
 
-La branche de travail contient désormais le module Statistiques produits et ses lectures D1 communes marchés/cavistes/Wix, avec détail paginé par jour, évènement et canal. Le module reprend les cartes visuelles V2 et les filtres canal/format/année/période/recherche. Tests Worker SQLite synthétiques : 4/4; les scénarios Playwright sont ajoutés mais doivent être vérifiés au CI car les navigateurs n’existent pas dans l’exécuteur local.
+Le Worker `lugdurum-api-v3-dev` a été remplacé par le code .46 via l’endpoint de contenu du seul Worker de développement. Les bindings existants et le secret serveur n’ont pas été modifiés; l’endpoint health live n’expose aucune donnée métier.
 
-Ce jalon n’est pas encore servi par Pages : l’aperçu courant garde les douze modules du commit publié. Les nouvelles routes ne sont pas présentes sur le Worker .45. Après validation CI et alignement du dépôt, déployer d’abord le Worker de développement sans changer D1 ni ouvrir les gates, puis publier le paquet Pages privé par le marqueur dédié. La migration 0009 ne doit pas être couplée à ce déploiement; les tables Wix sont détectées optionnellement pour que les statistiques marchés/cavistes fonctionnent en schéma 0008. Vérifier les réponses agrégées en lecture seule sur D1 dev. Production, V2, Wix et Google Sheets restent hors périmètre.
+Le run de fondation `48985993227`, relancé après le déploiement Worker, confirme HTTP 200, environnement `development`, API .46, D1 réellement appliquée `0008` et base prête. Le CORS accepte quatre origines prévues — URL b218192b, alias, domaine racine et sous-domaine conforme — et rejette trois origines interdites sans ACAO. Le premier passage de ce run a vu `.45` car il s’est achevé avant l’upload .46; le rerun post-déploiement est vert.
 
-## Vérifications API/CORS
+Les endpoints produit sont présents en préproduction, mais aucune requête métier agrégée n’a été faite sur D1 distante. Les tests SQLite synthétiques vérifient les tables absentes, les canaux, les coffrets, les filtres, la pagination et les erreurs Wix finies. D1 reste en `0008`; la migration `0009` n’a pas été appliquée et aucun gate d’écriture n’a été ouvert.
 
-La fondation 48920182429 sur le commit 1f82d0badf1747c54d8fe1ac3d0ccda60ec66e59 a confirmé le health Worker HTTP 200, environment development, API .45, schéma D1 réellement appliqué 0008 et database ready. Le CORS live accepte quatre origines légitimes — URL f626961b, alias preview, domaine racine et sous-domaine synthétique conforme — et rejette trois origines mal formées/interdites sans ACAO. Build/scan, génération de schéma, vérifications de syntaxe et suite Node du workflow ont également réussi. Le checkpoint documentaire courant ne modifie pas ce code/workflow; son run CI reste à vérifier séparément.
+## Prochain jalon non publié — résultats annuels Wix
 
-La session Cloudflare Access ne constitue pas une authentification applicative Lugdurum. Le login métier, API authentifiée, service worker live, IndexedDB et parcours métier synthétiques dans le paquet sont des contrôles distincts. Aucun POST métier ni gate d’écriture ne doit être ouvert pour cette vérification.
+Le dashboard annuel V3 doit encore intégrer les agrégats Wix du canal `internet`, conserver les filtres multi-canaux V2 et isoler une indisponibilité Wix des résultats marchés/cavistes. La prochaine étape est l’implémentation et les tests SQL synthétiques, sans historique complet ni requête Wix réelle. La publication privée suivante dépendra de CI vert et ne modifiera que la branche preview `v3-preprod`.
 
 ## Historique du premier upload
 
