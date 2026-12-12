@@ -75,6 +75,15 @@ connexions suivantes; un JWT déjà délivré reste valable jusqu'à son expirat
 | `GET /api/v3/admin/wix/import-status?import_id=…` | Administrateur authentifié | État borné des reçus d’import CSV, sans lignes client. |
 | `POST /api/v3/integrations/wix/webhook` | Webhook signé; `ENVIRONMENT=development`, `WIX_WEBHOOK_ENABLED=true` et clé publique/instance configurées | Vérifie JWT RS256 et stocke uniquement les métadonnées nécessaires au rejeu et l’empreinte du jeton; le contenu du webhook n’est pas conservé. Gate fermé par défaut. |
 | `POST /api/v3/admin/wix/webhook-process` | Administrateur authentifié; `ENVIRONMENT=development`, `WIX_WEBHOOK_PROCESS_ENABLED=true` et secrets Wix configurés | Réclame jusqu’à 25 éléments échus de l’inbox, récupère l’état courant de la commande, puis marque l’évènement traité. Les erreurs sont réduites à des codes sûrs; les reprises ont un délai exponentiel et un bail expirant. Le rejeu réutilise l’upsert canonique; gate fermé par défaut, sans Cron configuré. |
+| `GET /api/v3/admin/wix/sync-status` | Administrateur authentifié; `ENVIRONMENT=development` | Diagnostic en lecture seule : horodatages/volumes de sync, compteurs d’inbox par état, résumé du dernier import, nombres de commandes/lignes à rapprocher, état des gates. Aucun curseur Wix, ID/empreinte, ligne de commande, nom de fichier ou champ client n’est renvoyé. |
+
+### Diagnostic Wix en lecture seule — Worker `.50`
+
+`GET /api/v3/admin/wix/sync-status` est une lecture admin du Worker de développement, indépendante des routes qui lancent la récupération, l’import ou le traitement d’une inbox. Elle ne prend aucun paramètre et n’écrit pas en D1. Sur un schéma antérieur à `0009`, elle renvoie `schema_ready=false` et des sous-objets nuls; une erreur de lecture produit un `503` fini. Les quatre gates sont des booléens calculés depuis l’environnement, jamais des valeurs de secret.
+
+La réponse peut inclure `last_success_at`, `last_attempt_at`, `updated_since`, `cursor_present` (booléen sans curseur), code d’erreur réduit, nombres de pages/commandes, compteurs webhook, prochaine échéance agrégée, résumé agrégé du dernier lot CSV et compteurs de commandes/lignes `review`. Elle exclut les IDs Wix, identifiants d’évènement, curseurs opaques, fingerprints, fichiers, commandes, lignes et PII. La page « Ventes site » lance cette lecture séparément; son échec ne bloque pas le résumé ni l’historique paginé.
+
+Le Worker de développement `.50` a été publié par remplacement de contenu le 12 décembre 2026, déploiement `02204526-fe71-4125-85e6-acbeba14895d`, version `3ed55b68-ca6d-4ce4-953e-e8e4f840e528`. Les bindings sont restés `AUTH_SECRET`, `CORS_ORIGINS`, `DB` et `ENVIRONMENT`; les secrets Wix et gates restent absents/fermés. La preuve health/CORS de ce candidat attend son workflow post-push. Tests locaux synthétiques : suite Node **520/520**, paquet Pages **3/3**; aucun login métier, import, webhook, appel Wix ou écriture métier distante n’est acquis.
 
 ### Préproduction vérifiée — 8 décembre 2026
 

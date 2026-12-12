@@ -3847,6 +3847,9 @@
     getWixProductDetails(params = {}, options = {}) {
       return requestV3ReadData("/api/v3/wix-sales/product-details", "getWixProductDetails", params, options);
     },
+    getWixSyncDiagnostics(options = {}) {
+      return requestV3ReadData("/api/v3/admin/wix/sync-status", "getWixSyncDiagnostics", {}, options);
+    },
     getVenteRapideData,
 
     getRecettesData,

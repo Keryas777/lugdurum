@@ -38,3 +38,11 @@
 .v3WebsiteSalesProductDetail small { grid-column: 1 / -1; color: #625b50; }
 @media (min-width: 560px) { .v3WebsiteSalesStats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (min-width: 680px) { .v3WebsiteSalesOverlay { place-items: center; } .v3WebsiteSalesDialog { border-radius: 18px; } }
+
+.v3WixDiagnostics { display: grid; gap: 12px; }
+.v3WixDiagnosticsGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.v3WixDiagnosticsGrid article { min-width: 0; border: 1px solid #dfd2bd; border-radius: 12px; padding: 12px; background: #fffaf1; }
+.v3WixDiagnosticsGrid article span { display: block; color: #625b50; font-size: .78rem; font-weight: 750; }
+.v3WixDiagnosticsGrid article strong { display: block; margin-top: 5px; overflow-wrap: anywhere; }
+.v3WixDiagnosticsGrid article.isWarning strong { color: #9c4b31; }
+@media (min-width: 680px) { .v3WixDiagnosticsGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

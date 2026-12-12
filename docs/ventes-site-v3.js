@@ -2,7 +2,7 @@
   'use strict';
 
   const q = (selector) => document.querySelector(selector);
-  const state = { year: 'ALL', offset: 0, limit: 50, more: false, busy: false, loading: false };
+  const state = { year: 'ALL', offset: 0, limit: 50, more: false, busy: false, loading: false, diagnosticsBusy: false };
   const currency = (cents) => new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' })
     .format((Number(cents) || 0) / 100);
   const clean = (value) => String(value == null ? '' : value).trim();
@@ -22,6 +22,53 @@
     revenue: q('#v3WebsiteSalesRevenue'), orders: q('#v3WebsiteSalesOrderCount'),
     items: q('#v3WebsiteSalesItems'), unmapped: q('#v3WebsiteSalesUnmapped'),
     shipping: q('#v3WebsiteSalesShipping'), boxtal: q('#v3WebsiteSalesBoxtal')
+  };
+
+
+  const formatTimestamp = (value) => {
+    const date = new Date(String(value || ''));
+    return Number.isFinite(date.getTime())
+      ? new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' }).format(date)
+      : 'jamais';
+  };
+
+  const renderDiagnostics = (result) => {
+    const sync = result.sync;
+    const inbox = result.webhook_inbox || {};
+    const imports = result.imports;
+    q('#v3WixSyncState').textContent = sync
+      ? `${formatTimestamp(sync.last_success_at)} · ${Number(sync.orders_seen) || 0} commande(s), ${Number(sync.pages_completed) || 0} page(s)${sync.last_error_code ? ` · erreur ${clean(sync.last_error_code)}` : ''}`
+      : 'Aucune récupération lancée';
+    q('#v3WixWebhookState').textContent = result.schema_ready
+      ? `${Number(inbox.pending) || 0} en attente · ${Number(inbox.processing) || 0} en cours · ${Number(inbox.retry) || 0} à reprendre · ${Number(inbox.rejected) || 0} rejeté(s)`
+      : 'Schéma Wix indisponible';
+    q('#v3WixImportState').textContent = imports
+      ? `${clean(imports.state)} · ${Number(imports.received_batches) || 0}/${Number(imports.batch_count) || 0} lot(s) · ${Number(imports.source_row_count) || 0} ligne(s)`
+      : 'Aucun import commencé';
+    const gates = result.gates || {};
+    const open = Object.entries({ sync: 'récupération API', csv_import: 'import CSV', webhook: 'réception webhook', webhook_process: 'traitement webhook' })
+      .filter(([key]) => gates[key] === true).map(([, label]) => label);
+    q('#v3WixGateState').textContent = `D1 ${result.schema_ready ? '0009 prête' : 'à préparer'} · ${Number(result.orders?.order_count) || 0} commande(s) · ${Number(result.orders?.lines_to_review) || 0} ligne(s) à rapprocher · ${open.length ? `gates ouverts : ${open.join(', ')}` : 'tous les gates restent fermés'}`;
+    q('#v3WixDiagnosticsStatus').textContent = 'Diagnostic actualisé. Aucune commande ni donnée client n’est incluse dans cette réponse.';
+    q('#v3WixDiagnosticsStatus').classList.remove('isError');
+  };
+
+  const loadDiagnostics = async () => {
+    if (state.diagnosticsBusy) return;
+    state.diagnosticsBusy = true;
+    const button = q('#v3WixDiagnosticsRefresh');
+    button.disabled = true;
+    q('#v3WixDiagnosticsStatus').textContent = 'Lecture du diagnostic…';
+    try {
+      const result = await window.LugdurumAPI.getWixSyncDiagnostics();
+      renderDiagnostics(result);
+    } catch (error) {
+      q('#v3WixDiagnosticsStatus').textContent = `Diagnostic indisponible : ${String(error?.message || error)}`;
+      q('#v3WixDiagnosticsStatus').classList.add('isError');
+    } finally {
+      state.diagnosticsBusy = false;
+      button.disabled = false;
+    }
   };
 
   const buildAddress = (customer = {}) => [
@@ -215,11 +262,13 @@
     q('#v3WebsiteSalesApp').hidden = !admin;
     q('#v3WebsiteSalesDenied').hidden = !user || admin;
     q('#v3WebsiteSalesUnavailable').hidden = true;
-    if (admin) load().catch((error) => {
+    if (admin) {
+      loadDiagnostics();
+      load().catch((error) => {
       q('#v3WebsiteSalesOrders').textContent = 'Lecture impossible. La page ne bascule pas sur les données V2.';
       setStatus('Lecture Wix indisponible : ' + String(error?.message || error), true);
-    });
-    else {
+      });
+    } else {
       q('#v3WebsiteSalesOrders').textContent = 'Connexion administrateur requise.';
       if (session?.offline) setStatus('Le cache hors ligne ne contient pas les coordonnées de commandes Wix.', true);
     }
@@ -233,6 +282,7 @@
     }
     q('#v3WebsiteSalesApp').hidden = true;
     q('#v3WebsiteSalesDeniedLogout').addEventListener('click', () => window.LugdurumV3Auth?.logout?.());
+    q('#v3WixDiagnosticsRefresh').addEventListener('click', loadDiagnostics);
     q('#v3WebsiteSalesProducts').addEventListener('click', (event) => {
       const button = event.target.closest('button[data-sku]');
       if (button) openProductDetails(button.dataset.sku);

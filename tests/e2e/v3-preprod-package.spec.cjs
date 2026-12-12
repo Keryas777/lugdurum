@@ -70,7 +70,13 @@ test("l'historique Wix est interrogé par API, filtré par année et paginé sur
           summary: { quantite: 1, ca_cents: 12500, commandes: 1 },
           rows: [{ numero_commande: 'SYNTH-1', wix_order_id: 'SYNTH_WIX_1', date_commande: '2026-12-01T10:00:00Z',
             statut_paiement: 'PAID', quantite: 1, montant_ligne_cents: 12500 }] };
-      }
+      },
+      getWixSyncDiagnostics: async () => ({ ok: true, environment: 'development', schema_ready: true,
+        gates: { sync: false, csv_import: false, webhook: false, webhook_process: false },
+        sync: { last_success_at: '2026-12-12T10:00:00Z', orders_seen: 41, pages_completed: 3, last_error_code: '' },
+        webhook_inbox: { pending: 2, processing: 0, retry: 1, rejected: 0 },
+        imports: { state: 'pending', received_batches: 1, batch_count: 2, source_row_count: 12 },
+        orders: { order_count: 0, lines_to_review: 0 } })
     };`
   }));
   await page.goto("/ventes-site-v3.html?backend=v3");
@@ -78,6 +84,11 @@ test("l'historique Wix est interrogé par API, filtré par année et paginé sur
   await expect(page.locator("#v3WebsiteSalesApp")).toBeVisible();
   await expect(page.locator("#v3WebsiteSalesRevenue")).toHaveText("125,00 €");
   await expect(page.locator("#v3WebsiteSalesUnmapped")).toHaveText("1");
+  await expect(page.locator("#v3WixDiagnosticsStatus")).toContainText("Diagnostic actualisé");
+  await expect(page.locator("#v3WixSyncState")).toContainText("41 commande(s)");
+  await expect(page.locator("#v3WixWebhookState")).toContainText("2 en attente");
+  await expect(page.locator("#v3WixImportState")).toContainText("1/2 lot(s)");
+  await expect(page.locator("#v3WixGateState")).toContainText("tous les gates restent fermés");
   await expect(page.getByText("SYNTH-1")).toBeVisible();
   const order = page.locator(".v3WebsiteSalesOrder");
   await expect(order).toContainText("Référence à rapprocher");

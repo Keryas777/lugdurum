@@ -759,3 +759,23 @@ test('V3 frais facade does not fall back to Apps Script after Worker errors', as
   });
   assert.equal(requests, 1);
 });
+
+
+test('la façade V3 lit le diagnostic Wix avec la session admin et sans repli V2', async () => {
+  let request;
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    fetchImpl: async (url, options) => {
+      request = { url: new URL(url), options };
+      return new Response(JSON.stringify({ ok: true, schema_ready: true }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
+  });
+  const result = await api.getWixSyncDiagnostics();
+  assert.equal(result.schema_ready, true);
+  assert.equal(request.url.pathname, '/api/v3/admin/wix/sync-status');
+  assert.equal(request.options.method, 'GET');
+  assert.equal(request.options.credentials, 'omit');
+  assert.equal(request.options.headers.Authorization, 'Bearer synthetic-access-token');
+});

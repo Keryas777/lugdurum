@@ -18,11 +18,11 @@ Le workflow construit et scanne le paquet sans secret, installe Wrangler épingl
 
 Le vérificateur teste la racine et chaque ressource statique sur chaque URL de déploiement, l’alias preview et l’origine Pages principale. Il limite les hôtes aux origines HTTPS du projet, ne suit pas les redirections et échoue si une ressource n’est pas protégée.
 
-## Déploiement courant — 12 décembre 2026
+## Dernier déploiement confirmé — 12 décembre 2026
 
-Le workflow GitHub Actions `48986302753` a publié le paquet assaini pour le commit `73bb42203768c948ca4b902de796e76f25f08c9b`. La liste Cloudflare relue le 12 décembre place le déploiement `b218192b-4712-4a4f-b3ac-33209d046c3e` en tête, avec environnement `preview` et statut `success`. Le déploiement `f626961b-0529-453e-8dc3-c56f8567725d` du checkpoint est antérieur; la branche Pages de production reste `main`.
+Le workflow GitHub Actions `49000518787` a publié le paquet assaini pour le commit `41bebeffdc1240db039a87d496453288b4e9fe2a`. Le déploiement `7097ec10-8c37-45f6-af47-b3cceb933565` a réussi sur l’environnement `preview`; la branche Pages de production reste `main`. Le lot Wix diagnostics `.50`, en cours de validation sur PR, n’est pas encore inclus dans ce déploiement.
 
-- URL directe : https://b218192b.lugdurum-v3-preprod.pages.dev
+- URL directe : https://7097ec10.lugdurum-v3-preprod.pages.dev
 - Alias preview : https://v3-preprod.lugdurum-v3-preprod.pages.dev
 - Branche de production configurée : `main`, inchangée
 - Paquet : 67 fichiers source reproductibles et assainis; le module Statistiques produits est le 13ᵉ module du hub.
@@ -32,11 +32,11 @@ La page et ses ressources sont protégées. La dernière navigation authentifié
 
 ## Worker développement et vérifications API/CORS
 
-Le Worker `lugdurum-api-v3-dev` a été remplacé par le code `.48` via l’endpoint de contenu du seul Worker de développement. Déploiement `557e08fc-f07f-4ac0-8cad-5cbc7fe2c458`, version `9c2487a7-e4fa-47bd-850a-584acf38ae94`. L’upload a remplacé uniquement le contenu; les bindings `AUTH_SECRET`, `CORS_ORIGINS`, `DB` et `ENVIRONMENT` sont restés présents. Le workflow fondations `48995543905` confirme maintenant la santé de `.48`, D1 `0009` et CORS. Aucun secret n’a été lu ni réaffiché.
+Le Worker `lugdurum-api-v3-dev` est au code `.50`, publié uniquement par remplacement de contenu en développement. Déploiement `02204526-fe71-4125-85e6-acbeba14895d`, version `3ed55b68-ca6d-4ce4-953e-e8e4f840e528`. Les bindings `AUTH_SECRET`, `CORS_ORIGINS`, `DB` et `ENVIRONMENT` sont restés présents; aucun secret Wix ni gate supplémentaire n’a été ajouté. Le contrôle CI health/CORS `.50` attend le push du lot.
 
-La migration additive `0009` a été appliquée à la D1 de développement `lugdurum-v3-dev` après réussite des tests SQLite. Le workflow fondations `48995543905` valide l’API `.48`, le schéma `0009`, le CORS de l’alias preview, du domaine racine, de l’URL `b218192b` et d’un sous-domaine conforme, plus trois origines interdites. Aucun gate d’écriture n’a été ouvert.
+La migration additive `0009` est appliquée à la D1 de développement `lugdurum-v3-dev` après réussite des tests SQLite. Le workflow fondations précédent `48995543905` a validé le schéma et CORS pour `.48`; le nouveau workflow doit revalider `.50` et les origines preview. Aucun gate d’écriture n’a été ouvert.
 
-Les résultats annuels Wix et les statistiques produits utilisent des agrégats SQL et isolent les erreurs Wix. La barre d’objectif collective est présente sur l’accueil V3; les seuils `[15000,17500,20000]`, le périmètre des journées tardives/annulées et les contributions sont testés côté Worker. Le navigateur `48994658852` a révélé une assertion de cache E2E restée sur `v1` (l’application utilise `v2`); la clé est corrigée et la suite doit repasser avant le prochain Pages preview. Le déploiement courant reste `b218192b`.
+Les résultats annuels Wix et les statistiques produits utilisent des agrégats SQL et isolent les erreurs Wix. La barre d’objectif collective est présente sur l’accueil V3; les seuils `[15000,17500,20000]`, le périmètre des journées tardives/annulées et les contributions sont testés côté Worker. Le nouveau lot ajoute le diagnostic de synchronisation Wix et attend ses workflows fondations/navigateur avant le prochain Pages preview.
 
 ## Historique du premier upload
 
