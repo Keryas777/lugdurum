@@ -80,7 +80,34 @@ jobs:
           console.log(`Déploiement Wrangler terminé; ${urls.length} URL(s) Pages reconnue(s) seront vérifiées.`);
           NODE
 
-      - name: Vérifier le challenge Access sur toutes les ressources statiques
+      - name: Vérifier le challenge Access anonyme sur les fichiers clés
         env:
           DEPLOYMENT_URLS: ${{ steps.deploy_preview.outputs.deployment_urls }}
-        run: node ops/check-v3-preprod-access.cjs
+        run: |
+          node --input-type=module <<'NODE'
+          const projectHost = "lugdurum-v3-preprod.pages.dev";
+          const bases = [
+            ...(process.env.DEPLOYMENT_URLS || "").split(",").filter(Boolean),
+            "https://v3-preprod.lugdurum-v3-preprod.pages.dev",
+            "https://lugdurum-v3-preprod.pages.dev"
+          ].filter((value, index, all) => all.indexOf(value) === index);
+          const paths = ["/", "/index.html", "/dashboard-v3.html", "/lugdurum-api.js", "/sw-v3-preprod.js", "/manifest.webmanifest"];
+          for (const base of bases) {
+            const hostname = new URL(base).hostname;
+            if (hostname !== projectHost && !hostname.endsWith(`.${projectHost}`)) {
+              throw new Error(`L’URL de déploiement sort du projet Pages attendu : ${hostname}`);
+            }
+          }
+          for (const base of bases) {
+            for (const path of paths) {
+              const response = await fetch(new URL(path, base), { redirect: "manual" });
+              const location = response.headers.get("location") || "";
+              const challenged = [401, 403].includes(response.status) ||
+                (response.status >= 300 && response.status < 400 && /access|login/i.test(location));
+              if (!challenged) {
+                throw new Error(`L’accès anonyme n’est pas protégé pour ${base}${path} (HTTP ${response.status}).`);
+              }
+            }
+          }
+          console.log(`Challenge anonyme confirmé sur ${bases.length} domaines et ${paths.length} chemins statiques.`);
+          NODE

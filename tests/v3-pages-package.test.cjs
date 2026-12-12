@@ -21,6 +21,7 @@ test("le paquet Pages V3 est reproductible, autonome et sans données internes s
   const generalPlaywrightConfig = fs.readFileSync(path.join(root, "playwright.config.cjs"), "utf8");
   const packagePlaywrightConfig = fs.readFileSync(path.join(root, "playwright.v3-package.config.cjs"), "utf8");
   const deployWorkflow = fs.readFileSync(path.join(root, ".github/workflows/v3-preprod-pages-deploy.yml"), "utf8");
+  const accessChecker = fs.readFileSync(path.join(root, "ops/check-v3-preprod-access.cjs"), "utf8");
   assert.match(generalPlaywrightConfig, /testIgnore:\s*['"]v3-preprod-package\.spec\.cjs['"]/);
   assert.match(packagePlaywrightConfig, /testMatch:\s*['"]v3-preprod-package\.spec\.cjs['"]/);
   const workflowTriggers = deployWorkflow.match(/^on:\s*\n([\s\S]*?)^permissions:/m)?.[1] || "";
@@ -44,10 +45,10 @@ test("le paquet Pages V3 est reproductible, autonome et sans données internes s
   assert.match(deployStepAndAfter, /wrangler pages deploy dist\/v3-preprod[\s\S]*--project-name=lugdurum-v3-preprod[\s\S]*--branch=v3-preprod/);
   assert.doesNotMatch(deployWorkflow, /npx\s+--yes\s+wrangler/);
   assert.doesNotMatch(deployWorkflow, /--branch(?:=|\s+)main\b/);
-  assert.match(deployWorkflow, /Vérifier le challenge Access anonyme/);
+  assert.match(deployWorkflow, /Vérifier le challenge Access sur toutes les ressources statiques/);
+  assert.match(deployStepAndAfter, /run: node ops\/check-v3-preprod-access\.cjs/);
   assert.match(deployWorkflow, /DEPLOYMENT_URLS/);
-  assert.match(deployWorkflow, /https:\/\/v3-preprod\.lugdurum-v3-preprod\.pages\.dev/);
-  assert.match(deployWorkflow, /https:\/\/lugdurum-v3-preprod\.pages\.dev/);
+  assert.match(accessChecker, /const REQUIRED_ORIGINS = \[/);
 
   const allFiles = [];
   const visit = (directory) => {

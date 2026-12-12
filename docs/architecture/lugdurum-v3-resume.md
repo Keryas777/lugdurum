@@ -41,8 +41,8 @@ Commettre le code, ses tests et les documents de suivi sans toucher au marqueur.
 
 ## Prochaine réalisation
 
-1. Pousser le vérificateur exhaustif d’Access et ses tests unitaires, puis vérifier une fois la fondation CI de ce SHA.
-2. Après ce contrôle vert, publier le paquet courant par le marqueur dédié seulement. Vérifier chaque URL et ressource statique sous Access, puis l’API/CORS, le service worker, IndexedDB et les parcours synthétiques. Les deux applications Access et leurs allowlists sont relues; l’identité `lugdurum@gmail.com` a déjà été authentifiée. Ne pas redemander d’OTP.
+1. Committer cette mise à jour d’état, puis vérifier une fois la fondation CI qui la couvre.
+2. Après ce contrôle vert, publier le paquet courant par le marqueur dédié seulement. Vérifier toutes les URLs et ressources sous Access, puis l’API/CORS, le service worker, IndexedDB et les parcours synthétiques. Les deux applications Access et leurs allowlists sont relues; l’identité `lugdurum@gmail.com` a déjà été authentifiée. Ne pas redemander d’OTP.
 3. Continuer le rattrapage V2 : import CSV V3 et réconciliation, agrégats Wix multi-canal/annuels, détails produit/évènement, filtres, objectifs et journées tardives.
 4. Poursuivre la synchronisation Wix : traiter l’inbox vérifiée, démontrer l’idempotence et la reprise, prévoir le déclenchement gratuit et ne jamais configurer le webhook V2. Worker `.45` et D1 `0008` restent inchangés jusqu’à une validation distincte.
 5. Continuer synchronisation IDB→D1, conflits, import/rollback/tombstones, migration des appareils, export Sheets en lecture seule, benchmarks, quotas, sauvegardes/restauration et procédures de bascule/retour arrière; actualiser les documents à chaque checkpoint.

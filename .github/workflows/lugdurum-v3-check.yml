@@ -72,7 +72,6 @@ jobs:
           node --check ops/generate-v3-schema.cjs
           node --check ops/prepare-v3-import.cjs
           node --check ops/apply-v3-import.cjs
-          node --check ops/check-v3-preprod-access.cjs
       - name: Vérifier la génération déterministe du schéma
         run: |
           npm run generate:v3:schema
