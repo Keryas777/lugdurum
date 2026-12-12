@@ -713,6 +713,8 @@ function buildPingData_(method) {
     pong: true,
     method,
     version: getApiVersion_(),
+    // Stable functional contract, independent of the API version label.
+    capabilities: { mixed_payment: true },
     timestamp: new Date().toISOString()
   };
 }

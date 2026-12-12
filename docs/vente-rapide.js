@@ -241,10 +241,9 @@
 
   const api = () => window.LugdurumAPI || null;
   const hasApi = () => Boolean(api());
-  const MIXED_BACKEND_VERSION = "V18_MIXED_PAYMENT_CAPABILITY";
   const ensureMixedBackendCapability = async () => {
     const cached = readJson(STORAGE_KEYS.mixedBackendCapability, null);
-    const cachedOk = cached?.version === MIXED_BACKEND_VERSION;
+    const cachedOk = api()?.supportsMixedPayment?.(cached) === true;
     if (navigator.onLine === false) {
       if (cachedOk) return true;
       throw new Error("Paiement mixte bloqué hors ligne : la compatibilité Apps Script doit d’abord être confirmée en ligne.");
@@ -252,11 +251,15 @@
     try {
       if (!api() || typeof api().ping !== "function") throw new Error("Réponse de compatibilité Apps Script absente.");
       const response = await api().ping();
-      if (response?.version !== MIXED_BACKEND_VERSION) {
+      if (api()?.supportsMixedPayment?.(response) !== true) {
         try { localStorage.removeItem(STORAGE_KEYS.mixedBackendCapability); } catch {}
         throw new Error("Paiement mixte bloqué : Apps Script n’annonce pas la capacité requise.");
       }
-      writeCriticalJson(STORAGE_KEYS.mixedBackendCapability, { version: MIXED_BACKEND_VERSION, confirmed_at: new Date().toISOString() });
+      writeCriticalJson(STORAGE_KEYS.mixedBackendCapability, {
+        version: response?.version,
+        capabilities: { mixed_payment: true },
+        confirmed_at: new Date().toISOString()
+      });
       return true;
     } catch (error) {
       if (String(error?.message || "").includes("n’annonce pas")) throw error;
