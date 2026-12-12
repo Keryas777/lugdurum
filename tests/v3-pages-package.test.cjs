@@ -90,6 +90,8 @@ test("le paquet Pages V3 est reproductible, autonome et sans données internes s
   const wixImportPage = fs.readFileSync(path.join(output, "wix-csv-import-v3.html"), "utf8");
   assert.match(wixImportPage, /type=["']file["']/i, "le préflight CSV reste sur sa page admin dédiée");
   assert.match(wixImportPage, /lugdurum-wix-csv-core\.js/);
+  assert.match(wixImportPage, /v3WixCsvRequiredMapping/);
+  assert.match(wixImportPage, /v3WixCsvOptionalMapping/);
   for (const pageFile of allFiles.filter((file) => file.endsWith(".html"))) {
     const html = fs.readFileSync(pageFile, "utf8");
     for (const [, reference] of html.matchAll(/(?:src|href)=["']([^"']+)["']/gi)) {

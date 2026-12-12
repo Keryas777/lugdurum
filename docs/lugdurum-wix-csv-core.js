@@ -42,6 +42,7 @@ const FIELD_ALIASES = Object.freeze({
   country: ['shipping country', 'country', 'pays livraison', 'pays'],
   lineId: ['line item id', 'item id', 'product line id', 'identifiant ligne'],
   sku: ['sku', 'product sku', 'reference'],
+  skuWix: ['sku wix', 'wix sku', 'sku source', 'reference wix'],
   product: ['product name', 'item name', 'product', 'produit', 'nom du produit'],
   options: ['product options', 'options', 'options produit wix'],
   quantity: ['quantity', 'qty', 'quantite'],
@@ -162,18 +163,29 @@ function parseDate(value) {
   return parsed.toISOString();
 }
 
-function autoMapping(headers, override = {}) {
+function suggestMapping(headers, override = {}) {
   const normalized = headers.map(normalizeHeader);
   const output = {};
   for (const [field, aliases] of Object.entries(FIELD_ALIASES)) {
     if (Object.hasOwn(override, field)) {
-      const selected = String(override[field] ?? '').trim();
-      output[field] = selected ? headers.indexOf(selected) : -1;
-      if (selected && output[field] < 0) throw new Error('mapping_header_missing_' + field);
+      const selected = override[field];
+      if (Number.isInteger(selected)) {
+        output[field] = selected;
+        if (selected < -1 || selected >= headers.length) throw new Error('mapping_header_missing_' + field);
+      } else {
+        const selectedHeader = String(selected ?? '').trim();
+        output[field] = selectedHeader ? headers.indexOf(selectedHeader) : -1;
+        if (selectedHeader && output[field] < 0) throw new Error('mapping_header_missing_' + field);
+      }
     } else {
       output[field] = normalized.findIndex((header) => aliases.map(normalizeHeader).includes(header));
     }
   }
+  return output;
+}
+
+function autoMapping(headers, override = {}) {
+  const output = suggestMapping(headers, override);
   const missing = REQUIRED_FIELDS.filter((field) => output[field] < 0);
   if (missing.length) throw new Error('mapping_required_missing_' + missing.join('_'));
   return output;
@@ -187,14 +199,30 @@ function rowValue(row, mapping, field) {
 function parseOrderValue(row, mapping, field) {
   const raw = rowValue(row, mapping, field);
   if (!raw) return null;
-  if (AMOUNT_FIELDS.has(field)) return parseCents(raw, field === 'orderTotal');
+  if (AMOUNT_FIELDS.has(field)) {
+    const cents = parseCents(raw, field === 'orderTotal');
+    if (cents != null && !['paid', 'refunded'].includes(field) && cents < 0) throw new Error('amount_negative');
+    return cents;
+  }
   if (field === 'date') return parseDate(raw);
   if (field === 'currency') return raw.toUpperCase();
   return raw;
 }
 
+const FULL_REFUND_STATUSES = new Set([
+  'refunded', 'fully refunded', 'full refund', 'rembourse', 'remboursee',
+  'entierement rembourse', 'rembourse integralement', 'totalement rembourse'
+]);
+
+function isPartialRefund(value) {
+  const status = normalizeHeader(value);
+  return /(?:partial|partiellement).*(?:refund|rembourse)|(?:refund|rembourse).*(?:partial|partiellement)/.test(status);
+}
+
 function statusIsPaid(value) {
-  return ['paid', 'paye', 'payee', 'completed', 'complete', 'paid in full'].includes(normalizeHeader(value));
+  const status = normalizeHeader(value);
+  return ['paid', 'paye', 'payee', 'completed', 'complete', 'paid in full'].includes(status) ||
+    isPartialRefund(status) || FULL_REFUND_STATUSES.has(status);
 }
 
 async function canonicalizeCsv({ text, sourceBytes = null, fileName = 'wix-export.csv', mappingOverride = {}, now = new Date().toISOString() }) {
@@ -226,16 +254,17 @@ async function canonicalizeCsv({ text, sourceBytes = null, fileName = 'wix-expor
         }
       }
       const sku = rowValue(row, mapping, 'sku');
+      const skuWix = rowValue(row, mapping, 'skuWix');
       const product = rowValue(row, mapping, 'product');
       const lineTotalRaw = rowValue(row, mapping, 'lineTotal');
       const quantityRaw = rowValue(row, mapping, 'quantity');
       const externalLineId = rowValue(row, mapping, 'lineId');
       const options = rowValue(row, mapping, 'options');
-      if (sku || product || quantityRaw || lineTotalRaw || externalLineId) {
-        if (externalLineId && !/^[A-Za-z0-9._:-]{1,160}$/.test(externalLineId)) throw new Error('line_id_invalid');
+      if (sku || skuWix || product || quantityRaw || lineTotalRaw || externalLineId) {
+        if (externalLineId && !/^[A-Za-z0-9._:-]{1,120}$/.test(externalLineId)) throw new Error('line_id_invalid');
         const quantity = parseQuantity(quantityRaw) ?? 1;
         const lineTotal = lineTotalRaw ? parseCents(lineTotalRaw, true) : null;
-        const keyBasis = externalLineId || [sku, product, String(quantity), String(lineTotal ?? '')].join('|');
+        const keyBasis = externalLineId || [sku, skuWix, product, String(quantity), String(lineTotal ?? '')].join('|');
         const occurrenceKey = orderId + '|' + keyBasis;
         const occurrence = (lineOccurrences.get(occurrenceKey) || 0) + 1;
         lineOccurrences.set(occurrenceKey, occurrence);
@@ -245,7 +274,7 @@ async function canonicalizeCsv({ text, sourceBytes = null, fileName = 'wix-expor
           line_key: lineKey,
           wix_line_item_id: externalLineId || null,
           sku: sku.slice(0, 150),
-          wix_sku: sku.slice(0, 150),
+          wix_sku: (skuWix || sku).slice(0, 150),
           product_name: product.slice(0, 200),
           product_options: options.slice(0, 1000),
           quantity,
@@ -264,9 +293,11 @@ async function canonicalizeCsv({ text, sourceBytes = null, fileName = 'wix-expor
     const total = raw.orderTotal;
     if (!Number.isSafeInteger(total) || total < 0) throw new Error('order_total_invalid');
     const paymentStatus = String(raw.paymentStatus || '');
-    const paid = Number.isSafeInteger(raw.paid) ? raw.paid : (statusIsPaid(paymentStatus) ? total : 0);
-    const refunded = Number.isSafeInteger(raw.refunded) ? raw.refunded :
-      (['refunded', 'fully refunded'].includes(normalizeHeader(paymentStatus)) ? paid : 0);
+    if (isPartialRefund(paymentStatus) && raw.refunded == null) throw new Error('refund_amount_required');
+    const paid = Number.isSafeInteger(raw.paid) ? Math.abs(raw.paid) : (statusIsPaid(paymentStatus) ? total : 0);
+    const refunded = Number.isSafeInteger(raw.refunded) ? Math.abs(raw.refunded) :
+      (FULL_REFUND_STATUSES.has(normalizeHeader(paymentStatus)) ? paid : 0);
+    if (isPartialRefund(paymentStatus) && refunded <= 0) throw new Error('refund_amount_invalid');
     if (paid < 0 || refunded < 0 || refunded > paid) throw new Error('payment_amounts_invalid');
     const currency = String(raw.currency || 'EUR').trim().toUpperCase();
     if (!/^[A-Z]{3}$/.test(currency)) throw new Error('currency_invalid');
@@ -313,7 +344,7 @@ async function canonicalizeCsv({ text, sourceBytes = null, fileName = 'wix-expor
       order_count: orders.length,
       line_count: orders.reduce((sum, order) => sum + order.lines.length, 0),
       orders_with_lines_missing_amount: orders.filter((order) => order.lines.some((line) => line.line_total_cents == null)).length,
-      refunds_without_explicit_amount: orders.filter((order) => /partial|partiellement/.test(normalizeHeader(order.payment_status)) && order.refunded_cents === 0).length,
+      refunds_without_explicit_amount: 0,
       gross_cents: orders.reduce((sum, order) => sum + order.total_cents, 0),
       paid_cents: orders.reduce((sum, order) => sum + order.paid_cents, 0),
       refunded_cents: orders.reduce((sum, order) => sum + order.refunded_cents, 0),
@@ -335,5 +366,5 @@ function splitBatches(orders) {
   if (current.length) batches.push(current);
   return batches;
 }
-  return Object.freeze({ MAX_FILE_BYTES, MAX_CSV_ROWS, FIELD_ALIASES, REQUIRED_FIELDS, parseCsv, parseCents, parseDate, autoMapping, canonicalizeCsv, splitBatches, sha256Hex });
+  return Object.freeze({ MAX_FILE_BYTES, MAX_CSV_ROWS, FIELD_ALIASES, REQUIRED_FIELDS, parseCsv, parseCents, parseDate, suggestMapping, autoMapping, canonicalizeCsv, splitBatches, sha256Hex });
 });

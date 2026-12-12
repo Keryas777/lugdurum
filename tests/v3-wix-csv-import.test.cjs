@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process');
 const vm = require('node:vm');
 const { createHash, webcrypto } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
-const { canonicalizeCsv, parseCents, parseCsv, splitBatches, applyPlan } = require('../ops/prepare-v3-wix-csv.cjs');
+const { canonicalizeCsv, parseCents, parseCsv, suggestMapping, splitBatches, applyPlan } = require('../ops/prepare-v3-wix-csv.cjs');
 const { handleRequest } = require('../worker/index.mjs');
 
 const root = path.resolve(__dirname, '..');
@@ -114,8 +114,58 @@ test('CSV core browser/Node builds produce the same privacy-safe plan and hash',
   assert.doesNotMatch(JSON.stringify(browserPlan.summary), /CLIENTE FICTIVE|1 rue synthétique/);
 });
 
+test('CSV mapping proposes known headers and accepts a local manual column selection', async () => {
+  const headers = parseCsv(sourceCsv).headers;
+  const suggested = suggestMapping(headers);
+  assert.equal(headers[suggested.orderId], 'Order ID');
+  assert.equal(headers[suggested.boxtalCost], 'Boxtal Cost');
+
+  const renamed = sourceCsv.replace('Order ID;', 'External Wix key;');
+  const unknownHeaders = parseCsv(renamed).headers;
+  assert.equal(suggestMapping(unknownHeaders).orderId, -1);
+  const plan = await canonicalizeCsv({ text: renamed, mappingOverride: { orderId: 0 } });
+  assert.equal(plan.orders[0].wix_order_id, 'SYNTH_ORDER_A');
+  assert.equal(plan.summary.line_count, 2);
+  assert.throws(() => suggestMapping(headers, { orderId: -2 }), /mapping_header_missing_orderId/);
+});
+
+test('CSV preserves an independent Wix SKU and normalizes signed partial-refund amounts', async () => {
+  const text = [
+    'Order ID;Date Created;Payment Status;Order Total;Amount Paid;Refunded Amount;SKU;SKU Wix;Product Name;Quantity;Line Total',
+    'SYNTH_WIX_SKU;2026-12-10;Partially refunded;120,00;-120,00;-20,00;VA_20;WIX-VA-20;Vanille;1;100,00'
+  ].join('\n');
+  const plan = await canonicalizeCsv({ text });
+  const order = plan.orders[0];
+  assert.equal(order.paid_cents, 12000);
+  assert.equal(order.refunded_cents, 2000);
+  assert.equal(plan.summary.net_paid_cents, 10000);
+  assert.equal(order.lines[0].sku, 'VA_20');
+  assert.equal(order.lines[0].wix_sku, 'WIX-VA-20');
+});
+
+test('CSV derives full refunds and blocks partial refunds without an explicit amount', async () => {
+  const heading = 'Order ID;Date Created;Payment Status;Order Total;SKU;Product Name;Quantity;Line Total';
+  const full = await canonicalizeCsv({ text: [
+    heading,
+    'SYNTH_FULL_REFUND;2026-12-10;Refunded;42,00;VA_20;Vanille;1;42,00'
+  ].join('\n') });
+  assert.equal(full.orders[0].paid_cents, 4200);
+  assert.equal(full.orders[0].refunded_cents, 4200);
+  assert.equal(full.summary.net_paid_cents, 0);
+
+  await assert.rejects(() => canonicalizeCsv({ text: [
+    'Order ID;Date Created;Payment Status;Order Total;SKU;Product Name;Quantity;Line Total',
+    'SYNTH_PARTIAL_REFUND;2026-12-10;Partially refunded;42,00;VA_20;Vanille;1;42,00'
+  ].join('\n') }), /refund_amount_required/);
+});
+
 test('CSV preflight refuses data the Worker would reject before any upload', async () => {
   await assert.rejects(() => canonicalizeCsv({ text: sourceCsv.replace('SYNTH_LINE_1', 'line id invalide') }), (error) => {
+    assert.equal(error.message, 'csv_rows_invalid');
+    assert.ok(error.invalidRows.some((row) => row.code === 'line_id_invalid'));
+    return true;
+  });
+  await assert.rejects(() => canonicalizeCsv({ text: sourceCsv.replace('SYNTH_LINE_1', 'L'.repeat(121)) }), (error) => {
     assert.equal(error.message, 'csv_rows_invalid');
     assert.ok(error.invalidRows.some((row) => row.code === 'line_id_invalid'));
     return true;
@@ -126,6 +176,11 @@ test('CSV preflight refuses data the Worker would reject before any upload', asy
     template.replaceAll('SYNTH_ORDER_A', 'SYNTH_TOO_MANY_LINES').replace('SYNTH_LINE_1', `LINE_${index}`))].join('\n');
   await assert.rejects(() => canonicalizeCsv({ text: tooManyLines }), /order_line_limit/);
   await assert.rejects(() => canonicalizeCsv({ text: sourceCsv.replaceAll(';EUR;', ';EURO;') }), /currency_invalid/);
+  await assert.rejects(() => canonicalizeCsv({ text: sourceCsv.replaceAll(';8,50;', ';-8,50;') }), (error) => {
+    assert.equal(error.message, 'csv_rows_invalid');
+    assert.ok(error.invalidRows.some((row) => row.code === 'amount_negative'));
+    return true;
+  });
   await assert.rejects(() => canonicalizeCsv({ text: sourceCsv.replace('SYNTH_LINE_2', 'SYNTH_LINE_1') }), (error) => {
     assert.equal(error.message, 'csv_rows_invalid');
     assert.ok(error.invalidRows.some((row) => row.code === 'line_id_duplicate'));

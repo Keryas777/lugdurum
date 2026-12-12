@@ -267,7 +267,7 @@ test("le dashboard annuel ventile les canaux et reste lisible quand Wix est indi
 
 test("le préflight CSV reste local et bloque tout envoi si le gate Worker est fermé", async ({ page }) => {
   const csv = [
-    'Order ID;Date Created;Payment Status;Order Total;First Name;Shipping Address Line 1;SKU;Product Name;Quantity;Line Total',
+    'External Wix key;Date Created;Payment Status;Order Total;First Name;Shipping Address Line 1;SKU;Product Name;Quantity;Line Total',
     'SYNTH_WIX_ORDER_1;2026-12-10;paid;12,00;CLIENTE FICTIVE;1 rue synthétique;OC_50;Orange cannelle;1;12,00'
   ].join('\n');
   await page.addInitScript((source) => { window.__csvSource = source; window.__csvBatches = []; }, csv);
@@ -288,6 +288,7 @@ test("le préflight CSV reste local et bloque tout envoi si le gate Worker est f
   await expect(page.getByRole("heading", { name: "Préflight CSV Wix" })).toBeVisible();
   await expect(page.locator("#v3WixCsvGate")).toContainText("Gate CSV fermé");
   await page.locator("#v3WixCsvFile").setInputFiles({ name: "fixture.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+  await page.locator('#v3WixCsvMapping select[data-field="orderId"]').selectOption("0");
   await page.locator("#v3WixCsvPreview").click();
   await expect(page.locator("#v3WixCsvOrders")).toHaveText("1");
   await expect(page.locator("#v3WixCsvLines")).toHaveText("1");

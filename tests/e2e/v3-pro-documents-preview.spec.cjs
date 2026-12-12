@@ -219,13 +219,13 @@ test.describe('factures pro V3 — shell PWA hors ligne', () => {
     null,
     { timeout: 15000 }
   );
-  await expect.poll(() => warmupPage.evaluate(async () => {
+  await warmupPage.waitForFunction(async () => {
     const cache = await caches.open('lugdurum-cache-v3-pro-orders-v6');
     const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
     return ['factures-pro.html', 'factures-pro.css', 'factures-pro.js', 'pwa.js',
       'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js']
       .every((path) => paths.has(new URL(path, location.href).pathname));
-  })).toBe(true);
+  }, null, { timeout: 15000 });
   await warmupPage.close();
 
   await page.goto('factures-pro.html?backend=v3');

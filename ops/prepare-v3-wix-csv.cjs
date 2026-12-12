@@ -96,7 +96,7 @@ async function main(argv = process.argv.slice(2)) {
   process.stdout.write(JSON.stringify({ ok: true, dry_run: false, import_id: plan.import_id, source_row_count: plan.source_row_count, summary: plan.summary, ...result }) + '\n');
 }
 
-module.exports = { canonicalizeCsv, parseCsv, parseCents, parseDate, splitBatches, applyPlan };
+module.exports = { canonicalizeCsv, parseCsv, parseCents, parseDate, suggestMapping: wixCsv.suggestMapping, splitBatches, applyPlan };
 if (require.main === module) main().catch((error) => {
   const safe = String(error?.message || '').replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 200);
   process.stderr.write('Import Wix CSV arrêté : ' + safe + '\n');

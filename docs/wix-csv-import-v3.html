@@ -65,6 +65,14 @@
       <div class="v3SaleSectionHeading"><p class="sectionKicker">Préparation locale</p><h2>Contrôler un export Wix</h2></div>
       <p class="v3WixCsvNotice">Le préflight lit le fichier dans ce navigateur et garde temporairement les lignes en mémoire jusqu’au changement de fichier ou à la fermeture de cette page. Les coordonnées ne sont pas affichées ni persistées. Rien n’est transmis avant confirmation; l’envoi n’est proposé que si le diagnostic Worker de développement indique que le gate CSV est ouvert.</p>
       <label class="v3SaleField" for="v3WixCsvFile"><span>Fichier CSV Wix · 10 Mo maximum</span><input id="v3WixCsvFile" type="file" accept=".csv,text/csv,text/plain" /></label>
+      <section id="v3WixCsvMapping" class="v3WixCsvMapping" aria-labelledby="v3WixCsvMappingTitle" hidden>
+        <div><h3 id="v3WixCsvMappingTitle">Vérifier les colonnes détectées</h3><p>Les propositions sont faites depuis les en-têtes. Tu peux choisir une autre colonne; aucune valeur de commande ou de client n’est affichée ici.</p></div>
+        <div id="v3WixCsvRequiredMapping" class="v3WixCsvMappingGrid"></div>
+        <details>
+          <summary>Associer les autres colonnes disponibles</summary>
+          <div id="v3WixCsvOptionalMapping" class="v3WixCsvMappingGrid"></div>
+        </details>
+      </section>
       <div class="v3WixCsvActions">
         <button id="v3WixCsvPreview" class="v3SaleButton primary" type="button">Analyser le fichier localement</button>
         <button id="v3WixCsvApply" class="v3SaleButton ghost" type="button" disabled>Importer les lots vers D1</button>
