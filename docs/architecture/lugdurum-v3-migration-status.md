@@ -1,25 +1,22 @@
-## État courant — 12 décembre 2026 — import CSV Wix `.51` — PR #78
+## État courant — 12 décembre 2026 — complément de parité et gates — PR #78
 
-Pour reprendre après une interruption, lire aussi les instructions de reprise.
-
-- Dépôt `Keryas777/lugdurum`, branche `work/lugdurum-v3-indexeddb-d1`. PR #78 ouverte, brouillon et non fusionnée. Lot fonctionnel `.51` `c438402faf5604dfc2d44d53d58593237ca20cf4`. `main` est `9a628825235bbf1990766d796d71452ab2036b89` (merge #99); l’intégration de ce `main` est préparée dans l’arbre local de la branche. Le rattrapage #86–#99 et l’impact V3 du hotfix de stockage sont documentés dans la matrice main→V3.
-- Migration `0009` appliquée uniquement à la D1 de développement `lugdurum-v3-dev` (`9d65d0be-1e1b-440a-8c37-fa927956800a`). Worker `lugdurum-api-v3-dev` `.50` déployé en développement, déploiement `02204526-fe71-4125-85e6-acbeba14895d`, version `3ed55b68-ca6d-4ce4-953e-e8e4f840e528`. Les gates Wix restent fermés; aucun secret Wix ni écriture métier n’a été ajouté.
-- Préproduction Pages privée : dernier déploiement réussi encore `.50`, `44f0b625-4fd4-42fc-bd98-c4b71999e671`, URL directe https://44f0b625.lugdurum-v3-preprod.pages.dev, alias https://v3-preprod.lugdurum-v3-preprod.pages.dev. Le paquet `.51` n’a pas encore été publié; la production Pages reste liée à `main`.
-- Le lot `.51` ajoute l’écran admin de préflight CSV Wix avec mapping automatique et manuel, aperçu agrégé sans PII, confirmation, lots idempotents et reprise vérifiée par reçu/fingerprint. Les remboursements complets sans montant explicite sont calculés à zéro net; les remboursements partiels sans montant explicite sont bloqués. Aucun fichier réel n’a été choisi ou envoyé; le gate Worker reste fermé.
-- Le secours de cache local ajouté par #99 concerne les pages V2 et n’est pas copié dans le paquet V3. V3 garde ventes, opérations pendantes et tentatives SumUp dans IndexedDB. Aucun login métier live, cycle réel de synchronisation D1, navigation authentifiée complète ou validation physique iPhone n’est déclaré acquis. Le navigateur cloud n’a pas été contourné.
-- Validations du lot `.51` avant rattrapage : fondations `49011036026` et navigateur `49011035993` terminés avec succès sur `c438402`; le navigateur couvre WebKit mobile, Chromium mobile et desktop. Après intégration locale de `main`, suite Node `531/531`, paquet Pages `3/3`, build assaini reproductible de 71 fichiers, syntaxe et `git diff --check` réussis. CI du nouvel arbre de fusion encore requis. Le preview Pages courant reste celui de `.50` jusqu’à réussite de ce CI et publication dédiée.
-- Le secret `CLOUDFLARE_API_TOKEN` n’a jamais été lu ni imprimé. Seul le compte Cloudflare Lugdurum est utilisé; budget strict `0 €`.
-- À poursuivre : publier `.51` uniquement en preview après CI vert, puis achever les parcours synthétiques IndexedDB→Worker/D1, l’idempotence, les conflits/révisions, la reprise, la migration/réconciliation, le rollback, la sauvegarde/restauration et les benchmarks. L’écran CSV existe, mais aucun import ni cycle D1 métier distant n’est prouvé.
-- Interdictions permanentes : aucune fusion/bascule ou modification de `main`/production, Pages de production, Apps Script, Google Sheets, PWA installée, SumUp ou Wix de production. Aucune dépense. La bascule future exige une autorisation explicite même après validation complète.
+- Dépôt Keryas777/lugdurum, branche work/lugdurum-v3-indexeddb-d1. PR #78 reste ouverte, en brouillon et non fusionnée. Le HEAD vérifié avant le présent complément est e77173220c444f8623352001b9db847f41e38df6; le main vérifié est 9a628825235bbf1990766d796d71452ab2036b89 (#99), déjà intégré à la branche.
+- Worker lugdurum-api-v3-dev API .50 et D1 lugdurum-v3-dev schéma 0009 restent en développement; Pages préproduction privée publiée en .50 à https://44f0b625.lugdurum-v3-preprod.pages.dev avec alias https://v3-preprod.lugdurum-v3-preprod.pages.dev. Production Pages reste liée à main.
+- Aucun login métier live, cycle complet métier Worker/D1, import réel Sheets/Wix, facture réelle, paiement réel SumUp, migration d’appareil ou validation physique iPhone n’est déclaré acquis. Les gates sensibles restent fermés; budget 0 €.
+- Ce complément ajoute les critères impératifs de parité, de bascule et d’administration dans lugdurum-v3-pre-bascule-requirements.md, l’inventaire lexical des fonctions Apps Script dans lugdurum-v3-apps-script-function-inventory.csv, et le snapshot/audit initial VosFactures. Ces inventaires ne signifient pas que leurs fonctions sont toutes migrées.
+- Source Apps Script de référence : 14 fichiers sous apps-script/ de main 9a628825235bbf1990766d796d71452ab2036b89, plus le manifeste. Le CSV recense 817 constructions function/arrow à qualifier; il faut encore vérifier l’extraction par AST et terminer chaque ligne jusqu’à 100 %.
+- L’onglet Wix ventes_site_wix et ses 33 colonnes ont été ajoutés à l’inventaire à partir de la source Apps Script; son volume et son existence physique n’ont pas été relus en direct.
+- Le Worker historique VosFactures a été récupéré en lecture seule depuis le compte personnel et archivé. Le snapshot V2 reste inchangé dans Cloudflare; aucun binding D1 n’y existe. L’intégration D1 et les tests synthétiques restent à réaliser.
 
 ### Suite immédiate
 
-1. Enregistrer l’intégration de `main` `9a628825` dans la branche PR #78; vérifier le CI complet sur le nouvel arbre.
-2. Après CI vert, publier le jalon `.51` sur Pages preview avec le déclencheur dédié.
-3. Continuer les preuves synthétiques d’authentification et IndexedDB/file→Worker/D1, sans données réelles ni ouverture de gate; compléter réconciliation, rollback, sauvegarde/restauration et benchmarks. Garder PR #78 en brouillon et la production verrouillée.
+1. Vérifier le CI automatique déclenché par le commit documentaire et garder PR #78 en brouillon.
+2. Compléter la matrice Apps Script fonction par fonction, l’audit parité V2/V3 et les critères de tests associés.
+3. Implémenter et tester en simulation le module d’administration des données et la migration VosFactures/D1, sans ouvrir de gate réel.
+4. Compléter l’automatisation Worker/D1/Pages de préproduction et la procédure de bascule/retour arrière; intégrer le texte manquant de la section 11.
+5. Refaire la comparaison avec le dernier main juste avant toute autorisation de bascule.
 
-Voir la procédure de déploiement préproduction dans `lugdurum-v3-preprod-deployment.md`.
-
+Voir aussi lugdurum-v3-pre-bascule-requirements.md, lugdurum-v3-apps-script-function-inventory.csv et lugdurum-v3-vosfactures-audit.md.
 
 ## Checkpoints historiques — 8 décembre 2026
 
