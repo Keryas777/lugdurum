@@ -6,7 +6,7 @@ const path = require('node:path');
 
 const apiSource = fs.readFileSync(path.join(__dirname, '../docs/lugdurum-api.js'), 'utf8');
 
-function createApi({ config = {}, token = 'synthetic-access-token', fetchImpl, storageApi, syncApi, storageLog = [], initialStorage = {}, hostname = '127.0.0.1', search = '' } = {}) {
+function createApi({ config = {}, token = 'synthetic-access-token', fetchImpl, storageApi, syncApi, storageLog = [], initialStorage = {}, hostname = '127.0.0.1', search = '', role = 'admin', offline = false } = {}) {
   const values = new Map();
   for (const [key, value] of Object.entries(initialStorage)) values.set(key, String(value));
   let timerId = 0;
@@ -19,7 +19,7 @@ function createApi({ config = {}, token = 'synthetic-access-token', fetchImpl, s
   };
   const window = {
     LugdurumV3Config: config,
-    LugdurumV3Auth: { getAccessToken: async () => token, isAuthenticated: () => Boolean(token) },
+    LugdurumV3Auth: { getAccessToken: async () => token, getSession: () => ({ user: { role }, offline }), isAuthenticated: () => Boolean(token) },
     LugdurumStorageV3: storageApi,
     LugdurumSyncV3: syncApi,
     location: { hostname, search },
@@ -37,7 +37,7 @@ function createApi({ config = {}, token = 'synthetic-access-token', fetchImpl, s
   };
   const context = {
     window, document, localStorage, navigator: { onLine: true },
-    URL, URLSearchParams, AbortController, Response, Headers,
+    URL, URLSearchParams, AbortController, Response, Headers, TextEncoder,
     CustomEvent: class CustomEvent { constructor(type, options = {}) { this.type = type; this.detail = options.detail; } },
     fetch: fetchImpl || (async () => new Response(JSON.stringify({ ok: true }), {
       status: 200, headers: { 'content-type': 'application/json' }
@@ -778,4 +778,61 @@ test('la façade V3 lit le diagnostic Wix avec la session admin et sans repli V2
   assert.equal(request.options.method, 'GET');
   assert.equal(request.options.credentials, 'omit');
   assert.equal(request.options.headers.Authorization, 'Bearer synthetic-access-token');
+});
+
+test('la façade CSV Wix ne lit le statut que pour un admin en ligne et traite le 404 comme une première importation', async () => {
+  let request;
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    fetchImpl: async (url, options) => {
+      request = { url: new URL(url), options };
+      return new Response(JSON.stringify({ ok: false, error: 'wix_csv_import_not_found' }), {
+        status: 404, headers: { 'content-type': 'application/json' }
+      });
+    }
+  });
+  const id = 'WIXCSV_' + 'a'.repeat(64);
+  const result = await api.getWixCsvImportStatus(id);
+  assert.deepEqual({ ...result }, { ok: false, not_found: true, status: 404 });
+  assert.equal(request.url.pathname, '/api/v3/admin/wix/import-status');
+  assert.equal(request.url.searchParams.get('import_id'), id);
+  assert.equal(request.options.method, 'GET');
+  assert.equal(request.options.credentials, 'omit');
+  assert.equal(request.options.headers.Authorization, 'Bearer synthetic-access-token');
+  const seller = createApi({ role: 'vendeur' });
+  await assert.rejects(() => seller.getWixCsvImportStatus(id), /Session administrateur/);
+  const offline = createApi({ offline: true });
+  await assert.rejects(() => offline.getWixCsvImportStatus(id), /Session administrateur/);
+  await assert.rejects(() => api.getWixCsvImportStatus('WIXCSV_bad'), /identifiant d’import invalide/);
+});
+
+test('la façade CSV Wix poste uniquement au Worker V3 de développement avec une session admin', async () => {
+  let request;
+  const payload = { import_id: 'WIXCSV_' + 'b'.repeat(64), batch_index: 0, batch_count: 1, orders: [{ wix_order_id: 'SYNTH_ONLY' }] };
+  const api = createApi({
+    config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' },
+    fetchImpl: async (url, options) => {
+      request = { url: new URL(url), options };
+      return new Response(JSON.stringify({ ok: true, duplicate: false }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
+  });
+  const result = await api.importWixCsvBatch(payload);
+  assert.equal(result.duplicate, false);
+  assert.equal(request.url.origin, 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev');
+  assert.equal(request.url.pathname, '/api/v3/admin/wix/import');
+  assert.equal(request.options.method, 'POST');
+  assert.equal(request.options.credentials, 'omit');
+  assert.equal(request.options.cache, 'no-store');
+  assert.equal(request.options.redirect, 'error');
+  assert.equal(request.options.headers.Authorization, 'Bearer synthetic-access-token');
+  assert.deepEqual(JSON.parse(request.options.body), payload);
+
+  const production = createApi({ config: { environment: 'production', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' } });
+  await assert.rejects(() => production.importWixCsvBatch(payload), /limité au Worker de développement/);
+  const seller = createApi({ role: 'vendeur', config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' } });
+  await assert.rejects(() => seller.importWixCsvBatch(payload), /session administrateur en ligne/);
+  const offline = createApi({ offline: true, config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' } });
+  await assert.rejects(() => offline.importWixCsvBatch(payload), /session administrateur en ligne/);
 });

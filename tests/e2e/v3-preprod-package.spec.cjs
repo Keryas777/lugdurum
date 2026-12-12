@@ -20,7 +20,7 @@ test("la shell V3 s’installe et recharge les modules hors ligne sans servir l�
   })).toBe(true);
 
   const cachedRequests = await page.evaluate(async () => {
-    const cache = await caches.open("lugdurum-v3-preprod-shell-v2");
+    const cache = await caches.open("lugdurum-v3-preprod-shell-v3");
     return (await cache.keys()).map((request) => new URL(request.url).pathname);
   });
   expect(cachedRequests).toContain("/vente-rapide-v3.html");
@@ -263,4 +263,81 @@ test("le dashboard annuel ventile les canaux et reste lisible quand Wix est indi
   await expect(page.locator("#v3DashboardMarketRevenue")).toHaveText("125,00 €");
   await expect(page.locator("#v3DashboardRefresh")).toBeEnabled();
   await expect.poll(() => page.evaluate(() => window.__dashboardQueries.some((query) => query.year === 2025))).toBe(true);
+});
+
+test("le préflight CSV reste local et bloque tout envoi si le gate Worker est fermé", async ({ page }) => {
+  const csv = [
+    'Order ID;Date Created;Payment Status;Order Total;First Name;Shipping Address Line 1;SKU;Product Name;Quantity;Line Total',
+    'SYNTH_WIX_ORDER_1;2026-12-10;paid;12,00;CLIENTE FICTIVE;1 rue synthétique;OC_50;Orange cannelle;1;12,00'
+  ].join('\n');
+  await page.addInitScript((source) => { window.__csvSource = source; window.__csvBatches = []; }, csv);
+  await page.route("**/lugdurum-v3-preprod-host.js*", (route) => route.fulfill({ contentType: "application/javascript", body: "window.LugdurumV3PreprodHost = true;" }));
+  await page.route("**/lugdurum-v3-auth.js*", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: "window.LugdurumV3Auth = { isAuthenticated: () => true, getAccessToken: async () => 'synthetic.jwt.token', getSession: () => ({ user: { user_id: 'ADMIN_SYNTH', role: 'admin' }, offline: false }) };"
+  }));
+  await page.route("**/lugdurum-api.js*", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: `window.LugdurumAPI = {
+      getWixSyncDiagnostics: async () => ({ ok: true, environment: 'development', schema_ready: true, gates: { csv_import: false } }),
+      getWixCsvImportStatus: async () => { throw new Error('appel_interdit'); },
+      importWixCsvBatch: async (payload) => { window.__csvBatches.push(payload); return { ok: true }; }
+    };`
+  }));
+  await page.goto("/wix-csv-import-v3.html?backend=v3");
+  await expect(page.getByRole("heading", { name: "Préflight CSV Wix" })).toBeVisible();
+  await expect(page.locator("#v3WixCsvGate")).toContainText("gate CSV fermé");
+  await page.locator("#v3WixCsvFile").setInputFiles({ name: "fixture.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+  await page.locator("#v3WixCsvPreview").click();
+  await expect(page.locator("#v3WixCsvOrders")).toHaveText("1");
+  await expect(page.locator("#v3WixCsvLines")).toHaveText("1");
+  await expect(page.locator("#v3WixCsvNet")).toHaveText("12,00 €");
+  await expect(page.locator("#v3WixCsvApply")).toBeDisabled();
+  await expect(page.getByText("CLIENTE FICTIVE")).toHaveCount(0);
+  await expect(page.getByText("1 rue synthétique")).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.__csvBatches.length)).toBe(0);
+});
+
+test("l’import CSV admin reprend un reçu correspondant et n’envoie que le lot manquant", async ({ page }) => {
+  const rows = [
+    'Order ID;Date Created;Payment Status;Order Total;First Name;Shipping Address Line 1;SKU;Product Name;Quantity;Line Total'
+  ];
+  for (let index = 0; index < 26; index += 1) {
+    rows.push(`SYNTH_WIX_${index};2026-12-10;paid;12,00;CLIENTE FICTIVE;${index} rue synthétique;OC_50;Orange cannelle;1;12,00`);
+  }
+  const csv = rows.join('\n');
+  await page.addInitScript((source) => { window.__csvSource = source; window.__csvBatches = []; }, csv);
+  await page.route("**/lugdurum-v3-preprod-host.js*", (route) => route.fulfill({ contentType: "application/javascript", body: "window.LugdurumV3PreprodHost = true;" }));
+  await page.route("**/lugdurum-v3-auth.js*", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: "window.LugdurumV3Auth = { isAuthenticated: () => true, getAccessToken: async () => 'synthetic.jwt.token', getSession: () => ({ user: { user_id: 'ADMIN_SYNTH', role: 'admin' }, offline: false }) };"
+  }));
+  await page.route("**/lugdurum-api.js*", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: `window.LugdurumAPI = {
+      getWixSyncDiagnostics: async () => ({ ok: true, environment: 'development', schema_ready: true, gates: { csv_import: true } }),
+      getWixCsvImportStatus: async (importId) => {
+        const plan = await window.LugdurumWixCsvCore.canonicalizeCsv({ text: window.__csvSource });
+        const batches = window.LugdurumWixCsvCore.splitBatches(plan.orders);
+        return { ok: true, import: { import_id: importId, source_fingerprint: plan.source_fingerprint,
+          row_count: plan.source_row_count, batch_count: batches.length, receipts: [{ batch_index: 0,
+            order_count: batches[0].length, payload_fingerprint: await window.LugdurumWixCsvCore.sha256Hex(JSON.stringify(batches[0])) }] } };
+      },
+      importWixCsvBatch: async (payload) => { window.__csvBatches.push(payload); return { ok: true, duplicate: false }; }
+    };`
+  }));
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.goto("/wix-csv-import-v3.html?backend=v3");
+  await expect(page.locator("#v3WixCsvGate")).toContainText("Gate CSV ouvert");
+  await page.locator("#v3WixCsvFile").setInputFiles({ name: "fixture.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+  await page.locator("#v3WixCsvPreview").click();
+  await expect(page.locator("#v3WixCsvOrders")).toHaveText("26");
+  await expect(page.locator("#v3WixCsvApply")).toBeEnabled();
+  await page.locator("#v3WixCsvApply").click();
+  await expect(page.locator("#v3WixCsvStatus")).toContainText("Import terminé : 2/2 lot(s) reçus");
+  await expect.poll(() => page.evaluate(() => window.__csvBatches.length)).toBe(1);
+  const sent = await page.evaluate(() => window.__csvBatches.map((batch) => ({ index: batch.batch_index, orders: batch.orders.length })));
+  expect(sent).toEqual([{ index: 1, orders: 1 }]);
+  await expect(page.getByText("CLIENTE FICTIVE")).toHaveCount(0);
+  await expect(page.getByText("1 rue synthétique")).toHaveCount(0);
 });

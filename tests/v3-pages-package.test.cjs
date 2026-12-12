@@ -81,11 +81,15 @@ test("le paquet Pages V3 est reproductible, autonome et sans données internes s
     const html = fs.readFileSync(path.join(output, page), "utf8");
     assert.doesNotMatch(html, /(?:\.\/)?sw\.js\?/);
   }
-  for (const name of ["index.html", "clients-v3.html", "cloture-v3.html", "dashboard-v3.html", "ventes-site-v3.html", "vente-rapide-v3.html"]) {
+  for (const name of ["index.html", "clients-v3.html", "cloture-v3.html", "dashboard-v3.html", "ventes-site-v3.html", "wix-csv-import-v3.html", "vente-rapide-v3.html"]) {
     assert.ok(fs.existsSync(path.join(output, name)), `${name} absent du paquet`);
   }
   const wixPage = fs.readFileSync(path.join(output, "ventes-site-v3.html"), "utf8");
   assert.doesNotMatch(wixPage, /type=["']file["']/i, "l’import technique CSV ne doit pas revenir dans l’interface V3");
+  assert.match(wixPage, /href=["']\.\/wix-csv-import-v3\.html\?backend=v3["']/);
+  const wixImportPage = fs.readFileSync(path.join(output, "wix-csv-import-v3.html"), "utf8");
+  assert.match(wixImportPage, /type=["']file["']/i, "le préflight CSV reste sur sa page admin dédiée");
+  assert.match(wixImportPage, /lugdurum-wix-csv-core\.js/);
   for (const pageFile of allFiles.filter((file) => file.endsWith(".html"))) {
     const html = fs.readFileSync(pageFile, "utf8");
     for (const [, reference] of html.matchAll(/(?:src|href)=["']([^"']+)["']/gi)) {

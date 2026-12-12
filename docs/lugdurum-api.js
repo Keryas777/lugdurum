@@ -2190,6 +2190,8 @@
       ? ["journee_id", "stock_mission_id"]
       : path === "/api/v3/frais-data"
         ? ["stock_mission_id"]
+        : path === "/api/v3/admin/wix/import-status"
+          ? ["import_id"]
         : path.startsWith("/api/v3/wix-sales/")
           ? ["year", "from", "to", "sku", "limit", "offset"]
         : ["goal_id", "seller_id"];
@@ -2216,6 +2218,9 @@
       let result;
       try { result = await response.json(); }
       catch { throw new Error("Réponse JSON V3 invalide."); }
+      if (response.status === 404 && options.allowNotFound === true) {
+        return { ok: false, not_found: true, status: 404 };
+      }
       if (!response.ok || result?.ok !== true) {
         const error = new Error(String(result?.error || `Erreur API V3 HTTP ${response.status}`));
         error.status = response.status;
@@ -2229,6 +2234,56 @@
       markDataLocalAfterReadError(`${action} V3`, error);
       throw error;
     }
+  };
+
+  const postV3WixCsvImportBatch = async (payload, options = {}) => {
+    const config = window.LugdurumV3Config || {};
+    if (config.environment !== "development") {
+      throw new Error("L’import CSV V3 est limité au Worker de développement.");
+    }
+    let endpoint;
+    try { endpoint = new URL(String(config.apiBaseUrl || "")); }
+    catch { throw new Error("URL de l’API V3 de développement invalide."); }
+    if (endpoint.protocol !== "https:" || endpoint.hostname !== "lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev" ||
+        !["", "/"].includes(endpoint.pathname) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+      throw new Error("L’import CSV ne peut utiliser que le Worker de développement Lugdurum.");
+    }
+    const auth = window.LugdurumV3Auth;
+    const session = auth?.getSession?.();
+    if (!session || session.offline || session.user?.role !== "admin" || typeof auth.getAccessToken !== "function") {
+      throw new Error("Une session administrateur en ligne est requise pour l’import CSV.");
+    }
+    let accessToken = "";
+    try { accessToken = String(await auth.getAccessToken() || "").trim(); } catch { accessToken = ""; }
+    if (!accessToken) throw new Error("Authentification V3 requise.");
+    const body = JSON.stringify(payload);
+    if (new TextEncoder().encode(body).byteLength > 220 * 1024) throw new Error("wix_csv_import_batch_too_large");
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const timeout = controller
+      ? window.setTimeout(() => controller.abort(), Math.max(1000, Number(options.timeoutMs) || 20000))
+      : null;
+    let response;
+    try {
+      response = await fetch(new URL("/api/v3/admin/wix/import", endpoint.origin).toString(), {
+        method: "POST", cache: "no-store", credentials: "omit", redirect: "error",
+        headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` },
+        body,
+        ...(controller ? { signal: controller.signal } : {})
+      });
+    } finally {
+      if (timeout !== null) window.clearTimeout(timeout);
+    }
+    let result;
+    try { result = await response.json(); }
+    catch { throw new Error("Réponse JSON V3 invalide."); }
+    if (!response.ok || result?.ok !== true) {
+      const error = new Error(String(result?.error || `Erreur API V3 HTTP ${response.status}`));
+      error.status = response.status;
+      error.api_result = result;
+      error.action = "importWixCsvBatch";
+      throw error;
+    }
+    return result;
   };
 
   const afterSuccessfulDirectWrite = (action) => {
@@ -3849,6 +3904,19 @@
     },
     getWixSyncDiagnostics(options = {}) {
       return requestV3ReadData("/api/v3/admin/wix/sync-status", "getWixSyncDiagnostics", {}, options);
+    },
+    getWixCsvImportStatus(importId, options = {}) {
+      const session = window.LugdurumV3Auth?.getSession?.();
+      const id = String(importId || "").trim();
+      if (!session || session.offline || session.user?.role !== "admin" || !/^WIXCSV_[a-f0-9]{64}$/.test(id)) {
+        return Promise.reject(new Error("Session administrateur en ligne ou identifiant d’import invalide."));
+      }
+      return requestV3ReadData("/api/v3/admin/wix/import-status", "getWixCsvImportStatus", { import_id: id }, {
+        ...options, allowNotFound: true
+      });
+    },
+    importWixCsvBatch(payload, options = {}) {
+      return postV3WixCsvImportBatch(payload, options);
     },
     getVenteRapideData,
 

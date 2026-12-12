@@ -4,12 +4,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { spawnSync } = require('node:child_process');
-const { createHash } = require('node:crypto');
+const vm = require('node:vm');
+const { createHash, webcrypto } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const { canonicalizeCsv, parseCents, parseCsv, splitBatches, applyPlan } = require('../ops/prepare-v3-wix-csv.cjs');
 const { handleRequest } = require('../worker/index.mjs');
 
 const root = path.resolve(__dirname, '..');
+const browserCoreSource = fs.readFileSync(path.join(root, 'docs/lugdurum-wix-csv-core.js'), 'utf8');
 const schemaSql = fs.readFileSync(path.join(root, 'db/migrations/0001_v3_schema.sql'), 'utf8');
 const goalSql = fs.readFileSync(path.join(root, 'db/migrations/0002_collective_goals.sql'), 'utf8');
 const wixSql = fs.readFileSync(path.join(root, 'db/migrations/0009_wix_orders_and_current_goal.sql'), 'utf8');
@@ -97,8 +99,42 @@ test('CSV amounts use integer cents for French and international separators', ()
   assert.equal(parseCents('', false), null);
 });
 
-test('canonicalization groups line rows into one Wix order and preserves only authorized fields', () => {
-  const plan = canonicalizeCsv({ text: sourceCsv, fileName: '../../synthetic-wix.csv' });
+test('CSV core browser/Node builds produce the same privacy-safe plan and hash', async () => {
+  const browserContext = { crypto: webcrypto, TextEncoder };
+  vm.runInNewContext(browserCoreSource, browserContext, { filename: 'docs/lugdurum-wix-csv-core.js' });
+  const browserCore = browserContext.LugdurumWixCsvCore;
+  assert.ok(browserCore);
+  const nodePlan = await canonicalizeCsv({ text: sourceCsv });
+  const bytes = new TextEncoder().encode(sourceCsv);
+  const browserPlan = await browserCore.canonicalizeCsv({ text: sourceCsv, sourceBytes: bytes });
+  assert.equal(browserPlan.source_fingerprint, nodePlan.source_fingerprint);
+  assert.deepEqual(JSON.parse(JSON.stringify(browserPlan)), JSON.parse(JSON.stringify(nodePlan)));
+  assert.equal(await browserCore.sha256Hex(JSON.stringify(browserPlan.orders)),
+    createHash('sha256').update(JSON.stringify(nodePlan.orders)).digest('hex'));
+  assert.doesNotMatch(JSON.stringify(browserPlan.summary), /CLIENTE FICTIVE|1 rue synthétique/);
+});
+
+test('CSV preflight refuses data the Worker would reject before any upload', async () => {
+  await assert.rejects(() => canonicalizeCsv({ text: sourceCsv.replace('SYNTH_LINE_1', 'line id invalide') }), (error) => {
+    assert.equal(error.message, 'csv_rows_invalid');
+    assert.ok(error.invalidRows.some((row) => row.code === 'line_id_invalid'));
+    return true;
+  });
+  const heading = sourceCsv.split('\n')[0];
+  const template = sourceCsv.split('\n')[1];
+  const tooManyLines = [heading, ...Array.from({ length: 101 }, (_, index) =>
+    template.replaceAll('SYNTH_ORDER_A', 'SYNTH_TOO_MANY_LINES').replace('SYNTH_LINE_1', `LINE_${index}`))].join('\n');
+  await assert.rejects(() => canonicalizeCsv({ text: tooManyLines }), /order_line_limit/);
+  await assert.rejects(() => canonicalizeCsv({ text: sourceCsv.replaceAll(';EUR;', ';EURO;') }), /currency_invalid/);
+  await assert.rejects(() => canonicalizeCsv({ text: sourceCsv.replace('SYNTH_LINE_2', 'SYNTH_LINE_1') }), (error) => {
+    assert.equal(error.message, 'csv_rows_invalid');
+    assert.ok(error.invalidRows.some((row) => row.code === 'line_id_duplicate'));
+    return true;
+  });
+});
+
+test('canonicalization groups line rows into one Wix order and preserves only authorized fields', async () => {
+  const plan = await canonicalizeCsv({ text: sourceCsv, fileName: '../../synthetic-wix.csv' });
   assert.equal(plan.summary.order_count, 1);
   assert.equal(plan.summary.line_count, 2);
   assert.equal(plan.orders[0].wix_order_id, 'SYNTH_ORDER_A');
@@ -127,7 +163,7 @@ test('CSV preflight prints an aggregate only and never echoes customer informati
 });
 
 test('Wix CSV D1 route stays closed by default and before migration 0009', async () => {
-  const plan = canonicalizeCsv({ text: sourceCsv });
+  const plan = await canonicalizeCsv({ text: sourceCsv });
   const closed = await harness({ enabled: false });
   const denied = await closed.post(payload(plan));
   assert.equal(denied.status, 503);
@@ -147,7 +183,7 @@ test('Wix CSV D1 route stays closed by default and before migration 0009', async
 });
 
 test('CSV import accepts only a privacy-safe filename derived from the source fingerprint', async () => {
-  const plan = canonicalizeCsv({ text: sourceCsv });
+  const plan = await canonicalizeCsv({ text: sourceCsv });
   const fixture = await harness();
   const invalid = payload(plan);
   invalid.source_file = 'customer-export.csv';
@@ -159,7 +195,7 @@ test('CSV import accepts only a privacy-safe filename derived from the source fi
 });
 
 test('Wix CSV import is idempotent, maps exact SKUs, retains Boxtal, and completes a receipt', async () => {
-  const plan = canonicalizeCsv({ text: sourceCsv });
+  const plan = await canonicalizeCsv({ text: sourceCsv });
   const fixture = await harness();
   const before = await fixture.get('https://worker.example/api/v3/admin/wix/import-status?import_id=' + plan.import_id);
   assert.equal(before.status, 404);
@@ -200,7 +236,7 @@ test('Wix CSV import is idempotent, maps exact SKUs, retains Boxtal, and complet
 });
 
 test('CSV resume checks saved batch fingerprints and skips already completed batches', async () => {
-  const plan = canonicalizeCsv({ text: sourceCsv });
+  const plan = await canonicalizeCsv({ text: sourceCsv });
   const batches = splitBatches(plan.orders);
   const fingerprint = createHash('sha256').update(JSON.stringify(batches[0])).digest('hex');
   const originalFetch = global.fetch;
@@ -222,7 +258,7 @@ test('CSV resume checks saved batch fingerprints and skips already completed bat
 });
 
 test('CSV resume refuses a receipt from a different payload', async () => {
-  const plan = canonicalizeCsv({ text: sourceCsv });
+  const plan = await canonicalizeCsv({ text: sourceCsv });
   const originalFetch = global.fetch;
   const calls = [];
   global.fetch = async (_input, init) => {
@@ -240,7 +276,7 @@ test('CSV resume refuses a receipt from a different payload', async () => {
 });
 
 test('Wix CSV batches resume idempotently and never overwrite an API-owned order', async () => {
-  const plan = canonicalizeCsv({ text: sourceCsv });
+  const plan = await canonicalizeCsv({ text: sourceCsv });
   const other = { ...plan.orders[0], wix_order_id: 'SYNTH_ORDER_B', numero_commande: 'B-200' };
   const fixture = await harness();
   const firstBatch = payload(plan, 0, 2, [plan.orders[0]]);
@@ -256,7 +292,7 @@ test('Wix CSV batches resume idempotently and never overwrite an API-owned order
   fixture.database.prepare("UPDATE wix_orders SET source_origin='api', total_cents=9999, boxtal_shipping_cost_cents=NULL WHERE wix_order_id='SYNTH_ORDER_A'").run();
   fixture.database.prepare("UPDATE wix_order_lines SET source_origin='api' WHERE wix_order_id='SYNTH_ORDER_A'").run();
   const changedText = sourceCsv + '\n';
-  const nextPlan = canonicalizeCsv({ text: changedText });
+  const nextPlan = await canonicalizeCsv({ text: changedText });
   const newer = { ...nextPlan.orders[0], total_cents: 13000, boxtal_shipping_cost_cents: 850 };
   const protectedResult = await fixture.post(payload(nextPlan, 0, 1, [newer]));
   assert.equal(protectedResult.status, 200);
@@ -267,7 +303,7 @@ test('Wix CSV batches resume idempotently and never overwrite an API-owned order
 });
 
 test('a 25-order import batch stays within the D1 Free per-invocation query allowance', async () => {
-  const plan = canonicalizeCsv({ text: sourceCsv });
+  const plan = await canonicalizeCsv({ text: sourceCsv });
   const orders = Array.from({ length: 25 }, (_, index) => ({
     ...plan.orders[0], wix_order_id: 'SYNTH_BULK_' + index, numero_commande: 'BULK-' + index,
     lines: plan.orders[0].lines.map((line, lineIndex) => ({ ...line, line_key: 'SYNTH_BULK_LINE_' + index + '_' + lineIndex }))
@@ -282,7 +318,7 @@ test('a 25-order import batch stays within the D1 Free per-invocation query allo
 });
 
 test('CSV/API race cannot replace an API order or delete its lines', async () => {
-  const plan = canonicalizeCsv({ text: sourceCsv });
+  const plan = await canonicalizeCsv({ text: sourceCsv });
   const fixture = await harness({ beforeFirstBatch(database) {
     database.prepare(`INSERT INTO wix_orders
       (wix_order_id,created_at,updated_at,total_cents,paid_cents,source_origin,payload_fingerprint,synced_at)
@@ -302,7 +338,7 @@ test('CSV/API race cannot replace an API order or delete its lines', async () =>
 });
 
 test('same Wix import id with changed batch content is rejected instead of double-counted', async () => {
-  const plan = canonicalizeCsv({ text: sourceCsv });
+  const plan = await canonicalizeCsv({ text: sourceCsv });
   const fixture = await harness();
   assert.equal((await fixture.post(payload(plan))).status, 200);
   const altered = JSON.parse(JSON.stringify(payload(plan)));

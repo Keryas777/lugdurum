@@ -21,6 +21,7 @@ const pages = [
   "recipes-v3.html",
   "stats-produits-v3.html",
   "ventes-site-v3.html",
+  "wix-csv-import-v3.html",
   "vente-rapide-v3.html"
 ];
 const files = [
@@ -39,12 +40,14 @@ const files = [
   "stock-preparation-v3.css",
   "stats-produits-v3.css",
   "ventes-site-v3.css",
+  "wix-csv-import-v3.css",
   "lugdurum-api.js",
   "lugdurum-storage-v3.js",
   "lugdurum-sync-v3.js",
   "lugdurum-payment.js",
   "lugdurum-v3-auth.js",
   "lugdurum-v3-preprod-host.js",
+  "lugdurum-wix-csv-core.js",
   "clients-v3.js",
   "cloture-v3.js",
   "dashboard-v3.js",
@@ -56,6 +59,7 @@ const files = [
   "stats-produits-v3.js",
   "vente-rapide-v3.js",
   "ventes-site-v3.js",
+  "wix-csv-import-v3.js",
   "pwa.js",
   "manifest.webmanifest",
   "assets/icons/icon-180.png",
@@ -116,7 +120,7 @@ for (const file of files) copy(file);
 for (const page of pages) pageWithIsolatedServiceWorker(page);
 
 const serviceWorker = `"use strict";
-const CACHE = "lugdurum-v3-preprod-shell-v2";
+const CACHE = "lugdurum-v3-preprod-shell-v3";
 const SHELL = ${JSON.stringify([...new Set(cacheFiles)])};
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));
