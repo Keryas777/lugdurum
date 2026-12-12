@@ -28,7 +28,7 @@ Un commit ordinaire ne lance pas ce déploiement. Pour publier l’aperçu, cré
 
 La page neutre et les onze pages de la liste blanche sont bâties depuis les sources du commit. Le paquet n’inclut pas les scripts V2 de données et n’inclut aucune donnée métier; le scan refuse notamment noms/identifiants, objectifs, e-mails, clés, mots de passe, JWT et clés privées. Le service worker de préproduction possède un cache dédié et ne met pas l’API en cache.
 
-Le vérificateur exhaustif est ajouté au workflow, avec des tests unitaires qui couvrent l’inventaire récursif, les origines permises, les challenges et l’échec si une seule ressource est publique. Les quatre tests ciblés passent localement; le CI du commit qui introduit ce contrôle doit être vert avant de toucher au marqueur.
+Le vérificateur exhaustif est intégré au workflow, avec des tests unitaires qui couvrent l’inventaire récursif, les origines permises, les challenges et l’échec si une seule ressource est publique. Les quatre tests ciblés passent et la fondation CI `48918342999` est verte au SHA `27841780ad88d743a2d73dd9f79f9ca3f1e26598`. Le nouveau contrôle live s’exécutera lors du prochain commit marqueur.
 
 ## Résultat du premier déploiement — 12 décembre 2026
 

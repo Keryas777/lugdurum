@@ -5,7 +5,7 @@ Dernière mise à jour : 12 décembre 2026. Document de passation PR #78; vérif
 ## Références courantes
 
 - Dépôt `Keryas777/lugdurum`, branche `work/lugdurum-v3-indexeddb-d1`.
-- HEAD de la branche vérifié : `3c4357d40ab326cff86022047894de85f10d0246`. La branche source initiale de la reprise était `b2118eadbe45a6969e8ff5125266c65dbe3d197c`; code V3 métier de base `e1e7873012fb6354c53fb8974f055b26104ff2c0`. Un stash ancien reste inutilisé et précède les modules Wix actuels; ne pas le réappliquer.
+- HEAD de la branche vérifié : `27841780ad88d743a2d73dd9f79f9ca3f1e26598`. La branche source initiale de la reprise était `b2118eadbe45a6969e8ff5125266c65dbe3d197c`; code V3 métier de base `e1e7873012fb6354c53fb8974f055b26104ff2c0`. Un stash ancien reste inutilisé et précède les modules Wix actuels; ne pas le réappliquer.
 - PR #78 ouverte en brouillon, non fusionnée; base `main` au SHA `3f709e90364d0aecfe749c4cf1fae5436679485b`.
 - `main` contient 86 commits depuis la base de la PR (`9a006f95ea1820f4b5811ae0e97d9d7e349d4d3e`). Lire `lugdurum-v3-main-catchup.md` pour les PR #86–#97 et le rattrapage fonctionnel.
 - Worker isolé `lugdurum-api-v3-dev` `.45`; D1 `lugdurum-v3-dev`, schéma `0008`.
@@ -13,7 +13,7 @@ Dernière mise à jour : 12 décembre 2026. Document de passation PR #78; vérif
 
 ## État des validations
 
-- Fondation CI `48916148720` réussie sur HEAD `3c4357d` : installation, build et scan Pages, génération déterministe du schéma, syntaxe Worker/ops et suite Node complète. Navigateur `48914920928` réussi sur `fdeba24` : PWA V3 hors ligne, scénario Wix synthétique, et parcours mobile/desktop. Le diff `fdeba24..3c4357d` n’inclut aucun fichier frontend ni test navigateur. Le correctif benchmark résout les trois échecs `blocked` de `48913613487` (363/366). Les étapes CI de santé Worker/CORS ont été sautées sur l’événement `push`; le test live est à faire après publication.
+- Fondation CI `48918342999` réussie sur HEAD `2784178` : build/scan Pages, génération déterministe du schéma, syntaxe, suite Node et assertions du déploiement. Le run préalable `48917885671` avait révélé un test de paquet lié à l’ancien libellé Access; corrigé ensuite, les tests Pages **3/3** passent. Le vérificateur Access ajouté passe aussi ses tests ciblés **4/4**. Navigateur `48914920928` réussi sur `fdeba24` : PWA hors ligne, Wix synthétique et parcours WebKit iPhone, Chromium Android et desktop; aucun frontend n’a changé depuis. La santé Worker/CORS a été sautée sur l’événement `push` et reste à faire après publication.
 - Contrôles précédemment enregistrés : Worker SQLite synthétique 91/91, synchroniseur 21/21, UI 12/12, IndexedDB 38/38, import 12/12, réconciliation SQLite mémoire 4/4, restauration de dump synthétique 3/3, paquet Pages 1/1. Ces nombres ne doivent pas être extrapolés aux commits ultérieurs ni à D1 distante.
 - Workflow de déploiement GitHub `48898706727` : succès sur le commit marqueur `bbb6cfe`; Cloudflare API confirme le déploiement `a9204836` et l’alias prévu. L’accès Access a été authentifié; l’accueil s’ouvre sur l’alias `v3-preprod` et l’URL par commit. Le navigateur cloud a ensuite refusé la navigation par un lien interne au motif de protocole; aucune page module n’a été déclarée testée. L’aperçu servi reste le paquet initial du commit `bbb6cfe`.
 - Les tests Wix ciblés restent **5/5** et schéma/objectifs **4/4** localement; le CI courant a validé la suite Node complète et le paquet Pages **3/3**, build reproductible de 47 fichiers. L’E2E du paquet est vert sur le dernier frontend; le Worker REST corrigé est validé dans la suite Node du HEAD actuel. Playwright local reste indisponible faute de navigateurs installés.
@@ -41,7 +41,7 @@ Commettre le code, ses tests et les documents de suivi sans toucher au marqueur.
 
 ## Prochaine réalisation
 
-1. Pousser le vérificateur exhaustif d’Access et ses tests unitaires, puis vérifier une fois la fondation CI de ce SHA.
+1. Pousser cette actualisation documentaire, puis vérifier une fois la fondation CI de ce SHA.
 2. Après ce contrôle vert, publier le paquet courant par le marqueur dédié seulement. Vérifier chaque URL et ressource statique sous Access, puis l’API/CORS, le service worker, IndexedDB et les parcours synthétiques. Les deux applications Access et leurs allowlists sont relues; l’identité `lugdurum@gmail.com` a déjà été authentifiée. Ne pas redemander d’OTP.
 3. Continuer le rattrapage V2 : import CSV V3 et réconciliation, agrégats Wix multi-canal/annuels, détails produit/évènement, filtres, objectifs et journées tardives.
 4. Poursuivre la synchronisation Wix : traiter l’inbox vérifiée, démontrer l’idempotence et la reprise, prévoir le déclenchement gratuit et ne jamais configurer le webhook V2. Worker `.45` et D1 `0008` restent inchangés jusqu’à une validation distincte.
