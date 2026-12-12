@@ -114,12 +114,23 @@ Journal append-only des modifications avec identifiant, utilisateur, date, table
 
 Le message source s’interrompt à « 11.1. Object ». Les critères ci-dessous sont une traduction prudente de l’exigence générale d’automatisation; ils ne remplacent pas le texte manquant.
 
-- GitHub Actions construit, vérifie et déploie les artefacts versionnés de Pages et Worker depuis les branches/commits convenus; les migrations D1 sont versionnées, ordonnées, vérifiées et appliquées d’abord à une base de développement isolée.
-- Le pipeline vérifie le compte, identifiants d’actifs et environnement autorisés; le build échoue si une ressource du compte personnel est ciblée, si un secret apparaît dans un artefact ou si une migration n’est pas compatible.
-- Secrets uniquement dans l’environnement GitHub/Cloudflare côté serveur, scopes minimaux, aucune valeur loggée. Coût prévisionnel et réel reste 0 €.
-- Déploiement automatique de préproduction après validations CI, sans réutiliser les données de production. Les déploiements définitifs utilisent un workflow/une approbation protégée distincte et ne sont pas lancés par ce document.
-- Chaque déploiement publie SHA, versions Worker/schéma/build et URL; smoke checks finissent dans un délai borné. Échec : garder la version précédente et documenter le rollback. Garder le cache PWA compatible avec la version API.
-- Workflows présents au 12 décembre sur main : .github/workflows/apps-script-check.yml, .github/workflows/apps-script-connection.yml, .github/workflows/apps-script-deploy-candidate.yml, .github/workflows/apps-script-deploy.yml, .github/workflows/home-playwright.yml, .github/workflows/vente-rapide-check.yml. Le déploiement Pages preview possède un déclencheur explicite, tandis que le déploiement reproductible des Worker, migrations D1 et autres ressources Cloudflare reste un gate à démontrer. Aucun secret d’administration Cloudflare dans le frontend ou le dépôt.
+### État présent constaté sur cette branche
+
+Le workflow `.github/workflows/v3-preprod-pages-deploy.yml` déploie le paquet Pages assaini sur le projet `lugdurum-v3-preprod`, avec un jeton stocké dans l’environnement GitHub dédié, puis vérifie la protection Access. Son déclencheur est actuellement limité au changement du fichier `.github/v3-preprod-deploy.trigger`; une modification ordinaire du frontend ne lance donc pas, à elle seule, ce déploiement.
+
+Le workflow de contrôle V3 construit et teste le frontend, vérifie la génération des migrations/schémas et lit la santé du Worker/D1 existants. Aucun workflow Cloudflare dédié au déploiement du Worker, ni à l’application automatisée et vérifiée des migrations D1, n’a été trouvé parmi les workflows de cette branche. Les contrôles de santé ne prouvent pas qu’un nouveau Worker ou schéma ait été publié. L’automatisation Cloudflare complète n’est donc pas encore réalisée.
+
+### Critères bloquants de la cible
+
+- GitHub Actions construit et contrôle les artefacts versionnés; les changements validés de la branche convenue publient automatiquement l’aperçu Pages et le Worker de développement du compte Lugdurum. Les migrations D1 sont séquencées, idempotentes, appliquées uniquement à la base de développement isolée et vérifiées avant publication du Worker.
+- Chaque étape vérifie explicitement l’identifiant du compte, le nom/identifiant de la ressource et l’environnement autorisés. Un contrôle bloque toute cible du compte personnel, une ressource de production non autorisée, un secret intégré à un artefact, une migration invalide ou un état de schéma inattendu.
+- Les jetons restent dans les secrets d’un environnement GitHub protégé, avec les permissions minimales nécessaires; aucune valeur secrète n’est écrite dans les logs, le frontend ou le dépôt.
+- Une publication ne s’exécute qu’après les contrôles requis. Les secrets, données et ressources de préproduction sont séparés de la production. Le déploiement définitif a un workflow distinct et une autorisation protégée; aucun workflow de cette PR ne le déclenche.
+- Chaque déploiement consigne le SHA source, les versions Worker/API, schéma D1 et build Pages, ainsi que l’URL. Les vérifications après publication sont bornées dans le temps. En cas d’échec, l’ancienne version servie est conservée ou le retour à celle-ci est démontré; l’état des données D1 et les limites d’un rollback de code sont documentés.
+- Les versions de PWA, service worker et API sont compatibles; le pipeline vérifie les stratégies de cache et empêche qu’un ancien client écrive avec un contrat incompatible.
+- Le coût de fonctionnement reste vérifié à 0 € pour chaque service utilisé. Aucun déploiement ne peut provisionner silencieusement une nouvelle ressource payante.
+
+Les workflows observés sur cette branche comprennent les contrôles V3, la validation navigateur, la vérification Apps Script, la vente rapide, le smoke en lecture seule et le déploiement Pages de préproduction. Cela ne constitue pas encore le pipeline de déploiement Cloudflare complet décrit ci-dessus.
 
 Les détails de la section 11.1 et des sections suivantes devront être ajoutés à réception de la partie manquante.
 
