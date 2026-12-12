@@ -24,9 +24,11 @@ Un commit ordinaire ne lance pas ce déploiement. Pour publier l’aperçu, cré
 2. Construire `dist/v3-preprod`, exécuter le scanner de paquet, vérifier les références locales et confirmer deux builds identiques.
 3. Installer Wrangler exactement en version `4.172.1`, puis vérifier sa version avant toute injection de secret.
 4. Injecter `CLOUDFLARE_API_TOKEN` uniquement dans l’étape `wrangler pages deploy`. Cette étape cible explicitement `lugdurum-v3-preprod` et l’alias `v3-preprod`. La sortie brute Wrangler est conservée dans un fichier temporaire au lieu d’être imprimée.
-5. Capturer les URL Pages reconnues de la sortie et vérifier sans authentification l’alias, le domaine principal et chaque URL générée pour la page d’accueil, le dashboard, le client API, le service worker et le manifeste. Toute URL hors de `lugdurum-v3-preprod.pages.dev` fait échouer le contrôle.
+5. Capturer toutes les URL Pages reconnues de la sortie. `ops/check-v3-preprod-access.cjs` parcourt le paquet construit, puis vérifie anonymement la racine et chaque fichier sur chaque URL de déploiement, l’alias preview et le domaine principal. Les origines doivent être HTTPS et appartenir à ce projet; une seule réponse publique fait échouer le workflow. Les requêtes sont limitées par lots et le challenge n’est pas suivi.
 
 La page neutre et les onze pages de la liste blanche sont bâties depuis les sources du commit. Le paquet n’inclut pas les scripts V2 de données et n’inclut aucune donnée métier; le scan refuse notamment noms/identifiants, objectifs, e-mails, clés, mots de passe, JWT et clés privées. Le service worker de préproduction possède un cache dédié et ne met pas l’API en cache.
+
+Le vérificateur exhaustif est ajouté au workflow, avec des tests unitaires qui couvrent l’inventaire récursif, les origines permises, les challenges et l’échec si une seule ressource est publique. Les quatre tests ciblés passent localement; le CI du commit qui introduit ce contrôle doit être vert avant de toucher au marqueur.
 
 ## Résultat du premier déploiement — 12 décembre 2026
 
@@ -36,7 +38,7 @@ L’ouverture anonyme de l’alias dans le navigateur atteint bien le formulaire
 
 ## Contrôles encore nécessaires après l’upload
 
-Un workflow vert ne suffit pas à valider le site. Pour le déploiement initial, l’API Cloudflare confirme l’alias et l’URL par commit; l’Access anonyme et la session OTP sur les deux URL ont été observés. Il reste à vérifier les pages/modules, les ressources authentifiées, l’API, CORS, PWA, service worker, IndexedDB, hors ligne et parcours mobiles avec des données synthétiques. Ne pas activer les écritures métier, paiements ou import réel pour ces contrôles.
+Un workflow vert ne suffit pas à valider le site. Pour le déploiement initial, l’API Cloudflare confirme l’alias et l’URL par commit; l’Access anonyme et la session OTP sur les deux URL ont été observés. Le prochain déploiement testera chaque ressource statique sur toutes les origines. Il reste à vérifier les pages/modules authentifiés, l’API, CORS, PWA, service worker, IndexedDB, hors ligne et les parcours mobiles avec des données synthétiques. Ne pas activer les écritures métier, paiements ou import réel pour ces contrôles.
 
 Restent à exécuter : lecture des pages/modules en session, API/CORS, enregistrement et contrôle du service worker, IndexedDB/hors ligne et parcours mobiles avec données synthétiques. Le déploiement courant est le paquet initial; toute publication d’un paquet corrigé doit repasser par build/tests CI puis un commit dédié du marqueur.
 
