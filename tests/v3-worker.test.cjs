@@ -15,6 +15,7 @@ const sumupPaymentAttemptsSql = fs.readFileSync(path.join(root, 'db/migrations/0
 const sumupPaymentCancellationsSql = fs.readFileSync(path.join(root, 'db/migrations/0005_sumup_partial_cancellations.sql'), 'utf8');
 const importBatchSql = fs.readFileSync(path.join(root, 'db/migrations/0006_v3_import_batch_receipts.sql'), 'utf8');
 const importRollbackSql = fs.readFileSync(path.join(root, 'db/migrations/0007_v3_import_rollback_receipts.sql'), 'utf8');
+const wixOrdersSql = fs.readFileSync(path.join(root, 'db/migrations/0009_wix_orders_and_current_goal.sql'), 'utf8');
 
 function d1For(database) {
   const prepared = (sql, args = []) => ({
@@ -186,7 +187,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.46');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.47');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 1);
 });
@@ -2271,6 +2272,32 @@ test('dashboard summary is admin-only and aggregates current business-year metri
   ), harness.env);
   assert.equal(baselineDetailsResponse.status, 200);
   const baselineDetails = (await baselineDetailsResponse.json()).details;
+  assert.equal(baseline.wix_available, false);
+  assert.equal(baseline.wix_status, 'schema_missing');
+  assert.equal(baselineDetails.wix_available, false);
+  assert.equal(baselineDetails.wix_status, 'schema_missing');
+
+  harness.database.prepare(
+    "INSERT INTO commandes_pro (commande_id, date_commande, date_livraison_prevue, statut, montant_total_ttc, " +
+    "paiement_statut, _source_row_number, _source_values_json, _source_import_id) " +
+    "VALUES ('TEST_DASH_PRO_PAID', '2026-12-01', '2026-12-07', 'livree', '30.00', 'PAYE', 0, '{}', 'dashboard-summary-test'), " +
+    "('TEST_DASH_PRO_PENDING', '2026-12-02', '2026-12-08', 'en_preparation', '900.00', 'EN_ATTENTE', 0, '{}', 'dashboard-summary-test')"
+  ).run();
+
+  // Migration 0009 is applied to this in-memory fixture only; the remote development D1 stays at 0008.
+  harness.database.exec(wixOrdersSql);
+  const addWixOrder = ({ id, status = 'FULFILLED', payment = 'PAID', currency = 'EUR', paid, refunded = 0 }) => {
+    harness.database.prepare(
+      "INSERT INTO wix_orders (wix_order_id, numero_commande, created_at, updated_at, order_status, payment_status, " +
+      "currency, total_cents, products_cents, discount_cents, tax_cents, paid_cents, refunded_cents, source_origin, " +
+      "payload_fingerprint, synced_at) VALUES (?, ?, '2026-12-08T10:00:00Z', '2026-12-08T10:00:00Z', ?, ?, ?, ?, ?, 0, 0, ?, ?, 'api', ?, '2026-12-08T10:01:00Z')"
+    ).run(id, 'synthetic-' + id, status, payment, currency, paid, paid, paid, refunded, 'fingerprint-' + id);
+  };
+  addWixOrder({ id: 'TEST_DASH_WIX_PARTIAL_REFUND', payment: 'partially_refunded', paid: 6000, refunded: 1000 });
+  addWixOrder({ id: 'TEST_DASH_WIX_FULL_REFUND', payment: 'refunded', paid: 7000, refunded: 7000 });
+  addWixOrder({ id: 'TEST_DASH_WIX_CANCELLED', status: 'CANCELLED', paid: 9000 });
+  addWixOrder({ id: 'TEST_DASH_WIX_USD', currency: 'USD', paid: 10000 });
+  addWixOrder({ id: 'TEST_DASH_WIX_PENDING', payment: 'PENDING', paid: 11000 });
 
   const addTransaction = ({ id, date, total, mode = 'ESP', paymentStatus = 'PAYE',
     status = 'validee', cash = '', card = '', cheque = '', ticket = '[]', dayId = '' }) => {
@@ -2350,7 +2377,14 @@ test('dashboard summary is admin-only and aggregates current business-year metri
   assert.equal(result.source, 'd1_aggregate');
   assert.equal(result.year, 2026);
   assert.equal(result.summary.tickets, baseline.tickets + 2);
-  assert.ok(Math.abs(result.summary.ca_total_ttc - baseline.ca_total_ttc - 37.25) < 0.001);
+  assert.ok(Math.abs(result.summary.ca_total_ttc - baseline.ca_total_ttc - 117.25) < 0.001);
+  assert.equal(result.summary.ca_par_canal_cents.MARCHES - baseline.ca_par_canal_cents.MARCHES, 3725);
+  assert.equal(result.summary.ca_par_canal_cents.CAVISTES - baseline.ca_par_canal_cents.CAVISTES, 3000);
+  assert.equal(result.summary.ca_par_canal_cents.WIX, 5000);
+  assert.equal(result.summary.commandes_par_canal.CAVISTES - baseline.commandes_par_canal.CAVISTES, 1);
+  assert.equal(result.summary.commandes_par_canal.WIX, 1);
+  assert.equal(result.summary.wix_available, true);
+  assert.equal(result.summary.wix_status, 'ready');
   assert.equal(result.summary.frais_count, baseline.frais_count + 1);
   assert.ok(Math.abs(result.summary.frais_total_ttc - baseline.frais_total_ttc - 2.5) < 0.001);
   assert.equal(result.summary.product_references, baseline.product_references + 3);
@@ -2372,6 +2406,11 @@ test('dashboard summary is admin-only and aggregates current business-year metri
   const baselineDecember = baselineDetails.monthly.find((month) => month.month === 12);
   assert.equal(december.ticket_count - baselineDecember.ticket_count, 2);
   assert.equal(december.revenue_cents - baselineDecember.revenue_cents, 3725);
+  assert.equal(december.cavistes_revenue_cents, 3000);
+  assert.equal(december.wix_revenue_cents, 5000);
+  assert.equal(december.total_revenue_cents - baselineDecember.total_revenue_cents, 11725);
+  assert.equal(december.cavistes_order_count, 1);
+  assert.equal(december.wix_order_count, 1);
   assert.equal(december.fee_count - baselineDecember.fee_count, 1);
   assert.equal(december.expenses_cents - baselineDecember.expenses_cents, 250);
   const dayOne = detailPayload.details.days.find((day) => day.journee_id === 'TEST_DASH_DAY_1');
@@ -2395,6 +2434,38 @@ test('dashboard summary is admin-only and aggregates current business-year metri
   assert.equal(legacyProduct.quantite - (baselineLegacyProduct?.quantite || 0), 2);
   assert.equal(boxProduct.quantite - (baselineBoxProduct?.quantite || 0), 1);
   assert.equal(Object.hasOwn(detailPayload, 'transactions'), false);
+  assert.equal(JSON.stringify(result).includes('TEST_DASH_WIX_PARTIAL_REFUND'), false);
+  assert.equal(JSON.stringify(detailPayload).includes('TEST_DASH_WIX_PARTIAL_REFUND'), false);
+  assert.equal(JSON.stringify(detailPayload).includes('synthetic-TEST_DASH_WIX_PARTIAL_REFUND'), false);
+});
+
+test('annual dashboard remains available when the Wix schema exists but its query is incomplete', async () => {
+  const harness = await saleHarness({ enabled: false });
+  harness.database.prepare("UPDATE utilisateurs SET role='admin' WHERE user_id=?").run('TEST_USER_JEROME');
+  const adminToken = await signedToken('worker-test-secret', {
+    aud: 'lugdurum-v3', sub: 'TEST_USER_JEROME', role: 'admin',
+    exp: Math.floor(Date.now() / 1000) + 3600
+  });
+  harness.database.exec('CREATE TABLE wix_orders (wix_order_id TEXT PRIMARY KEY)');
+  const summaryResponse = await handleRequest(new Request(
+    'https://dev.example/api/v3/dashboard-summary?year=2026',
+    { headers: { authorization: 'Bearer ' + adminToken } }
+  ), harness.env);
+  assert.equal(summaryResponse.status, 200);
+  const summary = await summaryResponse.json();
+  assert.equal(summary.summary.wix_available, false);
+  assert.equal(summary.summary.wix_status, 'unavailable');
+  assert.equal(summary.summary.ca_par_canal_cents.WIX, 0);
+  assert.equal(typeof summary.summary.ca_par_canal_cents.MARCHES, 'number');
+  const detailsResponse = await handleRequest(new Request(
+    'https://dev.example/api/v3/dashboard-details?year=2026',
+    { headers: { authorization: 'Bearer ' + adminToken } }
+  ), harness.env);
+  assert.equal(detailsResponse.status, 200);
+  const details = await detailsResponse.json();
+  assert.equal(details.details.wix_available, false);
+  assert.equal(details.details.wix_status, 'unavailable');
+  assert.equal(details.details.monthly.length, 12);
 });
 
 function productionMaterialsBundle(suffix = "001") {

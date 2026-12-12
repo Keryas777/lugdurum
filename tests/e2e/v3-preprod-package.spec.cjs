@@ -196,3 +196,60 @@ test("une indisponibilité du Worker affiche un état fini dans les statistiques
   await expect(page.locator("#productRows")).toContainText("temporairement indisponibles");
   await expect(page.locator("#productRefresh")).toBeEnabled();
 });
+
+test("le dashboard annuel ventile les canaux et reste lisible quand Wix est indisponible", async ({ page }) => {
+  await page.addInitScript(() => {
+    const apiOrigin = "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev";
+    const originalFetch = window.fetch.bind(window);
+    window.__dashboardQueries = [];
+    window.fetch = async (input, init) => {
+      const requestUrl = typeof input === "string" || input instanceof URL ? String(input) : input.url;
+      const url = new URL(requestUrl, location.href);
+      if (url.origin !== apiOrigin || !url.pathname.startsWith("/api/v3/dashboard-")) return originalFetch(input, init);
+      const year = Number(url.searchParams.get("year"));
+      window.__dashboardQueries.push({ path: url.pathname, year });
+      const wixAvailable = year !== 2025;
+      const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.pathname === "/api/v3/dashboard-summary") return json({ ok: true, source: "d1_aggregate", year, summary: {
+        ca_total_ttc: wixAvailable ? 200 : 150,
+        ca_par_canal_cents: { MARCHES: 12500, CAVISTES: 2500, WIX: wixAvailable ? 5000 : 0 },
+        commandes_par_canal: { MARCHES: 8, CAVISTES: 2, WIX: wixAvailable ? 3 : 0 },
+        wix_available: wixAvailable, wix_status: wixAvailable ? "ready" : "schema_missing",
+        frais_total_ttc: 20, tickets: 8, frais_count: 2, product_references: 4,
+        missions_stock_count: 1, stock_prepare: 50, journees_cloturees: 2
+      } });
+      return json({ ok: true, source: "d1_aggregate", year, details: { wix_available: wixAvailable,
+        wix_status: wixAvailable ? "ready" : "schema_missing", days: [], products: [], monthly: [{
+          month: 12, revenue_cents: 12500, cavistes_revenue_cents: 2500,
+          wix_revenue_cents: wixAvailable ? 5000 : 0, total_revenue_cents: wixAvailable ? 20000 : 15000,
+          ticket_count: 8, cavistes_order_count: 2, wix_order_count: wixAvailable ? 3 : 0,
+          expenses_cents: 2000, fee_count: 2
+        }] } });
+    };
+  });
+  await page.route("**/lugdurum-v3-preprod-host.js*", (route) => route.fulfill({
+    contentType: "application/javascript", body: "window.LugdurumV3PreprodHost = true;"
+  }));
+  await page.route("**/lugdurum-v3-auth.js*", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: "window.LugdurumV3Auth = { isAuthenticated: () => true, getAccessToken: async () => 'synthetic.jwt.token', getSession: () => ({ user: { user_id: 'ADMIN_SYNTH', role: 'admin' }, offline: false }) };"
+  }));
+
+  await page.goto("/dashboard-v3.html?backend=v3");
+  await expect(page.getByRole("heading", { name: "Dashboard V3" })).toBeVisible();
+  await expect(page.locator("#v3DashboardRevenue")).toHaveText("200,00 €");
+  await expect(page.locator("#v3DashboardMarketRevenue")).toHaveText("125,00 €");
+  await expect(page.locator("#v3DashboardCavisteRevenue")).toHaveText("25,00 €");
+  await expect(page.locator("#v3DashboardWixRevenue")).toHaveText("50,00 €");
+  await expect(page.locator("#v3DashboardMonths tr")).toContainText("200,00 €");
+  await expect(page.locator("#v3DashboardMonths tr")).toContainText("50,00 €");
+
+  await page.locator("#v3DashboardYear").fill("2025");
+  await page.locator("#v3DashboardRefresh").click();
+  await expect(page.locator("#v3DashboardRevenue")).toHaveText("150,00 €");
+  await expect(page.locator("#v3DashboardWixRevenue")).toHaveText("Indisponible");
+  await expect(page.locator("#v3DashboardWixStatus")).toContainText("canal internet n’est pas disponible");
+  await expect(page.locator("#v3DashboardMarketRevenue")).toHaveText("125,00 €");
+  await expect(page.locator("#v3DashboardRefresh")).toBeEnabled();
+  await expect.poll(() => page.evaluate(() => window.__dashboardQueries.some((query) => query.year === 2025))).toBe(true);
+});

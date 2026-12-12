@@ -10,7 +10,7 @@
     new Intl.DateTimeFormat("fr-FR", { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2026, index, 1))));
   let activeRequest = 0;
 
-  const DASHBOARD_CACHE_PREFIX = "v3:dashboard-cache:v1:";
+  const DASHBOARD_CACHE_PREFIX = "v3:dashboard-cache:v2:";
 
   const getDashboardStorage = () => {
     const storageApi = window.LugdurumStorageV3;
@@ -27,8 +27,11 @@
     String(snapshot.year) === String(year) &&
     Number.isFinite(Date.parse(String(snapshot.cached_at || ""))) &&
     snapshot.summary && typeof snapshot.summary === "object" && !Array.isArray(snapshot.summary) &&
+    snapshot.summary.ca_par_canal_cents && typeof snapshot.summary.ca_par_canal_cents === "object" &&
+    snapshot.summary.commandes_par_canal && typeof snapshot.summary.commandes_par_canal === "object" &&
     snapshot.details && typeof snapshot.details === "object" &&
     Array.isArray(snapshot.details.monthly) &&
+    snapshot.details.monthly.every((item) => Number.isFinite(Number(item?.total_revenue_cents))) &&
     Array.isArray(snapshot.details.days) &&
     Array.isArray(snapshot.details.products)
   );
@@ -93,6 +96,16 @@
       const element = byId(id);
       if (element) element.textContent = "—";
     }
+    for (const id of ["v3DashboardMarketRevenue", "v3DashboardCavisteRevenue", "v3DashboardWixRevenue",
+      "v3DashboardMarketOrders", "v3DashboardCavisteOrders", "v3DashboardWixOrders"]) {
+      const element = byId(id);
+      if (element) element.textContent = "";
+    }
+    const wixStatus = byId("v3DashboardWixStatus");
+    if (wixStatus) {
+      wixStatus.hidden = true;
+      wixStatus.textContent = "";
+    }
   };
 
   const clearDetails = () => {
@@ -115,6 +128,28 @@
     byId("v3DashboardStockMissions").textContent = count.format(Number(summary.missions_stock_count) || 0);
     byId("v3DashboardPrepared").textContent = count.format(Number(summary.stock_prepare) || 0);
     byId("v3DashboardClosedDays").textContent = count.format(Number(summary.journees_cloturees) || 0);
+    const channelRevenue = summary.ca_par_canal_cents || {};
+    const channelOrders = summary.commandes_par_canal || {};
+    byId("v3DashboardMarketRevenue").textContent = money.format((Number(channelRevenue.MARCHES) || 0) / 100);
+    byId("v3DashboardCavisteRevenue").textContent = money.format((Number(channelRevenue.CAVISTES) || 0) / 100);
+    byId("v3DashboardWixRevenue").textContent = summary.wix_available === false
+      ? "Indisponible"
+      : money.format((Number(channelRevenue.WIX) || 0) / 100);
+    byId("v3DashboardMarketOrders").textContent = count.format(Number(channelOrders.MARCHES) || 0) + " ticket(s)";
+    byId("v3DashboardCavisteOrders").textContent = count.format(Number(channelOrders.CAVISTES) || 0) + " commande(s)";
+    byId("v3DashboardWixOrders").textContent = summary.wix_available === false
+      ? "Aucun chiffre internet inclus dans le total"
+      : count.format(Number(channelOrders.WIX) || 0) + " commande(s)";
+    const wixStatus = byId("v3DashboardWixStatus");
+    if (wixStatus) {
+      const unavailable = summary.wix_available === false;
+      wixStatus.hidden = !unavailable;
+      wixStatus.textContent = summary.wix_status === "schema_missing"
+        ? "Le canal internet n’est pas disponible dans le schéma D1 courant; les autres canaux restent affichés."
+        : unavailable
+          ? "La lecture du canal internet est indisponible; les autres canaux restent affichés."
+          : "";
+    }
   };
 
   const appendRow = (body, values, attributes = {}) => {
@@ -139,7 +174,9 @@
       appendRow(monthlyBody, [
         months[month - 1],
         money.format((Number(item.revenue_cents) || 0) / 100),
-        count.format(Number(item.ticket_count) || 0),
+        money.format((Number(item.cavistes_revenue_cents) || 0) / 100),
+        money.format((Number(item.wix_revenue_cents) || 0) / 100),
+        money.format((Number(item.total_revenue_cents) || 0) / 100),
         money.format((Number(item.expenses_cents) || 0) / 100)
       ], { month });
     }
@@ -247,7 +284,9 @@
       }
       if (!summaryResponse.ok || summaryPayload?.ok !== true ||
           Number(summaryPayload.year) !== Number(year) ||
-          !summaryPayload.summary || typeof summaryPayload.summary !== "object") {
+          !summaryPayload.summary || typeof summaryPayload.summary !== "object" ||
+          !summaryPayload.summary.ca_par_canal_cents || typeof summaryPayload.summary.ca_par_canal_cents !== "object" ||
+          !summaryPayload.summary.commandes_par_canal || typeof summaryPayload.summary.commandes_par_canal !== "object") {
         content.hidden = true;
         clearDetails();
         showStatus(status, "Les agrégats V3 sont indisponibles. Réessaie après avoir vérifié la connexion.", true);
@@ -258,6 +297,7 @@
       if (detailsResponse.ok && detailsPayload?.ok === true &&
           Number(detailsPayload.year) === Number(year) &&
           detailsPayload.details && Array.isArray(detailsPayload.details.monthly) &&
+          detailsPayload.details.monthly.every((item) => Number.isFinite(Number(item?.total_revenue_cents))) &&
           Array.isArray(detailsPayload.details.days) && Array.isArray(detailsPayload.details.products)) {
         renderDetails(detailsPayload.details);
         try {

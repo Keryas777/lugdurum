@@ -85,6 +85,39 @@
   gap: 16px;
 }
 
+.v3DashboardChannels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.v3DashboardChannelCard {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fffaf1;
+}
+
+.v3DashboardChannelCard span,
+.v3DashboardChannelCard small {
+  color: var(--muted);
+}
+
+.v3DashboardChannelCard strong {
+  color: var(--text);
+  font-size: 1.05rem;
+  overflow-wrap: anywhere;
+}
+
+.v3DashboardChannelStatus {
+  margin: 0;
+  color: var(--red);
+  font-weight: 750;
+}
+
 .v3DashboardYearForm {
   display: grid;
   gap: 7px;
@@ -130,6 +163,12 @@
 
 @media (max-width: 370px) {
   .v3DashboardMetrics {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .v3DashboardChannels {
     grid-template-columns: 1fr;
   }
 }
