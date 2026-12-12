@@ -6,7 +6,7 @@ const D = { c: 'J_COMMUNAY', g: 'J_GENAS_J1', g2: 'J_GENAS_J2', ch: 'J_CHARLY', 
 const auth = (...ids) => JSON.stringify(ids.map(user_id => ({ user_id })));
 
 const events = [
-  { mission_id: E.c, nom: 'Marché de Noël de Communay', date_debut: '2026-11-28', date_fin: '2026-11-28', ville: 'Communay', adresse: 'Place de la Mairie, 69360 Communay', horaires: 'Samedi 11h - 19h', mise_en_place: 'Samedi 9h - 10h30' },
+  { mission_id: E.c, nom: 'Marché de Noël de Communay', date_debut: '2026-11-28', date_fin: '2026-11-28', ville: 'Communay', lieu: 'Place de la Mairie', adresse: 'Place de la Mairie, 69360 Communay', horaires: 'Samedi 11h - 19h', mise_en_place: 'Samedi 9h - 10h30' },
   { mission_id: E.g, nom: 'Marché de Noël de Genas', date_debut: '2026-12-05', date_fin: '2026-12-06', ville: 'Genas', lieu: 'Place Ronshausen', horaires: 'Samedi 10h - 18h Dimanche 10h - 17h', mise_en_place: 'Samedi 8h - 9h Dimanche 8h30 - 9h30' },
   { mission_id: E.ch, nom: 'Marché de Noël de Charly', date_debut: '2026-11-28', date_fin: '2026-11-28', ville: 'Charly' },
   { mission_id: E.t, nom: 'Marché de Noël de La Tour de Salvagny', date_debut: '2026-12-05', date_fin: '2026-12-06', lieu: 'La Tour de Salvagny' },
@@ -271,7 +271,8 @@ test('la tuile regroupe le sélecteur, l’adresse Waze et les horaires exacts d
   await expect(page.locator('#homePublicHours')).toHaveText('11h - 19h');
   const route = new URL(await page.locator('#homeAddressLink').getAttribute('href'));
   expect(route.hostname).toBe('waze.com');
-  expect(decodeURIComponent(route.searchParams.get('q'))).toContain('69360 Communay');
+  await expect(page.locator('#homeAddressText')).toHaveText('Place de la Mairie, 69360 Communay');
+  expect(route.searchParams.get('q')).toBe('Place de la Mairie, 69360 Communay');
   await page.screenshot({ path: test.info().outputPath(`accueil-pratique-${test.info().project.name}.png`), fullPage: true });
 
   await page.locator('#homeDaySelect').selectOption(D.g2);
@@ -295,6 +296,7 @@ test('William voit Colombier J1 et J2 sans reporter les horaires absents', async
   const wazeQuery = new URL(await page.locator('#homeAddressLink').getAttribute('href')).searchParams.get('q');
   expect(decodeURIComponent(wazeQuery)).toContain('2 route de Pont de Chéruy');
   expect(decodeURIComponent(wazeQuery)).toContain('Colombier-Saugnieu');
+  await expect(page.locator('#homeAddressText')).toHaveText('2 route de Pont de Chéruy, 69124 Colombier-Saugnieu · Salle Dauphinoise');
 
   await page.locator('#homeDaySelect').selectOption(D.col2);
   await expect(page.locator('#homeDayDate')).toContainText('dimanche 29 novembre 2026 · J2');

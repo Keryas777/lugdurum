@@ -32,11 +32,11 @@ La page et ses ressources sont protégées. La dernière navigation authentifié
 
 ## Worker développement et vérifications API/CORS
 
-Le Worker `lugdurum-api-v3-dev` a été remplacé par le code `.48` via l’endpoint de contenu du seul Worker de développement. Déploiement `557e08fc-f07f-4ac0-8cad-5cbc7fe2c458`, version `9c2487a7-e4fa-47bd-850a-584acf38ae94`. L’upload a remplacé uniquement le contenu; les bindings `AUTH_SECRET`, `CORS_ORIGINS`, `DB` et `ENVIRONMENT` sont restés présents. Aucun secret n’a été lu ni réaffiché.
+Le Worker `lugdurum-api-v3-dev` a été remplacé par le code `.48` via l’endpoint de contenu du seul Worker de développement. Déploiement `557e08fc-f07f-4ac0-8cad-5cbc7fe2c458`, version `9c2487a7-e4fa-47bd-850a-584acf38ae94`. L’upload a remplacé uniquement le contenu; les bindings `AUTH_SECRET`, `CORS_ORIGINS`, `DB` et `ENVIRONMENT` sont restés présents. Le workflow fondations `48995543905` confirme maintenant la santé de `.48`, D1 `0009` et CORS. Aucun secret n’a été lu ni réaffiché.
 
-La migration additive `0009` a été appliquée à la D1 de développement `lugdurum-v3-dev` après réussite des tests SQLite; health doit confirmer le schéma `0009`. Le nouveau workflow fondations validera l’API `.48`, le CORS de l’alias preview, du domaine racine, de l’URL `b218192b` et d’un sous-domaine conforme, plus trois origines interdites. Aucun gate d’écriture n’a été ouvert.
+La migration additive `0009` a été appliquée à la D1 de développement `lugdurum-v3-dev` après réussite des tests SQLite. Le workflow fondations `48995543905` valide l’API `.48`, le schéma `0009`, le CORS de l’alias preview, du domaine racine, de l’URL `b218192b` et d’un sous-domaine conforme, plus trois origines interdites. Aucun gate d’écriture n’a été ouvert.
 
-Les résultats annuels Wix et les statistiques produits utilisent des agrégats SQL et isolent les erreurs Wix. La barre d’objectif collective est présente sur l’accueil V3; les seuils `[15000,17500,20000]`, le périmètre des journées tardives/annulées et les contributions sont maintenant testés côté Worker. Le run navigateur `48989115437` avait trois erreurs dues à un ancien fixture de dashboard; celui-ci est corrigé et un nouveau CI est attendu avant le prochain Pages preview.
+Les résultats annuels Wix et les statistiques produits utilisent des agrégats SQL et isolent les erreurs Wix. La barre d’objectif collective est présente sur l’accueil V3; les seuils `[15000,17500,20000]`, le périmètre des journées tardives/annulées et les contributions sont testés côté Worker. Le navigateur `48994658852` a révélé une assertion de cache E2E restée sur `v1` (l’application utilise `v2`); la clé est corrigée et la suite doit repasser avant le prochain Pages preview. Le déploiement courant reste `b218192b`.
 
 ## Historique du premier upload
 

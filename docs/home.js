@@ -451,9 +451,7 @@
     if (dayDate) dayDate.textContent = `${formatDisplayDate(day.date)}${day.jour_label ? ` · ${day.jour_label}` : ""}`;
 
     const address = String(event.adresse || "").trim();
-    const addressParts = [event.adresse, event.ville, event.lieu]
-      .map((part) => String(part || "").trim())
-      .filter((part, index, all) => part && all.findIndex((item) => normalizeKey(item) === normalizeKey(part)) === index);
+    const addressParts = window.LugdurumAPI?.buildAddressParts?.(event) || (address ? [address] : []);
     const addressText = addressParts.join(" · ");
     const addressLink = qs("#homeAddressLink");
     const addressMissing = qs("#homeAddressMissingRow");

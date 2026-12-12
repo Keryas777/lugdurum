@@ -50,6 +50,26 @@ function createApi({ config = {}, token = 'synthetic-access-token', fetchImpl, s
   return window.LugdurumAPI;
 }
 
+test('normalise les adresses d’évènements sans doublons partiels ni perte de lieu', () => {
+  const api = createApi();
+  const cases = [
+    [{ adresse: 'Square du souvenir - Mairie Arnas, 69400 Arnas', ville: 'Arnas', lieu: 'Square du souvenir - Mairie Arnas' }, ['Square du souvenir - Mairie Arnas, 69400 Arnas']],
+    [{ adresse: 'Place de la Mairie, 69360 Communay', ville: 'Communay', lieu: 'place de la mairie' }, ['Place de la Mairie, 69360 Communay']],
+    [{ adresse: '2 route de Pont de Chéruy, 69124 Colombier-Saugnieu', ville: 'Colombier-Saugnieu', lieu: 'Salle Dauphinoise' }, ['2 route de Pont de Chéruy, 69124 Colombier-Saugnieu', 'Salle Dauphinoise']],
+    [{ adresse: '12 rue de Paris', ville: 'Lyon', lieu: 'Salle des fêtes' }, ['12 rue de Paris', 'Lyon', 'Salle des fêtes']],
+    [{ adresse: '1 rue de Varnasse', ville: 'Arnas' }, ['1 rue de Varnasse', 'Arnas']],
+    [{ ville: 'Genas', lieu: 'Mairie de Genas' }, ['Mairie de Genas']],
+    [{ adresse: '2 rue de l’Église, 69000 Lyon', lieu: 'Rue de l’Eglise', ville: 'LYON' }, ['2 rue de l’Église, 69000 Lyon']]
+  ];
+  for (const [item, expected] of cases) {
+    assert.deepEqual(Array.from(api.buildAddressParts(item)), expected);
+    const query = new URL(api.buildWazeUrl(item)).searchParams.get('q');
+    assert.equal(query, expected.join(' '));
+  }
+  assert.deepEqual(Array.from(api.buildAddressParts({ adresse: ' ', ville: '', lieu: null })), []);
+  assert.equal(api.buildWazeUrl({ adresse: ' ', ville: '', lieu: null }), '');
+});
+
 function createFeeStorage() {
   const rows = { missions_stock: [], journees_vente: [], frais: [] };
   return {

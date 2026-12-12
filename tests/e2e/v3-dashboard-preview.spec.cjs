@@ -137,7 +137,7 @@ test('dashboard V3 lit uniquement les agrégats D1 avec une session admin locale
   await expect(page.locator('#v3DashboardDayRows tr[data-journee="TEST_DAY_DASH"]')).toContainText('Marché synthétique');
   const cachedDashboard = await page.evaluate(async () => {
     const record = await window.LugdurumStorageV3.create()
-      .get('sync_meta', 'v3:dashboard-cache:v1:TEST_USER_DASHBOARD:2026');
+      .get('sync_meta', 'v3:dashboard-cache:v2:TEST_USER_DASHBOARD:2026');
     return record?.value || null;
   });
   expect(cachedDashboard?.summary.ca_total_ttc).toBe(1234.5);

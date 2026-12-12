@@ -690,6 +690,9 @@
 
   const buildWazeUrl = (item) => api()?.buildWazeUrl?.(item) || "";
 
+  const buildAddressParts = (item) =>
+    api()?.buildAddressParts?.(item) || [item.adresse, item.ville, item.lieu].filter(Boolean);
+
   const buildNoteFromInscription = (inscription) =>
     [
       inscription.commentaire ? `Commentaire : ${inscription.commentaire}` : "",
@@ -1338,9 +1341,7 @@
       start_date: inscription.date_debut,
       end_date: dateEnd,
       horaires: inscription.horaires,
-      location: [inscription.lieu, inscription.adresse, inscription.ville]
-        .filter(Boolean)
-        .join(" · "),
+      location: buildAddressParts(inscription).join(" · "),
       description: [
         inscription.mise_en_place ? `Mise en place : ${inscription.mise_en_place}` : "",
         vendorsLabel ? `Qui : ${vendorsLabel}` : "",
@@ -1620,8 +1621,7 @@
             ? formatDisplayDate(item.date_debut)
             : `${formatDisplayDate(item.date_debut)} → ${formatDisplayDate(item.date_fin)}`;
 
-        const place = [item.lieu, item.ville].filter(Boolean).join(" · ");
-        const fullAddress = [item.adresse, item.ville].filter(Boolean).join(" · ");
+        const fullAddress = buildAddressParts(item).join(" · ");
         const wazeUrl = buildWazeUrl(item);
         const statusLabel = STATUS_LABELS[item.statut] || item.statut;
         const statusClass = getStatusClass(item.statut);
@@ -1660,7 +1660,6 @@
             ${renderDayChips(item)}
 
             <div class="inscriptionMeta">
-              ${place ? `<span>📍 ${escapeHtml(place)}</span>` : ""}
               ${renderAddressLine(fullAddress, wazeUrl)}
               ${item.horaires ? `<span>🕒 ${escapeHtml(item.horaires)}</span>` : ""}
               ${item.mise_en_place ? `<span>🚚 ${escapeHtml(item.mise_en_place)}</span>` : ""}
