@@ -58,7 +58,7 @@ test('réconcilie en mémoire la source synthétique, les lignes D1 et les reçu
   try {
     const report = reconcileFiles({ sourcePath: files.sourcePath, dumpPath: files.dumpPath, importId });
     assert.equal(report.ok, true, JSON.stringify(report));
-    assert.equal(report.schema_version, '0008');
+    assert.equal(report.schema_version, '0009');
     assert.equal(report.source_rows, 9);
     assert.equal(report.imported_rows, 9);
     assert.equal(report.table_count, 8);

@@ -1,50 +1,36 @@
-# Synchronisation Wix → D1 — décision d’architecture V3
+# Synchronisation Wix → D1 — Lugdurum V3
 
-État au 12 décembre 2026. Aucun appel à l’API Wix et aucune modification du site, des commandes ou des webhooks V2 n’ont été réalisés.
+État du code au 12 décembre 2026. La PR #78 contient une première ingestion serveur read-only et un récepteur de webhooks signé. Aucun secret Wix n’est configuré, aucun appel n’a été envoyé à Wix, aucun webhook n’a été créé et la migration `0009` n’a pas été appliquée à D1 distante.
 
-## Contrat V2 à préserver
+## Sécurité et activation
 
-La V2 stocke une ligne par article dans `ventes_site_wix`. Les champs actuels couvrent l’identifiant de vente, l’identifiant/numéro/date/statut de commande, statut de paiement, devise, totaux produits/commande, port facturé, coût Boxtal, remise, TVA, montant payé/remboursé, moyen de règlement, prénom/nom et adresse de livraison, ID de ligne externe, SKU Lugdurum et Wix, libellé/options/quantité/montant de ligne, source/fichier d’import et date d’import.
+- La synchronisation est exposée par `POST /api/v3/admin/wix/sync`. Elle exige un JWT Lugdurum admin, `ENVIRONMENT=development`, `WIX_SYNC_ENABLED=true`, ainsi que les secrets Worker `WIX_API_KEY` et `WIX_SITE_ID`. Le Worker de production reste exclu par le contrôle de code, même si le secret est absent.
+- Un appel ne traite qu’une page de 100 commandes. Il lit `Search Orders`, lit les transactions/remboursements en lot, écrit une commande et ses lignes atomiquement par commande dans D1, puis persiste le curseur. Un échec conserve le curseur courant; le rejeu est idempotent.
+- La recherche initiale fait un backfill. Après le dernier curseur, les recherches différentielles repartent de `_updatedDate >= watermark - 10 minutes`, en UTC, pour réabsorber les égalités/délais. Il n’y a ni Cron ni tâche planifiée configurée; le déclenchement reste manuel/admin jusqu’à validation de l’ordonnanceur gratuit et de la reprise.
+- Le récepteur `POST /api/v3/integrations/wix/webhook` est lui aussi désactivé par défaut et limité à `development`. Il exige `WIX_WEBHOOK_ENABLED=true`, `WIX_WEBHOOK_PUBLIC_KEY` et `WIX_WEBHOOK_INSTANCE_ID`. Il valide le JWT RS256, son expiration, l’instance, la famille d’évènements et les IDs avant d’écrire. Il ne stocke que l’ID/type d’évènement, l’ID Wix de commande, l’horodatage et le SHA-256 du JWT brut; le payload client n’est jamais écrit ni journalisé.
+- Le webhook dépose un évènement vérifié dans `wix_webhook_inbox` avec clé unique et statut `pending`. Aucun traitement différé de l’inbox n’est encore connecté; le backfill/différentiel par curseur reste la voie de récupération. Il n’existe aucune souscription Wix V3, et le webhook V2 ne doit pas être modifié.
+- Le paquet statique ne reçoit ni secret ni commande. Les routes ne créent, annulent ou modifient aucune commande, ne déclenchent aucun e-mail ou transport et ne touchent pas aux stocks Wix.
 
-Le module V2 affiche par année ou tout l’historique le montant payé net de remboursements, le nombre de commandes payées, les articles, le port client, Boxtal et jusqu’à 100 commandes récentes. Le détail client reste réservé au module interne. Les options de coffrets Wix peuvent correspondre à plusieurs références Lugdurum et leur ventilation actuelle doit être reprise depuis la dernière version de `docs/stats-produits.js`; aucune correspondance approximative ne sera ajoutée.
+## Contrat API Wix
 
-## API Wix officiellement vérifiée
+- `POST https://www.wixapis.com/ecom/v1/orders/search`, authentifié côté Worker avec la clé API Wix et `wix-site-id`. Le curseur suivant se trouve dans `metadata.cursors.next`. Lorsqu’un curseur est fourni, Wix ignore les nouveaux filtres; le différentiel recommence donc avec une nouvelle recherche quand le curseur précédent est terminé.
+- Le filtre de mise à jour est `_updatedDate` (orthographe API exacte) et les bornes temporelles sont en UTC. Les recherches excluent par défaut `PENDING` et `REJECTED`; elles ne renvoient jamais `INITIALIZED`. La récupération de ces cas exige un traitement spécifique qui n’est pas encore implémenté.
+- `POST https://www.wixapis.com/ecom/v1/payments/list-by-ids`, au plus 100 IDs par requête. Le code retient uniquement le nom générique du moyen de paiement et les sommes payées/remboursées. Il ignore numéros de carte, IDs de transaction et identifiants fournisseur.
+- Les webhooks REST Wix sont des JWT RS256 signés avec la clé publique du tableau de bord. Ils peuvent être retardés ou répétés; ils ne sont qu’un signal de mise à jour, pas une source de replay comptable.
 
-- `POST https://www.wixapis.com/ecom/v1/orders/search` fournit une recherche paginée par curseur. La limite par défaut du curseur est 100; `metadata.cursors.next` poursuit la même recherche. Le filtre `updatedDate` accepte les comparateurs `$gte`, `$gt`, `$lte`, `$lt`; une plage combine deux conditions `$and`. Quand un curseur est transmis, Wix ignore les nouveaux filtres et tris, donc chaque cycle différentiel repart d’une nouvelle recherche et mémorise le curseur jusqu’à la fin du cycle.
-- La recherche d’ordres exclut par défaut `PENDING` et `REJECTED`, et ne retourne jamais les ordres `INITIALIZED`. Les statuts utiles à la comptabilité et aux remboursements doivent être représentés sans supposer qu’une recherche seule couvre tous les cas.
-- Les transactions de paiement et de remboursement sont récupérées par `POST https://www.wixapis.com/ecom/v1/payments/list-by-ids`, en lots de 1 à 100 IDs. C’est nécessaire car les commandes de recherche ne contiennent pas le moyen de paiement ni tout le détail de remboursement.
-- Les webhooks contiennent un JWT signé dans le corps. La signature doit être vérifiée avec la clé publique du tableau de bord Wix. Wix indique des duplications et des événements retardés/désordonnés; une réponse 200 après 1 250 ms peut provoquer des retries, jusqu’à 12. Les événements servent à signaler une commande à rafraîchir; la synchronisation recharge l’état courant de la commande et ses transactions au lieu de rejouer aveuglément un ancien état d’événement.
-- Pour un accès administrateur serveur-à-serveur, Wix prend en charge une clé API dans l’en-tête `Authorization` et un en-tête `wix-site-id`. Les identifiants sont stockés uniquement comme secrets Worker V3; valeurs distinctes dev/production, aucun secret dans GitHub, le paquet web, IndexedDB ou les logs.
+Références officielles : [Search Orders](https://dev.wix.com/docs/api-reference/business-solutions/e-commerce/orders/orders/search-orders), [transactions multi-commandes](https://dev.wix.com/docs/api-reference/business-solutions/e-commerce/orders/order-transactions/list-transactions-for-multiple-orders), [webhooks Wix](https://dev.wix.com/docs/build-apps/develop-your-app/api-integrations/events-and-webhooks/about-webhooks), [authentification REST Wix](https://dev.wix.com/docs/api-reference/articles/rest-authentication/rest-api-authentication).
 
-Références : [Search Orders](https://dev.wix.com/docs/api-reference/business-solutions/e-commerce/orders/orders/search-orders), [Webhooks](https://dev.wix.com/docs/build-apps/develop-your-app/api-integrations/events-and-webhooks/about-webhooks), [transactions multi-commandes](https://dev.wix.com/docs/api-reference/business-solutions/e-commerce/orders/order-transactions/list-transactions-for-multiple-orders), [authentification REST Wix](https://dev.wix.com/docs/api-reference/articles/rest-authentication/rest-api-authentication).
+## Normalisation, historique et statistiques
 
-## Modèle D1 préparé
+- `wix_orders.wix_order_id` est la clé canonique partagée entre CSV et API. Un snapshot API remplace l’état courant de cette commande; il garde l’éventuel `source_import_id` historique et le coût Boxtal déjà importé si Wix n’en fournit pas. Les lignes de cette commande sont remplacées dans le même lot D1. Aucun rapprochement par nom/client/montant n’est effectué.
+- Un SKU API est associé au catalogue uniquement par égalité exacte `physicalProperties.sku = catalogue.sku_id`. Le coffret `COFFRE3X20` reprend le rapprochement V2 des options avec nom normalisé exactement égal et format 20 cL; chaque sélection conserve sa multiplicité. Si une option manque ou si le nom correspond à plusieurs références, la ligne reste `review` et n’entre pas dans les statistiques par produit. Aucun rapprochement approximatif n’est fait.
+- Les ordres Wix restent dans un canal distinct; ils ne sont pas convertis en mission, journée ou mouvement terrain. Les montants restent en centimes, devise d’origine et statuts conservés. Les détails client déjà présents dans le contrat V2 se limitent au nom et à l’adresse de livraison; e-mail/téléphone ne sont pas stockés.
+- La page V3 admin, ses lectures agrégées/paginées, le résumé annuel et le détail SQL d’un produit sont présents dans la branche. La synchronisation ne couvre pas encore l’importateur CSV V3, l’agrégation Wix dans le tableau de bord multi-canal, les statistiques annuelles combinées, le détail multi-canal par évènement, l’écran de résolution des lignes `review` ni la réconciliation automatique des reçus CSV/API.
 
-La migration `0009_wix_orders_and_current_goal.sql` ajoute :
+## Migration et validations actuelles
 
-- `wix_orders`, une ligne canonique par `wix_order_id`, avec état commande/paiement/livraison, montants en centimes, coordonnées de livraison compatibles V2, source, empreinte et dernière mise à jour API;
-- `wix_order_lines`, unique par (`wix_order_id`, `line_key`), avec IDs de ligne Wix, SKU d’origine et SKU Lugdurum explicitement rapproché;
-- `wix_import_batches`, pour reprendre et dédupliquer les imports CSV historiques;
-- `wix_sync_state`, pour les curseurs, watermarks et compteurs de lots;
-- `wix_webhook_inbox`, pour dédupliquer et reprendre les événements vérifiés sans conserver leur payload client.
+La migration `db/migrations/0009_wix_orders_and_current_goal.sql` prépare `wix_orders`, `wix_order_lines`, `wix_import_batches`, `wix_sync_state` et `wix_webhook_inbox`. Elle n’a été appliquée qu’aux bases SQLite synthétiques des tests; D1 demeure au schéma `0008`.
 
-La clé Wix commande est prioritaire pour rapprocher l’historique CSV et l’API. Un snapshot API courant remplace la représentation canonique du même `wix_order_id`; une ligne sans ID externe ne peut être rapprochée par ressemblance de nom/quantité. Les lignes ambiguës restent en `review` sans être ventilées dans les statistiques jusqu’à un rapprochement explicite.
+Les tests `tests/v3-wix-sync.test.cjs` couvrent le verrou par défaut, le rôle admin, l’environnement de développement, le backfill, le curseur/reprise, le différentiel avec chevauchement, le rejeu sur une commande CSV déjà importée, le maintien de Boxtal, le calcul du remboursement, les options répétées de coffret, l’absence d’identifiants de paiement dans D1, la réduction des erreurs et le webhook RS256 idempotent. Ils utilisent exclusivement Wix, clés et commandes synthétiques; aucun appel externe réel n’est exécuté.
 
-`0009` n’a pas encore été appliquée à D1. La mise à jour des paliers agit seulement sur l’ancien tableau par défaut `[15000,16000,17500]`; les tableaux personnalisés restent inchangés.
-
-## Traitement recommandé
-
-1. Import synthétique CSV idempotent, regroupé par `commande_wix_id`; ne pas exposer l’import CSV technique dans l’interface V3.
-2. Backfill contrôlé par lots de 100 et curseur durable; transactions financières chargées par requête groupée. Écrire les checkpoints après validation complète de chaque lot.
-3. Webhook signé : valider méthode/taille/JWT, enregistrer `event_id` unique et les seuls métadonnées/digest, répondre 200 après l’écriture D1; traiter de manière idempotente et recharger l’ordre courant avec l’API. Les erreurs restent visibles et rejouables.
-4. Réconciliation différentielle via `updatedDate` avec un recouvrement de temps (watermark moins marge) pour absorber les délais et égalités de timestamp; l’unicité D1 absorbe les répétitions. La fréquence sera choisie selon le budget et les quotas Wix après consultation des limites officielles exactes.
-5. Agréger CA payé net de remboursements, produits, quantités, formats, mois/années et canal `WIX`; ne pas rattacher les commandes à un jour/marché ou mission de stock.
-6. Garder écriture et synchronisation réelle fermées en préproduction jusqu’à ce que credentials Wix dev, migration D1, tests signés synthétiques et contrôles sans e-mail/expédition/stock soient explicitement configurés.
-
-Cloudflare Free affiche actuellement un plafond inclus de 100 000 requêtes Worker par jour, cinq Cron Triggers par compte et 10 ms CPU par requête Cron pour une fréquence sous l’heure. Une alerte de consommation ne constitue pas un plafond de dépense. Aucun Cron ni service facturable n’est configuré par cette décision; les valeurs doivent être re-vérifiées avant tout changement d’infrastructure.
-
-## État d’implémentation
-
-- Terminé localement : migration D1, mises à jour des cibles par défaut et quatre tests SQLite synthétiques pour les clés canoniques, les reçus idempotents, l’inbox et la conservation des objectifs personnalisés.
-- À faire : ingestion/normalisation côté Worker, vérification JWT, appels Wix simulés, importateur, endpoints d’agrégation, écran `Ventes du site`, ajout des filtres/ventilations aux statistiques produits et annuelles, modal de détail Wix, instrumentation des erreurs et reprise de page.
-- Non configuré : API key Wix dev, site ID, clé publique webhook, webhook ou Cron V3. Aucune commande réelle n’a été lue ou écrite.
+Avant toute lecture contrôlée future : provisionner uniquement les secrets dev Worker dans l’environnement Lugdurum, appliquer et vérifier `0009` sur D1 dev après validation de migration, puis faire une revue distincte de l’échantillon avant activation. La création d’un webhook Wix V3, la configuration d’une tâche, les imports réels et tout traitement susceptible de toucher la V2 restent exclus du déploiement de préproduction actuel.

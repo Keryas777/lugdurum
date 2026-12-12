@@ -4,6 +4,8 @@ import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
 import { readDashboardSummary, readDashboardDetails } from "./dashboard-summary.mjs";
 import { readWixSalesSummary, readWixSalesOrders, readWixProductDetails } from "./wix-sales.mjs";
+import { syncWixOrdersPage } from "./wix-sync.mjs";
+import { receiveWixOrderWebhook } from "./wix-webhook.mjs";
 
 const API_VERSION = "lugdurum-api-v3-dev.45";
 const MAX_PAGE_SIZE = 500;
@@ -4426,6 +4428,9 @@ export async function handleRequest(request, env = {}) {
   if (request.method === "POST" && url.pathname === "/api/v3/auth/login") {
     return withCors(request, env, await loginWithAccessKey(request, env));
   }
+  if (request.method === "POST" && url.pathname === "/api/v3/integrations/wix/webhook") {
+    return receiveWixOrderWebhook(request, env);
+  }
   if (!url.pathname.startsWith("/api/v3/")) {
     return withCors(request, env, json({ ok: false, error: "not_found" }, 404));
   }
@@ -4465,6 +4470,8 @@ export async function handleRequest(request, env = {}) {
     response = await readWixSalesOrders(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/wix-sales/product-details") {
     response = await readWixProductDetails(url, env, databaseUser.user);
+  } else if (request.method === "POST" && url.pathname === "/api/v3/admin/wix/sync") {
+    response = await syncWixOrdersPage(request, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/cloture-data") {
     response = await readClosureData(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/frais-data") {

@@ -12,6 +12,7 @@
     "test:v3:pages": "node --test tests/v3-pages-package.test.cjs",
     "test:v3:wix": "node --test tests/v3-wix-schema.test.cjs",
     "test:v3:wix-sales": "node --test tests/v3-wix-sales.test.cjs",
+    "test:v3:wix-sync": "node --test tests/v3-wix-sync.test.cjs",
     "build:v3:preprod": "node ops/build-v3-pages.cjs",
     "prepare:v3:import": "node ops/prepare-v3-import.cjs",
     "apply:v3:import": "node ops/apply-v3-import.cjs",

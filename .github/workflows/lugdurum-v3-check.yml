@@ -65,9 +65,9 @@ jobs:
           const source = fs.readFileSync('worker/index.mjs', 'utf8');
           const expected = source.match(/const API_VERSION = "([^"]+)";/)?.[1];
           if (!expected) throw new Error('API_VERSION introuvable dans worker/index.mjs');
-          const migrationFiles = fs.readdirSync('db/migrations').filter(name => /^\d{4}_.+\.sql$/.test(name)).sort();
-          const expectedSchemaVersion = migrationFiles.at(-1)?.match(/^(\d{4})_/)?.[1];
-          if (!expectedSchemaVersion) throw new Error('Migration SQL version introuvable');
+          // Pin the schema actually applied to the isolated remote D1. A newer
+          // checked-in migration must not imply that it has been run remotely.
+          const expectedSchemaVersion = '0008';
           const url = 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/health';
           let lastError;
           for (let attempt = 1; attempt <= 3; attempt += 1) {

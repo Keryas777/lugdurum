@@ -27,7 +27,7 @@ test('restaure un export SQL synthétique en mémoire et ne révèle aucune lign
     assert.equal(result.status, 0, result.stderr);
     const report = JSON.parse(result.stdout);
     assert.equal(report.ok, true);
-    assert.equal(report.schema_version, '0008');
+    assert.equal(report.schema_version, '0009');
     assert.equal(report.integrity_check, 'ok');
     assert.equal(report.foreign_key_violations, 0);
     assert.ok(report.table_count > 0);
