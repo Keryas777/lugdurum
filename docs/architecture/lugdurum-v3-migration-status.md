@@ -1,19 +1,20 @@
 ## État courant — 12 décembre 2026 — complément de parité et gates — PR #78
 
-- Dépôt Keryas777/lugdurum, branche work/lugdurum-v3-indexeddb-d1. PR #78 reste ouverte, en brouillon et non fusionnée. Le HEAD vérifié avant le présent complément est e77173220c444f8623352001b9db847f41e38df6; le main vérifié est 9a628825235bbf1990766d796d71452ab2036b89 (#99), déjà intégré à la branche.
+- Dépôt Keryas777/lugdurum, branche work/lugdurum-v3-indexeddb-d1. PR #78 est ouverte, en brouillon et non fusionnée. HEAD vérifié : 443c5e9c44bbc442217608306b871f0e64844b57, après les commits c3190c3 (exigences/audits) et 443c5e9 (prise en compte de l’onglet Wix spécialisé). main vérifié : 9a628825235bbf1990766d796d71452ab2036b89 (#99), déjà intégré.
 - Worker lugdurum-api-v3-dev API .50 et D1 lugdurum-v3-dev schéma 0009 restent en développement; Pages préproduction privée publiée en .50 à https://44f0b625.lugdurum-v3-preprod.pages.dev avec alias https://v3-preprod.lugdurum-v3-preprod.pages.dev. Production Pages reste liée à main.
-- Aucun login métier live, cycle complet métier Worker/D1, import réel Sheets/Wix, facture réelle, paiement réel SumUp, migration d’appareil ou validation physique iPhone n’est déclaré acquis. Les gates sensibles restent fermés; budget 0 €.
-- Ce complément ajoute les critères impératifs de parité, de bascule et d’administration dans lugdurum-v3-pre-bascule-requirements.md, l’inventaire lexical des fonctions Apps Script dans lugdurum-v3-apps-script-function-inventory.csv, et le snapshot/audit initial VosFactures. Ces inventaires ne signifient pas que leurs fonctions sont toutes migrées.
-- Source Apps Script de référence : 14 fichiers sous apps-script/ de main 9a628825235bbf1990766d796d71452ab2036b89, plus le manifeste. Le CSV recense 817 constructions function/arrow à qualifier; il faut encore vérifier l’extraction par AST et terminer chaque ligne jusqu’à 100 %.
-- L’onglet Wix ventes_site_wix et ses 33 colonnes ont été ajoutés à l’inventaire à partir de la source Apps Script; son volume et son existence physique n’ont pas été relus en direct.
+- Aucun cycle métier complet Worker/D1, import réel Sheets/Wix, facture réelle, paiement réel SumUp, migration d’appareil ou validation physique iPhone n’est déclaré acquis. Les gates sensibles restent fermés; budget de fonctionnement 0 €.
+- Le complément ajoute les critères impératifs de parité, de bascule et d’administration dans lugdurum-v3-pre-bascule-requirements.md, l’inventaire lexical Apps Script dans lugdurum-v3-apps-script-function-inventory.csv, et le snapshot/audit initial VosFactures. La présence de ces artefacts ne signifie pas que les comportements sont tous migrés.
+- Référence Apps Script : 14 fichiers sous apps-script/ au main 9a628825235bbf1990766d796d71452ab2036b89, plus le manifeste. Le CSV recense 817 constructions function/arrow à qualifier; extraction AST, déclencheurs installés et complétion de chaque ligne restent à vérifier.
+- L’onglet ventes_site_wix et ses 33 colonnes sont inclus comme source spécialisée à partir du code Apps Script. La génération du schéma traite désormais cette source vers wix_orders et wix_order_lines sans créer de table brute redondante; l’import historique, les correspondances et le rapprochement restent bloquants et le volume physique de l’onglet n’a pas été relu.
 - Le Worker historique VosFactures a été récupéré en lecture seule depuis le compte personnel et archivé. Le snapshot V2 reste inchangé dans Cloudflare; aucun binding D1 n’y existe. L’intégration D1 et les tests synthétiques restent à réaliser.
+- Contrôles associés au HEAD 443c5e9 : foundation push et PR réussis (#482/#483), vérification Apps Script réussie (#596), vente rapide réussie (#637), smoke de préproduction lecture seule réussi (#340; cela ne prouve pas une connexion métier si les secrets de smoke sont absents). Le contrôle navigateur #644 était encore en cours à la dernière lecture.
 
 ### Suite immédiate
 
-1. Vérifier le CI automatique déclenché par le commit documentaire et garder PR #78 en brouillon.
-2. Compléter la matrice Apps Script fonction par fonction, l’audit parité V2/V3 et les critères de tests associés.
+1. Relever le résultat final du contrôle navigateur #644; garder la PR en brouillon.
+2. Compléter la matrice Apps Script fonction par fonction, l’audit de parité V2/V3 et les critères de tests associés.
 3. Implémenter et tester en simulation le module d’administration des données et la migration VosFactures/D1, sans ouvrir de gate réel.
-4. Compléter l’automatisation Worker/D1/Pages de préproduction et la procédure de bascule/retour arrière; intégrer le texte manquant de la section 11.
+4. Compléter l’automatisation Worker/D1/Pages de préproduction et la procédure de bascule/retour arrière; intégrer le texte manquant après le titre 11.1.
 5. Refaire la comparaison avec le dernier main juste avant toute autorisation de bascule.
 
 Voir aussi lugdurum-v3-pre-bascule-requirements.md, lugdurum-v3-apps-script-function-inventory.csv et lugdurum-v3-vosfactures-audit.md.
