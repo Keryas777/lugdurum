@@ -4,7 +4,7 @@
 
 ## Projet et protection
 
-Le seul projet utilisé est `lugdurum-v3-preprod`, en Direct Upload, avec sa branche de production Cloudflare toujours réglée sur `main`. Le projet n’a aucun déploiement. La publication autorisée vise uniquement l’aperçu `v3-preprod` du projet Pages; elle ne déploie ni Worker ni D1.
+Le seul projet utilisé est `lugdurum-v3-preprod`, en Direct Upload, avec sa branche de production Cloudflare toujours réglée sur `main`. Le premier aperçu privé a été publié par Wrangler sur la branche Cloudflare `v3-preprod`; cela n’a déployé ni Worker ni D1 et n’a pas touché au domaine de production.
 
 La lecture du compte Cloudflare Lugdurum (`lugdurum@gmail.com`) confirme les deux applications Access existantes : `lugdurum-v3-preprod.pages.dev` et `*.lugdurum-v3-preprod.pages.dev`. Elles utilisent l’IdP One-time PIN, limitent l’accès aux deux adresses déjà configurées et gardent les sessions huit heures. Les challenges anonymes ont été observés avant déploiement. Ne pas recréer ou modifier ces applications.
 
@@ -28,11 +28,17 @@ Un commit ordinaire ne lance pas ce déploiement. Pour publier l’aperçu, cré
 
 La page neutre et les onze pages de la liste blanche sont bâties depuis les sources du commit. Le paquet n’inclut pas les scripts V2 de données et n’inclut aucune donnée métier; le scan refuse notamment noms/identifiants, objectifs, e-mails, clés, mots de passe, JWT et clés privées. Le service worker de préproduction possède un cache dédié et ne met pas l’API en cache.
 
+## Résultat du premier déploiement — 12 décembre 2026
+
+Le push dédié du marqueur `.github/v3-preprod-deploy.trigger` au commit `bbb6cfe54c4f4054a57a3dfc7bfb3ab49476d3b1` a lancé le workflow `48898706727`, terminé avec succès. Les étapes observées incluent build assaini, Wrangler épinglé, upload Pages et vérification anonyme des ressources statiques. L’appel Cloudflare indépendant référence le déploiement `a9204836-a4d9-4652-9c2f-f3a7a16c792c`, URL par commit `https://a9204836.lugdurum-v3-preprod.pages.dev`, alias `https://v3-preprod.lugdurum-v3-preprod.pages.dev`, commit exact `bbb6cfe54c4f4054a57a3dfc7bfb3ab49476d3b1` et étape de déploiement `success`.
+
+L’ouverture anonyme de l’alias dans le navigateur atteint bien le formulaire Cloudflare Access de l’application « toutes les previews ». Un code OTP a été demandé à l’adresse autorisée; l’accès authentifié reste en attente de ce code. Ne pas considérer le test anonyme comme une validation de session authentifiée.
+
 ## Contrôles encore nécessaires après l’upload
 
 Un workflow vert ne suffit pas à valider le site. Après publication, contrôler indépendamment dans Cloudflare la nouvelle entrée de déploiement, son alias et ses URL par commit. Refaire les requêtes anonymes aux chemins statiques, puis valider le parcours OTP autorisé et l’accès authentifié aux mêmes ressources. Vérifier ensuite l’API, CORS, PWA, service worker, IndexedDB, hors ligne et parcours mobiles avec des données synthétiques. Ne pas activer les écritures métier, paiements ou import réel pour ces contrôles.
 
-Le projet n’a aucun déploiement au moment de ce relevé; les contrôles post-publication restent donc à exécuter.
+Restent à exécuter après authentification : lecture réelle des pages et fichiers dans la session, API/CORS, enregistrement et contrôle du service worker, IndexedDB/hors ligne et parcours mobiles avec données synthétiques. Le déploiement courant est le paquet initial; toute publication d’un paquet corrigé doit repasser par build/tests puis un commit dédié du marqueur.
 
 ## Coût et alternatives
 

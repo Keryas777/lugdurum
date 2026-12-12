@@ -3,6 +3,7 @@ import { buildHomeDataResponse_ } from "./home-data.mjs";
 import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
 import { readDashboardSummary, readDashboardDetails } from "./dashboard-summary.mjs";
+import { readWixSalesSummary, readWixSalesOrders, readWixProductDetails } from "./wix-sales.mjs";
 
 const API_VERSION = "lugdurum-api-v3-dev.45";
 const MAX_PAGE_SIZE = 500;
@@ -4458,6 +4459,12 @@ export async function handleRequest(request, env = {}) {
     response = await readDashboardSummary(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/dashboard-details") {
     response = await readDashboardDetails(url, env, databaseUser.user);
+  } else if (request.method === "GET" && url.pathname === "/api/v3/wix-sales/summary") {
+    response = await readWixSalesSummary(url, env, databaseUser.user);
+  } else if (request.method === "GET" && url.pathname === "/api/v3/wix-sales/orders") {
+    response = await readWixSalesOrders(url, env, databaseUser.user);
+  } else if (request.method === "GET" && url.pathname === "/api/v3/wix-sales/product-details") {
+    response = await readWixProductDetails(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/cloture-data") {
     response = await readClosureData(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/frais-data") {

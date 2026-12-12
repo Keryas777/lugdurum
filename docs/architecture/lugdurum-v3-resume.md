@@ -5,17 +5,18 @@ Dernière mise à jour : 12 décembre 2026. Document de passation PR #78; vérif
 ## Références courantes
 
 - Dépôt `Keryas777/lugdurum`, branche `work/lugdurum-v3-indexeddb-d1`.
-- HEAD GitHub : `a8a145f4e9344331a713851762bef87d3bf00293`; dernier code métier antérieur `e1e7873012fb6354c53fb8974f055b26104ff2c0`.
+- HEAD GitHub avant le lot actuel : `bbb6cfe54c4f4054a57a3dfc7bfb3ab49476d3b1`; code V3 métier de base `e1e7873012fb6354c53fb8974f055b26104ff2c0`. Le lot migration Wix/objectif est en cours de préparation dans l’arbre de travail et doit être enregistré sur le HEAD vérifié avant toute autre mise à jour distante.
 - PR #78 ouverte en brouillon, non fusionnée; base `main` au SHA `3f709e90364d0aecfe749c4cf1fae5436679485b`.
 - `main` contient 86 commits depuis la base de la PR (`9a006f95ea1820f4b5811ae0e97d9d7e349d4d3e`). Lire `lugdurum-v3-main-catchup.md` pour les PR #86–#97 et le rattrapage fonctionnel.
 - Worker isolé `lugdurum-api-v3-dev` `.45`; D1 `lugdurum-v3-dev`, schéma `0008`.
-- Cloudflare Pages `lugdurum-v3-preprod` existe, aucun déploiement au relevé du 12 décembre; sa branche Cloudflare de production reste `main`.
+- Cloudflare Pages `lugdurum-v3-preprod` a son premier aperçu privé `v3-preprod`; branche de production Cloudflare toujours `main`.
 
 ## État des validations
 
 - Les cinq workflows au SHA `5976c6ef846a248422d12d3eadd7b40e2e2400e7` ont été confirmés verts par l’utilisateur. Le lot observé à `7d20592...` a quatre succès et un échec navigateur sur une attente de cache obsolète; ce résultat ne valide pas les commits ultérieurs.
 - Contrôles précédemment enregistrés : Worker SQLite synthétique 91/91, synchroniseur 21/21, UI 12/12, IndexedDB 38/38, import 12/12, réconciliation SQLite mémoire 4/4, restauration de dump synthétique 3/3, paquet Pages 1/1. Ces nombres ne doivent pas être extrapolés aux commits ultérieurs ni à D1 distante.
-- Cette reprise a exécuté `npm run build:v3:preprod` puis `npm run test:v3:pages` sur l’arbre exact `a8a145f`, avec les nouvelles assertions de workflow : **1/1 réussi**. Le résultat navigateur actuel doit venir d’un workflow GitHub associé au commit corrigé.
+- Workflow de déploiement GitHub `48898706727` : succès sur le commit marqueur `bbb6cfe`; Cloudflare API confirme le déploiement `a9204836` et l’alias prévu. Les URLs statiques clés ont passé le contrôle Access anonyme et le navigateur montre le challenge OTP. L’accès authentifié, PWA, API et navigation restent en attente.
+- Tests locaux du lot de schéma Wix/objectifs : `npm run test:v3:wix` **4/4**; `npm run build:v3:preprod` puis `npm run test:v3:pages` **1/1**. Le lot Wix n’a pas encore de run GitHub.
 - Le checkout déjà présent était divergent du HEAD GitHub et contenait des changements non publiés; ne pas le pousser. Toute écriture distante doit être construite à partir du HEAD vérifié et l’update de branche doit utiliser `expected_sha`.
 
 ## Cloudflare Access et secret de déploiement
@@ -26,9 +27,9 @@ L’utilisateur confirme avoir créé le jeton `Cloudflare Pages:Edit`, l’envi
 
 ## Déploiement Pages
 
-Le projet est en Direct Upload. Le workflow `.github/workflows/v3-preprod-pages-deploy.yml` ne repose plus sur `workflow_dispatch` (absent de la branche par défaut). Il utilise uniquement `push` sur `work/lugdurum-v3-indexeddb-d1` et le chemin dédié `.github/v3-preprod-deploy.trigger`. Les autres commits ne déploient pas.
+Le projet est en Direct Upload. Le workflow `.github/workflows/v3-preprod-pages-deploy.yml` ne repose plus sur `workflow_dispatch` (absent de la branche par défaut). Il utilise uniquement `push` sur `work/lugdurum-v3-indexeddb-d1` et le chemin dédié `.github/v3-preprod-deploy.trigger`. Les autres commits ne déploient pas. Le premier aperçu est publié; modifier ce marqueur uniquement après tests d’un paquet prêt à publier.
 
-Séquence requise :
+Séquence requise pour une nouvelle version de l’aperçu :
 
 1. Construire et rescanner `dist/v3-preprod`, tester les liens locaux et la reproductibilité, sans secret Cloudflare.
 2. Installer Wrangler exactement `4.172.1`, puis vérifier sa version.
@@ -40,10 +41,11 @@ La première modification du workflow et des tests doit être committée sans to
 
 ## Prochaine réalisation
 
-1. Rattraper les fonctionnalités V2 actuelles : Ventes site Wix et historique, intégration aux stats produits/détail et stats annuelles, périodes/canaux, objectifs `15 000 / 17 500 / 20 000`, journées ajoutées tardivement et résilience à une lecture Wix absente.
-2. Concevoir l’ingestion Wix exclusivement côté Worker : secrets côté serveur, webhooks vérifiés, lecture initiale/différentielle officielle, déduplication CSV/API, statuts/remboursements, reprise et erreurs. Ne pas modifier le site Wix ou ses webhooks V2 pendant la préproduction.
-3. Continuer les parcours incomplets, synchronisation IDB→D1, authentification synthétique, conflits/idempotence, import/rollback/tombstones, migration des appareils, export Sheets en lecture seule, benchmarks, quotas, sauvegardes/restauration et procédures de bascule/retour arrière.
-4. Actualiser le journal, la matrice fonctionnelle, la matrice main→V3, les décisions et ce document après tout checkpoint significatif.
+1. Valider la session OTP Access en attente, puis API/CORS, service worker, IndexedDB et parcours synthétiques sur Pages.
+2. Rattraper les fonctionnalités V2 actuelles : Ventes site Wix et historique, intégration aux stats produits/détail et stats annuelles, périodes/canaux, objectifs `15 000 / 17 500 / 20 000`, journées ajoutées tardivement et résilience à une lecture Wix absente.
+3. Implémenter l’ingestion Wix exclusivement côté Worker : secrets côté serveur, webhooks vérifiés, lecture initiale/différentielle officielle, déduplication CSV/API, statuts/remboursements, reprise et erreurs. Ne pas modifier le site Wix ou ses webhooks V2 pendant la préproduction.
+4. Continuer les parcours incomplets, synchronisation IDB→D1, authentification synthétique, conflits/idempotence, import/rollback/tombstones, migration des appareils, export Sheets en lecture seule, benchmarks, quotas, sauvegardes/restauration et procédures de bascule/retour arrière.
+5. Actualiser le journal, la matrice fonctionnelle, la matrice main→V3, les décisions et ce document après tout checkpoint significatif.
 
 ## Interdictions permanentes
 
