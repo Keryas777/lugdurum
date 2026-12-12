@@ -19,12 +19,15 @@ const pages = [
   "pro-orders-v3.html",
   "production-dashboard-v3.html",
   "recipes-v3.html",
+  "stats-produits-v3.html",
   "ventes-site-v3.html",
   "vente-rapide-v3.html"
 ];
 const files = [
   ...pages,
   "style.css",
+  "stats-produits.css",
+  "stats-produits-v3.css",
   "vente-rapide-v3.css",
   "cloture-v3.css",
   "clients-v3.css",
@@ -34,6 +37,7 @@ const files = [
   "pro-orders-v3.css",
   "production-v3.css",
   "stock-preparation-v3.css",
+  "stats-produits-v3.css",
   "ventes-site-v3.css",
   "lugdurum-api.js",
   "lugdurum-storage-v3.js",
@@ -49,6 +53,7 @@ const files = [
   "pro-orders-v3.js",
   "pro-deposit-v3.js",
   "production-v3.js",
+  "stats-produits-v3.js",
   "vente-rapide-v3.js",
   "ventes-site-v3.js",
   "pwa.js",
@@ -56,9 +61,24 @@ const files = [
   "assets/icons/icon-180.png",
   "assets/icons/icon-192.png",
   "assets/icons/icon-512.png",
-  "assets/icons/icon-maskable.png"
+  "assets/icons/icon-maskable.png",
+  "assets/parfums/at.webp",
+  "assets/parfums/ccv.webp",
+  "assets/parfums/cg.webp",
+  "assets/parfums/fp.webp",
+  "assets/parfums/ff.webp",
+  "assets/parfums/lp.webp",
+  "assets/parfums/mv.webp",
+  "assets/parfums/occ.webp",
+  "assets/parfums/oc.webp",
+  "assets/parfums/pe.webp",
+  "assets/parfums/pr.webp",
+  "assets/parfums/vb.webp",
+  "assets/parfums/vbio.webp",
+  "assets/parfums/vk.webp",
+  "assets/parfums/vt.webp"
 ];
-const cacheFiles = ["index.html", ...pages, ...files.filter((name) => /\.(?:css|js|webmanifest)$/.test(name))];
+const cacheFiles = ["index.html", ...pages, ...files.filter((name) => /\.(?:css|js|webmanifest)$/.test(name)), ...files.filter((name) => /^assets\/parfums\/.+\.webp$/.test(name))];
 
 function copy(relativePath) {
   const from = path.join(source, relativePath);

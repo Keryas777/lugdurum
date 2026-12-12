@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#f6f1e8" />
+  <script src="./lugdurum-v3-preprod-host.js?v=1"></script>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
+  <link rel="stylesheet" href="./style.css?v=25" />
+  <link rel="stylesheet" href="./stats-produits.css?v=7" />
+  <link rel="stylesheet" href="./stats-produits-v3.css?v=1" />
+  <script>
+    (() => {
+      const localHosts = new Set(["localhost", "127.0.0.1"]);
+      if ((window.LugdurumV3PreprodHost === true || localHosts.has(String(location.hostname || "").toLowerCase())) && new URLSearchParams(location.search).get("backend") === "v3") {
+        window.LugdurumV3Config = {
+          environment: "development",
+          apiBaseUrl: "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev",
+          modules: { productStats: "v3" }
+        };
+      }
+    })();
+  </script>
+  <script src="./lugdurum-storage-v3.js?v=2" defer></script>
+  <script src="./lugdurum-v3-auth.js?v=1" defer></script>
+  <script src="./stats-produits-v3.js?v=1" defer></script>
+  <script src="./pwa.js?v=10" defer></script>
+  <title>Lugdurum — Statistiques produits V3</title>
+</head>
+<body class="page-stats-products-v3">
+  <div class="appShell v3ProductStatsShell">
+    <header class="topbar v3ProductStatsTopbar">
+      <a class="backBtn" href="./index.html?backend=v3" aria-label="Retour à l’accueil V3">←</a>
+      <div class="brandBlock">
+        <div class="brandHeader">
+          <img class="brandLogo" src="./assets/icons/icon-180.png" alt="" />
+          <div class="brandText"><p class="brandName">LUGDURUM</p><h1>Stats produits</h1></div>
+        </div>
+        <p class="v3ProductStatsSubtitle">Ventes terrain, cavistes et internet · agrégats D1</p>
+      </div>
+    </header>
+
+    <main class="v3ProductStatsLayout">
+      <section id="v3AuthPanel" class="dashboardPanel v3ProductStatsAuth" aria-labelledby="v3AuthTitle" hidden>
+        <p class="sectionKicker">Préproduction isolée</p>
+        <h2 id="v3AuthTitle">Connexion administrateur</h2>
+        <p class="dashboardHeroText">La clé reste en mémoire pendant cette page et n’est pas enregistrée.</p>
+        <form id="v3AuthForm" class="v3AuthForm">
+          <label for="v3AuthUserId">Identifiant utilisateur<input id="v3AuthUserId" name="user_id" autocomplete="username" required maxlength="128" /></label>
+          <label for="v3AuthAccessKey">Clé d’accès<input id="v3AuthAccessKey" name="access_key" type="password" autocomplete="current-password" required minlength="43" maxlength="43" /></label>
+          <button id="v3AuthSubmit" type="submit">Se connecter</button>
+        </form>
+        <button id="v3AuthOffline" class="v3AuthLogout" type="button" hidden>Reprendre le cache hors ligne</button>
+        <p id="v3AuthSession" class="v3AuthSession" hidden></p>
+        <button id="v3AuthLogout" class="v3AuthLogout" type="button" hidden>Fermer la session</button>
+        <p id="v3AuthStatus" class="v3AuthStatus" role="status"></p>
+      </section>
+
+      <section id="v3ProductStatsContent" class="v3ProductStatsContent" hidden>
+        <section class="v3ProductStatsPanel v3ProductStatsFilters" aria-label="Filtres statistiques produits">
+          <label>Année
+            <select id="productYear"><option value="ALL">Toutes les années</option></select>
+          </label>
+          <label>Période du<input id="productFrom" type="date" /></label>
+          <label>au<input id="productTo" type="date" /></label>
+          <label class="v3ProductSearch">Produit / parfum<input id="productSearch" type="search" autocomplete="off" placeholder="Vanille, AT, coffret…" /></label>
+          <fieldset>
+            <legend>Canal de vente</legend>
+            <div class="v3ProductChips" role="group" aria-label="Canal de vente">
+              <button type="button" data-channel="ALL" aria-pressed="true">Tous</button>
+              <button type="button" data-channel="MARCHES" aria-pressed="false">Marchés</button>
+              <button type="button" data-channel="CAVISTES" aria-pressed="false">Cavistes</button>
+              <button type="button" data-channel="WIX" aria-pressed="false">Internet</button>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Format</legend>
+            <div class="v3ProductChips" role="group" aria-label="Format produit">
+              <button type="button" data-format="ALL" aria-pressed="true">Tous</button>
+              <button type="button" data-format="50" aria-pressed="false">50 cL</button>
+              <button type="button" data-format="20" aria-pressed="false">20 cL / coffrets</button>
+            </div>
+          </fieldset>
+          <button id="productRefresh" class="v3ProductRefresh" type="button">Actualiser</button>
+        </section>
+
+        <section class="v3ProductKpis" aria-label="Résultats produits">
+          <article><span>Unités vendues</span><strong id="productTotalQty">—</strong></article>
+          <article><span>CA produits</span><strong id="productTotalRevenue">—</strong></article>
+          <article><span>Références</span><strong id="productReferenceCount">—</strong></article>
+          <article><span>Produit n° 1</span><strong id="productTopProduct">—</strong></article>
+        </section>
+        <p id="productStatsNotice" class="v3ProductStatsNotice" role="status"></p>
+        <section class="v3ProductStatsPanel">
+          <p class="sectionKicker">Répartition</p><h2>Par format</h2>
+          <div id="productFormatSummary" class="v3ProductFormatSummary"><p>Connexion requise pour lire les agrégats.</p></div>
+        </section>
+        <section class="v3ProductStatsPanel">
+          <p class="sectionKicker">Classement</p><h2>Produits vendus</h2>
+          <div id="productRows" class="v3ProductRows"><p>Les résultats s’afficheront après connexion.</p></div>
+        </section>
+      </section>
+      <p id="productStatsOutside" class="dashboardStatus" role="status">Ouvre ce module depuis l’accueil authentifié de la préproduction V3.</p>
+    </main>
+  </div>
+
+  <dialog id="productDetailsDialog" class="v3ProductDialog" aria-labelledby="productDetailsTitle">
+    <header class="v3ProductDialogHeader"><div><p class="sectionKicker">Détail des ventes</p><h2 id="productDetailsTitle"></h2></div><button id="productDetailsClose" type="button">Fermer</button></header>
+    <div id="productDetailsContent" class="v3ProductDialogContent"><p>Chargement…</p></div>
+    <div class="v3ProductDialogFooter"><button id="productDetailsMore" type="button" hidden>Afficher la suite</button></div>
+  </dialog>
+</body>
+</html>

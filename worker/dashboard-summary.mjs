@@ -8,16 +8,16 @@ function json(value, status = 200) {
   });
 }
 
-function centsSql(expression) {
+export function centsSql(expression) {
   return "ROUND(CAST(REPLACE(REPLACE(TRIM(COALESCE(NULLIF(" + expression +
     ", ''), '0')), ' ', ''), ',', '.') AS REAL) * 100)";
 }
 
-function notCancelledSql(expression) {
+export function notCancelledSql(expression) {
   return "lower(trim(COALESCE(" + expression + ", ''))) NOT IN (" + INVALID_STATUSES + ")";
 }
 
-function paidTransactionSql(alias) {
+export function paidTransactionSql(alias) {
   const status = "lower(trim(COALESCE(" + alias + ".statut, '')))";
   const payment = "lower(trim(COALESCE(" + alias + ".paiement_statut, '')))";
   const excluded = "'paiement_en_attente','sumup_lance','partiellement_paye','en_attente','attente'," +
@@ -36,7 +36,7 @@ function paidTransactionSql(alias) {
     splitCents + " > 0 AND " + splitCents + " < " + totalCents + ")";
 }
 
-function validLineSql(alias) {
+export function validLineSql(alias) {
   return notCancelledSql("COALESCE(NULLIF(" + alias + ".statut, ''), 'validee')");
 }
 

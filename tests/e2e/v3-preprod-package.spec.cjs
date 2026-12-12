@@ -7,7 +7,7 @@ test("l’accueil de préproduction est neutre et ne charge que des ressources l
   });
   await page.goto("/index.html");
   await expect(page.getByRole("heading", { name: "Parcours V3" })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Modules V3" }).getByRole("link")).toHaveCount(12);
+  await expect(page.getByRole("navigation", { name: "Modules V3" }).getByRole("link")).toHaveCount(13);
   expect(externalRequests).toEqual([]);
 });
 
@@ -112,4 +112,82 @@ test("l'historique des commandes ne se charge pas pour un compte vendeur", async
   await page.goto("/ventes-site-v3.html?backend=v3");
   await expect(page.getByRole("heading", { name: "Compte administrateur requis" })).toBeVisible();
   await expect(page.locator("#v3WebsiteSalesApp")).toBeHidden();
+});
+
+test("les statistiques produits agrègent les canaux et ouvrent un détail paginé sans historique brut", async ({ page }) => {
+  await page.addInitScript(() => { window.__productQueries = []; });
+  await page.route("**/lugdurum-v3-preprod-host.js*", (route) => route.fulfill({
+    contentType: "application/javascript", body: "window.LugdurumV3PreprodHost = true;"
+  }));
+  await page.route("**/lugdurum-v3-auth.js*", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: "window.LugdurumV3Auth = { isAuthenticated: () => true, getAccessToken: async () => 'synthetic.jwt.token', getSession: () => ({ user: { user_id: 'ADMIN_SYNTH', nom: 'Admin synthétique', role: 'admin' }, offline: false }) };"
+  }));
+  await page.route("https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/product-stats**", async (route) => {
+    const url = new URL(route.request().url());
+    const channel = url.searchParams.get("channel") || "ALL";
+    await page.evaluate((params) => window.__productQueries.push(params), Object.fromEntries(url.searchParams.entries()));
+    const payload = {
+      ok: true, source: "d1_aggregate", period: { from: null, to: null, year: url.searchParams.get("year") === "ALL" ? null : 2026 },
+      wix_available: true, years: ["2026"],
+      summary: { quantite: channel === "WIX" ? 1 : 7, ca_cents: channel === "WIX" ? 1200 : 8450, reference_count: 1,
+        products_truncated: false, formats: [{ format_cl: "20", quantite: channel === "WIX" ? 1 : 7, ca_cents: channel === "WIX" ? 1200 : 8450 }] },
+      products: [{ sku_id: "VB_20", parfum_code: "VB", parfum_nom: "Vanille bleue", format_cl: "20",
+        quantite: channel === "WIX" ? 1 : 7, ca_cents: channel === "WIX" ? 1200 : 8450 }]
+    };
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(payload) });
+  });
+  await page.route("https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/product-stats/details**", async (route) => {
+    const url = new URL(route.request().url());
+    await page.evaluate((params) => { window.__lastProductDetailQuery = params; }, Object.fromEntries(url.searchParams.entries()));
+    const offset = Number(url.searchParams.get("offset") || 0);
+    const rows = [
+      { date: "2026-04-02", channel: "WIX", event_id: "", event_name: "Ventes internet", quantite: 1, ca_cents: 1200 },
+      { date: "2026-03-10", channel: "CAVISTES", event_id: "", event_name: "Commandes professionnelles", quantite: 3, ca_cents: 4500 },
+      { date: "2026-01-02", channel: "MARCHES", event_id: "EVT-SYNTH", event_name: "Marché synthétique", quantite: 3, ca_cents: 2750 }
+    ];
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify({
+      ok: true, source: "d1_aggregate", product: { sku_id: "VB_20", format_cl: "20" },
+      summary: { groupes: 3, quantite: 7, ca_cents: 8450 }, rows: rows.slice(offset, offset + 2),
+      page: { limit: 2, offset, has_more: offset === 0, next_offset: offset === 0 ? 2 : null }, wix_available: true
+    }) });
+  });
+
+  await page.goto("/stats-produits-v3.html?backend=v3");
+  await expect(page.getByRole("heading", { name: "Stats produits" })).toBeVisible();
+  await expect(page.locator("#productTotalRevenue")).toHaveText("84,50 €");
+  await expect(page.locator("#productRows .productVisualRow")).toHaveCount(1);
+  await expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").some((entry) => entry.name.includes("/api/v3/core-data")))).toBe(false);
+
+  await page.locator("[data-channel='WIX']").click();
+  await expect(page.locator("#productTotalRevenue")).toHaveText("12,00 €");
+  await expect.poll(() => page.evaluate(() => window.__productQueries.some((query) => query.channel === "WIX"))).toBe(true);
+  await page.locator("[data-channel='ALL']").click();
+  await expect(page.locator("#productTotalRevenue")).toHaveText("84,50 €");
+  await page.locator("#productRows .productVisualRow").click();
+  const dialog = page.getByRole("dialog", { name: /Vanille bleue/ });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("Commandes professionnelles");
+  await expect(dialog).toContainText("84,50 €");
+  await expect(page.locator("#productDetailsMore")).toBeVisible();
+  await page.locator("#productDetailsMore").click();
+  await expect(dialog).toContainText("Marché synthétique");
+  await expect.poll(() => page.evaluate(() => window.__lastProductDetailQuery?.sku === "VB_20" && window.__lastProductDetailQuery?.offset === "2")).toBe(true);
+});
+
+test("une indisponibilité du Worker affiche un état fini dans les statistiques produits", async ({ page }) => {
+  await page.route("**/lugdurum-v3-preprod-host.js*", (route) => route.fulfill({
+    contentType: "application/javascript", body: "window.LugdurumV3PreprodHost = true;"
+  }));
+  await page.route("**/lugdurum-v3-auth.js*", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: "window.LugdurumV3Auth = { isAuthenticated: () => true, getAccessToken: async () => 'synthetic.jwt.token', getSession: () => ({ user: { user_id: 'ADMIN_SYNTH', role: 'admin' }, offline: false }) };"
+  }));
+  await page.route("https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/product-stats**", (route) => route.fulfill({
+    status: 503, contentType: "application/json", body: JSON.stringify({ ok: false, error: "product_stats_unavailable" })
+  }));
+  await page.goto("/stats-produits-v3.html?backend=v3");
+  await expect(page.locator("#productStatsNotice")).toContainText("temporairement indisponibles");
+  await expect(page.locator("#productRows")).toContainText("temporairement indisponibles");
+  await expect(page.locator("#productRefresh")).toBeEnabled();
 });

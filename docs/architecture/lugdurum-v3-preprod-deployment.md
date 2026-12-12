@@ -30,6 +30,12 @@ Le run GitHub Actions 48919034738 a terminé avec succès sur bf8faf916aba8b0292
 
 La navigation depuis l’accueil vers un lien interne de module a été bloquée par la politique d’URL du navigateur cloud. Aucun contournement n’a été tenté et aucun module n’est déclaré validé en live. Les tests navigateur synthétiques du paquet Wix/PWA restent verts sur WebKit iPhone, Chromium Android et desktop; ils ne prouvent ni login métier ni lecture de données live.
 
+## Prochain jalon non publié — statistiques produits
+
+La branche de travail contient désormais le module Statistiques produits et ses lectures D1 communes marchés/cavistes/Wix, avec détail paginé par jour, évènement et canal. Le module reprend les cartes visuelles V2 et les filtres canal/format/année/période/recherche. Tests Worker SQLite synthétiques : 4/4; les scénarios Playwright sont ajoutés mais doivent être vérifiés au CI car les navigateurs n’existent pas dans l’exécuteur local.
+
+Ce jalon n’est pas encore servi par Pages : l’aperçu courant garde les douze modules du commit publié. Les nouvelles routes ne sont pas présentes sur le Worker .45. Après validation CI et alignement du dépôt, déployer d’abord le Worker de développement sans changer D1 ni ouvrir les gates, puis publier le paquet Pages privé par le marqueur dédié. La migration 0009 ne doit pas être couplée à ce déploiement; les tables Wix sont détectées optionnellement pour que les statistiques marchés/cavistes fonctionnent en schéma 0008. Vérifier les réponses agrégées en lecture seule sur D1 dev. Production, V2, Wix et Google Sheets restent hors périmètre.
+
 ## Vérifications API/CORS
 
 La fondation 48920182429 sur le commit 1f82d0badf1747c54d8fe1ac3d0ccda60ec66e59 a confirmé le health Worker HTTP 200, environment development, API .45, schéma D1 réellement appliqué 0008 et database ready. Le CORS live accepte quatre origines légitimes — URL f626961b, alias preview, domaine racine et sous-domaine synthétique conforme — et rejette trois origines mal formées/interdites sans ACAO. Build/scan, génération de schéma, vérifications de syntaxe et suite Node du workflow ont également réussi. Le checkpoint documentaire courant ne modifie pas ce code/workflow; son run CI reste à vérifier séparément.

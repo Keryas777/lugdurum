@@ -4,6 +4,7 @@ import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
 import { readDashboardSummary, readDashboardDetails } from "./dashboard-summary.mjs";
 import { readWixSalesSummary, readWixSalesOrders, readWixProductDetails } from "./wix-sales.mjs";
+import { readProductStats, readProductStatsDetails } from "./product-stats.mjs";
 import { syncWixOrdersPage } from "./wix-sync.mjs";
 import { receiveWixOrderWebhook } from "./wix-webhook.mjs";
 import { importWixCsvBatch, readWixCsvImportStatus } from "./wix-import.mjs";
@@ -4471,6 +4472,10 @@ export async function handleRequest(request, env = {}) {
     response = await readWixSalesOrders(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/wix-sales/product-details") {
     response = await readWixProductDetails(url, env, databaseUser.user);
+  } else if (request.method === "GET" && url.pathname === "/api/v3/product-stats") {
+    response = await readProductStats(url, env, databaseUser.user);
+  } else if (request.method === "GET" && url.pathname === "/api/v3/product-stats/details") {
+    response = await readProductStatsDetails(url, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/admin/wix/sync") {
     response = await syncWixOrdersPage(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/admin/wix/import") {

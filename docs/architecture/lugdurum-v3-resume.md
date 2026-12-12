@@ -16,6 +16,7 @@ Dernière mise à jour : 12 décembre 2026. Document de passation PR #78; vérif
 - Access OTP a confirmé l’identité autorisée. L’accueil avec 12 modules s’ouvre sur l’alias et l’URL directe. La politique du navigateur cloud a bloqué l’ouverture d’un lien interne; aucun module live ne doit être déclaré validé.
 - E2E synthétique du frontend fdeba24 : PWA hors ligne, ventes Wix et parcours WebKit iPhone, Chromium Android, desktop. Aucun frontend n’a changé depuis; cela ne démontre pas les données métier ou l’authentification applicative live.
 - Le paquet local après le correctif du workflow passe 3/3; tests du vérificateur Access 4/4. Fondation 48920182429 réussie sur 1f82d0b : health HTTP 200, environment development, API .45, D1 0008 ready; CORS accepte quatre origines (dont f626961b) et rejette trois origines non conformes. Le checkpoint documentaire suit ce run.
+- Jalon statistiques produits développé localement : une page V3 reprend les cartes produits V2, les canaux marchés/cavistes/internet, filtres année/date/format/recherche et le détail mobile avec ventilation par date, évènement et canal (quantité + CA). Les endpoints admin `GET /api/v3/product-stats` et `/details` font les agrégats et la pagination dans D1. Les tickets legacy avec coffrets sont décomposés en composants; les données Wix restent facultatives en schéma 0008. Le lot passe 4 tests SQLite synthétiques; tests navigateur ajoutés, mais l’environnement local ne contient pas les binaires Chromium/WebKit. Aucun déploiement Worker/Pages ni lecture/écriture distante n’a eu lieu pour ce lot.
 - La valeur du secret CLOUDFLARE_API_TOKEN n’est ni visible ni demandée; le job déploiement l’injecte uniquement dans l’étape Wrangler. Ne jamais la révéler ou la journaliser.
 
 ## Cloudflare Access et secret de déploiement
@@ -34,11 +35,11 @@ L’Access OTP root est validé. Le navigateur cloud a bloqué une navigation in
 
 ## Prochaine réalisation
 
-1. Vérifier une seule fois la fondation du checkpoint documentaire courant; la fondation précédente confirme déjà Worker .45, D1 0008 et CORS live.
-2. Continuer les fonctionnalités récentes de main et les modules partiels : Wix CSV/API/inbox/réconciliation, statistiques multi-canal, filtres/détails, objectifs et autres corrections récentes.
-3. Poursuivre auth métier, synchronisation IndexedDB→D1, conflits, idempotence, reprise, import synthétique, rollback/tombstones/rejeu, migration appareil, sauvegardes/restauration, benchmarks et quotas.
-4. Maintenir les gates d’écriture/import/paiement fermés; préparer les procédures de bascule et retour arrière sans basculer.
-5. Mettre à jour la matrice, le statut, les décisions, résultats et instructions après chaque checkpoint et refaire la comparaison avec main avant de déclarer la migration prête.
+1. Vérifier le CI GitHub du jalon statistiques; ne pas relancer l’E2E local faute de navigateurs Playwright.
+2. Après réussite des contrôles, déployer Worker dev et bundle Pages privé via leurs workflows dédiés; tester les lectures agrégées sur D1 dev sans écrire de données.
+3. Poursuivre Wix CSV/API/inbox/réconciliation, résultats annuels et objectifs, puis synchronisation IndexedDB→D1, conflits, idempotence, reprise, migration, rollback/tombstones/rejeu, sauvegardes/restauration, benchmarks et quotas.
+4. Maintenir les gates d’écriture/import/paiement fermés jusqu’aux essais synthétiques autorisés; préparer les procédures de bascule et retour arrière sans basculer.
+5. Mettre à jour la matrice, le statut et les instructions à chaque jalon, et comparer de nouveau avec `main` avant toute déclaration de préparation finale.
 
 ## Interdictions permanentes
 
