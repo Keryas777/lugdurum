@@ -3,20 +3,20 @@ Total output lines: 958
 
 ## État de couverture — 12 décembre 2026 — PR #78
 
-- HEAD vérifié bf8faf916aba8b0292601feb784d79d185ab3277; PR #78 reste en brouillon et non fusionnée. main vérifié 3f709e90364d0aecfe749c4cf1fae5436679485b; les changements #86–#97 figurent dans la matrice main→V3.
+- Déploiement courant issu de bf8faf916aba8b0292601feb784d79d185ab3277; fondation et workflow validés sur 1f82d0badf1747c54d8fe1ac3d0ccda60ec66e59; PR #78 reste en brouillon et non fusionnée. main vérifié 3f709e90364d0aecfe749c4cf1fae5436679485b; les changements #86–#97 figurent dans la matrice main→V3.
 - Le paquet Pages V3 privé est publié à https://v3-preprod.lugdurum-v3-preprod.pages.dev. Le déploiement f626961b-0529-453e-8dc3-c56f8567725d provient du run GitHub 48919034738 sur bf8faf9; URL directe https://f626961b.lugdurum-v3-preprod.pages.dev. La production Pages reste configurée sur main; aucun Worker ni D1 n’a été modifié par le déploiement Pages.
 - Access anonyme : 48 chemins protégés sur les trois origines (144 réponses challenger). Accès authentifié OTP : identité Lugdurum confirmée, accueil chargé sur alias et URL directe; 12 modules visibles. Le navigateur cloud a refusé un lien interne par sa politique d’URL; la navigation live vers un module reste donc non validée. Aucun contournement n’a été tenté.
 - Le test de paquet vérifie l’absence des identifiants/noms, objectifs, e-mails, clés/tokens, JWT et clés privées, les références locales et deux builds octet pour octet identiques. Le paquet est autonome; aucun script statique de données internes ni interface d’import CSV technique n’est inclus.
 - Le navigateur CI 48914920928 couvre le frontend sans modification depuis fdeba24 : PWA hors ligne et parcours Wix synthétiques sur WebKit iPhone, Chromium Android et desktop. Ces tests ne prouvent pas une lecture authentifiée du Worker en direct. Le test local de paquet après la dernière modification de workflow est 3/3.
 - Le workflow de déploiement ne répond qu’au push du marqueur dédié sur la branche V3. Le secret est injecté uniquement dans l’étape de déploiement après build, scan et Wrangler épinglé. Le workflow vérifie récursivement tous les fichiers de chaque URL et échoue si une ressource est publique.
-- La modification de la fondation CI en cours fait exécuter au prochain push un health check du Worker .45 / D1 0008 et des préflights CORS pour l’origine directe f626961b, l’alias, le domaine racine et une preview synthétique, avec trois origines interdites. Ce run reste à obtenir.
+- Le run de fondation 48920182429 sur 1f82d0b exécute avec succès le health Worker (.45, development, D1 0008, ready), quatre préflights CORS autorisés (URL f626961b, alias, domaine racine, preview synthétique) et trois origines interdites rejetées.
 - D1 reste au schéma distant 0008; migration 0009 Wix/objectifs présente seulement dans la branche et testée localement. Aucun import réel, webhook Wix, écriture métier, paiement ou changement Sheets n’a eu lieu. Les gates restent fermés.
 - Wix et son détail mobile sont présents dans le paquet et testés avec fixtures. Les statistiques communes multi-canal, dashboard annuel, ventilation terrain/évènement, import CSV V3 et réconciliation restent incomplets. Les autres divergences de main sont détaillées ligne par ligne dans la matrice dédiée.
 - Les protections de coût ne changent pas : Cloudflare Lugdurum exclusivement, budget 0 €, pas d’option payante. Les alertes disponibles ne plafonnent pas les coûts; les permissions Billing demeurent hors de portée.
 
 ### Points de couverture restants
 
-- Confirmer le prochain run de fondation après le correctif de workflow : health Worker, schéma D1 réellement appliqué et préflights CORS live. Ne pas relancer les anciens workflows déjà terminés.
+- Consulter une seule fois le run de fondation lancé par le checkpoint documentaire courant; 48920182429 a déjà prouvé le health Worker, le schéma D1 réellement appliqué et le CORS live sur le code/workflow parent.
 - Compléter l’authentification applicative V3 et les lectures API authentifiées avec des identifiants synthétiques; la session Cloudflare Access ne constitue pas un login métier.
 - Depuis le navigateur cloud, une restriction de politique a bloqué la navigation par lien interne. Garder ce contrôle en attente sans contourner la règle; poursuivre les validations disponibles par tests automatisés et contrôle des ressources.
 - Terminer import CSV V3, rapprochement par identifiant Wix, consommation de l’inbox, agrégats Wix + terrain + cavistes, canaux/filtres, résultats annuels, détails produit/évènement et reprise des objectifs/journées tardives.

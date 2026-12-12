@@ -30,9 +30,9 @@ Le run GitHub Actions 48919034738 a terminé avec succès sur bf8faf916aba8b0292
 
 La navigation depuis l’accueil vers un lien interne de module a été bloquée par la politique d’URL du navigateur cloud. Aucun contournement n’a été tenté et aucun module n’est déclaré validé en live. Les tests navigateur synthétiques du paquet Wix/PWA restent verts sur WebKit iPhone, Chromium Android et desktop; ils ne prouvent ni login métier ni lecture de données live.
 
-## Vérifications API/CORS en cours
+## Vérifications API/CORS
 
-Le dernier push de déploiement n’exécutait pas le health Worker car la condition du workflow de fondation était limitée aux événements pull_request. Le correctif local étend cette condition au push de la seule branche V3 et ajoute l’origine exacte du déploiement f626961b aux préflights autorisés. Le prochain run de fondation doit confirmer Worker .45, environnement development, D1 réellement appliquée 0008, quatre origines légitimes, et trois origines interdites. Ne pas déclarer ces contrôles verts avant lecture effective des étapes CI.
+La fondation 48920182429 sur le commit 1f82d0badf1747c54d8fe1ac3d0ccda60ec66e59 a confirmé le health Worker HTTP 200, environment development, API .45, schéma D1 réellement appliqué 0008 et database ready. Le CORS live accepte quatre origines légitimes — URL f626961b, alias preview, domaine racine et sous-domaine synthétique conforme — et rejette trois origines mal formées/interdites sans ACAO. Build/scan, génération de schéma, vérifications de syntaxe et suite Node du workflow ont également réussi. Le checkpoint documentaire courant ne modifie pas ce code/workflow; son run CI reste à vérifier séparément.
 
 La session Cloudflare Access ne constitue pas une authentification applicative Lugdurum. Le login métier, API authentifiée, service worker live, IndexedDB et parcours métier synthétiques dans le paquet sont des contrôles distincts. Aucun POST métier ni gate d’écriture ne doit être ouvert pour cette vérification.
 
