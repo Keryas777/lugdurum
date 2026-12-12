@@ -80,7 +80,7 @@ jobs:
       - name: Valider les tests métier V2 et les fondations V3
         run: node --test tests/*.test.cjs
       - name: Vérifier la santé du Worker de préproduction
-        if: github.event_name == 'pull_request' && github.head_ref == 'work/lugdurum-v3-indexeddb-d1'
+        if: (github.event_name == 'pull_request' && github.head_ref == 'work/lugdurum-v3-indexeddb-d1') || github.ref == 'refs/heads/work/lugdurum-v3-indexeddb-d1'
         run: |
           node --input-type=module <<'NODE'
           import fs from 'node:fs';
@@ -130,6 +130,7 @@ jobs:
           const allowedOrigins = [
             'https://lugdurum-v3-preprod.pages.dev',
             'https://v3-preprod.lugdurum-v3-preprod.pages.dev',
+            'https://f626961b.lugdurum-v3-preprod.pages.dev',
             'https://a1b2c3d4.lugdurum-v3-preprod.pages.dev'
           ];
           for (const origin of allowedOrigins) {
