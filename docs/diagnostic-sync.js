@@ -536,13 +536,22 @@
     return `${(bytes / 1024).toFixed(1).replace(".", ",")} Kio`;
   };
 
-  const freeStorageSpace = () => {
+  const freeStorageSpace = async () => {
     if (!els.freeStorage) return;
     els.freeStorage.disabled = true;
     setText(els.storageRecoveryStatus, "Récupération des caches locaux…");
     try {
-      const result = window.LugdurumSalesCacheCleanup?.recoverImmediate?.();
+      const cleanup = window.LugdurumSalesCacheCleanup;
+      let result = cleanup?.recoverEmergency?.() || cleanup?.recoverImmediate?.();
       if (!result) throw new Error("Le moteur de récupération n’est pas chargé.");
+      if (!result.critical_reserve_available && navigator.onLine === true && typeof cleanup?.run === "function") {
+        setText(els.storageRecoveryStatus, "Comparaison des ventes avec Sheets…");
+        const before = result.beforeBytes;
+        await cleanup.run();
+        const retry = cleanup.recoverEmergency?.() || cleanup.recoverImmediate();
+        result = { ...retry, removedBytes: Number.isFinite(before) && Number.isFinite(retry.afterBytes)
+          ? Math.max(0, before - retry.afterBytes) : retry.removedBytes };
+      }
       const writes = Number.isFinite(result.pendingWrites)
         ? result.pendingWrites > 0
           ? `${result.pendingWrites} écriture(s) en attente conservée(s)`
