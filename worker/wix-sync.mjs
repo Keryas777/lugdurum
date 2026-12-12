@@ -10,6 +10,18 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
 
 const text = (value, max = 500) => String(value ?? "").trim().slice(0, max);
 
+function wixOrderId(order) {
+  return text(order?.id || order?._id, 100);
+}
+
+function wixOrderCreatedAt(order) {
+  return text(order?.createdDate || order?._createdDate, 40);
+}
+
+function wixOrderUpdatedAt(order) {
+  return text(order?.updatedDate || order?._updatedDate || wixOrderCreatedAt(order), 40);
+}
+
 function cents(price) {
   const raw = typeof price === "object" && price !== null ? price.amount : price;
   const value = String(raw ?? "").trim();
@@ -81,7 +93,8 @@ function normalizeLines(order, index) {
   if (!items.length || items.length > 300) throw new Error("wix_order_lines_invalid");
   const lines = [];
   items.forEach((item, itemIndex) => {
-    const itemId = text(item?._id || `item-${itemIndex + 1}`, 120);
+    const itemId = text(item?.id || item?._id, 120);
+    const lineKey = itemId || `item-${itemIndex + 1}`;
     const name = text(item?.productName?.original || item?.productName?.translated || item?.name, 200);
     const sku = text(item?.physicalProperties?.sku || item?.sku || "", 150);
     const quantity = Number(item?.quantity);
@@ -101,7 +114,7 @@ function normalizeLines(order, index) {
         const candidates = index.byTwentyClName.get(key) || [];
         return candidates.length === 1 ? candidates[0] : null;
       });
-      const distinctKeys = options.map((option, optionIndex) => `${itemId}:${optionIndex}:${normalizedName(option)}`);
+        const distinctKeys = options.map((option, optionIndex) => `${lineKey}:${optionIndex}:${normalizedName(option)}`);
       if (matches.every(Boolean)) {
         const shares = splitCents(itemCents, matches.length);
         matches.forEach((product, optionIndex) => lines.push({
@@ -120,8 +133,8 @@ function normalizeLines(order, index) {
     const format = exact ? Number(String(exact.format_cl || "").replace(",", ".")) : 0;
     const mapped = Boolean(exact && validQuantity && format > 0 && text(exact.parfum_code, 100));
     lines.push({
-      line_key: itemId,
-      wix_line_item_id: text(item?._id, 120) || null,
+      line_key: lineKey,
+      wix_line_item_id: itemId || null,
       sku_id: mapped ? text(exact.sku_id, 150) : null,
       sku: mapped ? text(exact.sku_id, 150) : sku,
       wix_sku: sku,
@@ -173,15 +186,15 @@ function transactionFor(transactions, orderId) {
 }
 
 async function digestOrder(order) {
-  const source = `${String(order?._id || "")}:${String(order?._updatedDate || "")}`;
+  const source = `${wixOrderId(order)}:${wixOrderUpdatedAt(order)}`;
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function normalizedOrder(order, tx, lines, syncedAt) {
-  const id = text(order?._id, 100);
-  const createdAt = text(order?._createdDate, 40);
-  const updatedAt = text(order?._updatedDate || order?._createdDate, 40);
+  const id = wixOrderId(order);
+  const createdAt = wixOrderCreatedAt(order);
+  const updatedAt = wixOrderUpdatedAt(order);
   if (!id || !createdAt || !Number.isFinite(Date.parse(createdAt)) || !Number.isFinite(Date.parse(updatedAt))) {
     throw new Error("wix_order_identity_invalid");
   }
@@ -330,7 +343,7 @@ function lineUpsert(orderId, line, syncedAt) {
 
 async function saveOrder(env, order, transactions, index, syncedAt) {
   const lines = normalizeLines(order, index);
-  const transaction = transactionFor(transactions, text(order?._id, 100));
+  const transaction = transactionFor(transactions, wixOrderId(order));
   const normalized = normalizedOrder(order, transaction, lines, syncedAt);
   normalized.payload_fingerprint = await digestOrder(order);
   const statements = [
@@ -387,7 +400,7 @@ export async function syncWixOrdersPage(request, env, authUser) {
     if (requestCursor) search.cursorPaging.cursor = requestCursor;
     else {
       const since = overlapStart(state.updated_since);
-      if (since) search.filter = { _updatedDate: { $gte: since } };
+      if (since) search.filter = { updatedDate: { $gte: since } };
     }
     const [page, catalog] = await Promise.all([
       wixRequest(env, "/orders/search", { search }),
@@ -395,7 +408,7 @@ export async function syncWixOrdersPage(request, env, authUser) {
     ]);
     const orders = Array.isArray(page.orders) ? page.orders : [];
     if (orders.length > PAGE_SIZE) throw new Error("wix_page_size_invalid");
-    const orderIds = orders.map((order) => text(order?._id, 100)).filter(Boolean);
+    const orderIds = orders.map(wixOrderId).filter(Boolean);
     const transactionResponse = orderIds.length
       ? await wixRequest(env, "/payments/list-by-ids", { orderIds })
       : { orderTransactions: [] };
@@ -406,10 +419,11 @@ export async function syncWixOrdersPage(request, env, authUser) {
     for (const order of orders) {
       const count = await saveOrder(env, order, transactions, index, syncedAt);
       unmappedLineCount += count;
-      const currentUpdated = Date.parse(order?._updatedDate || "");
+      const updatedAt = wixOrderUpdatedAt(order);
+      const currentUpdated = Date.parse(updatedAt);
       const storedUpdated = Date.parse(maxUpdated || "");
       if (Number.isFinite(currentUpdated) && (!Number.isFinite(storedUpdated) || currentUpdated > storedUpdated)) {
-        maxUpdated = order._updatedDate;
+        maxUpdated = updatedAt;
       }
     }
     const nextCursor = String(page?.metadata?.cursors?.next || "").trim();

@@ -32,7 +32,7 @@ La page neutre et les onze pages de la liste blanche sont bâties depuis les sou
 
 Le push dédié du marqueur `.github/v3-preprod-deploy.trigger` au commit `bbb6cfe54c4f4054a57a3dfc7bfb3ab49476d3b1` a lancé le workflow `48898706727`, terminé avec succès. Les étapes observées incluent build assaini, Wrangler épinglé, upload Pages et vérification anonyme des ressources statiques. L’appel Cloudflare indépendant référence le déploiement `a9204836-a4d9-4652-9c2f-f3a7a16c792c`, URL par commit `https://a9204836.lugdurum-v3-preprod.pages.dev`, alias `https://v3-preprod.lugdurum-v3-preprod.pages.dev`, commit exact `bbb6cfe54c4f4054a57a3dfc7bfb3ab49476d3b1` et étape de déploiement `success`.
 
-L’ouverture anonyme de l’alias dans le navigateur atteint bien le formulaire Cloudflare Access de l’application « toutes les previews ». Le 12 décembre, une session OTP autorisée a ouvert l’accueil sur l’alias et l’URL par commit. Le navigateur cloud a refusé la navigation suivante par un lien interne avec une règle de protocole; aucune page module n’est déclarée vérifiée en session. Le contenu publié reste le paquet initial, sans la page Wix en cours.
+L’ouverture anonyme de l’alias dans le navigateur atteint bien le formulaire Cloudflare Access de l’application « toutes les previews ». Le 12 décembre, le endpoint `get-identity` a confirmé l’identité `lugdurum@gmail.com` avec l’IdP One-time PIN et la session autorisée a ouvert l’accueil sur l’alias et l’URL par commit. Le navigateur cloud a refusé la navigation suivante par un lien interne avec une règle de protocole; aucune page module n’est déclarée vérifiée en session. Le contenu publié reste le paquet initial, sans la page Wix en cours.
 
 ## Contrôles encore nécessaires après l’upload
 

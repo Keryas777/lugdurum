@@ -82,8 +82,8 @@ function jsonResponse(body, status = 200) {
 }
 
 const sampleOrder = {
-  _id: 'SYNTH_WIX_ORDER_001', number: 7301,
-  _createdDate: '2026-12-01T10:00:00.000Z', _updatedDate: '2026-12-10T12:00:00.000Z',
+  id: 'SYNTH_WIX_ORDER_001', number: 7301,
+  createdDate: '2026-12-01T10:00:00.000Z', updatedDate: '2026-12-10T12:00:00.000Z',
   status: 'APPROVED', paymentStatus: 'PAID', fulfillmentStatus: 'FULFILLED', currency: 'EUR',
   priceSummary: {
     subtotal: { amount: '96.00' }, shipping: { amount: '4.00' }, tax: { amount: '0.00' },
@@ -98,11 +98,11 @@ const sampleOrder = {
     address: { addressLine: 'Point relais (fixture)', postalCode: '99999', city: 'Non distribué', country: 'FR' }
   } } },
   lineItems: [
-    { _id: 'SYNTH_LINE_BOX', physicalProperties: { sku: 'COFFRE3X20' },
+    { id: 'SYNTH_LINE_BOX', physicalProperties: { sku: 'COFFRE3X20' },
       productName: { original: 'Coffret 3 × 20 cL' }, quantity: 1,
       totalPriceAfterTax: { amount: '60.00' },
       catalogReference: { options: { options: { Saveur1: 'Vanille', Saveur2: 'Clementine Corse', Saveur3: 'Vanille' } } } },
-    { _id: 'SYNTH_LINE_BOTTLE', physicalProperties: { sku: 'OC_50' },
+    { id: 'SYNTH_LINE_BOTTLE', physicalProperties: { sku: 'OC_50' },
       productName: { original: 'Orange cannelle 50 cL' }, quantity: 2,
       totalPriceAfterTax: { amount: '36.00' }, catalogReference: { options: {} } }
   ]
@@ -208,7 +208,7 @@ test('Wix backfill persists one idempotent API page and exact product mappings o
   const third = await fixture.post();
   assert.equal(third.status, 200);
   const incremental = requests[4].body.search;
-  assert.equal(incremental.filter._updatedDate.$gte, '2026-12-10T11:50:00.000Z');
+  assert.equal(incremental.filter.updatedDate.$gte, '2026-12-10T11:50:00.000Z');
   fixture.database.close();
 });
 
