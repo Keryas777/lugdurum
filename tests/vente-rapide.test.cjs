@@ -23,7 +23,7 @@ const code = source.replace(
   "  window.__test = { state, els, saveTicket, confirmSumupSuccess, " +
     "confirmSumupFailure, reopenSumup, launchSumupPayment, buildTransaction, " +
     "showExternalCbConfirm, closeExternalCbConfirm, confirmExternalCbSale, " +
-    "cancelMixedPartialAfterRefund, " +
+    "cancelMixedPartialAfterRefund, ensureMixedBackendCapability, " +
     "selectSharedSalesContext, compactSaleContextBundle, restoreTodayContextFromCache, loadContext, computeEventSummaryFromTransactions, renderDaySummary, " +
     "addBottle, offerOneBottle, removeTicketItem, clearTicket, undoLast, renderProducts, buildSumupUrl };\n})();"
 );
@@ -119,7 +119,7 @@ function setup(saveBundle, pendingCount = () => 0, options = {}) {
     removeItem(key) { store.delete(key); }
   };
   vm.runInNewContext(code, {
-    window, document, localStorage, navigator: { onLine: true },
+    window, document, localStorage, navigator: { get onLine() { return options.online !== false; } },
     URL, URLSearchParams, DOMException, console
   }, { filename: "vente-rapide.js" });
 
@@ -921,4 +921,29 @@ test("récap vente compact : libellés courts, cumul et alertes conservés", () 
   app.api.renderDaySummary();
   assert.equal(app.api.els.eventRevenueStatus.textContent, "Réseau indisponible · total non actualisé");
   assert.match(app.api.els.eventRevenueTotal.textContent, /830,79/);
+});
+
+
+test("paiement mixte : la V20 est confirmée, le cache reste utilisable hors ligne et un refus explicite l'invalide", async () => {
+  const options = {};
+  const app = setup(async () => ({ ok: true }), () => 0, options);
+  const key = "lugdurum_mixed_backend_capability_v1";
+  let response = { version: "V20_WIX_SITE_SALES_SETTLEMENTS" };
+  // Le prédicat réel est testé dans sumup-verification.test.cjs.
+  app.window.LugdurumAPI.supportsMixedPayment = (value) => value?.capabilities !== undefined
+    ? value.capabilities?.mixed_payment === true : value?.version === "V20_WIX_SITE_SALES_SETTLEMENTS";
+  app.window.LugdurumAPI.ping = async () => response;
+  assert.equal(await app.api.ensureMixedBackendCapability(), true);
+  assert.equal(JSON.parse(app.store.get(key)).version, "V20_WIX_SITE_SALES_SETTLEMENTS");
+  assert.equal(JSON.parse(app.store.get(key)).capabilities.mixed_payment, true);
+  options.online = false;
+  assert.equal(await app.api.ensureMixedBackendCapability(), true);
+  options.online = true;
+  response = { version: "V99_FUTURE", capabilities: { mixed_payment: true } };
+  assert.equal(await app.api.ensureMixedBackendCapability(), true);
+  response = { version: "V20_WIX_SITE_SALES_SETTLEMENTS", capabilities: { mixed_payment: false } };
+  await assert.rejects(app.api.ensureMixedBackendCapability(), /n’annonce pas/);
+  assert.equal(app.store.has(key), false);
+  options.online = false;
+  await assert.rejects(app.api.ensureMixedBackendCapability(), /bloqué hors ligne/);
 });

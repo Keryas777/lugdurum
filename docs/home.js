@@ -1078,10 +1078,11 @@
     const compacted = window.LugdurumHomeCacheOptimizer?.compact?.(payload, { serverConfirmedMovements: true });
     if (!compacted) return;
 
-    writeJson(STORAGE_KEYS.homeDataCache, {
-      saved_at: new Date().toISOString(),
-      payload: compacted
-    });
+    const snapshot = { saved_at: new Date().toISOString(), payload: compacted };
+    const cleanup = window.LugdurumSalesCacheCleanup;
+    // L'accueil ne doit pas consommer la marge de la caisse.
+    if (typeof cleanup?.canCacheHomeData === "function" && !cleanup.canCacheHomeData(snapshot)) return;
+    writeJson(STORAGE_KEYS.homeDataCache, snapshot);
   };
 
   const updateRawCounts = (data, counts = {}) => {

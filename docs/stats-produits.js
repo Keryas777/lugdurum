@@ -74,14 +74,17 @@
     "ventesLignes",
     "catalogue",
     "journees",
+    "missions",
     "commandesPro",
-    "commandesLignes"
+    "commandesLignes",
+    "ventesSiteWix"
   ];
 
   const SALES_CHANNELS = {
     ALL: "ALL",
     MARCHES: "MARCHES",
-    CAVISTES: "CAVISTES"
+    CAVISTES: "CAVISTES",
+    WIX: "WIX"
   };
 
   const CURRENT_YEAR = String(new Date().getFullYear());
@@ -94,8 +97,10 @@
     lignes: [],
     catalogue: [],
     journees: [],
+    missions: [],
     commandesPro: [],
     commandesLignes: [],
+    ventesSiteWix: [],
     filters: {
       year: "AUTO",
       salesChannel: SALES_CHANNELS.ALL,
@@ -117,7 +122,11 @@
 
     formatList: document.getElementById("productFormatBreakdown"),
     list: document.getElementById("productCards"),
-    status: document.getElementById("statsProductsStatus")
+    status: document.getElementById("statsProductsStatus"),
+    detailDialog: document.getElementById("productDetailsDialog"),
+    detailTitle: document.getElementById("productDetailsTitle"),
+    detailContent: document.getElementById("productDetailsContent"),
+    detailClose: document.getElementById("productDetailsClose")
   };
 
   const api = () => window.LugdurumAPI || null;
@@ -768,9 +777,165 @@
       .filter((line) => line.sku_id || line.parfum_code);
   };
 
+  const isWixOrderEligible = (row) => {
+    const orderStatus = normalizeText(row?.statut_commande);
+    const paymentStatus = normalizeText(row?.statut_paiement);
+    if (["canceled", "cancelled", "annule", "annulee"].includes(orderStatus)) return false;
+    if (["refunded", "fully refunded", "fully_refunded", "rembourse", "remboursee", "entierement rembourse"].includes(paymentStatus)) return false;
+    const paid = toNumber(row?.montant_regle_ttc, 0);
+    const refunded = toNumber(row?.montant_rembourse_ttc, 0);
+    return paid - refunded > 0 && (
+      ["paid", "partially refunded", "partially_refunded", "partiellement rembourse"].includes(paymentStatus) ||
+      (!paymentStatus && paid > 0)
+    );
+  };
+
+  const compactProductName = (value) =>
+    normalizeText(value).replace(/[^a-z0-9]/g, "");
+
+  const getWixBoxOptions = (rawOptions) => {
+    const text = String(rawOptions || "").trim();
+    if (!text) return [];
+    return text.split("|").map(part => part.trim()).filter(Boolean).map(part => {
+      const colon = part.indexOf(":");
+      return (colon >= 0 ? part.slice(colon + 1) : part).trim();
+    }).filter(Boolean);
+  };
+
+  const getCatalogProductForWixOption = (option, catalogueMap) => {
+    const target = compactProductName(option);
+    if (!target) return null;
+    const canonicalTarget = target.startsWith("clementinecorse")
+      ? target.replace("clementinecorse", "clementine")
+      : target;
+    const candidates = [...catalogueMap.values()].filter(item =>
+      compactProductName(item?.parfum_nom) === canonicalTarget
+    );
+    const matched = candidates.find(item => toNumber(item?.format_cl, 0) === 20) ||
+      candidates.find(item => String(item?.sku_id || "").includes("_20")) ||
+      candidates[0];
+    if (matched) return matched;
+    if (canonicalTarget === "vanille") {
+      return {
+        sku_id: "WIX_UNMAPPED_VANILLE_20",
+        parfum_code: "VANILLE",
+        parfum_nom: "Vanille (référence à confirmer)",
+        format_cl: 20
+      };
+    }
+    return null;
+  };
+
+  const getNormalizedWixLines = () => {
+    const catalogueMap = getCatalogueBySku();
+    const byOrder = new Map();
+    state.ventesSiteWix.forEach(row => {
+      const orderId = String(row?.commande_wix_id || "").trim();
+      if (!orderId || !isWixOrderEligible(row)) return;
+      if (!byOrder.has(orderId)) byOrder.set(orderId, []);
+      byOrder.get(orderId).push(row);
+    });
+    const lines = [];
+    byOrder.forEach(orderLines => {
+      orderLines.forEach(rawLine => {
+        const quantity = toNumber(rawLine?.quantite, 0);
+        if (quantity <= 0) return;
+        const date = rawLine?.date_commande || "";
+        const year = getYearFromDate(date);
+        const sourceSku = String(rawLine?.sku || "").trim();
+        if (sourceSku) {
+          const catalogueItem = catalogueMap.get(sourceSku) || null;
+          const parsed = parseSku(sourceSku);
+          const unresolvedPremium = !catalogueItem && sourceSku.toUpperCase() === "VANIPREM500";
+          const product = {
+            ligne_id: String(rawLine?.vente_site_id || ""),
+            transaction_id: "",
+            commande_id: String(rawLine?.commande_wix_id || ""),
+            mission_id: "",
+            journee_id: "",
+            business_date: date,
+            business_year: year,
+            sales_channel: SALES_CHANNELS.WIX,
+            sales_channel_label: "Site web",
+            sku_id: sourceSku,
+            parfum_code: String(catalogueItem?.parfum_code || (unresolvedPremium ? "VANIPREM" : parsed.parfum_code) || "?").toUpperCase(),
+            parfum_nom: String(catalogueItem?.parfum_nom || (unresolvedPremium ? "Vanille Premium (référence Wix à rapprocher)" : rawLine?.produit || parsed.parfum_code || "Produit")).trim(),
+            format_cl: toNumber(catalogueItem?.format_cl, unresolvedPremium ? 50 : parsed.format_cl),
+            quantite: quantity,
+            total_ttc: toNumber(rawLine?.montant_ligne_ttc, 0),
+            image_url: "",
+            source: "WIX",
+            statut: "valide"
+          };
+          if (product.format_cl > 0 && product.parfum_code !== "?") {
+            product.image_url = getProductImageUrl(product, catalogueItem);
+            lines.push(product);
+          }
+          return;
+        }
+        if (String(rawLine?.sku_wix || "").trim().toUpperCase() !== "COFFRE3X20") return;
+        const options = getWixBoxOptions(rawLine?.options_produit_wix);
+        if (!options.length) {
+          const product = {
+            ligne_id: String(rawLine?.vente_site_id || "") + "_COMPOSITION",
+            transaction_id: "",
+            commande_id: String(rawLine?.commande_wix_id || ""),
+            mission_id: "",
+            journee_id: "",
+            business_date: date,
+            business_year: year,
+            sales_channel: SALES_CHANNELS.WIX,
+            sales_channel_label: "Site web",
+            sku_id: "WIX_COFFRET_COMPOSITION_A_CONFIRMER",
+            parfum_code: "COFFRET",
+            parfum_nom: "Coffret 3 × 20 cL (parfums non renseignés)",
+            format_cl: 20,
+            quantite: quantity * 3,
+            total_ttc: toNumber(rawLine?.montant_ligne_ttc, 0),
+            image_url: "",
+            source: "WIX_COFFRET",
+            statut: "valide"
+          };
+          lines.push(product);
+          return;
+        }
+        const amountPerBottle = toNumber(rawLine?.montant_ligne_ttc, 0) / options.length;
+        options.forEach(option => {
+          const catalogueItem = getCatalogProductForWixOption(option, catalogueMap);
+          if (!catalogueItem) return;
+          const parsed = parseSku(catalogueItem.sku_id);
+          const product = {
+            ligne_id: String(rawLine?.vente_site_id || "") + "_" + parsed.parfum_code,
+            transaction_id: "",
+            commande_id: String(rawLine?.commande_wix_id || ""),
+            mission_id: "",
+            journee_id: "",
+            business_date: date,
+            business_year: year,
+            sales_channel: SALES_CHANNELS.WIX,
+            sales_channel_label: "Site web",
+            sku_id: String(catalogueItem.sku_id || ""),
+            parfum_code: String(catalogueItem.parfum_code || parsed.parfum_code || "?").toUpperCase(),
+            parfum_nom: String(catalogueItem.parfum_nom || option).trim(),
+            format_cl: 20,
+            quantite,
+            total_ttc: amountPerBottle,
+            image_url: "",
+            source: "WIX_COFFRET",
+            statut: "valide"
+          };
+          product.image_url = getProductImageUrl(product, catalogueItem);
+          lines.push(product);
+        });
+      });
+    });
+    return lines;
+  };
+
   const getNormalizedLines = () => [
     ...getNormalizedMarketLines(),
-    ...getNormalizedCommandeLines()
+    ...getNormalizedCommandeLines(),
+    ...getNormalizedWixLines()
   ];
 
   const getAvailableYears = () => {
@@ -823,12 +988,14 @@
       });
   };
 
+  const productKey = (line) => line.sku_id || `${line.parfum_code}_${line.format_cl}`;
+
   const computeByProduct = (lines = getFilteredLines()) => {
     const catalogueByCode = getCatalogueByParfumCode();
     const map = new Map();
 
     lines.forEach((line) => {
-      const key = line.sku_id || `${line.parfum_code}_${line.format_cl}`;
+      const key = productKey(line);
       const catalogueFallback = catalogueByCode.get(line.parfum_code) || null;
 
       const current = map.get(key) || {
@@ -914,7 +1081,8 @@
   const getSalesChannelLabel = () => {
     if (state.filters.salesChannel === SALES_CHANNELS.MARCHES) return "Marchés";
     if (state.filters.salesChannel === SALES_CHANNELS.CAVISTES) return "Cavistes";
-    return "Marchés + cavistes";
+    if (state.filters.salesChannel === SALES_CHANNELS.WIX) return "Site web";
+    return "Marchés + cavistes + site web";
   };
 
   const renderLoading = () => {
@@ -983,29 +1151,104 @@
     const hasImage = Boolean(imageUrl);
 
     return `
-      <article class="productVisualRow ${hasImage ? "hasImage" : ""}"${getImageStyle(imageUrl)}>
-        <div class="productVisualMedia" aria-hidden="true">
+      <button type="button" class="productVisualRow ${hasImage ? "hasImage" : ""}" data-product-key="${escapeAttr(product.sku_id)}" data-product-format="${escapeAttr(product.format_cl)}" aria-haspopup="dialog"${getImageStyle(imageUrl)}>
+        <span class="productVisualMedia" aria-hidden="true">
           <span class="productVisualRank">${escapeHtml(getRankLabel(rank))}</span>
-        </div>
+        </span>
 
-        <div class="productVisualMain">
-          <div class="productVisualTitle">
+        <span class="productVisualMain">
+          <span class="productVisualTitle">
             <strong>${escapeHtml(product.parfum_code)}</strong>
             <span>${escapeHtml(product.parfum_nom || product.parfum_code)}</span>
-          </div>
+          </span>
 
-          <div class="productVisualBar" aria-hidden="true">
+          <span class="productVisualBar" aria-hidden="true">
             <span style="width: ${percent}%"></span>
-          </div>
+          </span>
 
-          <div class="productVisualFooter">
+          <span class="productVisualFooter">
             <span class="productVisualRevenue">${escapeHtml(formatCurrency(product.ca))}</span>
-          </div>
-        </div>
+          </span>
+        </span>
 
         <strong class="productVisualQty">${escapeHtml(String(product.quantite))}</strong>
-      </article>
+      </button>
     `;
+  };
+
+  // Match exactly the same SKU, format and filtered lines as the selected tile.
+  // A stock mission can cover several events: only a sales-day link or a known
+  // sales mission may identify an event. Never use a stock mission as its name.
+  const buildProductBreakdown = (lines, journeeMap, missionMap) => {
+    const groups = new Map();
+    lines.forEach((line) => {
+      const dayId = String(line.journee_id || "").trim();
+      const day = journeeMap.get(dayId);
+      const date = String(line.business_date || "").slice(0, 10);
+      let eventId = "";
+      let label = "Cavistes / commandes pro";
+      let identity = "CAVISTES";
+      if (line.sales_channel === SALES_CHANNELS.MARCHES) {
+        const dayEventId = String(day?.mission_id || "").trim();
+        const rawMissionId = String(line.mission_id || "").trim();
+        eventId = dayEventId || (missionMap.has(rawMissionId) ? rawMissionId : "");
+        const mission = missionMap.get(eventId);
+        label = String(mission?.nom || mission?.evenement || mission?.libelle || "").trim()
+          || (eventId ? `Évènement non renseigné (${eventId})` : "Évènement non identifié");
+        identity = eventId || dayId || "INCONNU";
+      }
+      const key = JSON.stringify([line.sales_channel, date, identity]);
+      const current = groups.get(key) || { date, label, channel: line.sales_channel, quantite: 0 };
+      current.quantite += toNumber(line.quantite, 0);
+      groups.set(key, current);
+    });
+    return [...groups.values()].sort((a, b) =>
+      b.date.localeCompare(a.date) || a.label.localeCompare(b.label, "fr")
+    );
+  };
+
+  const formatDetailDate = (date) => {
+    const match = String(date || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return match ? `${match[3]}/${match[2]}/${match[1]}` : "Date non renseignée";
+  };
+
+  let detailTrigger = null;
+
+  const openProductDetails = (button) => {
+    const lines = getFilteredLines().filter((line) =>
+      productKey(line) === button.dataset.productKey &&
+      String(line.format_cl) === button.dataset.productFormat
+    );
+    const product = computeByProduct(lines)[0];
+    if (!product || !els.detailDialog || els.detailDialog.open) return;
+
+    const missionMap = new Map(state.missions.map((mission) => [
+      String(mission?.mission_id || mission?.evenement_id || "").trim(), mission
+    ]).filter(([id]) => id));
+    const groups = buildProductBreakdown(lines, getJourneeById(), missionMap);
+    const format = product.format_cl ? `${product.format_cl} cL` : "Format non renseigné";
+    const year = state.filters.year === "ALL" ? "Toutes les années" : state.filters.year;
+    setText(els.detailTitle, `${product.parfum_nom || product.parfum_code} · ${format}`);
+    els.detailContent.innerHTML = `
+      <p class="productDetailsScope">${escapeHtml(year)} · ${escapeHtml(getSalesChannelLabel())}</p>
+      ${state.source === "local" ? '<p class="productDetailsScope" role="status">Données locales : historique potentiellement incomplet.</p>' : ""}
+      <div class="productKpis productDetailsKpis">
+        <article><span>Bouteilles vendues</span><strong>${escapeHtml(product.quantite)}</strong></article>
+        <article><span>CA produits</span><strong>${escapeHtml(formatCurrency(product.ca))}</strong></article>
+      </div>
+      <div class="productDetailsRows">
+        ${groups.map((group) => `
+          <article class="productDetailsRow">
+            <div class="productDetailsEvent">
+              <strong>${escapeHtml(group.label)}</strong>
+              <span>${escapeHtml(formatDetailDate(group.date))}</span>
+            </div>
+            <strong class="productDetailsQuantity" aria-label="${escapeAttr(group.quantite)} bouteilles">${escapeHtml(group.quantite)}</strong>
+          </article>`).join("")}
+      </div>`;
+    detailTrigger = button;
+    els.detailDialog.showModal();
+    els.detailContent.scrollTop = 0;
   };
 
   const renderProductGroup = ({ title, subtitle, products, empty }) => {
@@ -1159,6 +1402,16 @@
     }
   };
 
+  const optionalCoreTable = async (tableKey) => {
+    if (!hasApi() || typeof api().getCoreTable !== "function") return [];
+    try {
+      const result = await api().getCoreTable(tableKey);
+      return Array.isArray(result) ? result : [];
+    } catch {
+      return [];
+    }
+  };
+
   const loadRemoteWithCoreData = async () => {
     if (!hasApi() || typeof api().getCoreData !== "function") {
       throw new Error("LugdurumAPI.getCoreData() est indisponible.");
@@ -1175,8 +1428,10 @@
       lignes: normalizeCoreArray(coreData, ["ventesLignes", "ventes_lignes"]),
       catalogue: normalizeCoreArray(coreData, "catalogue"),
       journees: normalizeCoreArray(coreData, ["journees", "journees_vente"]),
+      missions: normalizeCoreArray(coreData, ["missions", "missions_vente"]),
       commandesPro: normalizeCoreArray(coreData, ["commandesPro", "commandes_pro"]),
-      commandesLignes: normalizeCoreArray(coreData, ["commandesLignes", "commandes_lignes"])
+      commandesLignes: normalizeCoreArray(coreData, ["commandesLignes", "commandes_lignes"]),
+      ventesSiteWix: normalizeCoreArray(coreData, ["ventesSiteWix", "ventes_site_wix"])
     };
   };
 
@@ -1186,15 +1441,19 @@
       lignes,
       catalogue,
       journees,
+      missions,
       commandesPro,
-      commandesLignes
+      commandesLignes,
+      ventesSiteWix
     ] = await Promise.all([
       callArray("getTransactions"),
       callArray("getVentesLignes"),
       callArray("getCatalogue"),
       callArray("getJournees"),
+      optionalCallArray("getMissions"),
       optionalCallArray("getCommandesPro"),
-      optionalCallArray("getCommandesLignes")
+      optionalCallArray("getCommandesLignes"),
+      optionalCallArray("getVentesSiteWix").then(rows => rows.length ? rows : optionalCoreTable("ventesSiteWix"))
     ]);
 
     return {
@@ -1202,8 +1461,10 @@
       lignes,
       catalogue,
       journees,
+      missions,
       commandesPro,
-      commandesLignes
+      commandesLignes,
+      ventesSiteWix
     };
   };
 
@@ -1234,8 +1495,10 @@
     state.lignes = data.lignes;
     state.catalogue = data.catalogue;
     state.journees = data.journees;
+    state.missions = data.missions;
     state.commandesPro = data.commandesPro;
     state.commandesLignes = data.commandesLignes;
+    state.ventesSiteWix = data.ventesSiteWix || [];
     state.source = "api";
     state.loadError = "";
 
@@ -1251,8 +1514,10 @@
     state.lignes = partialSalesCache ? [] : readFirstArray(LEGACY_KEYS.ventesLignes);
     state.catalogue = readFirstArray(LEGACY_KEYS.catalogue);
     state.journees = readFirstArray(LEGACY_KEYS.journees);
+    state.missions = readFirstArray(["lugdurum_missions_vente_cache", "lugdurum_missions_cache", "lugdurum_missions_vente"]);
     state.commandesPro = readFirstArray(LEGACY_KEYS.commandesPro);
     state.commandesLignes = readFirstArray(LEGACY_KEYS.commandesLignes);
+    state.ventesSiteWix = [];
     state.source = "local";
     state.apiMode = "cache";
     state.loadError = partialSalesCache
@@ -1261,6 +1526,24 @@
   };
 
   const bindEvents = () => {
+    els.list?.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-product-key]");
+      if (button && els.list.contains(button)) openProductDetails(button);
+    });
+    els.detailClose?.addEventListener("click", () => els.detailDialog.close());
+    els.detailDialog?.addEventListener("click", (event) => {
+      if (event.target !== els.detailDialog) return;
+      const rect = els.detailDialog.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right ||
+          event.clientY < rect.top || event.clientY > rect.bottom) {
+        els.detailDialog.close();
+      }
+    });
+    els.detailDialog?.addEventListener("close", () => {
+      detailTrigger?.focus({ preventScroll: true });
+      detailTrigger = null;
+    });
+
     if (els.year) {
       els.year.addEventListener("change", () => {
         state.filters.year = els.year.value || "ALL";

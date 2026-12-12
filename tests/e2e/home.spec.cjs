@@ -285,6 +285,108 @@ test('la tuile regroupe le sélecteur, l’adresse Waze et les horaires exacts d
   expect(await page.evaluate(() => performance.getEntriesByType('navigation').length)).toBe(1);
 });
 
+test('les adresses et liens Waze suppriment les doublons sans perdre les compléments utiles', async ({ page }) => {
+  await page.goto('./index.html');
+  await expect(page.locator('#homeDaySelect')).toBeVisible();
+  const cases = [
+    [
+      {
+        "adresse": "Square du souvenir - Mairie Arnas, 69400 Arnas",
+        "ville": "Arnas",
+        "lieu": "Square du souvenir - Mairie Arnas"
+      },
+      [
+        "Square du souvenir - Mairie Arnas, 69400 Arnas"
+      ]
+    ],
+    [
+      {
+        "adresse": "Place de la Mairie, 69360 Communay",
+        "ville": "Communay",
+        "lieu": "place de la mairie"
+      },
+      [
+        "Place de la Mairie, 69360 Communay"
+      ]
+    ],
+    [
+      {
+        "adresse": "2 route de Pont de Chéruy, 69124 Colombier-Saugnieu",
+        "ville": "Colombier-Saugnieu",
+        "lieu": "Salle Dauphinoise"
+      },
+      [
+        "2 route de Pont de Chéruy, 69124 Colombier-Saugnieu",
+        "Salle Dauphinoise"
+      ]
+    ],
+    [
+      {
+        "adresse": "12 rue de Paris",
+        "ville": "Lyon",
+        "lieu": "Salle des fêtes"
+      },
+      [
+        "12 rue de Paris",
+        "Lyon",
+        "Salle des fêtes"
+      ]
+    ],
+    [
+      {
+        "adresse": "1 rue de Varnasse",
+        "ville": "Arnas"
+      },
+      [
+        "1 rue de Varnasse",
+        "Arnas"
+      ]
+    ],
+    [
+      {
+        "ville": "Genas",
+        "lieu": "Place Ronshausen"
+      },
+      [
+        "Genas",
+        "Place Ronshausen"
+      ]
+    ],
+    [
+      {
+        "ville": "Genas",
+        "lieu": "Mairie de Genas"
+      },
+      [
+        "Mairie de Genas"
+      ]
+    ],
+    [
+      {
+        "ville": "",
+        "adresse": " ",
+        "lieu": null
+      },
+      []
+    ],
+    [
+      {
+        "adresse": "2 rue de l'Église, 69000 Lyon",
+        "lieu": "Rue de l’Eglise",
+        "ville": "LYON"
+      },
+      [
+        "2 rue de l'Église, 69000 Lyon"
+      ]
+    ]
+  ];
+  const results = await page.evaluate(cases => cases.map(([item]) => ({
+    parts: window.LugdurumAPI.buildAddressParts(item),
+    query: window.LugdurumAPI.buildWazeUrl(item) ? new URL(window.LugdurumAPI.buildWazeUrl(item)).searchParams.get('q') : ''
+  })), cases);
+  expect(results).toEqual(cases.map(([, parts]) => ({ parts, query: parts.join(' ') })));
+});
+
 test('William voit Colombier J1 et J2 sans reporter les horaires absents', async ({ page }) => {
   await page.goto('./index.html');
   await page.locator('.userPill').click({ force: true });
@@ -673,7 +775,7 @@ test('les trois paliers Noël restent compacts, proportionnels et recalculés au
     { amount: 20000, percent: '100 %', index: 'Objectif 3/3', target: '20 000', previous: [15000, 17500], complete: true, screenshot: 'objectif-noel-challenge-termine-iphone.png' },
     { amount: 22000, percent: '110 %', index: 'Objectif 3/3', target: '20 000', previous: [15000, 17500], complete: true },
     { amount: 17499.99, percent: '99 %', index: 'Objectif 2/3', target: '17 500', remaining: '0,01', previous: [15000], complete: false },
-    { amount: 22000, percent: '110 %', index: 'Objectif 3/3', target: '20 000', previous: [15000, 17500], complete: true }
+    { amount: 14999.99, percent: '99 %', index: 'Objectif 1/3', target: '15 000', remaining: '0,01', previous: [], complete: false },
   ];
   let expectedCalls = await page.evaluate(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalCalls);
   for (const milestone of milestones) {
@@ -983,12 +1085,21 @@ test('conserve le dernier agrégat hors ligne et signale les ventes en attente d
     }));
   });
   await expect(page.locator('#collectiveGoalAmount')).toContainText('0');
+  await expect(page.locator('#collectiveGoalSyncState')).toContainText('ventes à synchroniser');
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('lugdurum:sync-status', {
     detail: { status: 'synced', synced_count: 1, pending_count: 1 }
   })));
   await expect(page.locator('#collectiveGoalSyncState')).toContainText('ventes à synchroniser');
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect(page.locator('#collectiveGoalSyncState')).toContainText('ventes à synchroniser');
+  await page.evaluate(() => {
+    // Fixture only: simulate an empty queue, without sending a network request.
+    window.localStorage.removeItem('lugdurum_pending_writes');
+    window.dispatchEvent(new CustomEvent('lugdurum:sync-status', {
+      detail: { status: 'idle', pending_count: 0 }
+    }));
+  });
+  await expect(page.locator('#collectiveGoalSyncState')).toHaveText('Dernier total connu');
 });
 
 

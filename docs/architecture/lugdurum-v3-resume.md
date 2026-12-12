@@ -1,13 +1,14 @@
 # Reprise autonome Lugdurum V3
 
-Dernière mise à jour : 12 décembre 2026, lot Wix diagnostics `.50`. Document de passation PR #78; vérifier la tête GitHub avant chaque mutation.
+Dernière mise à jour : 12 décembre 2026, lot import CSV Wix `.51`. Document de passation PR #78; vérifier la tête GitHub avant chaque mutation.
 
 ## Références courantes
 
-- Vérification GitHub du 12 décembre : PR #78 ouverte, brouillon et non fusionnée; lot fonctionnel `.50` `6ac5d2f1ff43600f7c8e932698e106ca31ea073a`, dernier marqueur `fd2612658db6cd4717962740df41219bfc3254fe`. `main` reste `b9ae253214f0aa838af09485e0b3915a7b3835a2` (#98). La capacité MIXTE et les URL actualisées de #98 sont reprises dans la branche.
-- Migration `0009` appliquée uniquement à `lugdurum-v3-dev`; seuils Noël `[15000,17500,20000]`; transaction préexistante inchangée. Worker `.50` publié, déploiement `02204526-fe71-4125-85e6-acbeba14895d`, version `3ed55b68-ca6d-4ce4-953e-e8e4f840e528`. Bindings conservés; aucun secret Wix ni gate ouvert. Workflow fondations `49003869990` valide health, D1 `0009` et CORS.
-- Dernier Pages preview : déploiement `44f0b625-4fd4-42fc-bd98-c4b71999e671`, commit `fd2612658db6cd4717962740df41219bfc3254fe`, run `49004821991`, URL directe https://44f0b625.lugdurum-v3-preprod.pages.dev; alias https://v3-preprod.lugdurum-v3-preprod.pages.dev. Production Pages demeure `main`.
-- Le 13ᵉ module Statistiques produits et le panneau diagnostics `.50` sont inclus dans le paquet privé. Node local `520/520`, build assaini `67` fichiers, paquet `3/3`; navigateur CI `49003870004` **366/366** sur WebKit mobile, Chromium mobile et desktop. Aucun login métier live, cycle D1 métier, validation physique iPhone ou navigation interne cloud n’est acquis.
+- Vérification GitHub : PR #78 ouverte, brouillon et non fusionnée; commit fonctionnel `.51` `c438402faf5604dfc2d44d53d58593237ca20cf4`. `main` est `9a628825235bbf1990766d796d71452ab2036b89` après #99; son intégration est préparée dans l’arbre local. La matrice main→V3 explique pourquoi le secours de cache local V2 n’est pas copié dans le shell IndexedDB V3.
+- Migration `0009` appliquée uniquement à `lugdurum-v3-dev`; Worker `.50` de développement `lugdurum-api-v3-dev`, déploiement `02204526-fe71-4125-85e6-acbeba14895d`, D1 `0009`; gates Wix fermés, sans secret Wix ni écriture métier.
+- Dernier Pages preview publié : `.50`, déploiement `44f0b625-4fd4-42fc-bd98-c4b71999e671`, URL directe https://44f0b625.lugdurum-v3-preprod.pages.dev; alias https://v3-preprod.lugdurum-v3-preprod.pages.dev. Les workflows `49011036026` et `49011035993` sont verts sur `c438402`; après intégration de `main`, lancer le CI complet du nouvel arbre avant le déclencheur dédié.
+- Écran CSV `.51` : mapping automatique/manuel, préflight local, aucune PII affichée/persistée, confirmation avant envoi et reprise idempotente par reçus. Le gate reste fermé; aucun CSV, Wix réel ou write D1 métier n’a été utilisé. Remboursement partiel sans montant explicite bloqué; remboursement total sans colonne de montant dérivé à zéro net.
+- Suite locale après intégration de `main` `531/531`, paquet Pages `3/3`, build assaini de 71 fichiers, syntaxe et `git diff --check` réussis. Le nouveau CI de fusion est encore requis. Aucun login applicatif live, synchronisation métier distante, validation physique iPhone ou navigation interne cloud n’est acquis.
 - Aucun changement de production, Sheets, Apps Script, Wix, paiements ou PWA installée. Budget strict : `0 €`; aucune bascule sans autorisation explicite.
 
 ## Validations acquises et limites
@@ -33,9 +34,9 @@ Le Worker de développement `.50` est publié séparément; son déploiement est
 
 ## Prochaine réalisation
 
-1. Continuer les parcours synthétiques d’authentification applicative, IndexedDB/file→Worker/D1 et reprise, sans écriture sur les tables métier réelles.
-2. Terminer l’écran/préflight CSV si nécessaire, sans importer de vraies données ni appeler Wix.
-3. Compléter réconciliation, rollback, sauvegarde/restauration et benchmarks V2/V3. Garder PR #78 en brouillon; aucune mise en production sans autorisation explicite.
+1. Enregistrer l’intégration de `main` `9a628825` dans PR #78 et attendre le CI complet sur ce nouvel arbre.
+2. Après réussite, publier `.51` avec le déclencheur dédié vers le seul preview protégé.
+3. Poursuivre les essais synthétiques autorisés d’authentification, IndexedDB/file→Worker/D1 et reprise; compléter réconciliation, rollback, sauvegarde/restauration et benchmarks. Garder PR #78 en brouillon; aucune mise en production sans autorisation explicite.
 
 ## Interdictions permanentes
 

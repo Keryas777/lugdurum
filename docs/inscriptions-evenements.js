@@ -1621,7 +1621,7 @@
             ? formatDisplayDate(item.date_debut)
             : `${formatDisplayDate(item.date_debut)} → ${formatDisplayDate(item.date_fin)}`;
 
-        const fullAddress = buildAddressParts(item).join(" · ");
+        const fullAddress = (api()?.buildAddressParts?.(item) || buildAddressParts(item)).join(" · ");
         const wazeUrl = buildWazeUrl(item);
         const statusLabel = STATUS_LABELS[item.statut] || item.statut;
         const statusClass = getStatusClass(item.statut);

@@ -14,7 +14,7 @@ on:
       expected_production_version:
         description: "Version Apps Script de production avant changement"
         required: true
-        default: "26"
+        default: "30"
         type: string
       action:
         description: "Préflight sans écriture ou déploiement contrôlé"
@@ -201,13 +201,13 @@ jobs:
           }
           (async()=>{
             const ping=await read('ping',{});
-            if(String(ping.version||ping.api_version||'')!=='V18_MIXED_PAYMENT_CAPABILITY') throw new Error('Backend incapable du paiement mixte.');
-            console.log('ping OK; capacité V18_MIXED_PAYMENT_CAPABILITY confirmée.');
+            if(ping.capabilities?.mixed_payment!==true) throw new Error('Capacité explicite de paiement mixte absente.');
+            console.log('ping OK; capacité mixed_payment confirmée.');
             const payload=await read('getCollectiveGoal',{goal_id:'noel-2026'});
             const data=payload.goal||payload.data||payload.result||payload;
             if(data.available===false || !Number.isFinite(Number(data.amount)) ||
-              ![15000,16000,17500].includes(Number(data.target)) || Number(data.eligible_day_count)!==21) throw new Error('Agrégat collectif invalide.');
-            console.log('getCollectiveGoal OK; montant réel: '+Number(data.amount)+' EUR; cible Noël: 15 000 / 16 000 / 17 500 EUR.');
+              ![15000,17500,20000].includes(Number(data.target)) || Number(data.eligible_day_count)!==21) throw new Error('Agrégat collectif invalide.');
+            console.log('getCollectiveGoal OK; montant réel: '+Number(data.amount)+' EUR; cible Noël: 15 000 / 17 500 / 20 000 EUR.');
             const home=await read('getHomeData',{user_id:'U_JEROME'});
             if(home.success===false || home.error) throw new Error('getHomeData en échec après publication.');
             console.log('getHomeData reste opérationnel en lecture seule.');

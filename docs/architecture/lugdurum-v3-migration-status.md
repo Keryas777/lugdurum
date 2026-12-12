@@ -1,27 +1,25 @@
-## État courant — 12 décembre 2026 — lot diagnostic Wix `.50` — PR #78
+## État courant — 12 décembre 2026 — import CSV Wix `.51` — PR #78
 
 Pour reprendre après une interruption, lire aussi les instructions de reprise.
 
-- Dépôt `Keryas777/lugdurum`, branche `work/lugdurum-v3-indexeddb-d1`. PR #78 toujours ouverte, en brouillon et non fusionnée; commit Wix diagnostics `.50` `6ac5d2f1ff43600f7c8e932698e106ca31ea073a`, suivi du commit marqueur Pages `fd2612658db6cd4717962740df41219bfc3254fe`. `main` reste `b9ae253214f0aa838af09485e0b3915a7b3835a2` (PR #98); le rattrapage #86–#98 est documenté dans la matrice main→V3.
-- Migration `0009` appliquée uniquement à la D1 de développement `lugdurum-v3-dev` (`9d65d0be-1e1b-440a-8c37-fa927956800a`). Worker `lugdurum-api-v3-dev` `.50` déployé en développement, déploiement `02204526-fe71-4125-85e6-acbeba14895d`, version `3ed55b68-ca6d-4ce4-953e-e8e4f840e528`. Les bindings `AUTH_SECRET`, `CORS_ORIGINS`, `DB` et `ENVIRONMENT` sont inchangés. Le workflow fondations `49003869990` valide health `.50`, D1 `0009` et CORS. Les gates Wix restent fermés; aucun secret Wix n’a été ajouté et aucune écriture métier n’a été faite.
-- Préproduction Pages privée : dernier déploiement preview réussi `44f0b625-4fd4-42fc-bd98-c4b71999e671`, URL directe https://44f0b625.lugdurum-v3-preprod.pages.dev, alias https://v3-preprod.lugdurum-v3-preprod.pages.dev. Le run `49004821991` a publié le commit marqueur `fd2612658db6cd4717962740df41219bfc3254fe`, dont le paquet contient le lot `.50`; 67 chemins sur trois origines ont été challengés (201 requêtes). Configuration relue : branche Pages de production `main`, déploiement actuel `preview`.
-- Le diagnostic Wix `.50` ajoute `GET /api/v3/admin/wix/sync-status` et un panneau lecture seule sur « Ventes site ». Il expose des agrégats de synchronisation, de file webhook, d’import CSV, des commandes et l’état des gates; il ne renvoie ni commandes, ni PII, ni curseur Wix, ni empreintes d’import. Une erreur de diagnostic est isolée du chargement des ventes.
-- La couverture statistiques produits/annuelles, le détail SQL paginé et les corrections V2 jusqu’à #98 restent en place. Aucun login métier live, cycle réel de synchronisation D1, parcours de navigation authentifié ni validation physique iPhone n’est déclaré acquis. Le navigateur cloud n’a pas été contourné.
-- Validations de ce lot : suite Node locale `520/520`, paquet Pages `3/3`, build reproductible assaini `67` fichiers, syntaxe et `git diff --check` réussis. Workflow fondations `49003869990` vert; navigateur `49003870004` vert (**366/366** sur WebKit mobile, Chromium mobile et desktop, incluant quota WebKit, offline et reprise de file). Publication Pages `49004821991` verte; challenge Access sur 67 chemins × 3 origines. L’exécuteur local n’a pas les binaires Playwright; le navigateur a été validé par CI.
+- Dépôt `Keryas777/lugdurum`, branche `work/lugdurum-v3-indexeddb-d1`. PR #78 ouverte, brouillon et non fusionnée. Lot fonctionnel `.51` `c438402faf5604dfc2d44d53d58593237ca20cf4`. `main` est `9a628825235bbf1990766d796d71452ab2036b89` (merge #99); l’intégration de ce `main` est préparée dans l’arbre local de la branche. Le rattrapage #86–#99 et l’impact V3 du hotfix de stockage sont documentés dans la matrice main→V3.
+- Migration `0009` appliquée uniquement à la D1 de développement `lugdurum-v3-dev` (`9d65d0be-1e1b-440a-8c37-fa927956800a`). Worker `lugdurum-api-v3-dev` `.50` déployé en développement, déploiement `02204526-fe71-4125-85e6-acbeba14895d`, version `3ed55b68-ca6d-4ce4-953e-e8e4f840e528`. Les gates Wix restent fermés; aucun secret Wix ni écriture métier n’a été ajouté.
+- Préproduction Pages privée : dernier déploiement réussi encore `.50`, `44f0b625-4fd4-42fc-bd98-c4b71999e671`, URL directe https://44f0b625.lugdurum-v3-preprod.pages.dev, alias https://v3-preprod.lugdurum-v3-preprod.pages.dev. Le paquet `.51` n’a pas encore été publié; la production Pages reste liée à `main`.
+- Le lot `.51` ajoute l’écran admin de préflight CSV Wix avec mapping automatique et manuel, aperçu agrégé sans PII, confirmation, lots idempotents et reprise vérifiée par reçu/fingerprint. Les remboursements complets sans montant explicite sont calculés à zéro net; les remboursements partiels sans montant explicite sont bloqués. Aucun fichier réel n’a été choisi ou envoyé; le gate Worker reste fermé.
+- Le secours de cache local ajouté par #99 concerne les pages V2 et n’est pas copié dans le paquet V3. V3 garde ventes, opérations pendantes et tentatives SumUp dans IndexedDB. Aucun login métier live, cycle réel de synchronisation D1, navigation authentifiée complète ou validation physique iPhone n’est déclaré acquis. Le navigateur cloud n’a pas été contourné.
+- Validations du lot `.51` avant rattrapage : fondations `49011036026` et navigateur `49011035993` terminés avec succès sur `c438402`; le navigateur couvre WebKit mobile, Chromium mobile et desktop. Après intégration locale de `main`, suite Node `531/531`, paquet Pages `3/3`, build assaini reproductible de 71 fichiers, syntaxe et `git diff --check` réussis. CI du nouvel arbre de fusion encore requis. Le preview Pages courant reste celui de `.50` jusqu’à réussite de ce CI et publication dédiée.
 - Le secret `CLOUDFLARE_API_TOKEN` n’a jamais été lu ni imprimé. Seul le compte Cloudflare Lugdurum est utilisé; budget strict `0 €`.
-- À poursuivre : compléter les parcours synthétiques IndexedDB→D1, l’idempotence, les conflits/révisions, la reprise, la migration/réconciliation, le rollback, la sauvegarde/restauration et les benchmarks. L’importateur CSV CLI, sa reprise et le rapprochement par ID Wix sont présents; l’usage côté écran et les preuves distantes synthétiques restent à terminer sans ouvrir de gate réel.
+- À poursuivre : publier `.51` uniquement en preview après CI vert, puis achever les parcours synthétiques IndexedDB→Worker/D1, l’idempotence, les conflits/révisions, la reprise, la migration/réconciliation, le rollback, la sauvegarde/restauration et les benchmarks. L’écran CSV existe, mais aucun import ni cycle D1 métier distant n’est prouvé.
 - Interdictions permanentes : aucune fusion/bascule ou modification de `main`/production, Pages de production, Apps Script, Google Sheets, PWA installée, SumUp ou Wix de production. Aucune dépense. La bascule future exige une autorisation explicite même après validation complète.
 
 ### Suite immédiate
 
-1. Continuer les parcours synthétiques d’authentification applicative, IndexedDB/file→Worker/D1 et reprise, en gardant les données distantes inchangées tant qu’aucun environnement synthétique séparé n’est autorisé.
-2. Terminer l’écran/préflight CSV si nécessaire, sans introduire d’import réel ni d’appel Wix.
-3. Compléter réconciliation, rollback, sauvegarde/restauration et benchmarks V2/V3; garder la PR en brouillon et la production verrouillée.
+1. Enregistrer l’intégration de `main` `9a628825` dans la branche PR #78; vérifier le CI complet sur le nouvel arbre.
+2. Après CI vert, publier le jalon `.51` sur Pages preview avec le déclencheur dédié.
+3. Continuer les preuves synthétiques d’authentification et IndexedDB/file→Worker/D1, sans données réelles ni ouverture de gate; compléter réconciliation, rollback, sauvegarde/restauration et benchmarks. Garder PR #78 en brouillon et la production verrouillée.
 
 Voir la procédure de déploiement préproduction dans `lugdurum-v3-preprod-deployment.md`.
 
-
----
 
 ## Checkpoints historiques — 8 décembre 2026
 

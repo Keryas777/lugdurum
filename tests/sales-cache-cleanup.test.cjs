@@ -92,6 +92,40 @@ const setJson = (storage, key, value) => storage.setItem(key, JSON.stringify(val
 const getJson = (storage, key) => JSON.parse(storage.getItem(key));
 const oldDate = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 
+// Reproduction du stockage saturé : seul le cache de présentation est évincé.
+{
+  const h = makeHarness();
+  const ticketKey = "lugdurum_pending_sumup_ticket";
+  const homeKey = "lugdurum_home_data_cache";
+  const queueKey = "lugdurum_pending_writes";
+  setJson(h.storage, ticketKey, { transaction: { transaction_id: "LUG_PENDING" } });
+  setJson(h.storage, queueKey, []);
+  setJson(h.storage, homeKey, { saved_at: new Date().toISOString(), payload: { data: { display: "x".repeat(400000) } } });
+  h.storage.setItem("other_cache", "x".repeat(2200000));
+  const ticket = h.storage.getItem(ticketKey);
+  const queue = h.storage.getItem(queueKey);
+  h.cleanup.releaseReserve();
+  h.setQuota(h.used);
+  const result = h.cleanup.recoverEmergency();
+  assert.equal(result.homeCacheEvicted, true);
+  assert.equal(result.critical_reserve_available, true);
+  assert.equal(h.storage.getItem(homeKey), null);
+  assert.equal(h.storage.getItem(ticketKey), ticket);
+  assert.equal(h.storage.getItem(queueKey), queue);
+  assert.equal(h.cleanup.canCacheHomeData({ payload: { display: "x".repeat(400000) } }), false);
+}
+{
+  const h = makeHarness({ online: false });
+  const homeKey = "lugdurum_home_data_cache";
+  setJson(h.storage, homeKey, { saved_at: new Date().toISOString(), payload: { data: { display: "x".repeat(400000) } } });
+  h.storage.setItem("other_cache", "x".repeat(2200000));
+  const raw = h.storage.getItem(homeKey);
+  h.cleanup.releaseReserve();
+  h.setQuota(h.used);
+  assert.equal(h.cleanup.recoverEmergency().homeCacheEvicted, false);
+  assert.equal(h.storage.getItem(homeKey), raw);
+}
+
 (async () => {
   {
     const h = makeHarness();

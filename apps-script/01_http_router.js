@@ -268,6 +268,10 @@ function invokePostAction_(action, payload, context) {
     return handleBatchActions_(payload);
   }
 
+  if (action === "prepareWixSalesSheet") {
+    return callRequiredFunction_("prepareWixSalesSheet_");
+  }
+
   if (action === "batchUpsert") {
     return handleBatchUpsert_(payload);
   }
@@ -709,6 +713,8 @@ function buildPingData_(method) {
     pong: true,
     method,
     version: getApiVersion_(),
+    // Stable functional contract, independent of the API version label.
+    capabilities: { mixed_payment: true },
     timestamp: new Date().toISOString()
   };
 }

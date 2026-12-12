@@ -282,7 +282,21 @@ function getCoreData_(tables, params) {
       return;
     }
 
-    result[safeRequestedKey] = readSheetRows_(sheetName);
+    try {
+      result[safeRequestedKey] = readSheetRows_(sheetName);
+    } catch (error) {
+      // L’historique Wix est une source complémentaire : son indisponibilité
+      // ne doit pas faire échouer le chargement groupé des autres statistiques.
+      if (normalizeLookupKey_(safeRequestedKey) === "ventessitewix" ||
+          normalizeLookupKey_(sheetName) === "ventessitewix" ||
+          normalizeLookupKey_(sheetName) === "ventes_site_wix") {
+        result[safeRequestedKey] = [];
+        result.__warnings = result.__warnings || {};
+        result.__warnings[safeRequestedKey] = String(error && error.message || error || "Lecture Wix indisponible");
+        return;
+      }
+      throw error;
+    }
   });
 
   return result;

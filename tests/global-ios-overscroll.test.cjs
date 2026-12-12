@@ -30,7 +30,7 @@ test("Toutes les pages HTML utilisent le correctif anti-rebond", () => {
     } else {
       assert.match(html, name === "vente-rapide.html"
         ? /href="\.\/style\.css\?v=26"/
-        : ["index.html", "ventes-site-v3.html", "wix-csv-import-v3.html"].includes(name)
+        : ["index.html", "ventes-site.html", "ventes-site-v3.html", "wix-csv-import-v3.html"].includes(name)
           ? /href="\.\/style\.css\?v=29"/
           : /href="\.\/style\.css\?v=25"/, name);
       shared += 1;

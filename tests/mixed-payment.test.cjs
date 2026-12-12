@@ -76,3 +76,18 @@ test("diagnostic synchro : montre le paiement mixte partiel et les annulations �
   assert.match(diagnostic, /rapprochement_statut === "A_RAPPROCHER"/);
   assert.match(diagnostic, /remboursement à vérifier/);
 });
+
+
+test("Apps Script : ping GET et POST annoncent une capacité mixte explicite indépendante de la version", () => {
+  const router = { console, API_VERSION: "V99_TEST_FUTURE" };
+  vm.runInNewContext(fs.readFileSync("apps-script/01_http_router.js", "utf8"), router);
+  const get = router.invokeGetAction_("ping", {});
+  const post = router.invokePostAction_("ping", {}, {});
+  for (const response of [get, post]) {
+    assert.equal(response.pong, true);
+    assert.equal(response.version, "V99_TEST_FUTURE");
+    assert.equal(response.capabilities.mixed_payment, true);
+  }
+  assert.equal(get.method, "GET");
+  assert.equal(post.method, "POST");
+});

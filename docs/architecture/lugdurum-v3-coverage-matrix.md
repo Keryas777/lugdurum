@@ -1,17 +1,12 @@
-Warning: truncated output (original token count: 23860)
-Total output lines: 958
+## État de couverture — 12 décembre 2026 — lot import CSV Wix `.51` — PR #78
 
-## État de couverture — 12 décembre 2026 — lot Wix diagnostics `.50` — PR #78
-
-- PR #78 reste ouverte, brouillon et non fusionnée. Commit fonctionnel `.50` `6ac5d2f1ff43600f7c8e932698e106ca31ea073a`; dernier commit marqueur `fd2612658db6cd4717962740df41219bfc3254fe`. `main` reste `b9ae253214f0aa838af09485e0b3915a7b3835a2` (#98).
-- Migration `0009` appliquée uniquement à `lugdurum-v3-dev`; défaut Noël `[15000,17500,20000]`; tables Wix vides, transaction préexistante inchangée. Worker `.50` : déploiement `02204526-fe71-4125-85e6-acbeba14895d`, version `3ed55b68-ca6d-4ce4-953e-e8e4f840e528`; workflow fondations `49003869990` vert pour health, D1 `0009` et CORS. Tous les gates Wix restent fermés.
-- Dernier Pages preview protégé : `https://44f0b625.lugdurum-v3-preprod.pages.dev`, alias `https://v3-preprod.lugdurum-v3-preprod.pages.dev`; déploiement `44f0b625-4fd4-42fc-bd98-c4b71999e671`, preview, commit `fd2612658db6cd4717962740df41219bfc3254fe`, run `49004821991` réussi. La branche de production Pages reste `main`.
-- Le build/scan a produit un paquet autonome assaini de 67 fichiers source. Access a challengé 67 chemins sur trois origines (201 requêtes anonymes). Aucun login métier live, aucune navigation de module authentifiée ni lecture/écriture métier D1 ne sont prouvés par ces contrôles.
-- Le module Statistiques produits est publié comme 13ᵉ module. Il réunit marchés, cavistes et Wix par SQL D1, filtres année/date/canal/format/recherche, et détail paginé quantité/CA par date, événement et canal. Les tickets legacy décomposent les coffrets; une vente Wix n’est liée à aucune journée/mission de stock. Tables Wix présentes depuis 0009; aucune PII ni historique brut dans les réponses.
-- Preuves `.50` : Node `520/520`, paquet Pages `3/3`, build assaini reproductible de 67 fichiers, fondations `49003869990` vertes et navigateur `49003870004` **366/366** sur WebKit mobile, Chromium mobile et desktop. Preview `49004821991` vert; Access a challengé 67 chemins × 3 origines (201 requêtes). L’exécuteur local ne possède pas les navigateurs Playwright. La navigation interne live reste bloquée par la politique du navigateur et n’a pas été contournée.
-- Résultats annuels transposés dans le Worker : CA par marchés, cavistes, Wix, total annuel et mois; remboursements Wix déduits, paiements annulés/hors EUR exclus. Tables Wix absentes ou requête en erreur ne font pas échouer les autres canaux. Les frais, journées et produits restent explicitement terrain. La nouvelle UI ventile les trois montants et expose l’indisponibilité sans attente infinie; tests et publication du lot `.50` sont verts.
-- Le rattrapage de `main` #86–#98 est à jour au SHA `b9ae253`; le diagnostic Wix `.50` est déployé sur Worker dev et préproduction Pages. Restent les parcours synthétiques Worker/D1, réconciliation/migration, rollback, sauvegarde/restauration et benchmarks.
-- Seule la migration de schéma additive 0009 a été appliquée à D1 dev. Aucune écriture de vente, commande/webhook réel, paiement, modification Sheets, déploiement Apps Script ou changement de production. Budget Cloudflare strictement `0 €`.
+- PR #78 reste ouverte, en brouillon et non fusionnée. Commit applicatif `.51` `c438402faf5604dfc2d44d53d58593237ca20cf4`. `main` `9a628825235bbf1990766d796d71452ab2036b89` (#99) est en cours d’intégration dans l’arbre local de la branche; voir la matrice main→V3.
+- Migration `0009` uniquement sur `lugdurum-v3-dev`; Worker `.50` et D1 `0009` en développement; gates Wix fermés, aucune donnée commande importée. Aucun write de vente/mouvement ni paiement distant.
+- Pages preview courant `.50` : `https://44f0b625.lugdurum-v3-preprod.pages.dev`; déploiement `44f0b625-4fd4-42fc-bd98-c4b71999e671`. Le jalon `.51` est en CI et n’est pas publié.
+- L’écran CSV admin V3 gère le mapping automatique et manuel, le préflight local, la confirmation et la reprise de lots idempotents. Les remboursements partiels sans montant explicite échouent au préflight; les remboursements complets dérivent leur remboursement égal au montant payé. Aucun appel Wix réel ni fichier réel.
+- V3 persiste les ventes, l’état en attente et les tentatives SumUp dans IndexedDB; le nettoyage d’urgence V2 de #99 n’est pas inclus dans le paquet V3. Il reste à prouver la synchronisation métier réelle en préproduction autorisée, la reprise complète après interruption et le retour arrière.
+- Preuves `.51` avant rattrapage : fondations `49011036026` et navigateur `49011035993` verts. Après intégration locale de `main` : Node `531/531`, paquet `3/3`, build reproductible assaini de 71 fichiers, syntaxe et `git diff --check` réussis. Le CI du nouvel arbre de fusion et la publication Pages restent à faire.
+- Aucun login applicatif live, aucune navigation interne authentifiée cloud, aucune validation physique iPhone ni performance complète V2/V3 n’est déclaré. Budget `0 €`; aucune fusion, production, migration d’appareil ou modification de Sheets/Apps Script/Wix.
 
 ### Points de couverture restants
 

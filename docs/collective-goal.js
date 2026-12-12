@@ -286,6 +286,11 @@
     }
   };
 
+  const renderOfflineCollectiveGoal = () => {
+    const cached = lastPayload || readCollectiveGoalCache();
+    if (cached) renderCollectiveGoal(cached, { cached: true });
+  };
+
   const refreshCollectiveGoal = async ({ force = false } = {}) => {
     if (!initialized || document.visibilityState === "hidden" || !canRefresh()) return;
     const offlineSession = V3_COLLECTIVE_GOAL_PREVIEW &&
@@ -295,6 +300,8 @@
         const cached = await readV3GoalCache();
         if (cached) renderCollectiveGoal(cached, { cached: true });
         else renderCollectiveGoal(null);
+      } else {
+        renderOfflineCollectiveGoal();
       }
       return;
     }
@@ -488,14 +495,22 @@
     initialized = true;
     if (typeof guard === "function") canRefresh = guard;
     window.addEventListener("offline", () => {
-      if (lastPayload) renderCollectiveGoal(lastPayload, { cached: true });
-      else if (V3_COLLECTIVE_GOAL_PREVIEW && canRefresh()) {
-        void readV3GoalCache().then(cached => {
-          if (cached) renderCollectiveGoal(cached, { cached: true });
-        });
+      if (V3_COLLECTIVE_GOAL_PREVIEW) {
+        if (lastPayload) renderCollectiveGoal(lastPayload, { cached: true });
+        else if (canRefresh()) {
+          void readV3GoalCache().then(cached => {
+            if (cached) renderCollectiveGoal(cached, { cached: true });
+          });
+        }
+      } else {
+        renderOfflineCollectiveGoal();
       }
     });
     window.addEventListener("lugdurum:sync-status", event => {
+      if (!V3_COLLECTIVE_GOAL_PREVIEW) {
+        if (!navigator.onLine) renderOfflineCollectiveGoal();
+        return;
+      }
       const detail = event.detail || {};
       const pendingCount = detail.pending_count == null ? NaN : Number(detail.pending_count);
       pendingWritesCountFromSyncEvent = Number.isFinite(pendingCount)

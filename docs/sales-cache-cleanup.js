@@ -18,7 +18,9 @@
     closureSnapshot: "lugdurum_cloture_snapshot_v1",
     transactionBackup: "lugdurum_transactions_backup"
   };
-  const VERSION = "6-offline-stock-retention";
+  const VERSION = "7-emergency-storage-recovery";
+  const HOME_CACHE_BUDGET_BYTES = 3 * 1024 * 1024;
+  const EMERGENCY_STORAGE_BYTES = 4 * 1024 * 1024;
   const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
   const RESERVE_CHARS = 16 * 1024;
 
@@ -613,6 +615,53 @@
     return result;
   };
 
+  // Le cache accueil est une projection reconstruite à chaque lecture réseau,
+  // jamais la file officielle ni le journal d'encaissement. Sous pression,
+  // l'utilisateur peut sacrifier cette projection pour conserver ses ventes.
+  const canCacheHomeData = (value) => {
+    try {
+      const current = measureStorage();
+      const old = keyBytes(KEYS.homeData);
+      const next = (KEYS.homeData.length + JSON.stringify(value).length) * 2;
+      return Number.isFinite(current) && Number.isFinite(old) &&
+        current - old + next <= HOME_CACHE_BUDGET_BYTES;
+    } catch { return false; }
+  };
+
+  const recoverEmergency = () => {
+    const before = measureStorage();
+    const immediate = recoverImmediate();
+    let evictedHome = false;
+    // Uniquement sur action explicite, en ligne et avec les journaux
+    // critiques lisibles. Ne jamais effacer les caches de ventes/stock ici.
+    if (typeof navigator !== "undefined" && navigator.onLine === true &&
+        Number.isFinite(before) && before >= EMERGENCY_STORAGE_BYTES &&
+        (!immediate.critical_reserve_available || immediate.afterBytes >= EMERGENCY_STORAGE_BYTES)) {
+      try {
+        const pending = getPendingMovementContext(window.LugdurumAPI);
+        const raw = localStorage.getItem(KEYS.homeData);
+        const cache = raw === null ? null : JSON.parse(raw);
+        if (pending && cache && typeof cache.saved_at === "string" &&
+            cache.payload && typeof cache.payload === "object" && !Array.isArray(cache.payload)) {
+          localStorage.removeItem(KEYS.homeData);
+          evictedHome = localStorage.getItem(KEYS.homeData) === null;
+        }
+      } catch { /* En cas d'incertitude, conserver la projection. */ }
+    }
+    const reserveReady = ensureReserve();
+    const after = measureStorage();
+    return {
+      ...immediate,
+      result: evictedHome ? "emergency-home-cache-evicted" : immediate.result,
+      beforeBytes: before,
+      afterBytes: after,
+      removedBytes: Number.isFinite(before) && Number.isFinite(after) ? Math.max(0, before - after) : null,
+      changedKeys: [...new Set([...(immediate.changedKeys || []), ...(evictedHome ? [KEYS.homeData] : [])])],
+      critical_reserve_available: reserveReady,
+      homeCacheEvicted: evictedHome
+    };
+  };
+
   const clean = async () => {
     const startedAt = new Date().toISOString();
     const diagnostic = { version: VERSION, attempted_at: startedAt, result: "running", reason: "" };
@@ -940,6 +989,8 @@
     filterStockMovements,
     isQuotaException,
     recoverImmediate,
+    recoverEmergency,
+    canCacheHomeData,
     version: VERSION,
     reportStorageFailure,
     releaseReserve,

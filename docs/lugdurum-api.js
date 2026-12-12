@@ -31,6 +31,8 @@
   const API_URL =
     "https://script.google.com/macros/s/AKfycbzPnUPJsS-cdZk15j8J1cp_jSeE4yv0ki-I9mKt6sO9iPTsAsLMyeY7EBt_Uv954NXd/exec";
 
+  // Exact historical versions audited before capability discovery.
+  // An explicit declaration always takes precedence, including false.
   const LEGACY_MIXED_BACKEND_VERSIONS = new Set([
     "V18_MIXED_PAYMENT_CAPABILITY",
     "V19_WIX_SITE_SALES",
@@ -74,6 +76,11 @@
       sheetKey: "ventesLignes",
       sheetName: "ventes_lignes",
       keyField: "ligne_id"
+    },
+    ventesSiteWix: {
+      sheetKey: "ventesSiteWix",
+      sheetName: "ventes_site_wix",
+      keyField: "vente_site_id"
     },
     mouvementsStock: {
       sheetKey: "mouvementsStock",
@@ -170,6 +177,7 @@
 
     transactions: ["transactions"],
     ventesLignes: ["ventesLignes", "ventes_lignes"],
+    ventesSiteWix: ["ventesSiteWix", "ventes_site_wix"],
 
     catalogue: ["catalogue"],
     offresVente: ["offresVente", "offres_vente"],
@@ -1422,7 +1430,7 @@
               schedulePendingFlush: false,
               maintenance: true
             });
-            if (capability?.version !== "V18_MIXED_PAYMENT_CAPABILITY") {
+            if (!supportsMixedPayment(capability)) {
               try { localStorage.removeItem("lugdurum_mixed_backend_capability_v1"); } catch {}
               const error = new Error("Écriture mixte conservée en attente : le backend ne confirme plus la capacité Mixte.");
               error.queueable = false;
@@ -3848,6 +3856,9 @@
     },
 
     post,
+    postImmediate(action, payload = {}) {
+      return requestPost(action, payload, { queueIfUnavailable: false });
+    },
     request,
     call,
     runUserWrite,

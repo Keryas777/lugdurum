@@ -222,6 +222,7 @@
     sumupConfirmSuccessBtn: document.getElementById("sumupConfirmSuccessBtn"),
     sumupConfirmFailBtn: document.getElementById("sumupConfirmFailBtn"),
     sumupReturnBtn: document.getElementById("sumupReturnBtn"),
+    sumupRecoverStorageBtn: document.getElementById("sumupRecoverStorageBtn"),
     mixedPaymentOverlay: document.getElementById("mixedPaymentOverlay"),
     mixedPaymentTotal: document.getElementById("mixedPaymentTotal"),
     mixedCashInput: document.getElementById("mixedCashInput"),
@@ -241,10 +242,9 @@
 
   const api = () => window.LugdurumAPI || null;
   const hasApi = () => Boolean(api());
-  const MIXED_BACKEND_VERSION = "V18_MIXED_PAYMENT_CAPABILITY";
   const ensureMixedBackendCapability = async () => {
     const cached = readJson(STORAGE_KEYS.mixedBackendCapability, null);
-    const cachedOk = cached?.version === MIXED_BACKEND_VERSION;
+    const cachedOk = api()?.supportsMixedPayment?.(cached) === true;
     if (navigator.onLine === false) {
       if (cachedOk) return true;
       throw new Error("Paiement mixte bloqué hors ligne : la compatibilité Apps Script doit d’abord être confirmée en ligne.");
@@ -252,11 +252,15 @@
     try {
       if (!api() || typeof api().ping !== "function") throw new Error("Réponse de compatibilité Apps Script absente.");
       const response = await api().ping();
-      if (response?.version !== MIXED_BACKEND_VERSION) {
+      if (api()?.supportsMixedPayment?.(response) !== true) {
         try { localStorage.removeItem(STORAGE_KEYS.mixedBackendCapability); } catch {}
         throw new Error("Paiement mixte bloqué : Apps Script n’annonce pas la capacité requise.");
       }
-      writeCriticalJson(STORAGE_KEYS.mixedBackendCapability, { version: MIXED_BACKEND_VERSION, confirmed_at: new Date().toISOString() });
+      writeCriticalJson(STORAGE_KEYS.mixedBackendCapability, {
+        version: response?.version,
+        capabilities: { mixed_payment: true },
+        confirmed_at: new Date().toISOString()
+      });
       return true;
     } catch (error) {
       if (String(error?.message || "").includes("n’annonce pas")) throw error;
@@ -1829,6 +1833,7 @@
     if (els.sumupConfirmSuccessBtn) els.sumupConfirmSuccessBtn.disabled = state.saveInProgress || state.sumupManualBlocked;
     if (els.sumupConfirmFailBtn) els.sumupConfirmFailBtn.disabled = state.saveInProgress;
     if (els.sumupReturnBtn) els.sumupReturnBtn.disabled = state.saveInProgress;
+    if (els.sumupRecoverStorageBtn) els.sumupRecoverStorageBtn.disabled = state.saveInProgress;
   };
 
   const updateMixedPaymentPreview = () => {
@@ -3287,6 +3292,7 @@
       if (current) {
         showSumupConfirm(current, "Paiement reçu dans SumUp, mais la sauvegarde locale n'est pas confirmée : " +
           error.message + " Ne relance pas le paiement. Conserve cette fenêtre et réessaie la confirmation.");
+        if (els.sumupRecoverStorageBtn) els.sumupRecoverStorageBtn.hidden = false;
       }
       setStatus(`Paiement SumUp encaissé, sauvegarde incertaine : ${error.message}`, "isError");
     } finally {
@@ -4422,6 +4428,31 @@
   if (els.sumupReturnBtn) {
     els.sumupReturnBtn.addEventListener("click", reopenSumup);
   }
+  els.sumupRecoverStorageBtn?.addEventListener("click", async () => {
+    if (state.saveInProgress || !getPendingSumup()) return;
+    const cleanup = window.LugdurumSalesCacheCleanup;
+    state.saveInProgress = true;
+    renderPayment();
+    try {
+      let result = cleanup?.recoverEmergency?.();
+      if (!result) throw new Error("Outil de récupération indisponible.");
+      if (!result.critical_reserve_available && navigator.onLine === true && typeof cleanup.run === "function") {
+        els.sumupConfirmText.textContent = "Comparaison des ventes avec Sheets…";
+        await cleanup.run();
+        result = cleanup.recoverEmergency();
+      }
+      const pending = getPendingSumup();
+      if (pending) showSumupConfirm(pending, result.critical_reserve_available
+        ? "Espace récupéré. Si ce paiement a déjà été enregistré sur un autre appareil, ne confirme pas une seconde fois. Sinon, vérifie le paiement puis confirme manuellement."
+        : "Marge de stockage toujours insuffisante. Le ticket reste conservé. Ne relance pas le paiement.");
+    } catch (error) {
+      const pending = getPendingSumup();
+      if (pending) showSumupConfirm(pending, "Récupération interrompue : " + error.message + ". Ne relance pas le paiement.");
+    } finally {
+      state.saveInProgress = false;
+      renderPayment();
+    }
+  });
   if (els.sumupContinueBtn) {
     els.sumupContinueBtn.addEventListener("click", () => {
       if (!state.saveInProgress) hideSumupConfirm();
