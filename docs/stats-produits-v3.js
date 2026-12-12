@@ -73,10 +73,17 @@
     const auth = window.LugdurumV3Auth;
     if (!auth?.isAuthenticated?.() || auth.getSession()?.offline) throw new Error("offline_or_session_missing");
     const token = await auth.getAccessToken();
-    const response = await fetch(API_ORIGIN + path, {
-      method: "GET", mode: "cors", credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
-      headers: { accept: "application/json", authorization: "Bearer " + token }
-    });
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
+    let response;
+    try {
+      response = await fetch(API_ORIGIN + path, {
+        method: "GET", mode: "cors", credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
+        headers: { accept: "application/json", authorization: "Bearer " + token }, signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
     let payload = null;
     try { payload = await response.json(); } catch { /* The finite error state below covers invalid JSON. */ }
     if (!response.ok || payload?.ok !== true) {
@@ -201,7 +208,7 @@
       setStatus("Cette vue statistique est réservée au compte administrateur de préproduction.", true);
       return;
     }
-    if (session.offline || navigator.onLine === false) {
+    if (session.offline) {
       setStatus("Les statistiques sont calculées par D1 et ne sont pas disponibles hors ligne. Aucune lecture des historiques locaux n’est lancée.", true);
       return;
     }
