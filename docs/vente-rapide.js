@@ -222,6 +222,7 @@
     sumupConfirmSuccessBtn: document.getElementById("sumupConfirmSuccessBtn"),
     sumupConfirmFailBtn: document.getElementById("sumupConfirmFailBtn"),
     sumupReturnBtn: document.getElementById("sumupReturnBtn"),
+    sumupRecoverStorageBtn: document.getElementById("sumupRecoverStorageBtn"),
     mixedPaymentOverlay: document.getElementById("mixedPaymentOverlay"),
     mixedPaymentTotal: document.getElementById("mixedPaymentTotal"),
     mixedCashInput: document.getElementById("mixedCashInput"),
@@ -1832,6 +1833,7 @@
     if (els.sumupConfirmSuccessBtn) els.sumupConfirmSuccessBtn.disabled = state.saveInProgress || state.sumupManualBlocked;
     if (els.sumupConfirmFailBtn) els.sumupConfirmFailBtn.disabled = state.saveInProgress;
     if (els.sumupReturnBtn) els.sumupReturnBtn.disabled = state.saveInProgress;
+    if (els.sumupRecoverStorageBtn) els.sumupRecoverStorageBtn.disabled = state.saveInProgress;
   };
 
   const updateMixedPaymentPreview = () => {
@@ -3290,6 +3292,7 @@
       if (current) {
         showSumupConfirm(current, "Paiement reçu dans SumUp, mais la sauvegarde locale n'est pas confirmée : " +
           error.message + " Ne relance pas le paiement. Conserve cette fenêtre et réessaie la confirmation.");
+        if (els.sumupRecoverStorageBtn) els.sumupRecoverStorageBtn.hidden = false;
       }
       setStatus(`Paiement SumUp encaissé, sauvegarde incertaine : ${error.message}`, "isError");
     } finally {
@@ -4425,6 +4428,31 @@
   if (els.sumupReturnBtn) {
     els.sumupReturnBtn.addEventListener("click", reopenSumup);
   }
+  els.sumupRecoverStorageBtn?.addEventListener("click", async () => {
+    if (state.saveInProgress || !getPendingSumup()) return;
+    const cleanup = window.LugdurumSalesCacheCleanup;
+    state.saveInProgress = true;
+    renderPayment();
+    try {
+      let result = cleanup?.recoverEmergency?.();
+      if (!result) throw new Error("Outil de récupération indisponible.");
+      if (!result.critical_reserve_available && navigator.onLine === true && typeof cleanup.run === "function") {
+        els.sumupConfirmText.textContent = "Comparaison des ventes avec Sheets…";
+        await cleanup.run();
+        result = cleanup.recoverEmergency();
+      }
+      const pending = getPendingSumup();
+      if (pending) showSumupConfirm(pending, result.critical_reserve_available
+        ? "Espace récupéré. Si ce paiement a déjà été enregistré sur un autre appareil, ne confirme pas une seconde fois. Sinon, vérifie le paiement puis confirme manuellement."
+        : "Marge de stockage toujours insuffisante. Le ticket reste conservé. Ne relance pas le paiement.");
+    } catch (error) {
+      const pending = getPendingSumup();
+      if (pending) showSumupConfirm(pending, "Récupération interrompue : " + error.message + ". Ne relance pas le paiement.");
+    } finally {
+      state.saveInProgress = false;
+      renderPayment();
+    }
+  });
   if (els.sumupContinueBtn) {
     els.sumupContinueBtn.addEventListener("click", () => {
       if (!state.saveInProgress) hideSumupConfirm();
