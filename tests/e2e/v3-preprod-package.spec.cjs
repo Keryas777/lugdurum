@@ -170,8 +170,15 @@ test("les statistiques produits agrègent les canaux et ouvrent un détail pagin
   const wixFilter = page.locator("[data-channel='WIX']");
   await wixFilter.click();
   await expect(wixFilter).toHaveAttribute("aria-pressed", "true");
-  await expect.poll(() => productQueries.some((query) => query.channel === "WIX"), {
-    message: `Requêtes observées : ${JSON.stringify(productRequests)}`
+  await expect.poll(async () => {
+    if (productQueries.some((query) => query.channel === "WIX")) return true;
+    const state = await page.evaluate(() => ({
+      online: navigator.onLine,
+      session: window.LugdurumV3Auth?.getSession?.(),
+      notice: document.querySelector("#productStatsNotice")?.textContent,
+      refreshDisabled: document.querySelector("#productRefresh")?.disabled
+    }));
+    return { requests: productRequests, state };
   }).toBe(true);
   await expect(page.locator("#productTotalRevenue")).toHaveText("12,00 €");
   await page.locator("[data-channel='ALL']").click();
