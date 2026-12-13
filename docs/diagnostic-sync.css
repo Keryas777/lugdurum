@@ -693,3 +693,66 @@ code {
     gap: 3px;
   }
 }
+
+
+/* File API : la carte ne comporte pas la colonne de sélection legacy.
+   Garder chaque élément sur toute la largeur, y compris les IDs longs. */
+#officialQueueList {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#officialQueueList > .legacyTransactionCard {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#officialQueueList > .legacyTransactionCard > * {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+#officialQueueList h3 {
+  font-size: 1rem;
+  line-height: 1.3;
+}
+
+#officialQueueList > .legacyTransactionCard > p {
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+#officialQueueList details {
+  width: 100%;
+}
+
+#officialQueueList summary {
+  cursor: pointer;
+  padding-block: 8px;
+  font-weight: 850;
+  color: var(--rum);
+}
+
+#officialQueueList pre {
+  min-width: 0;
+  max-width: 100%;
+  margin: 8px 0 0;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(168, 143, 104, 0.10);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+#officialQueueList .diagnosticBtn {
+  width: 100%;
+  min-width: 0;
+  white-space: normal;
+  text-align: center;
+}
