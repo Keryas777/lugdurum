@@ -1808,10 +1808,13 @@
       upsertClosureLocal(closure);
       upsertMovementsLocal(movements);
       if (patch) applyDayAndMissionPatchLocal(patch);
-      if (status === "cloturee" && patch?.allClosed === true && getPendingWritesCount() === 0) {
+      if (status === "cloturee") {
+        // Le lot serveur est confirmé : nettoyer dès J1, sans attendre la
+        // dernière journée de la mission de stock.
         void window.LugdurumSalesCacheCleanup?.run();
+      } else {
+        cacheTargetedClosureData();
       }
-      cacheTargetedClosureData();
 
       const pendingCount = getPendingWritesCount();
 
@@ -2086,6 +2089,8 @@
   const cacheTargetedClosureData = () => {
     const active = getActiveIds();
     if (!active.journeeId || !active.missionId) return;
+    // La consultation en ligne ne recrée pas de snapshot de ventes clôturées.
+    if (isDayClosed()) return;
     const movements = getFilteredMovements(state.mouvementsStock);
     if (!Array.isArray(movements)) return false;
     let transactions = state.allTransactions;
