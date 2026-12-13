@@ -248,3 +248,46 @@ test('diagnostic complet suspend le rejeu et supprime uniquement une écriture c
   expect(stored.writes.map(row => row.id)).toEqual(['Q_KEEP']);
   expect(stored.legacy).toBe('[]');
 });
+
+
+test('la carte API reste en colonne et sans débordement sur mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await blockExternalRequests(page);
+  await page.addInitScript(() => {
+    localStorage.setItem('lugdurum_current_user_id', 'U_JEROME');
+    localStorage.setItem('lugdurum_pending_writes', JSON.stringify([{
+      id: 'Q_1797155722630_26c4f249-c1e5-4f0e-95d0-baad00487b4d',
+      action: 'saveVenteRapideBundle',
+      created_at: '2026-12-13T09:55:22.630Z',
+      retry_count: 58,
+      last_error: 'Vente refusée : la journée est clôturée ou annulée.',
+      payload: { transaction: {
+        transaction_id: 'LUG_1797097987711_ADD29FB1-834E-4E36-89A5-0D2B207865B5',
+        journee_id: 'J_NOEL_2026_20261212_ARNAS',
+        total_encaisse_ttc: 45.99, paiement_statut: 'PAYE'
+      } }
+    }]));
+  });
+  await page.goto('./diagnostic-sync.html');
+  const card = page.locator('#officialQueueList > article');
+  await expect(card).toHaveCount(1);
+  await expect(card.locator('h3')).toHaveText('saveVenteRapideBundle');
+  await expect(card.locator('p')).toContainText('45.99 €');
+  await card.locator('summary').click();
+  await expect(card.locator('pre')).toBeVisible();
+  const geometry = await card.evaluate(el => {
+    const bounds = el.getBoundingClientRect();
+    const children = [...el.children].map(node => node.getBoundingClientRect());
+    return {
+      fits: el.scrollWidth <= el.clientWidth + 1 &&
+        bounds.right <= document.documentElement.clientWidth + 1 &&
+        children.every(rect => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1),
+      stacked: children.every((rect, i) => i === 0 || rect.top >= children[i - 1].bottom - 1),
+      fullWidth: Math.abs(children[3].width - children[1].width) <= 1
+    };
+  });
+  expect(geometry).toEqual({ fits: true, stacked: true, fullWidth: true });
+  await expect(card.getByRole('button', { name: 'Supprimer cette opération locale' })).toBeVisible();
+  const count = await page.evaluate(() => JSON.parse(localStorage.getItem('lugdurum_pending_writes')).length);
+  expect(count).toBe(1);
+});
