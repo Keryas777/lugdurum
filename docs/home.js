@@ -1035,7 +1035,13 @@
     // Une réponse partielle ou des écritures locales incertaines ne doivent
     // jamais remplacer le cache transactionnel déjà présent.
     if (data.__salesCacheEligible === true && filteredSales) {
-      writeJson(STORAGE_KEYS.transactions, filteredSales.transactions);
+      // Ne pas remplacer un cache existant par une réponse sans les lignes :
+      // le nettoyage commun vérifie transactions, lignes et file d'attente.
+      const existing = readJson(STORAGE_KEYS.transactions, null);
+      if (existing === null || (Array.isArray(existing) && existing.length === 0)) {
+        writeJson(STORAGE_KEYS.transactions, filteredSales.transactions);
+        try { localStorage.setItem("lugdurum_sales_cache_partial", "1"); } catch { /* cache best effort */ }
+      }
     }
     const filteredMovements = window.LugdurumSalesCacheCleanup?.filterStockMovements?.({
       movements: data.mouvementsStock,
@@ -1430,7 +1436,6 @@
     }
 
     if (!isCurrent() || !data) return null;
-    void window.LugdurumSalesCacheCleanup?.run();
     if (!isCurrent()) return null;
     const rawCounts = data.__rawCounts || {};
 
@@ -1448,6 +1453,7 @@
     if (shouldCacheGeneric) {
       cacheRemoteData(data);
     }
+    void window.LugdurumSalesCacheCleanup?.run();
 
     updateRawCounts(data, rawCounts);
 
