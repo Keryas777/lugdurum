@@ -118,10 +118,11 @@
     if (["lignes", "created_at", "updated_at"].includes(key) || value === undefined || value === null || value === "") return true;
     const other = remote[key];
     if (typeof value === "object") return JSON.stringify(value) === JSON.stringify(other);
+    if (["date_heure", "date_vente"].includes(key) && parseTimestamp(value) !== null && parseTimestamp(other) !== null) return parseTimestamp(value) === parseTimestamp(other);
     return other !== undefined && other !== null && String(value) === String(other);
   }));
 
-  const filterSalesData = ({ transactions = [], lines = [], stockMissions = [], days = [], pendingIds, now = Date.now() } = {}) => {
+  const filterSalesData = ({ transactions = [], lines = [], stockMissions = [], days = [], pendingIds, now = Date.now(), serverConfirmedSales = true } = {}) => {
     if (![transactions, lines, stockMissions, days].every(Array.isArray)) return null;
     const hasUniqueKeys = (rows, getId) => {
       const ids = new Set();
@@ -137,8 +138,12 @@
         !hasUniqueKeys(stockMissions, (row) => asId(row.mission_id || row.stock_mission_id)) ||
         !hasUniqueKeys(days, (row) => asId(row.journee_id || row.day_id || row.id)) ||
         !hasUniqueKeys(lines, getLineId)) return null;
-    const safePendingIds = pendingIds instanceof Set ? pendingIds : getPendingMovementContext(window.LugdurumAPI)?.transactionIds ?? null;
-    if (safePendingIds === null) return null;
+    let safePendingIds, pendingDays;
+    try {
+      safePendingIds = pendingIds instanceof Set ? pendingIds : getPendingMovementContext(window.LugdurumAPI)?.transactionIds ?? null;
+      pendingDays = getPendingDayIds();
+    } catch { return null; }
+    if (safePendingIds === null || pendingDays === null) return null;
     const dayById = new Map(days.map((day) => [asId(day?.journee_id || day?.day_id || day?.id), day]));
     // Une journée clôturée n'est plus un espace de travail, même quand
     // sa mission de stock couvre d'autres journées encore ouvertes.
@@ -147,7 +152,7 @@
       const id = getTransactionId(row);
       if (id && safePendingIds.has(id)) return true;
       const day = dayById.get(asId(row?.journee_id));
-      return !isClosedDay(day);
+      return !serverConfirmedSales || pendingDays.has(asId(row?.journee_id)) || !isClosedDay(day);
     });
     try {
       const pendingRows = [KEYS.transactions, KEYS.legacyTransactions]
@@ -253,6 +258,35 @@
         const id = getTransactionId(row);
         if (!id) return null;
         ids.add(id);
+      }
+    }
+    return ids;
+  };
+
+  // Un lot de clôture encore en file protège les tickets de cette journée,
+  // même si Sheets a déjà reçu une partie du lot.
+  const getPendingDayIds = () => {
+    const ids = new Set();
+    const add = (row, closure = false) => {
+      const id = asId(row?.journee_id || (closure ? row?.salon_id : ""));
+      if (!id) return false;
+      ids.add(id);
+      return true;
+    };
+    for (const write of readArray("lugdurum_pending_writes").value) {
+      const payload = write?.payload || {};
+      if (payload.journee && !add(payload.journee)) return null;
+      if (payload.cloture && !add(payload.cloture, true)) return null;
+      for (const tx of Array.isArray(payload.transactions) ? payload.transactions : []) {
+        if (tx?.journee_id) add(tx);
+      }
+      if (write?.action !== "batchUpsert") continue;
+      if (!Array.isArray(payload.operations)) return null;
+      for (const operation of payload.operations) {
+        const sheet = normalizeStatus(operation?.sheetKey || operation?.sheet_key || operation?.sheet || operation?.sheet_name);
+        const row = operation?.row || operation?.data;
+        if (["journees", "journees_vente"].includes(sheet) && !add(row)) return null;
+        if (["clotures", "clotures_journees"].includes(sheet) && !add(row, true)) return null;
       }
     }
     return ids;
@@ -458,7 +492,7 @@
     return compactJsonKey(KEYS.homeData, (cache) => {
       if (!cache || typeof cache !== "object" || Array.isArray(cache)) return null;
       const payload = cache.payload || cache;
-      const compacted = optimizer.compact(payload, { now, serverConfirmedMovements: true });
+      const compacted = optimizer.compact(payload, { now, serverConfirmedMovements: true, serverConfirmedSales: false });
       if (!compacted) return null;
       return cache.payload ? { ...cache, payload: compacted } : compacted;
     });
@@ -467,14 +501,6 @@
   const compactClosureSnapshot = (now, pending) => compactJsonKey(KEYS.closureSnapshot, (snapshot) => {
     const data = snapshot?.data;
     if (!data || !Array.isArray(data.mouvementsStock) || !Array.isArray(data.missionsStock) || !Array.isArray(data.journees)) return null;
-    const protectedTransactions = new Set(pending.transactionIds);
-    const dayId = asId(snapshot.journee_id);
-    for (const transaction of Array.isArray(data.transactions) ? data.transactions : []) {
-      if (asId(transaction?.journee_id) === dayId && !isClosedDay(data.journees.find((day) => asId(day?.journee_id || day?.day_id || day?.id) === dayId))) {
-        const id = getTransactionId(transaction);
-        if (id) protectedTransactions.add(id);
-      }
-    }
     const filteredMovements = filterStockMovements({
       movements: data.mouvementsStock,
       stockMissions: data.missionsStock,
@@ -485,19 +511,9 @@
       pendingTransactionIds: pending.transactionIds
     });
     if (!filteredMovements) return null;
+    // Sans lecture Sheets, ne pas supprimer un ticket de ce snapshot :
+    // il peut s'agir de l'unique copie d'une vente non confirmée.
     const nextData = { ...data, mouvementsStock: filteredMovements };
-    const filteredSales = filterSalesData({
-      transactions: Array.isArray(data.transactions) ? data.transactions : [],
-      lines: Array.isArray(data.ventesLignes) ? data.ventesLignes : [],
-      stockMissions: data.missionsStock,
-      days: data.journees,
-      pendingIds: protectedTransactions,
-      now
-    });
-    if (filteredSales) {
-      nextData.transactions = filteredSales.transactions;
-      nextData.ventesLignes = filteredSales.lines;
-    }
     return { ...snapshot, data: nextData };
   });
 
@@ -679,7 +695,7 @@
     if (typeof navigator !== "undefined" && navigator.onLine === false) return finish({ skipped: "offline" });
 
     const keys = [KEYS.transactions, KEYS.lines, KEYS.legacyTransactions, KEYS.legacyLines];
-    const watchedKeys = [...keys, KEYS.transactionBackup, KEYS.legacyPendingTransactions, "lugdurum_pending_writes", "lugdurum_pending_sumup_ticket", "lugdurum_critical_sale_attempt", KEYS.mixedPaymentPartial, KEYS.mixedPaymentCancellations];
+    const watchedKeys = [...keys, KEYS.transactionBackup, KEYS.homeData, KEYS.closureSnapshot, KEYS.legacyPendingTransactions, "lugdurum_pending_writes", "lugdurum_pending_sumup_ticket", "lugdurum_critical_sale_attempt", KEYS.mixedPaymentPartial, KEYS.mixedPaymentCancellations];
     let previous;
     let previousPartial = null;
     let beforeBytesByKey = null;
@@ -740,6 +756,9 @@
       // un ancien journal de paiement.
       if (watchedKeys.some((key) => localStorage.getItem(key) !== watchedBefore[key])) return finish({ skipped: "local-state-changed" });
       for (const id of pendingBeforeRead) pendingIds.add(id);
+      const pendingDays = getPendingDayIds();
+      if (pendingDays === null) return finish({ skipped: "writes-uncertain" });
+      for (const row of transactions) if (pendingDays.has(asId(row.journee_id))) pendingIds.add(getTransactionId(row));
       const remoteTx = new Map(transactions.map((row) => [getTransactionId(row), row]));
       const remoteLines = new Map(lines.map((row) => [getLineId(row), row]));
       const localLines = [...previous[KEYS.lines].value, ...previous[KEYS.legacyLines].value];
@@ -815,14 +834,46 @@
           !remoteLineIds.has(getLineId(row))
         )
       ]).filter((row) => !filteredLineJson.has(JSON.stringify(row)));
-      const nextTransactions = [...filtered.transactions, ...preservedTransactions];
+      // Une divergence conserve la valeur canonique locale, sans dupliquer
+      // le même ID. Les versions legacy divergentes restent en legacy.
+      const mergeCanonical = (remoteRows, preservedRows, localRows, getId) => {
+        const out = [...remoteRows];
+        const positions = new Map(out.map((row, i) => [getId(row), i]).filter(([id]) => id));
+        for (const row of preservedRows) {
+          const id = getId(row);
+          if (!id || !positions.has(id)) {
+            if (id) positions.set(id, out.length);
+            out.push(row);
+          }
+        }
+        const preserve = new Set(preservedRows);
+        for (const row of localRows) {
+          const id = getId(row);
+          if (id && positions.has(id) && preserve.has(row)) out[positions.get(id)] = row;
+        }
+        return out;
+      };
+      const hasConflictingIds = (rows, getId) => {
+        const seen = new Map();
+        for (const row of rows) {
+          const id = getId(row);
+          if (!id) continue;
+          const json = JSON.stringify(row);
+          if (seen.has(id) && seen.get(id) !== json) return true;
+          seen.set(id, json);
+        }
+        return false;
+      };
+      if (hasConflictingIds(previous[KEYS.transactions].value, getTransactionId) ||
+          hasConflictingIds(previous[KEYS.lines].value, getLineId)) return finish({ skipped: "local-cache-conflict" });
+      const nextTransactions = mergeCanonical(filtered.transactions, preservedTransactions, previous[KEYS.transactions].value, getTransactionId);
       const retainedIds = new Set(nextTransactions.map(getTransactionId).filter(Boolean));
       const next = {
         [KEYS.transactions]: nextTransactions,
-        [KEYS.lines]: [
-          ...filtered.lines.filter((line) => Boolean(getLineId(line) && getLineTransactionId(line) && retainedIds.has(getLineTransactionId(line)))),
-          ...preservedLines
-        ]
+        [KEYS.lines]: mergeCanonical(
+          filtered.lines.filter((line) => Boolean(getLineId(line) && getLineTransactionId(line) && retainedIds.has(getLineTransactionId(line)))),
+          preservedLines, previous[KEYS.lines].value, getLineId
+        )
       };
       const removedTransactions = previous[KEYS.transactions].value.filter((row) => {
         const id = getTransactionId(row);
@@ -898,7 +949,7 @@
       const closedConfirmed = (row) => {
         const id = getTransactionId(row);
         const remote = remoteTx.get(id);
-        return Boolean(id && !pendingIds.has(id) && remote &&
+        return Boolean(id && !pendingIds.has(id) && remote && !pendingDays.has(asId(remote.journee_id)) &&
           isClosedDay(dayById.get(asId(remote.journee_id))) &&
           confirmedRow(row, remote) &&
           (!Array.isArray(row.lignes) || row.lignes.every((line) => lineConfirmed(line, id))));
@@ -906,6 +957,7 @@
       const pruneProjection = (data) => {
         if (!data || !Array.isArray(data.transactions)) return null;
         const removed = new Set(data.transactions.filter(closedConfirmed).map(getTransactionId));
+        for (const row of data.transactions) if (!closedConfirmed(row)) removed.delete(getTransactionId(row));
         const projectionLines = Array.isArray(data.ventesLignes) ? data.ventesLignes : [];
         // Une ligne divergente protège aussi son ticket dans cette projection.
         for (const line of projectionLines) if (!lineConfirmed(line)) removed.delete(getLineTransactionId(line));

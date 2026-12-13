@@ -1037,8 +1037,13 @@
     if (data.__salesCacheEligible === true && filteredSales) {
       // Ne pas remplacer un cache existant par une réponse sans les lignes :
       // le nettoyage commun vérifie transactions, lignes et file d'attente.
-      const existing = readJson(STORAGE_KEYS.transactions, null);
-      if (existing === null || (Array.isArray(existing) && existing.length === 0)) {
+      let empty = false;
+      try {
+        const raw = localStorage.getItem(STORAGE_KEYS.transactions);
+        const existing = raw === null ? [] : JSON.parse(raw);
+        empty = Array.isArray(existing) && existing.length === 0;
+      } catch { /* Ne pas remplacer un cache illisible. */ }
+      if (empty) {
         writeJson(STORAGE_KEYS.transactions, filteredSales.transactions);
         try { localStorage.setItem("lugdurum_sales_cache_partial", "1"); } catch { /* cache best effort */ }
       }
