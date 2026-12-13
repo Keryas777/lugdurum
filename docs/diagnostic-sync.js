@@ -544,13 +544,14 @@
       const cleanup = window.LugdurumSalesCacheCleanup;
       let result = cleanup?.recoverEmergency?.() || cleanup?.recoverImmediate?.();
       if (!result) throw new Error("Le moteur de récupération n’est pas chargé.");
-      if (!result.critical_reserve_available && navigator.onLine === true && typeof cleanup?.run === "function") {
+      if (navigator.onLine === true && typeof cleanup?.run === "function") {
         setText(els.storageRecoveryStatus, "Comparaison des ventes avec Sheets…");
         const before = result.beforeBytes;
-        await cleanup.run();
+        const verified = await cleanup.run();
         const retry = cleanup.recoverEmergency?.() || cleanup.recoverImmediate();
         result = { ...retry, removedBytes: Number.isFinite(before) && Number.isFinite(retry.afterBytes)
-          ? Math.max(0, before - retry.afterBytes) : retry.removedBytes };
+          ? Math.max(0, before - retry.afterBytes) : retry.removedBytes,
+          salesVerificationSkipped: verified?.skipped && verified.skipped !== "empty-cache" };
       }
       const writes = Number.isFinite(result.pendingWrites)
         ? result.pendingWrites > 0
@@ -562,7 +563,7 @@
         : "réserve critique indisponible";
       setText(
         els.storageRecoveryStatus,
-        `${formatStorageAmount(result.removedBytes)} libéré — stockage restant : ${formatStorageAmount(result.afterBytes)} — ${writes} — ${reserve}.`
+        `${formatStorageAmount(result.removedBytes)} libéré — stockage restant : ${formatStorageAmount(result.afterBytes)} — ${writes} — ${reserve}.${result.salesVerificationSkipped ? " Vérification Sheets incomplète : ventes incertaines conservées." : ""}`
       );
       renderStorageDiagnostics();
     } catch (error) {

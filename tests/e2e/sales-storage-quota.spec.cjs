@@ -2,14 +2,14 @@ const { test, expect } = require('@playwright/test');
 
 test('WebKit : quota localStorage sur la file récupéré par le nettoyage vérifié', async ({ page }) => {
   const apiRows = {
-    getTransactions: [{ transaction_id: 'TX_CLOSED', stock_mission_id: 'MST_CLOSED' }],
-    getVentesLignes: [{ ligne_id: 'TX_CLOSED_L01', transaction_id: 'TX_CLOSED', stock_mission_id: 'MST_CLOSED' }],
+    getTransactions: [{ transaction_id: 'TX_CLOSED', journee_id: 'DAY_CLOSED', stock_mission_id: 'MST_CLOSED', padding: 'x'.repeat(12000) }],
+    getVentesLignes: [{ ligne_id: 'TX_CLOSED_L01', transaction_id: 'TX_CLOSED', stock_mission_id: 'MST_CLOSED', padding: 'y'.repeat(12000) }],
     getMissionsStock: [{ mission_id: 'MST_CLOSED', statut: 'cloture', closed_at: '2026-11-27T20:00:00Z' }],
     getJournees: [{ journee_id: 'DAY_CLOSED', mission_id: 'EVT_CLOSED', stock_mission_id: 'MST_CLOSED', statut: 'cloture' }]
   };
   await page.addInitScript(() => {
     localStorage.setItem('lugdurum_transactions_cache', JSON.stringify([
-      { transaction_id: 'TX_CLOSED', stock_mission_id: 'MST_CLOSED', padding: 'x'.repeat(12000) }
+      { transaction_id: 'TX_CLOSED', journee_id: 'DAY_CLOSED', stock_mission_id: 'MST_CLOSED', padding: 'x'.repeat(12000) }
     ]));
     localStorage.setItem('lugdurum_ventes_lignes_cache', JSON.stringify([
       { ligne_id: 'TX_CLOSED_L01', transaction_id: 'TX_CLOSED', stock_mission_id: 'MST_CLOSED', padding: 'y'.repeat(12000) }

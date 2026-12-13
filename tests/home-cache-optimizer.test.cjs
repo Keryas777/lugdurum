@@ -30,7 +30,7 @@ test("cache accueil : limite les ventes, conserve les mouvements sans base de st
       transaction_ids_complete: true,
       transactionIds: ["recent", "old-active", "old-closed", "unknown"],
       active: {
-        transactions: [{ transaction_id: "old-closed", date_vente: day(80, now), stock_mission_id: "M_CLOSED" }],
+        transactions: [{ transaction_id: "old-closed", date_vente: day(80, now), stock_mission_id: "M_CLOSED", journee_id: "J_CLOSED" }],
         ventesLignes: [
           { vente_ligne_id: "L_RECENT", transaction_id: "recent", label: "recent" },
           { vente_ligne_id: "L_OLD", transaction_id: "old-closed", label: "old" },
@@ -41,14 +41,14 @@ test("cache accueil : limite les ventes, conserve les mouvements sans base de st
         transactions: [
           { transaction_id: "recent", date_vente: day(1, now), stock_mission_id: "M_CLOSED" },
           { transaction_id: "old-active", date_vente: day(80, now), stock_mission_id: "M_OPEN" },
-          { transaction_id: "old-closed", date_vente: day(80, now), stock_mission_id: "M_CLOSED" },
+          { transaction_id: "old-closed", date_vente: day(80, now), stock_mission_id: "M_CLOSED", journee_id: "J_CLOSED" },
           { transaction_id: "unknown", date_vente: day(80, now), stock_mission_id: "M_UNKNOWN" }
         ],
         stockMissions: [
           { mission_id: "M_OPEN", statut: "en_cours" },
           { mission_id: "M_CLOSED", statut: "cloture" }
         ],
-        journees: [],
+        journees: [{ journee_id: "J_CLOSED", statut: "cloture" }],
         mouvementsStock: [
           { mouvement_stock_id: "MV_ACTIVE", stock_mission_id: "M_OPEN", created_at: day(80, now) },
           { mouvement_stock_id: "MV_OLD", stock_mission_id: "M_CLOSED", created_at: day(80, now) },
@@ -85,13 +85,13 @@ test("cache accueil : mesure une réduction nette sur un historique représentat
     const ageDays = i < 5 ? 80 + i : i % 730;
     missions.push({ mission_id: missionId, statut: i < 5 ? "en_cours" : "cloture" });
     transactions.push({
-      transaction_id: `T${i}`, date_vente: day(ageDays, now), stock_mission_id: missionId,
+      transaction_id: `T${i}`, date_vente: day(ageDays, now), stock_mission_id: missionId, journee_id: i < 5 ? "J_OPEN" : "J_CLOSED",
       total_encaisse_ttc: 42.5, mode_paiement: "CB", vendeur: "Jérôme", detail_ticket: "Rhum arrangé 50 cl"
     });
     movements.push({ mouvement_stock_id: `MV${i}`, stock_mission_id: missionId, created_at: day(ageDays, now), sku_id: "R-50-VAN", quantite: -1 });
   }
   const payload = { data: {
-    transactions, stockMissions: missions, journees: [], mouvementsStock: movements,
+    transactions, stockMissions: missions, journees: [{ journee_id: "J_OPEN", statut: "en_cours" }, { journee_id: "J_CLOSED", statut: "cloture" }], mouvementsStock: movements,
     transactionIds: transactions.map((row) => row.transaction_id), transaction_ids_complete: true
   } };
   const before = Buffer.byteLength(JSON.stringify(payload));
