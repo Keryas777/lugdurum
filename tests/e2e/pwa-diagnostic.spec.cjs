@@ -214,3 +214,37 @@ test('le bouton diagnostic libère un ancien mouvement tout en gardant la file c
   expect(result.reserve).toHaveLength(16 * 1024);
   expect(result.diagnostic.critical_reserve_available).toBe(true);
 });
+
+
+test('diagnostic complet suspend le rejeu et supprime uniquement une écriture confirmée', async ({ page }) => {
+  await blockExternalRequests(page);
+  await page.addInitScript(() => {
+    localStorage.setItem('lugdurum_pending_writes', JSON.stringify([
+      { id: 'Q_DISCARD', action: 'saveVenteRapideBundle', created_at: '2026-12-13T10:00:00Z', retry_count: 2, last_error: 'test erreur', payload: { transaction: { transaction_id: 'TX_TEST', total_encaisse_ttc: 42, paiement_statut: 'PAYE' } } },
+      { id: 'Q_KEEP', action: 'saveFrais', payload: { frais_id: 'F_KEEP' } }
+    ]));
+    localStorage.setItem('lugdurum_pending_transactions', '[]');
+  });
+  await page.goto('./diagnostic-sync.html');
+  await expect(page.locator('#officialQueueMode')).toContainText('Synchronisation suspendue');
+  await expect(page.locator('#officialQueueList')).toContainText('42 €');
+  await expect(page.locator('#officialQueueList')).toContainText('test erreur');
+  const flush = await page.evaluate(() => window.LugdurumAPI.flushPendingWrites());
+  expect(flush.paused).toBe(true);
+  await expect(page.locator('#officialQueueCount')).toHaveText('2');
+  const discard = page.locator('#officialQueueList article').filter({ hasText: 'Q_DISCARD' }).getByRole('button', { name: 'Supprimer cette opération locale' });
+  page.once('dialog', dialog => dialog.dismiss());
+  await discard.click();
+  await expect(page.locator('#officialQueueCount')).toHaveText('2');
+  page.once('dialog', dialog => dialog.accept());
+  await discard.click();
+  await expect(page.locator('#officialQueueCount')).toHaveText('1');
+  await expect(page.locator('#officialQueueList')).not.toContainText('Q_DISCARD');
+  await expect(page.locator('#officialQueueList')).toContainText('Q_KEEP');
+  const stored = await page.evaluate(() => ({
+    writes: JSON.parse(localStorage.getItem('lugdurum_pending_writes')),
+    legacy: localStorage.getItem('lugdurum_pending_transactions')
+  }));
+  expect(stored.writes.map(row => row.id)).toEqual(['Q_KEEP']);
+  expect(stored.legacy).toBe('[]');
+});
