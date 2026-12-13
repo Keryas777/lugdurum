@@ -1565,6 +1565,11 @@
         pending_count: remaining,
         next_retry_at: nextRetryAt
       });
+      if (remaining === 0 && syncedCount > 0) {
+        // Une clôture hors ligne désormais confirmée devient éligible.
+        // La maintenance utilise des lectures sans flush préalable.
+        void window.LugdurumSalesCacheCleanup?.run();
+      }
     }
   };
 
