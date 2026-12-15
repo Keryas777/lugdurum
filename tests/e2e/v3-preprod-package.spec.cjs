@@ -7,7 +7,9 @@ test("l’accueil de préproduction est neutre et ne charge que des ressources l
   });
   await page.goto("/index.html");
   await expect(page.getByRole("heading", { name: "Parcours V3" })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Modules V3" }).getByRole("link")).toHaveCount(13);
+  const modules = page.getByRole("navigation", { name: "Modules V3" });
+  await expect(modules.getByRole("link")).toHaveCount(14);
+  await expect(modules.getByRole("link", { name: "Administration des données" })).toHaveAttribute("href", "./admin-data-v3.html?backend=v3");
   expect(externalRequests).toEqual([]);
 });
 
