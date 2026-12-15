@@ -1111,6 +1111,7 @@ test('conserve le dernier agrégat hors ligne et signale les ventes en attente d
     }));
   });
   await expect(page.locator('#collectiveGoalSyncState')).toHaveText('Dernier total connu');
+  expect(page.__fixtureExternalRequests, 'aucune tentative externe après le passage hors ligne').toEqual([]);
 });
 
 
