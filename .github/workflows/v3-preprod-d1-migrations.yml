@@ -10,7 +10,6 @@ on:
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/v3-preprod-d1-migrations.yml"
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -34,6 +33,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -77,8 +77,9 @@ jobs:
             --config worker/wrangler.toml
 
       - name: Vérifier les fichiers de migration ajoutés
+        env:
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
         run: |
-          git fetch --no-tags --depth=2 origin "$GITHUB_EVENT_BEFORE"
           node --input-type=module <<'NODE'
           import { execFileSync } from "node:child_process";
           import fs from "node:fs";
@@ -146,7 +147,7 @@ jobs:
                   workflow_run_id: process.env.GITHUB_RUN_ID,
                   deployed_at: new Date().toISOString(),
                   d1_schema_version: body.schema_version,
-                  migration_files: process.env.EXPECTED_SCHEMA_VERSION,
+                  migration_files: fs.readdirSync("db/migrations").filter(name => /^\\d{4}_.+\\.sql$/.test(name)).length,
                   tests: "synthetic local migrations and repository suite passed",
                   post_deploy: { status: 200, environment: body.environment, database: body.database }
                 };
