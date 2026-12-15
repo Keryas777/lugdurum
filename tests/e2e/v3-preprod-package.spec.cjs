@@ -35,7 +35,6 @@ test("l’administration distingue l’évènement de la mission de stock dans l
     }
     const url = new URL(request.url());
     const table = url.searchParams.get("table") || "";
-    window.__adminQueries;
     await route.fulfill({
       status: 200, contentType: "application/json",
       body: JSON.stringify((() => {
