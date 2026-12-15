@@ -1,8 +1,20 @@
 # Reprise autonome Lugdurum V3
 
-Dernière mise à jour : 12 décembre 2026, lot import CSV Wix `.51`. Document de passation PR #78; vérifier la tête GitHub avant chaque mutation.
+Dernière mise à jour : 15 décembre 2026, PR #78.
 
-## Références courantes
+## État opérationnel courant
+
+- HEAD : `2ceab857e6e1ca8c4f33ac7e7e5ea2913b84c164`; `main` : `53af26698073c2655606f8e4724a8a53a39221d3`. Le rattrapage de #104 est intégré; la comparaison indique 0 commit en retard. PR #78 reste ouverte, brouillon et non fusionnée.
+- Navigateur #773 : 390/390 scénarios réussis sur WebKit iPhone, Chromium Android et desktop. Cinq répétitions hors ligne et cinq reprises de file sur WebKit sont vertes. Le faux positif #769 a été corrigé dans l’attente du test E2E, pas dans le code métier.
+- Pages préproduction run #30 : succès sur `2ceab857e6e1ca8c4f33ac7e7e5ea2913b84c164`; déploiement `https://831e1496.lugdurum-v3-preprod.pages.dev`, alias protégé `https://v3-preprod.lugdurum-v3-preprod.pages.dev`; 77 chemins Access contrôlés. Aucune production.
+- Fondation #628 : 544/544 tests locaux et vérifications syntaxe/build/schema réussis; health-check distant refuse le candidat car l’API publiée est `.50` et la D1 `0009`, au lieu de `.52` et `0011`. Aucune migration distante ni écriture métier par ce contrôle.
+- Section 10, Administration des données, reçue intégralement (10.1–10.9). La première tranche existe mais n’est pas déclarée prête à la production; toutes les protections, écritures autorisées, audit, concurrence et propagation vendeur restent à qualifier.
+- À poursuivre : couverture individuelle des 817 constructions Apps Script; parité complète; migration/rapprochement des 28 onglets; intégrations et migration des stockages locaux; tests synthétiques longues saisons; performances; restauration et retour V2; validation physique iPhone; déploiements indépendants de tous les Workers depuis le compte Lugdurum. Aucun paiement/facture réel, import métier, write de données ou bascule de production.
+
+
+
+
+## Références historiques au 12 décembre 2026
 
 - Vérification GitHub : PR #78 ouverte, brouillon et non fusionnée; commit fonctionnel `.51` `c438402faf5604dfc2d44d53d58593237ca20cf4`. `main` est `9a628825235bbf1990766d796d71452ab2036b89` après #99; son intégration est préparée dans l’arbre local. La matrice main→V3 explique pourquoi le secours de cache local V2 n’est pas copié dans le shell IndexedDB V3.
 - Migration `0009` appliquée uniquement à `lugdurum-v3-dev`; Worker `.50` de développement `lugdurum-api-v3-dev`, déploiement `02204526-fe71-4125-85e6-acbeba14895d`, D1 `0009`; gates Wix fermés, sans secret Wix ni écriture métier.
@@ -11,7 +23,7 @@ Dernière mise à jour : 12 décembre 2026, lot import CSV Wix `.51`. Document d
 - Suite locale après intégration de `main` `531/531`, paquet Pages `3/3`, build assaini de 71 fichiers, syntaxe et `git diff --check` réussis. Le nouveau CI de fusion est encore requis. Aucun login applicatif live, synchronisation métier distante, validation physique iPhone ou navigation interne cloud n’est acquis.
 - Aucun changement de production, Sheets, Apps Script, Wix, paiements ou PWA installée. Budget strict : `0 €`; aucune bascule sans autorisation explicite.
 
-## Validations acquises et limites
+## Validations et limites consignées au 12 décembre 2026
 
 - Workflow Pages `49004821991` : build assaini, Wrangler `4.172.1`, déploiement preview réussi; Access a challengé 67 chemins sur trois origines (201 requêtes).
 - Worker `.50` : déploiement `02204526-fe71-4125-85e6-acbeba14895d`, version `3ed55b68-ca6d-4ce4-953e-e8e4f840e528`; upload content-only, bindings préexistants conservés. Workflow fondations `49003869990` valide health/CORS et D1 `0009`.
@@ -32,11 +44,11 @@ Le workflow `.github/workflows/v3-preprod-pages-deploy.yml` ne publie qu’aprè
 
 Le Worker de développement `.50` est publié séparément; son déploiement est `02204526-fe71-4125-85e6-acbeba14895d`. Le workflow fondations `49003869990` confirme health/CORS et D1 `0009`. Aucun contenu métier distant n’a été lu.
 
-## Prochaine réalisation
+## Suite actuelle
 
-1. Enregistrer l’intégration de `main` `9a628825` dans PR #78 et attendre le CI complet sur ce nouvel arbre.
-2. Après réussite, publier `.51` avec le déclencheur dédié vers le seul preview protégé.
-3. Poursuivre les essais synthétiques autorisés d’authentification, IndexedDB/file→Worker/D1 et reprise; compléter réconciliation, rollback, sauvegarde/restauration et benchmarks. Garder PR #78 en brouillon; aucune mise en production sans autorisation explicite.
+1. Résoudre le décalage version/API et schéma du seul environnement de préproduction par le workflow contrôlé; conserver le garde-fou, sans migration destructive.
+2. Continuer la qualification effective des écarts de parité, du module Administration des données et des intégrations. Les tests synthétiques peuvent continuer; aucune donnée réelle ni facture/paiement n’est utilisée.
+3. Garder PR #78 en brouillon et non fusionnée. La mise en production reste fermée sans autorisation explicite de Jérôme.
 
 ## Interdictions permanentes
 

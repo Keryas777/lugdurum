@@ -1,3 +1,15 @@
+## Comparaison actualisée — 15 décembre 2026 — après #104
+
+Le dernier `main` vérifié est `53af26698073c2655606f8e4724a8a53a39221d3` (fusion de PR #104). Depuis le repère `c2bf4ca112f2e981b850a7ef26ff30945f648a54`, les sept commits ajoutent le module Stats horaires V2, son lien au Dashboard, trois tests unitaires et deux scénarios Playwright.
+
+Le commit de fusion `2ceab857e6e1ca8c4f33ac7e7e5ea2913b84c164` a intégré ce `main` à la branche V3 avec les fichiers V2 actualisés. La comparaison de branches indique désormais **0 commit en retard**. Les modifications de #104 conservées dans l’arbre sont `docs/dashboard.html`, `docs/stats-horaires.css`, `docs/stats-horaires.html`, `docs/stats-horaires.js`, `tests/e2e/stats-horaires.spec.cjs` et `tests/stats-horaires.test.cjs`.
+
+L’équivalent V3 est `docs/stats-horaires-v3.*`, le lien du Dashboard V3, et `worker/hourly-sales-stats.mjs`. La comparaison métier avait déjà relevé et corrigé les écarts sur le montant encaissé, les statuts payés/validés et les marqueurs historiques. Qualification après rattrapage : tests fondation 544/544, UI V2 et V3 des stats horaires dans les trois projets Playwright, et contrôle navigateur #773 390/390.
+
+La comparaison devra être actualisée une dernière fois juste avant la bascule, car `main` peut encore évoluer. L’intégration des sources et les tests ci-dessus ne valident pas à eux seuls la couverture de toutes les fonctions Apps Script ni la parité complète V2/V3.
+
+---
+
 # Rattrapage Lugdurum V2 → V3
 
 État comparé le 12 décembre 2026 après la fusion de PR #99. Le `main` vérifié est `9a628825235bbf1990766d796d71452ab2036b89`; il ajoute au point précédent `b9ae253` le correctif d’urgence de stockage `9f2fd1e` et sa fusion. Le diff GitHub de #99 a été relu. Les références et le code V2 sont vérifiés dans GitHub; la version réellement déployée d’Apps Script et la publication V2 de #99 ne sont pas établies ici. Aucun changement de production n’a été effectué pour ce rattrapage.
