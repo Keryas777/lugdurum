@@ -106,3 +106,18 @@ test('les modules V3 reconnaissent les pages de préproduction Cloudflare', () =
     assert.match(source, /window\.LugdurumV3PreprodHost\s*===\s*true/, file);
   }
 });
+
+
+test('la prévisualisation V3 neutralise les caches métier V2 en localStorage', () => {
+  const apiSource = fs.readFileSync(path.join(ROOT, 'docs/lugdurum-api.js'), 'utf8');
+  const homeSource = fs.readFileSync(path.join(ROOT, 'docs/home.js'), 'utf8');
+  const pwaSource = fs.readFileSync(path.join(ROOT, 'docs/pwa.js'), 'utf8');
+  const usersSource = fs.readFileSync(path.join(ROOT, 'docs/lugdurum-users.js'), 'utf8');
+  assert.match(apiSource, /window\.LugdurumV3PreprodHost\s*===\s*true/);
+  assert.match(apiSource, /La file métier V3 doit être écrite dans IndexedDB/);
+  assert.match(homeSource, /const safeLocalGet = \(key\) => \{\s*if \(V3_HOME_PREVIEW\) return null;/);
+  assert.match(homeSource, /const safeLocalSet = \(key, value\) => \{\s*if \(V3_HOME_PREVIEW\) return;/);
+  assert.match(homeSource, /cacheRemoteData = \(data\) => \{\s*if \(V3_HOME_PREVIEW\) return;/);
+  assert.match(pwaSource, /IS_V3_PREVIEW[\s\S]*?getPendingWriteCountFromStorage = \(\) => \{\s*if \(IS_V3_PREVIEW\) return 0/);
+  assert.match(usersSource, /const fromCache = \(\(\) => \{\s*if \(V3_PREVIEW\) return null/);
+});
