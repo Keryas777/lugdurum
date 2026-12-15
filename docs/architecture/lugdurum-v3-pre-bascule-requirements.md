@@ -1,13 +1,13 @@
 # Lugdurum V3 — exigences complémentaires et gates avant bascule
 
-État relu le 12 décembre 2026. Ce document transforme les exigences complémentaires en critères de réalisation et d’autorisation de bascule pour la PR #78. Il ne déclare aucun domaine terminé par simple présence d’une page, d’un schéma ou d’un contrat API.
+État actualisé le 15 décembre 2026 après intégration du main courant. Ce document transforme les exigences complémentaires en critères de réalisation et d’autorisation de bascule pour la PR #78. Il ne déclare aucun domaine terminé par simple présence d’une page, d’un schéma ou d’un contrat API.
 
 ## Références et règle de continuité
 
 - Dépôt : Keryas777/lugdurum.
 - PR #78 : ouverte, en brouillon, non fusionnée.
-- Branche : work/lugdurum-v3-indexeddb-d1. HEAD vérifié avant ce complément : e77173220c444f8623352001b9db847f41e38df6.
-- main vérifié : 9a628825235bbf1990766d796d71452ab2036b89, avec le rattrapage de la PR #99 déjà intégré à la branche.
+- Branche : work/lugdurum-v3-indexeddb-d1. HEAD de référence avant cette mise à jour : bce15ed1af8a19e8d01fd787d0ce3262a9b850a8.
+- main vérifié et intégré : c2bf4ca112f2e981b850a7ef26ff30945f648a54. La branche avait été en retard de 17 commits; leur intégration et les corrections qui ont suivi sont référencées dans le journal technique.
 - Architecture visée : PWA statique, IndexedDB, Workers, D1 et Pages, compte Cloudflare exclusivement Lugdurum, budget de fonctionnement 0 €.
 - Sources V2 Apps Script : dossier apps-script du commit main 9a628825235bbf1990766d796d71452ab2036b89, et non une copie antérieure comme source unique.
 
@@ -31,7 +31,7 @@ L’audit inclut tous les fichiers, chaque déclaration globale et chaque callba
 
 La matrice finale est docs/architecture/lugdurum-v3-apps-script-function-inventory.csv. Pour chaque ligne, remplir source, nom ou emplacement exact, comportement, dépendances, équivalent V3, fichier/fonction de destination, état, tests, résultats et écarts. Réconcilier l’extraction lexicale avec un parseur AST et l’inventaire réel des déclencheurs Apps Script avant de la déclarer exhaustive. Aucun test non concluant ne peut être présenté comme preuve de parité.
 
-Le premier relevé source au commit 9a628825235bbf1990766d796d71452ab2036b89 comprend 14 fichiers sous apps-script/ et 817 constructions function/arrow repérées. Il révèle un nom global répété, withDocumentLock_, à qualifier. Le manifeste ne déclare pas de déclencheur; cela ne permet pas de conclure qu’aucun déclencheur installable n’existe dans le projet Apps Script.
+Le premier relevé source au commit 9a628825235bbf1990766d796d71452ab2036b89 comprend 14 fichiers sous apps-script/ et 817 constructions function/arrow repérées. La comparaison du 15 décembre avec c2bf4ca112f2e981b850a7ef26ff30945f648a54 ne trouve aucun changement Apps Script depuis ce relevé; ce point devra être recontrôlé à la prochaine actualisation de main. Il révèle un nom global répété, withDocumentLock_, à qualifier. Le manifeste ne déclare pas de déclencheur; cela ne permet pas de conclure qu’aucun déclencheur installable n’existe dans le projet Apps Script.
 
 ### Parité fonctionnelle V2/V3
 
@@ -102,7 +102,9 @@ Les relations à naviguer comprennent notamment évènement/journées, journée/
 
 Formulaires typés pour les données éditables : clients, événements, paramètres, catalogue, produits actifs, tarifs, offres, objectifs, listes/référentiels, utilisateurs/rôles et recettes/production. Valider les références et types côté Worker. Les modifications de tarifs ne réécrivent pas les montants historiques. Archivage/suppression uniquement selon les relations et la conservation métier.
 
-Aucun éditeur SQL libre. Transactions, paiements, lignes de vente historiques, stock, clôtures, factures et documents comptables sont en lecture seule dans l’éditeur générique. Les corrections financières et de stock passent par des opérations métier traçables; une facture émise n’est pas modifiée directement en D1.
+Aucun éditeur SQL libre. Transactions, paiements, lignes de vente historiques, stock, clôtures, factures et documents comptables sont en lecture seule dans l’éditeur générique. Les corrections financières et de stock passent par des opérations métier traçables; une facture émise n’est pas modifiée directement en D1. Les formulaires adaptatifs, messages d’erreur et confirmations suivent la palette Lugdurum sur iPhone, iPad et ordinateur; les changements courants de tarifs, paramètres et objectifs ne nécessitent ni modification de code ni déploiement.
+
+Les exports CSV sont paginés côté Worker et respectent les filtres, autorisations et données confidentielles. Les exports de résultats et du journal administratif sont disponibles uniquement pour les rôles habilités. Les audits peuvent être filtrés et exportés sans inclure de secret ni de jeton.
 
 ### Sécurité, audit et synchronisation
 
@@ -110,32 +112,106 @@ Contrôle du rôle admin exclusivement côté Worker; routes séparées; allowli
 
 Journal append-only des modifications avec identifiant, utilisateur, date, table/clé, opération, anciennes/nouvelles valeurs nécessaires, motif et résultat. Exclure secrets et jetons. Donner une interface de consultation et une procédure compensatoire/restauration contrôlée. Les appareils vendeurs reçoivent le changement à leur prochaine synchronisation sans remplacer les opérations locales pendantes.
 
-## Gate F — automatisation des déploiements Cloudflare
+## Gate F — automatisation complète des déploiements Cloudflare depuis GitHub
 
-Le message source s’interrompt à « 11.1. Object ». Les critères ci-dessous sont une traduction prudente de l’exigence générale d’automatisation; ils ne remplacent pas le texte manquant.
+### Objectif et périmètre
+
+GitHub est la source de référence du code et des configurations déployables. Jérôme ne copie plus manuellement le code dans Cloudflare lors des évolutions courantes. Réutiliser le workflow Pages de préproduction existant et utiliser Wrangler ou l’action officielle Cloudflare lorsque cela convient.
+
+Le périmètre versionné couvre Pages, LugdurumAPI, VosFactures, tous les Workers nécessaires, les configurations et bindings, ainsi que les migrations D1. Un Worker VosFactures ne doit pas être publié depuis le snapshot historique : son adaptation V3, ses tests et sa configuration indépendante doivent d’abord être prêts.
+
+Chaque composant se déploie indépendamment : changer le frontend ne redéploie pas les Workers; changer VosFactures ne reconstruit pas l’application. Un workflow coordonné est disponible lorsque les contrats frontend/API/schéma l’exigent. Le pipeline vérifie les plages de compatibilité des versions client, Worker, API et schéma.
 
 ### État présent constaté sur cette branche
 
-Le workflow `.github/workflows/v3-preprod-pages-deploy.yml` déploie le paquet Pages assaini sur le projet `lugdurum-v3-preprod`, avec un jeton stocké dans l’environnement GitHub dédié, puis vérifie la protection Access. Son déclencheur est actuellement limité au changement du fichier `.github/v3-preprod-deploy.trigger`; une modification ordinaire du frontend ne lance donc pas, à elle seule, ce déploiement.
+Le workflow v3-preprod-pages-deploy.yml déploie le paquet Pages assaini sur le projet lugdurum-v3-preprod avec un déclencheur de fichier explicite et un jeton de l’environnement GitHub dédié. Le workflow de contrôle V3 construit et teste les artefacts et lit la santé du Worker/D1 existants. Aucun workflow automatisé de déploiement du Worker LugdurumAPI, de VosFactures ni d’application de migrations D1 n’est actuellement démontré. Les déploiements automatiques Cloudflare complets restent un gate ouvert.
 
-Le workflow de contrôle V3 construit et teste le frontend, vérifie la génération des migrations/schémas et lit la santé du Worker/D1 existants. Aucun workflow Cloudflare dédié au déploiement du Worker, ni à l’application automatisée et vérifiée des migrations D1, n’a été trouvé parmi les workflows de cette branche. Les contrôles de santé ne prouvent pas qu’un nouveau Worker ou schéma ait été publié. L’automatisation Cloudflare complète n’est donc pas encore réalisée.
+### Séparation et sécurisation des environnements
 
-### Critères bloquants de la cible
+Préproduction et production ont des bases D1, Workers, bindings, configurations, accès et secrets séparés. Les workflows de préproduction sont épinglés aux identifiants des ressources du compte Cloudflare Lugdurum et échouent si un compte, un Worker ou une base inattendus sont ciblés. Ils ne contiennent aucune voie de déploiement vers la production.
 
-- GitHub Actions construit et contrôle les artefacts versionnés; les changements validés de la branche convenue publient automatiquement l’aperçu Pages et le Worker de développement du compte Lugdurum. Les migrations D1 sont séquencées, idempotentes, appliquées uniquement à la base de développement isolée et vérifiées avant publication du Worker.
-- Chaque étape vérifie explicitement l’identifiant du compte, le nom/identifiant de la ressource et l’environnement autorisés. Un contrôle bloque toute cible du compte personnel, une ressource de production non autorisée, un secret intégré à un artefact, une migration invalide ou un état de schéma inattendu.
-- Les jetons restent dans les secrets d’un environnement GitHub protégé, avec les permissions minimales nécessaires; aucune valeur secrète n’est écrite dans les logs, le frontend ou le dépôt.
-- Une publication ne s’exécute qu’après les contrôles requis. Les secrets, données et ressources de préproduction sont séparés de la production. Le déploiement définitif a un workflow distinct et une autorisation protégée; aucun workflow de cette PR ne le déclenche.
-- Chaque déploiement consigne le SHA source, les versions Worker/API, schéma D1 et build Pages, ainsi que l’URL. Les vérifications après publication sont bornées dans le temps. En cas d’échec, l’ancienne version servie est conservée ou le retour à celle-ci est démontré; l’état des données D1 et les limites d’un rollback de code sont documentés.
-- Les versions de PWA, service worker et API sont compatibles; le pipeline vérifie les stratégies de cache et empêche qu’un ancien client écrive avec un contrat incompatible.
-- Le coût de fonctionnement reste vérifié à 0 € pour chaque service utilisé. Aucun déploiement ne peut provisionner silencieusement une nouvelle ressource payante.
+Les secrets sont dans les GitHub Actions Secrets et environnements protégés, limités au compte lugdurum@gmail.com et aux permissions minimales. Aucun secret n’est ajouté au frontend, au dépôt, à un artefact ou aux journaux. L’architecture définitive n’a aucune dépendance technique au compte deliriousfan7@gmail.com. Aucun workflow de la V3 ne déploie la production en réponse à une fusion ordinaire; la première bascule exige une autorisation explicite de Jérôme. Les déploiements concurrents sont sérialisés par composant/environnement.
 
-Les workflows observés sur cette branche comprennent les contrôles V3, la validation navigateur, la vérification Apps Script, la vente rapide, le smoke en lecture seule et le déploiement Pages de préproduction. Cela ne constitue pas encore le pipeline de déploiement Cloudflare complet décrit ci-dessus.
+### Chaîne par composant et contrôles après publication
 
-Les détails de la section 11.1 et des sections suivantes devront être ajoutés à réception de la partie manquante.
+Chaque chaîne comprend checkout du SHA visé, installation reproductible des dépendances, syntaxe, tests, validation du paquet, contrôle des configurations/bindings/compte, contrôle des migrations, build, publication uniquement dans l’environnement sélectionné, vérification de l’API/du schéma/du build réellement servi et journalisation. Un workflow vert n’est pas assimilé à une qualification fonctionnelle complète.
 
-## Gate G — autorisation avant bascule
+Pages, LugdurumAPI et VosFactures ont des déclencheurs indépendants liés aux chemins de leurs sources et configurations. Des déclenchements manuels contrôlés permettent une republication ciblée. Le workflow coordonné attend que les migrations compatibles et les versions de composants requises soient publiées et vérifiées. Les URL de santé sont bornées dans le temps; un échec ne déclenche pas automatiquement la production.
 
-La bascule n’est envisageable qu’après tous les gates précédents, comparaison finale avec le main du moment, suite de tests représentative sur WebKit/iOS, Chromium/Android et ordinateur, synchronisation et sauvegarde de tous les appareils, rapport de rapprochement signé, procédure de retour arrière testée, coûts vérifiés à 0 € et validation écrite distincte de Jérôme.
+### Migrations D1
 
-Aucun test réel de paiement, création de facture, import Wix, transfert/migration appareil, gel Sheets, changement de production ou nettoyage de ressources historiques n’est autorisé par le présent document.
+Chaque changement est un fichier SQL numéroté et immuable dans GitHub. Le workflow liste l’état appliqué, détecte les migrations en attente, vérifie l’ordre et la version cible, exécute les tests de migration sur une base synthétique isolée, sauvegarde la base de préproduction avant les évolutions sensibles, applique les migrations à la seule D1 de préproduction et relit le registre/intégrité après exécution. Le schéma attendu est contrôlé par la santé du Worker.
+
+Les migrations de schéma sont séparées des imports métier. Privilégier les changements additifs et rétrocompatibles; les modifications destructives exigent sauvegarde, validation et approbation dédiées et ne sont jamais automatiques en production. Une restauration de schéma ne promet pas d’annuler les données écrites depuis son application.
+
+### Traçabilité, compatibilité et retour arrière
+
+Chaque déploiement consigne composant, environnement, branche, SHA, version applicative, identifiant de workflow, identifiant/version Cloudflare, date/heure, version D1, résultats des tests et vérifications de santé. Un diagnostic Lugdurum affiche les versions de frontend, service worker, Worker et schéma réellement utilisés.
+
+Le cache et la mise à jour PWA empêchent l’utilisation silencieuse d’un contrat incompatible. Le retour arrière du frontend, de chaque Worker et la restauration des données D1 sont des opérations distinctes. Une ancienne version de code ne rejoue ni n’efface aucune vente. La procédure de retour V2 doit inclure les écritures V3 postérieures à la bascule afin d’éviter leur perte ou leur doublon. Le budget de fonctionnement vérifié reste 0 €; aucun pipeline ne provisionne une ressource payante.
+
+## Gate G — qualification intensive isolée
+
+Simuler plusieurs saisons commerciales complètes dans un environnement isolé avec exclusivement des données synthétiques. Le jeu de qualification comprend plusieurs milliers de ventes, trois vendeurs simultanés, plusieurs événements et missions de stock partagées entre plusieurs journées/événements, reports et réapprovisionnements, ventes professionnelles, dépôts-ventes, commandes Wix fictives, factures de simulation, moyens de paiement mixtes et interruptions SumUp simulées, annulations/remboursements, coupures réseau, fermeture brutale et redémarrage de PWA, conflits/rejeu de synchronisation, doublons, limites de stockage, indisponibilité externe, changements tarifaires, modifications administratives concurrentes, publications et retours arrière.
+
+Chaque scénario vérifie les identifiants et relations, l’unicité des paiements/transactions, le total au centime, les lignes de vente, mouvements et soldes de stock, frais, clôtures, commandes et factures simulées. Des invariants avant/après sont conservés dans le rapport. Toute perte, double enregistrement, différence de montant ou référence orpheline non expliquée bloque le scénario.
+
+La qualification comprend WebKit/Safari iOS/PWA, Chromium Android et ordinateur, mode hors connexion, synchronisation IndexedDB vers D1, charge sur plusieurs milliers d’écritures, migrations, conflits administratifs et reprise après déploiement/rollback. La stabilité de localStorage, les quotas, IndexedDB et les files en attente sont mesurés. Aucun paiement, facture, commande ou changement de production réel n’est autorisé par cette qualification.
+
+## Gate H — performances et fiabilité
+
+Comparer V2 et V3 sur le même appareil, réseau et jeu de données. Mesurer démarrage, accueil, ouverture de vente rapide, enregistrement local d’une vente, synchronisation, statistiques globales et produits, historique, tables administratives et exports, espace utilisé, nombre d’opérations en attente et comportement après plusieurs milliers de ventes et plusieurs années d’historique simulé.
+
+Publier les distributions de temps et le protocole de mesure, avec conditions de réseau et de cache. Définir les seuils d’acceptation à partir d’une baseline V2 mesurée; ne pas inventer de résultat ou de SLO. Les tests de performance couvrent requêtes ciblées, pagination, index, agrégats SQL, transactions et synchronisation différentielle. La vente rapide ne doit pas être ralentie par l’administration, les imports ou les statistiques; Wix/les services externes indisponibles ne bloquent pas les modules indépendants.
+
+## Gate I — sauvegarde, restauration et retour V2
+
+Tester une sauvegarde intégrale D1 et la restauration depuis cette sauvegarde dans une base de test isolée; vérifier intégrité, décomptes, identifiants et agrégats. Documenter les responsabilités de sauvegarde Sheets, D1 et documents. Tester une restauration complète avant la bascule et la conservation des archives après celle-ci.
+
+Le plan V2 inclut le gel/synchronisation de tous les appareils avant export et une procédure de retour. Après mise en production, les nouvelles écritures V3 sont conservées et réconciliées/rejouées vers V2 selon un protocole idempotent avant toute reprise V2; un simple rollback du frontend/Worker n’est pas une restauration des données. Tester ce chemin avec des ventes synthétiques, des paiements simulés et des écritures en attente. Aucun retour arrière ne supprime les écritures enregistrées après le dernier déploiement.
+
+Conserver Google Sheets, Apps Script, anciens Workers, ressources V2, documents et sauvegardes. Leur suppression est hors périmètre sans autorisation explicite séparée. Budget de fonctionnement et de restauration : 0 €.
+
+## Gate J — matrice exhaustive avant bascule
+
+Tenir à jour une matrice avec preuve et référence de commit/run pour chaque case. Une case n’est cochée qu’après résultat reproductible. Minimum obligatoire :
+
+- [ ] Inventaire de tous les fichiers, fonctions et déclencheurs Apps Script terminé et qualifié individuellement.
+- [ ] Équivalent V3 testé pour chaque comportement Apps Script, sans exception, ou écart justifié et validé explicitement.
+- [ ] Test relié à chaque comportement migré; aucune fonction ou route auxiliaire laissée sans qualification.
+- [ ] Parité fonctionnelle V2/V3 complète et comparaison finale avec le main courant.
+- [ ] Inventaire final des onglets/colonnes, dont Wix, puis migration intégrale des 28 onglets recensés à actualiser.
+- [ ] Rapprochement Sheets/D1 exhaustif : comptes, identifiants, dates, centimes, CA global/annuel/vendeur/événement/canal, quantités, paiements, frais, stock, commandes, documents, factures, relations et orphelins expliqués.
+- [ ] Historique métier intégral préservé; Sheets conservé comme archive.
+- [ ] VosFactures intégré, historique et numérotation continus, idempotence et reprises simulées sans facture réelle.
+- [ ] Aucun service V3 ne dépend du compte Cloudflare personnel; tous les Workers nécessaires versionnés et déployés depuis GitHub.
+- [ ] SumUp validé par simulations; aucun paiement réel de qualification.
+- [ ] Wix validé sans vrais achats; import historique/API/webhooks dédupliqués et statistiques non bloquantes.
+- [ ] Google Agenda et autres intégrations V2 qualifiés.
+- [ ] Qualification intensive multi-saisons réussie sans perte ni doublon.
+- [ ] Offline, file d’attente, reprise appareils, conflits et migrations validés.
+- [ ] Aucun enregistrement de donnée métier dans localStorage; alerte non bloquante à 1 Mo; estimation d’occupation quasi constante.
+- [ ] Erreurs/quota IndexedDB, données en attente, tentatives SumUp non résolues et double encaissement couverts.
+- [ ] Service worker, cache et mise à jour de PWA compatibles entre versions.
+- [ ] Validation physique iPhone/Safari/PWA, Android et desktop.
+- [ ] Benchmarks V2/V3 publiés et vente rapide non ralentie.
+- [ ] Sauvegarde/restauration de Sheets, D1 et documents testées.
+- [ ] Retour V2 testé avec des écritures post-bascule synthétiques préservées.
+- [ ] Administration des données opérationnelle : consultation, filtre, tri, pagination, détail, relations, export et modifications autorisées.
+- [ ] API d’administration sécurisée côté Worker, audit, concurrence, confirmation/motif et propagation appareils démontrés.
+- [ ] Modification courante catalogue, prix, paramètres, objectifs et référentiels sans code ni déploiement.
+- [ ] GitHub déploie Pages, LugdurumAPI, VosFactures et tout autre Worker séparément et de manière coordonnée quand nécessaire.
+- [ ] Migrations D1 versionnées, répertoriées, testées, vérifiées et publiables depuis GitHub.
+- [ ] Environnements préproduction/production isolés; aucun workflow préproduction ne peut modifier la production.
+- [ ] Tests obligatoires, branche de référence protégée, concurrence de déploiement contrôlée et première bascule sous autorisation explicite.
+- [ ] Versions/IDs réellement déployés, résultats post-publication, rollback de code et récupération de données tracés.
+- [ ] Budget de fonctionnement effectivement vérifié à 0 €.
+- [ ] Autorisation écrite explicite de Jérôme donnée après revue de tous les éléments.
+
+## Gate K — poursuite, bascule et limites d’autorisation
+
+Poursuivre les audits, développements, migrations techniques, corrections et qualifications autorisés; ne pas se limiter à ajouter des documents. Maintenir à jour journal technique, matrice Apps Script, matrice de parité V2/V3, gates, résultats de qualification, instructions de reprise, procédures de déploiement et de restauration. En cas de blocage sur un composant, le décrire précisément et continuer les chantiers indépendants qui ne dépendent pas de lui.
+
+La mise en production n’est autorisée qu’après validation de toutes les cases du Gate J, comparaison finale avec main, sauvegarde/synchronisation des appareils, rapport d’import et de rapprochement, retour arrière démontré et autorisation explicite de Jérôme. La PR #78 reste en brouillon et non fusionnée jusque-là.
+
+Cette autorisation de travail ne vaut pas autorisation de créer des factures réelles, d’effectuer des paiements, de modifier les données de production, de geler la V2, de migrer définitivement les appareils ou de supprimer des ressources historiques.
