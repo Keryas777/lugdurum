@@ -6,7 +6,8 @@ on:
       - work/lugdurum-v3-indexeddb-d1
     paths:
       - "db/migrations/**"
-      - "worker/**"
+      - "worker/wrangler.toml"
+      - "worker/source-schema.generated.mjs"
       - "ops/generate-v3-schema.cjs"
       - "package.json"
       - "package-lock.json"
@@ -119,6 +120,59 @@ jobs:
             exit 1
           fi
           wrangler d1 migrations list lugdurum-v3-dev --remote --config worker/wrangler.toml
+
+      - name: Capturer un point de restauration D1 avant migration
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: e2d01eb15dd9753c10ea381c46421cb6
+          D1_DATABASE_ID: 9d65d0be-1e1b-440a-8c37-fa927956800a
+        run: |
+          set +x
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const token = process.env.CLOUDFLARE_API_TOKEN;
+          const account = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const database = process.env.D1_DATABASE_ID;
+          if (!token || account !== "e2d01eb15dd9753c10ea381c46421cb6" || database !== "9d65d0be-1e1b-440a-8c37-fa927956800a") {
+            throw new Error("Jeton ou cible D1 de préproduction absent/invalide.");
+          }
+          const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/d1/database/${database}/time_travel/bookmark`, {
+            headers: { Authorization: `Bearer ${token}`, accept: "application/json" },
+            signal: AbortSignal.timeout(20000)
+          });
+          if (!response.ok) throw new Error(`Impossible de capturer le point de restauration D1 (HTTP ${response.status}).`);
+          const payload = await response.json();
+          const bookmark = payload?.result?.bookmark;
+          if (!payload?.success || !bookmark) throw new Error("Cloudflare n’a pas fourni de bookmark Time Travel.");
+          const record = {
+            component: "lugdurum-v3-dev-d1",
+            environment: "development",
+            account: "lugdurum",
+            database_id: database,
+            backup_method: "Cloudflare D1 Time Travel bookmark",
+            bookmark,
+            captured_at: new Date().toISOString(),
+            branch: process.env.GITHUB_REF_NAME,
+            sha: process.env.GITHUB_SHA,
+            workflow_run_id: process.env.GITHUB_RUN_ID,
+            retention: "Workers Free: 7 jours selon la rétention D1; restauration manuelle et destructive uniquement après autorisation"
+          };
+          fs.mkdirSync("deployment-record", { recursive: true });
+          fs.writeFileSync("deployment-record/lugdurum-d1-pre-migration-bookmark.json", JSON.stringify(record, null, 2) + "\\n");
+          console.log(JSON.stringify({ ...record, bookmark: "capturé" }));
+          NODE
+
+      - name: Appliquer uniquement les migrations D1 de développement
+        id: migrate
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: e2d01eb15dd9753c10ea381c46421cb6
+        run: |
+          set +x
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "Le secret CLOUDFLARE_API_TOKEN manque dans l’environnement GitHub lugdurum-v3-preprod."
+            exit 1
+          fi
           wrangler d1 migrations apply lugdurum-v3-dev --remote --config worker/wrangler.toml
           integrity_log="$RUNNER_TEMP/lugdurum-v3-d1-integrity.log"
           if ! wrangler d1 execute lugdurum-v3-dev --remote --command "PRAGMA integrity_check;" --config worker/wrangler.toml >"$integrity_log" 2>&1; then
@@ -182,6 +236,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: lugdurum-d1-preprod-${{ github.run_id }}
-          path: deployment-record/lugdurum-d1-preprod.json
+          path: deployment-record/lugdurum-d1-*.json
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 7
