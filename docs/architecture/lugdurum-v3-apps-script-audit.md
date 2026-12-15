@@ -10,13 +10,17 @@ La comparaison du baseline `9a628825235bbf1990766d796d71452ab2036b89` avec `main
 
 Ce relevé est une base de contrôle, pas l’audit de couverture demandé. La description comportementale, les appels directs, l’équivalent V3, la destination, les tests, les résultats et les écarts restent à remplir et à démontrer. Chaque ligne est explicitement en état « audit non réalisé »; aucune fonction n’est déclarée inutile ou migrée par défaut. Une validation par parseur AST et une revue des constructions dynamiques sont requises pour confirmer qu’aucun cas de fonction dans une interpolation de gabarit ou un motif dynamique ne manque.
 
-## Qualification individuelle — lot HTTP
+## Qualification individuelle — lots HTTP, Wix et SumUp
 
-Le fichier `apps-script/01_http_router.js` a été lu construction par construction : 33/33 lignes de ce fichier ont maintenant une description du comportement, des dépendances, une destination V3 candidate et un écart explicite dans le CSV. Ce lot inclut les 24 fonctions nommées et les 9 callbacks anonymes. Les destinations V3 restent candidates : aucune de ces 33 constructions n’est encore déclarée transposée, testée ou qualifiée en parité, et aucun test de parité individuel n’est associé.
+Le lot HTTP de `apps-script/01_http_router.js` a été examiné construction par construction : 33/33 lignes décrites (24 fonctions nommées et 9 callbacks). Les équivalents proposés restent candidats; les écarts du routeur sont détaillés ligne par ligne dans le CSV et aucun comportement du lot n’est déclaré qualifié en parité.
 
-Compteurs à cette étape : **817 inventoriées; 33 analysées à la source; 0 équivalent fonctionnel démontré; 0 test de parité individuel exécuté; 784 constructions restant à analyser.** Les principaux écarts ouverts du routeur sont le contrat historique `action`, le batch multi-opération et ses résultats partiels, les upserts génériques, l’enveloppe de réponse, le JSONP, et le diagnostic de classeur. Ils sont détaillés ligne par ligne dans le CSV.
+Le lot Wix `apps-script/15_wix_sales.js` a été examiné : la fonction `prepareWixSalesSheet_` crée ou prépare l’onglet, initialise les 33 en-têtes, refuse une clé métier absente et ajoute les colonnes manquantes. Ses deux callbacks nettoient les en-têtes et trouvent les colonnes absentes. D1 remplace la réparation dynamique de colonnes par une migration versionnée; les équivalences de mapping des 33 colonnes et les tests directs de parité restent ouverts.
 
-Le symbole global withDocumentLock_ apparaît dans deux fichiers différents (02_sheets_core.js et 09_utils.js) : le risque de collision selon l’ordre de chargement doit être caractérisé. Les fonctions terminées par un trait de soulignement sont des conventions de nommage, pas une preuve d’inaccessibilité dans Apps Script.
+Le lot SumUp `apps-script/10_sumup_verification.gs` a été examiné : vérification du paiement, callback d’enveloppe de timing, diagnostic manuel à deux lectures et callback de requête. La vérification principale a un équivalent existant substantiel dans `worker/sumup.mjs`; l’enveloppe temporelle V2 reste un écart documenté. Le diagnostic manuel a maintenant un équivalent Worker réservé aux administrateurs dans `worker/sumup-diagnostic.mjs`, sans création/modification/remboursement et sans sortie des secrets, des identifiants ou de la réponse brute. Les nouveaux tests utilisent un `fetch` synthétique; leur résultat CI n’est pas encore disponible. Aucun test n’appelle SumUp réel.
+
+Compteurs de l’audit à ce commit : **817 constructions inventoriées; 40 analysées individuellement à la source (33 HTTP, 3 Wix, 4 SumUp); 1 comportement diagnostic transposé avec tests synthétiques en attente; 0 construction déclarée individuellement qualifiée en parité; 777 constructions restant à analyser.** Le compteur « transposée » ne signifie pas testée ou qualifiée. Les suites V3 existantes ne valent pas preuve individuelle Apps Script sans assertions de correspondance dédiées.
+
+Le symbole global `withDocumentLock_` apparaît dans deux fichiers différents (`02_sheets_core.js` et `09_utils.js`) : le risque de collision selon l’ordre de chargement doit être caractérisé. Les fonctions terminées par un trait de soulignement sont des conventions de nommage, pas une preuve d’inaccessibilité dans Apps Script.
 
 ## Déclencheurs et services d’exécution
 
