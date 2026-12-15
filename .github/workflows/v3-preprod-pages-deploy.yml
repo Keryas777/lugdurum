@@ -5,7 +5,15 @@ on:
     branches:
       - work/lugdurum-v3-indexeddb-d1
     paths:
-      - .github/v3-preprod-deploy.trigger
+      - "docs/**"
+      - "!docs/architecture/**"
+      - "ops/build-v3-pages.cjs"
+      - "ops/check-v3-preprod-access.cjs"
+      - "tests/v3-pages-package.test.cjs"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/v3-preprod-deploy.trigger"
+      - ".github/workflows/v3-preprod-pages-deploy.yml"
 
 permissions:
   contents: read
