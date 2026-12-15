@@ -107,8 +107,8 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import fs from "node:fs";
-          const migrations = fs.readdirSync("db/migrations").filter(name => /^\\d+_.+\\.sql$/.test(name)).sort();
-          const expectedSchema = migrations.at(-1)?.match(/^(\\d+)_/)?.[1];
+          const migrations = fs.readdirSync("db/migrations").filter(name => /^\d+_.+\.sql$/.test(name)).sort();
+          const expectedSchema = migrations.at(-1)?.match(/^(\d+)_/)?.[1];
           if (!expectedSchema) throw new Error("Aucune migration D1 versionnée.");
           let lastError;
           for (let attempt = 0; attempt < 18; attempt += 1) {
@@ -164,8 +164,8 @@ jobs:
           const workerSource = fs.readFileSync("worker/index.mjs", "utf8");
           const expectedApi = workerSource.match(/const API_VERSION = "([^"]+)";/)?.[1];
           if (!expectedApi) throw new Error("API_VERSION introuvable.");
-          const migrations = fs.readdirSync("db/migrations").filter(name => /^\\d+_.+\\.sql$/.test(name)).sort();
-          const expectedSchema = migrations.at(-1)?.match(/^(\\d+)_/)?.[1];
+          const migrations = fs.readdirSync("db/migrations").filter(name => /^\d+_.+\.sql$/.test(name)).sort();
+          const expectedSchema = migrations.at(-1)?.match(/^(\d+)_/)?.[1];
           if (!expectedSchema) throw new Error("Aucune migration D1 versionnée.");
           let health;
           let lastError;
