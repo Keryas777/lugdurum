@@ -1,4 +1,4 @@
-import { paidTransactionSql } from "./dashboard-summary.mjs";
+import { centsSql } from "./dashboard-summary.mjs";
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -67,6 +67,14 @@ export async function readHourlySalesStats(url, env, authUser) {
     substrSafe("amount_number") + " AND CAST(amount_number AS REAL) >= 0)";
   const historical = "(instr(upper(COALESCE(source, '') || ' ' || COALESCE(payment_provider, '') || ' ' || " +
     "COALESCE(transaction_id, '') || ' ' || COALESCE(journee_id, '') || ' ' || COALESCE(day_source, '')), 'HIST') > 0)";
+  const transactionStatus = "upper(trim(COALESCE(t.statut, '')))";
+  const paymentStatus = "upper(trim(COALESCE(t.paiement_statut, '')))";
+  const splitCents = "(" + centsSql("t.montant_esp") + " + " + centsSql("t.montant_cb") + " + " + centsSql("t.montant_chq") + ")";
+  const collectedCents = centsSql("COALESCE(t.total_encaisse_ttc, t.total_catalogue_ttc)");
+  const hourlyEligible = transactionStatus + " IN ('VALIDEE', 'VALIDÉE') AND " +
+    paymentStatus + " IN ('PAYE', 'PAYÉ') AND NOT (" +
+    "upper(trim(COALESCE(t.mode_paiement, ''))) = 'MIXTE' AND " +
+    splitCents + " > 0 AND " + splitCents + " < " + collectedCents + ")";
 
   const sql =
     "WITH base AS (" +
@@ -77,7 +85,7 @@ export async function readHourlySalesStats(url, env, authUser) {
       "FROM transactions t " +
       "INNER JOIN journees_vente d ON d.journee_id = t.journee_id " +
       "LEFT JOIN missions_vente m ON m.mission_id = d.mission_id " +
-      "WHERE " + paidTransactionSql("t") +
+      "WHERE " + hourlyEligible +
     "), bounded AS (" +
       "SELECT * FROM base WHERE business_date >= ? AND business_date <= ? AND (? = '' OR upper(trim(type_evenement)) = ?)" +
     "), normalized AS (" +

@@ -27,6 +27,9 @@ function fixture() {
       ('TX-MIX-PARTIAL','2026-01-02T12:00:00Z','DAY-W','V2','10.00','10.00','validee','paye','MIXTE','5.00','0','0'),
       ('TX-BAD-AMOUNT','2026-01-02T13:00:00Z','DAY-W','V2','oops','oops','validee','paye','CB','0','0','0'),
       ('TX-UNPAID','2026-01-02T14:00:00Z','DAY-W','V2','8.00','8.00','en_attente','en_attente','ESP','8.00','0','0'),
+      ('TX-STATUS-ONLY','2026-01-02T14:30:00Z','DAY-W','V2','7.00','7.00','validee','','CB','0','7.00','0'),
+      ('TX-PAYMENT-ONLY','2026-01-02T14:45:00Z','DAY-W','V2','4.00','4.00','','paye','CB','0','4.00','0'),
+      ('TX-CLOSED-ALIAS','2026-01-02T14:50:00Z','DAY-W','V2','11.00','11.00','cloturee','paye','CB','0','11.00','0'),
       ('TX-WRONG-DAY','2026-01-03T10:00:00Z','DAY-W','V2','7.00','7.00','validee','paye','CB','0','7.00','0');
     INSERT INTO transactions (transaction_id,date_heure,journee_id,source,total_catalogue_ttc,total_encaisse_ttc,statut,paiement_statut,mode_paiement,montant_esp,montant_cb,montant_chq) VALUES
       ('TX-CATALOGUE-ONLY','2026-01-02T15:00:00Z','DAY-W','V2','6.00','','validee','paye','CB','0','0','0'),
