@@ -53,18 +53,20 @@ test('les portraits mis en cache par la PWA restent disponibles hors ligne', asy
   await expect(page.locator('[data-user-avatar] img')).toHaveAttribute('src', './assets/avatars/jerome.webp');
 
   await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
-  await page.evaluate(async () => {
-    const cache = await caches.open('lugdurum-avatars-v1');
-    const required = ['william.webp', 'anthony.webp', 'jerome.webp'];
-    const urls = await Promise.all(required.map(async (file) => {
-      const response = await cache.match(new URL(`./assets/avatars/${file}`, location.href).href);
-      return response ? file : '';
-    }));
-    window.__LUGDURUM_CACHED_AVATARS__ = urls.filter(Boolean);
-  });
-  await expect.poll(() => page.evaluate(() => window.__LUGDURUM_CACHED_AVATARS__)).toEqual([
-    'william.webp', 'anthony.webp', 'jerome.webp'
-  ]);
+  // L’activation du Worker peut recharger la page entre la prise de contrôle
+  // et la lecture du CacheStorage. Réessayer la lecture dans le nouveau contexte.
+  await expect(async () => {
+    const cachedAvatars = await page.evaluate(async () => {
+      const cache = await caches.open('lugdurum-avatars-v1');
+      const required = ['william.webp', 'anthony.webp', 'jerome.webp'];
+      const urls = await Promise.all(required.map(async (file) => {
+        const response = await cache.match(new URL(`./assets/avatars/${file}`, location.href).href);
+        return response ? file : '';
+      }));
+      return urls.filter(Boolean);
+    });
+    expect(cachedAvatars).toEqual(['william.webp', 'anthony.webp', 'jerome.webp']);
+  }).toPass({ timeout: 15_000 });
 
   await page.context().setOffline(true);
   await page.locator('.userPill').click();
