@@ -1083,8 +1083,11 @@ test('le détail collectif cumule les trois vendeurs par parfum et format sans t
 test('conserve le dernier agrégat hors ligne et signale les ventes en attente de synchronisation', async ({ page, context }) => {
   await page.goto('./index.html');
   await expect(page.locator('#collectiveGoalAmount')).toContainText('0');
-  // Startup reads are all intercepted by the fixture. The assertion below
-  // covers only requests attempted after this scenario switches offline.
+  // Le total collectif peut s’afficher avant la fin des lectures de démarrage
+  // sur mobile. Attendre l’état d’accueil chargé avant de remettre le compteur
+  // réseau à zéro pour ne compter que les tentatives postérieures à la coupure.
+  await expect(page.locator('#missionTitle')).toContainText('Communay');
+  await expect(page.locator('.lugdurumDataStateBadgeText')).toHaveText('Données en ligne');
   for (const currentPage of new Set([page, ...context.pages()])) {
     currentPage.__fixtureExternalRequests = [];
   }
