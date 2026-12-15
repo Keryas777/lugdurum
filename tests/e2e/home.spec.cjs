@@ -1076,6 +1076,11 @@ test('le détail collectif cumule les trois vendeurs par parfum et format sans t
 test('conserve le dernier agrégat hors ligne et signale les ventes en attente de synchronisation', async ({ page, context }) => {
   await page.goto('./index.html');
   await expect(page.locator('#collectiveGoalAmount')).toContainText('0');
+  // Startup reads are all intercepted by the fixture. The assertion below
+  // covers only requests attempted after this scenario switches offline.
+  for (const currentPage of new Set([page, ...context.pages()])) {
+    currentPage.__fixtureExternalRequests = [];
+  }
   await context.setOffline(true);
   await page.evaluate(() => {
     window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalUnavailable = true;
