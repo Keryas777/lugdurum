@@ -1,3 +1,13 @@
+## Point de reprise — 15 décembre 2026 — navigateur #746 — PR #78
+
+- HEAD contrôlé : `b8216d2ffc17a33d3acc0e5b9bad86212ee63a51`. La PR #78 reste ouverte, en brouillon et non fusionnée.
+- Correction du service worker : le préchargement complet des shells V3 est rétabli. La variante qui ne préchargeait que l’accueil rendait les écrans V3 non disponibles hors ligne et a été retirée. Les tests dashboard/évènements attendent la prise de contrôle du service worker au lieu de déclencher une navigation concurrente.
+- Contrôle navigateur #746 : toutes les étapes sont vertes, dont la PWA hors ligne, évènement→préparation du stock, quota localStorage sous WebKit, cinq répétitions du scénario hors ligne, cinq reprises de file, WebKit iPhone, Chromium mobile et Chromium desktop.
+- Pages préproduction : run #23 réussi sur le HEAD contrôlé. Vérification vente rapide #710, Apps Script #668 et smoke authentifié en lecture seule #408 réussis.
+- Fondation V3 : run #594 échoue uniquement à la vérification de santé distante. Le Worker répond `lugdurum-api-v3-dev.50` et D1 `0009`; la branche attend l’API `.52` et le schéma `0011`. Le garde-fou a refusé la publication; aucune migration ni écriture distante n’est déclarée.
+- La section 10, « Administration des données », a été reçue intégralement. Le module reste obligatoire avant production; ses exigences de consultation, export, édition métier autorisée, journalisation, révision concurrente et protection des ventes/finances/stocks/factures ne sont pas déclarées satisfaites.
+- Aucune mise en production, facture réelle, paiement réel, modification de données métier ou suppression de ressource V2 n’a eu lieu.
+
 ## Point de reprise — 15 décembre 2026 — PR #78 — travail en cours
 
 - PR #78 reste ouverte, en brouillon et non fusionnée; base main de la PR : `c2bf4ca112f2e981b850a7ef26ff30945f648a54`. Le SHA courant est consultable directement sur la PR. Le lot Administration des données décrit ci-dessous demeure soumis à qualification fonctionnelle.
