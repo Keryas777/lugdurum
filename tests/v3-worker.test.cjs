@@ -16,6 +16,7 @@ const sumupPaymentCancellationsSql = fs.readFileSync(path.join(root, 'db/migrati
 const importBatchSql = fs.readFileSync(path.join(root, 'db/migrations/0006_v3_import_batch_receipts.sql'), 'utf8');
 const importRollbackSql = fs.readFileSync(path.join(root, 'db/migrations/0007_v3_import_rollback_receipts.sql'), 'utf8');
 const wixOrdersSql = fs.readFileSync(path.join(root, 'db/migrations/0009_wix_orders_and_current_goal.sql'), 'utf8');
+const adminDataSql = fs.readFileSync(path.join(root, 'db/migrations/0010_admin_data_audit.sql'), 'utf8');
 
 function d1For(database) {
   const prepared = (sql, args = []) => ({
@@ -65,6 +66,7 @@ async function saleHarness({ enabled = true, businessWritesEnabled = false, clie
   const database = new DatabaseSync(':memory:');
   database.exec(schemaSql);
   database.exec(collectiveGoalsSql);
+  database.exec(adminDataSql);
   database.exec(authCredentialsSql);
   database.exec(sumupPaymentAttemptsSql);
   database.exec(sumupPaymentCancellationsSql);
@@ -238,7 +240,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.50');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.51');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 1);
 });
@@ -3082,4 +3084,118 @@ test('admin import rejects key collisions and altered batch replays without over
   assert.equal(replay.status, 409);
   assert.equal((await replay.json()).error, 'import_batch_replay_conflict');
   assert.equal(successHarness.database.prepare('SELECT count(*) AS n FROM catalogue').get().n, 1);
+});
+
+
+test('administration des données impose le rôle admin, pagine, journalise et contrôle les révisions', async () => {
+  const h = await saleHarness();
+  const vendorDenied = await handleRequest(new Request('https://dev.example/api/v3/admin/data/tables', {
+    headers: { authorization: 'Bearer ' + h.token }
+  }), h.env);
+  assert.equal(vendorDenied.status, 403);
+
+  h.database.prepare("UPDATE utilisateurs SET role='admin' WHERE user_id=?").run('TEST_USER_JEROME');
+  const adminToken = await signedToken('worker-test-secret', {
+    aud: 'lugdurum-v3', sub: 'TEST_USER_JEROME', role: 'admin',
+    exp: Math.floor(Date.now() / 1000) + 3600
+  });
+  const call = (path, method = 'GET', body) => handleRequest(new Request('https://dev.example' + path, {
+    method,
+    headers: { authorization: 'Bearer ' + adminToken, ...(body ? { 'content-type': 'application/json' } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  }), h.env);
+
+  const tablesResponse = await call('/api/v3/admin/data/tables');
+  assert.equal(tablesResponse.status, 200);
+  const tables = await tablesResponse.json();
+  assert.ok(tables.tables.some((table) => table.name === 'catalogue' && table.available));
+  assert.ok(tables.tables.some((table) => table.name === 'admin_data_audit' && table.available));
+
+  const pageResponse = await call('/api/v3/admin/data/records?table=catalogue&limit=5&q=TEST_SKU_OC_50');
+  assert.equal(pageResponse.status, 200);
+  const page = await pageResponse.json();
+  assert.ok(page.total >= 1);
+  assert.ok(page.rows.length <= 5);
+
+  const detailResponse = await call('/api/v3/admin/data/record?table=catalogue&id=TEST_SKU_OC_50');
+  assert.equal(detailResponse.status, 200);
+  const detail = await detailResponse.json();
+  assert.equal(detail.revision, 1);
+  const updateResponse = await call('/api/v3/admin/data/record', 'POST', {
+    table: 'catalogue', record_id: 'TEST_SKU_OC_50', base_revision: detail.revision,
+    changes: { note: 'Correction admin synthétique' }, reason: 'Correction de libellé', confirmed: true
+  });
+  assert.equal(updateResponse.status, 200);
+  const updated = await updateResponse.json();
+  assert.equal(updated.revision, 2);
+  assert.equal(updated.operation, 'update');
+
+  const staleResponse = await call('/api/v3/admin/data/record', 'POST', {
+    table: 'catalogue', record_id: 'TEST_SKU_OC_50', base_revision: 1,
+    changes: { note: 'Écrasement concurrent' }, reason: 'Tentative de conflit', confirmed: true
+  });
+  assert.equal(staleResponse.status, 409);
+  assert.equal((await staleResponse.json()).error, 'revision_conflict');
+
+  const protectedResponse = await call('/api/v3/admin/data/record', 'POST', {
+    table: 'transactions', record_id: 'TEST_TX_20261205_001', base_revision: 1,
+    changes: { total_encaisse_ttc: '1.00' }, reason: 'Interdit', confirmed: true
+  });
+  assert.equal(protectedResponse.status, 403);
+  assert.equal((await protectedResponse.json()).error, 'protected_table_requires_business_correction');
+
+  const auditResponse = await call('/api/v3/admin/data/audit?limit=10');
+  assert.equal(auditResponse.status, 200);
+  const audit = await auditResponse.json();
+  assert.equal(audit.total, 1);
+  assert.equal(audit.rows[0].table_name, 'catalogue');
+  assert.equal(audit.rows[0].user_id, 'TEST_USER_JEROME');
+  assert.equal(audit.rows[0].reason, 'Correction de libellé');
+  assert.equal(h.database.prepare("SELECT count(*) AS n FROM change_log WHERE entity_type='catalogue' AND change_type='admin_update'").get().n, 1);
+
+  const exportResponse = await call('/api/v3/admin/data/export?table=catalogue&q=TEST_SKU_OC_50&limit=10');
+  assert.equal(exportResponse.status, 200);
+  assert.match(exportResponse.headers.get('content-type'), /text\/csv/);
+  assert.match(await exportResponse.text(), /TEST_SKU_OC_50/);
+});
+
+test('la migration 0010 rend les objectifs éditables sous contrôle de révision et journalise les corrections', () => {
+  const database = new DatabaseSync(':memory:');
+  database.exec(schemaSql);
+  database.exec(collectiveGoalsSql);
+  database.exec(adminDataSql);
+  const columns = new Set(database.prepare("PRAGMA table_info('objectifs_collectifs')").all().map((row) => row.name));
+  assert.ok(columns.has('_revision'));
+  assert.equal(database.prepare("SELECT count(*) AS n FROM admin_data_audit").get().n, 0);
+  assert.equal(database.prepare("SELECT count(*) AS n FROM schema_versions WHERE version='0010'").get().n, 1);
+  database.close();
+});
+
+
+test('administrateur peut créer un référentiel client avec identifiant généré et audit atomique', async () => {
+  const h = await saleHarness();
+  h.database.prepare("UPDATE utilisateurs SET role='admin' WHERE user_id=?").run('TEST_USER_JEROME');
+  const adminToken = await signedToken('worker-test-secret', {
+    aud: 'lugdurum-v3', sub: 'TEST_USER_JEROME', role: 'admin',
+    exp: Math.floor(Date.now() / 1000) + 3600
+  });
+  const response = await handleRequest(new Request('https://dev.example/api/v3/admin/data/record', {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + adminToken, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      operation: 'create', table: 'clients',
+      changes: { nom_commercial: 'Client synthétique admin', statut: 'prospect' },
+      reason: 'Création de fixture', confirmed: true
+    })
+  }), h.env);
+  assert.equal(response.status, 200);
+  const created = await response.json();
+  assert.equal(created.operation, 'create');
+  assert.match(created.id, /^ADM_CLIENTS_/);
+  const row = h.database.prepare('SELECT nom_commercial, statut, _revision FROM clients WHERE client_id=?').get(created.id);
+  assert.equal(row.nom_commercial, 'Client synthétique admin');
+  assert.equal(row.statut, 'prospect');
+  assert.equal(row._revision, 1);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM admin_data_audit WHERE table_name=? AND operation=?').get('clients', 'create').n, 1);
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE entity_type=? AND record_id=? AND change_type=?').get('clients', created.id, 'admin_create').n, 1);
 });

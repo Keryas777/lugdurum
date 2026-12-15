@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#a88f68" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Lugdurum" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
+  <title>Lugdurum — Administration des données</title>
+  <script src="./lugdurum-v3-preprod-host.js?v=1"></script>
+  <link rel="stylesheet" href="./style.css?v=25" />
+  <link rel="stylesheet" href="./admin-data-v3.css?v=1" />
+  <script>
+    (() => {
+      if ((window.LugdurumV3PreprodHost === true || ['localhost', '127.0.0.1'].includes(String(location.hostname || '').toLowerCase())) &&
+          new URLSearchParams(location.search).get('backend') === 'v3') {
+        window.LugdurumV3Config = {
+          environment: 'development',
+          apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev',
+          modules: { admin_data: 'v3' }
+        };
+      }
+    })();
+  </script>
+  <script>
+    (() => {
+      if (!window.LugdurumV3Config || !('serviceWorker' in navigator)) return;
+      let registrationPromise = null;
+      window.registerLugdurumV3AdminServiceWorker = () => {
+        if (!registrationPromise) registrationPromise = navigator.serviceWorker.register('./sw.js?v=admin-data-v1', { updateViaCache: 'none' }).catch(() => null);
+        return registrationPromise;
+      };
+    })();
+  </script>
+  <script src="./lugdurum-storage-v3.js?v=2" defer></script>
+  <script src="./lugdurum-v3-auth.js?v=2" defer></script>
+  <script src="./admin-data-v3.js?v=1" defer></script>
+</head>
+<body class="page-v3-admin-data">
+  <div class="v3SaleShell">
+    <header class="v3SaleHeader">
+      <a class="v3SaleBack" href="./index.html" aria-label="Retour au parcours V3">←</a>
+      <div><p class="sectionKicker">Administration · préproduction</p><h1>Administration des données</h1></div>
+      <img src="./assets/icons/icon-180.png" alt="" width="44" height="44" />
+    </header>
+
+    <section id="v3AuthPanel" class="v3SalePanel v3AuthPanel" aria-labelledby="v3AuthTitle" hidden>
+      <div class="v3SaleSectionHeading"><p class="sectionKicker">Session temporaire</p><h2 id="v3AuthTitle">Connexion V3</h2></div>
+      <p class="v3AuthIntro">Ce module est réservé aux administrateurs et exige une connexion en ligne. La clé est effacée après la connexion; le jeton reste en mémoire.</p>
+      <form id="v3AuthForm" class="v3AuthForm">
+        <label class="v3SaleField"><span>Identifiant utilisateur</span><input id="v3AuthUserId" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required /></label>
+        <label class="v3SaleField"><span>Clé d’accès</span><input id="v3AuthAccessKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" pattern="(?:[A-Za-z0-9_]|-){43}" required /></label>
+        <button id="v3AuthSubmit" class="v3SaleButton primary" type="submit">Se connecter</button>
+      </form>
+      <button id="v3AuthOffline" class="v3SaleButton ghost" type="button" hidden>Reprendre le cache hors ligne</button>
+      <p id="v3AuthSession" class="v3AuthSession" hidden></p>
+      <button id="v3AuthLogout" class="v3SaleButton ghost" type="button" hidden>Se déconnecter</button>
+      <p id="v3AuthStatus" class="v3AuthStatus" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="adminDenied" class="v3SalePanel" hidden>
+      <p class="sectionKicker">Accès restreint</p>
+      <h2>Compte administrateur requis</h2>
+      <p>L’accès est vérifié par le Worker. Aucune table métier n’est chargée pour un compte vendeur.</p>
+      <button id="adminSwitchAccount" class="v3SaleButton ghost" type="button">Changer de compte</button>
+    </section>
+
+    <main id="adminApp" class="v3AdminApp" hidden>
+      <p class="v3SaleNotice"><strong>Préproduction isolée.</strong> Les factures, ventes, paiements et mouvements historiques sont consultables; les écritures passent par des procédures dédiées. Les changements de cette page sont réservés aux données explicitement autorisées et sont journalisés.</p>
+      <section class="v3SalePanel">
+        <div class="v3AdminHeading">
+          <div><p class="sectionKicker">Données D1</p><h2>Tables métier</h2></div>
+          <button id="adminRefreshTables" class="v3SaleButton ghost" type="button">Actualiser</button>
+        </div>
+        <p id="adminStatus" class="v3AdminStatus" role="status" aria-live="polite"></p>
+        <div class="v3AdminTablePicker">
+          <label class="v3SaleField"><span>Table</span><select id="adminTableSelect"></select></label>
+          <p id="adminTableMeta" class="v3AdminMeta"></p>
+        </div>
+        <div class="v3AdminFilters">
+          <label class="v3SaleField"><span>Recherche globale</span><input id="adminSearch" type="search" autocomplete="off" placeholder="Identifiant, nom, ville…" /></label>
+          <label class="v3SaleField"><span>Filtrer par colonne</span><select id="adminFilterColumn"><option value="">Toutes les colonnes</option></select></label>
+          <label class="v3SaleField"><span>Contient</span><input id="adminFilterValue" type="search" autocomplete="off" placeholder="Valeur recherchée" /></label>
+          <label class="v3SaleField"><span>Trier par</span><select id="adminSort"></select></label>
+          <label class="v3SaleField"><span>Ordre</span><select id="adminSortDirection"><option value="asc">Croissant</option><option value="desc">Décroissant</option></select></label>
+        </div>
+        <div class="v3AdminActions">
+          <button id="adminExport" class="v3SaleButton ghost" type="button">Exporter le résultat CSV</button>
+          <button id="adminCreate" class="v3SaleButton primary" type="button" hidden>Créer un enregistrement</button>
+        </div>
+        <div class="v3AdminTableWrap">
+          <table class="v3AdminTable">
+            <thead id="adminTableHead"></thead>
+            <tbody id="adminTableBody"></tbody>
+          </table>
+        </div>
+        <div class="v3AdminPagination">
+          <button id="adminPrev" class="v3SaleButton ghost" type="button">Précédent</button>
+          <span id="adminPageInfo">—</span>
+          <button id="adminNext" class="v3SaleButton ghost" type="button">Suivant</button>
+        </div>
+      </section>
+
+      <section id="adminRecordPanel" class="v3SalePanel" hidden>
+        <div class="v3AdminHeading">
+          <div><p class="sectionKicker">Détail et relations</p><h2 id="adminRecordTitle">Enregistrement</h2></div>
+          <button id="adminCloseRecord" class="v3SaleButton ghost" type="button">Fermer</button>
+        </div>
+        <p id="adminRecordMeta" class="v3AdminMeta"></p>
+        <div id="adminRelated" class="v3AdminRelations"></div>
+        <form id="adminRecordForm">
+          <div id="adminRecordFields" class="v3AdminRecordFields"></div>
+          <label class="v3SaleField v3AdminReason"><span>Motif obligatoire</span><textarea id="adminReason" maxlength="500" required placeholder="Explique brièvement la correction"></textarea></label>
+          <div class="v3AdminActions">
+            <button id="adminSaveRecord" class="v3SaleButton primary" type="submit">Enregistrer la correction</button>
+            <p id="adminRecordStatus" role="status" aria-live="polite"></p>
+          </div>
+        </form>
+      </section>
+
+      <section class="v3SalePanel">
+        <div class="v3AdminHeading">
+          <div><p class="sectionKicker">Traçabilité</p><h2>Historique des modifications</h2></div>
+          <button id="adminRefreshAudit" class="v3SaleButton ghost" type="button">Actualiser l’historique</button>
+        </div>
+        <div class="v3AdminActions"><button id="adminExportAudit" class="v3SaleButton ghost" type="button">Exporter l’historique CSV</button></div>
+        <div class="v3AdminTableWrap">
+          <table class="v3AdminTable">
+            <thead><tr><th>Date</th><th>Utilisateur</th><th>Table</th><th>Enregistrement</th><th>Opération</th><th>Motif</th></tr></thead>
+            <tbody id="adminAuditBody"></tbody>
+          </table>
+        </div>
+        <p id="adminAuditMeta" class="v3AdminMeta"></p>
+      </section>
+      <p class="v3AdminFootnote">Les corrections de ventes, paiements, stocks, clôtures, commandes et factures sont refusées dans l’éditeur générique. Elles devront utiliser une procédure métier traçable adaptée.</p>
+    </main>
+  </div>
+</body>
+</html>

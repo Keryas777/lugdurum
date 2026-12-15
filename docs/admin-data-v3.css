@@ -1,0 +1,32 @@
+.page-v3-admin-data { --v3-ink: #1f1b16; }
+.v3AdminApp { display: grid; gap: 14px; }
+.v3AdminHeading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.v3AdminHeading h2 { margin: 0; font-size: 1.18rem; }
+.v3AdminHeading .sectionKicker { margin: 0 0 4px; }
+.v3AdminStatus, .v3AdminMeta, .v3AdminFootnote { color: #625b50; font-size: .9rem; line-height: 1.45; }
+.v3AdminStatus[data-error="true"], #adminRecordStatus[data-error="true"] { color: #8b3c28; font-weight: 700; }
+.v3AdminTablePicker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.v3AdminFilters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 10px; align-items: end; }
+.v3AdminActions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 0; }
+.v3AdminTableWrap { overflow: auto; max-width: 100%; border: 1px solid #dfd2bd; border-radius: 14px; background: #fffaf1; -webkit-overflow-scrolling: touch; }
+.v3AdminTable { width: 100%; min-width: 620px; border-collapse: collapse; font-size: .9rem; }
+.v3AdminTable th, .v3AdminTable td { padding: 10px 12px; border-bottom: 1px solid #eee4d4; text-align: left; vertical-align: top; }
+.v3AdminTable th { position: sticky; top: 0; background: #f3eadb; color: #514334; font-size: .78rem; letter-spacing: .03em; }
+.v3AdminTable td { max-width: 320px; overflow-wrap: anywhere; }
+.v3AdminRowButton, .v3AdminRelationButton { border: 0; padding: 0; background: transparent; color: #805226; text-decoration: underline; font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
+.v3AdminPagination { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 12px; }
+.v3AdminRecordFields { display: grid; grid-template-columns: 1fr; gap: 10px; }
+.v3AdminFieldReadOnly { padding: 10px 12px; border: 1px solid #e6ddcf; border-radius: 12px; background: #faf6ef; }
+.v3AdminFieldReadOnly dt { color: #625b50; font-size: .78rem; font-weight: 700; }
+.v3AdminFieldReadOnly dd { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.v3AdminReason { margin-top: 14px; }
+.v3AdminReason textarea, .v3AdminInput { width: 100%; box-sizing: border-box; border: 1px solid #cfc1ab; border-radius: 12px; padding: 11px 12px; background: #fffdf9; color: #1f1b16; font: inherit; }
+.v3AdminReason textarea { min-height: 82px; resize: vertical; }
+.v3AdminRelations { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 14px; }
+.v3AdminRelationButton { padding: 6px 9px; border: 1px solid #dfd2bd; border-radius: 999px; background: #fffaf1; font-size: .82rem; }
+.v3AdminEmpty { padding: 18px !important; color: #625b50; text-align: center !important; }
+.v3AdminFootnote { margin: 0 4px 8px; }
+@media (min-width: 760px) {
+  .v3AdminRecordFields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .v3AdminTablePicker { grid-template-columns: minmax(260px, .7fr) 1fr; align-items: center; }
+}

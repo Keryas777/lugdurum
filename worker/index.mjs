@@ -1,4 +1,5 @@
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
+import { handleAdminDataRequest } from "./admin-data.mjs";
 import { buildHomeDataResponse_ } from "./home-data.mjs";
 import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
@@ -10,7 +11,7 @@ import { processWixWebhookInbox, receiveWixOrderWebhook } from "./wix-webhook.mj
 import { readWixSyncDiagnostics } from "./wix-diagnostics.mjs";
 import { importWixCsvBatch, readWixCsvImportStatus } from "./wix-import.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.50";
+const API_VERSION = "lugdurum-api-v3-dev.51";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -4503,6 +4504,8 @@ export async function handleRequest(request, env = {}) {
     response = await readProductStats(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/product-stats/details") {
     response = await readProductStatsDetails(url, env, databaseUser.user);
+  } else if (url.pathname.startsWith("/api/v3/admin/data/")) {
+    response = await handleAdminDataRequest(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/admin/wix/sync") {
     response = await syncWixOrdersPage(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/admin/wix/webhook-process") {

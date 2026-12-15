@@ -83,9 +83,17 @@ test("le paquet Pages V3 est reproductible, autonome et sans données internes s
     const html = fs.readFileSync(path.join(output, page), "utf8");
     assert.doesNotMatch(html, /(?:\.\/)?sw\.js\?/);
   }
-  for (const name of ["index.html", "clients-v3.html", "cloture-v3.html", "dashboard-v3.html", "ventes-site-v3.html", "wix-csv-import-v3.html", "vente-rapide-v3.html"]) {
+  for (const name of ["index.html", "admin-data-v3.html", "clients-v3.html", "cloture-v3.html", "dashboard-v3.html", "ventes-site-v3.html", "wix-csv-import-v3.html", "vente-rapide-v3.html"]) {
     assert.ok(fs.existsSync(path.join(output, name)), `${name} absent du paquet`);
   }
+  const adminPage = fs.readFileSync(path.join(output, "admin-data-v3.html"), "utf8");
+  const adminScript = fs.readFileSync(path.join(output, "admin-data-v3.js"), "utf8");
+  assert.match(adminPage, /Administration des données/);
+  assert.match(adminPage, /admin-data-v3\.js/);
+  assert.match(adminScript, /api\/v3\/admin\/data\/tables/);
+  assert.doesNotMatch(adminScript, /localStorage\.(?:get|set|remove)Item/);
+  assert.match(adminScript, /session\.user\?\.role !== "admin"/);
+  assert.match(adminScript, /navigator\.onLine/);
   const wixPage = fs.readFileSync(path.join(output, "ventes-site-v3.html"), "utf8");
   assert.doesNotMatch(wixPage, /type=["']file["']/i, "l’import technique CSV ne doit pas revenir dans l’interface V3");
   assert.match(wixPage, /href=["']\.\/wix-csv-import-v3\.html\?backend=v3["']/);
@@ -147,10 +155,10 @@ test("le CI épingle explicitement le schéma D1 appliqué sans le déduire du d
     .filter((name) => /^\d{4}_.+\.sql$/.test(name)).sort();
   const latestMigration = migrations.at(-1)?.match(/^(\d{4})_/)?.[1];
   const expectedRemote = workflow.match(/const expectedSchemaVersion = '(\d{4})';/)?.[1];
-  assert.equal(expectedRemote, "0009");
-  assert.equal(latestMigration, "0009");
+  assert.equal(expectedRemote, "0010");
+  assert.equal(latestMigration, "0010");
   assert.equal(expectedRemote, latestMigration,
-    "le workflow doit épingler le schéma 0009 appliqué à D1 dev");
+    "le workflow doit épingler le schéma 0010 appliqué à D1 dev");
   assert.doesNotMatch(workflow, /migrationFiles\.at\(-1\)/,
     "le schéma distant ne doit pas être déduit du dernier fichier SQL du checkout");
 });

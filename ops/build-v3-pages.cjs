@@ -9,6 +9,7 @@ const source = path.join(root, "docs");
 const output = path.join(root, "dist", "v3-preprod");
 
 const pages = [
+  "admin-data-v3.html",
   "clients-v3.html",
   "cloture-v3.html",
   "cuvees-v3.html",
@@ -31,6 +32,7 @@ const files = [
   "stats-produits-v3.css",
   "vente-rapide-v3.css",
   "cloture-v3.css",
+  "admin-data-v3.css",
   "clients-v3.css",
   "dashboard.css",
   "dashboard-v3.css",
@@ -48,6 +50,7 @@ const files = [
   "lugdurum-v3-auth.js",
   "lugdurum-v3-preprod-host.js",
   "lugdurum-wix-csv-core.js",
+  "admin-data-v3.js",
   "clients-v3.js",
   "cloture-v3.js",
   "dashboard-v3.js",

@@ -217,3 +217,11 @@ Poursuivre les audits, développements, migrations techniques, corrections et qu
 La mise en production n’est autorisée qu’après validation de toutes les cases du Gate J, comparaison finale avec main, sauvegarde/synchronisation des appareils, rapport d’import et de rapprochement, retour arrière démontré et autorisation explicite de Jérôme. La PR #78 reste en brouillon et non fusionnée jusque-là.
 
 Cette autorisation de travail ne vaut pas autorisation de créer des factures réelles, d’effectuer des paiements, de modifier les données de production, de geler la V2, de migrer définitivement les appareils ou de supprimer des ressources historiques.
+
+## Mise en œuvre — 15 décembre 2026
+
+Le premier lot du module obligatoire « Administration des données » est maintenant préparé dans la branche V3 : routes Worker dédiées et réservées au rôle administrateur, consultation paginée des tables, recherche globale et par colonne, tri, détail, export CSV filtré, historique de modifications, révisions optimistes et édition/ajout limité aux tables et champs explicitement autorisés. Les ventes, paiements, stocks, clôtures, commandes et factures restent protégés contre l’éditeur générique et nécessitent des procédures métier dédiées. Toute écriture administrative exige une connexion en ligne, une confirmation explicite, un motif et crée une entrée d’audit ainsi qu’une entrée de changement pour la synchronisation.
+
+Ce lot ne valide pas encore le critère de réussite de la section 10 : les tests CI, l’expérience iPhone, la propagation réelle vers des appareils synchronisés, la restauration d’une correction et la validation fonctionnelle par Jérôme restent à démontrer. La migration 0010 ajoute le journal d’audit D1 et la révision optimiste des objectifs.
+
+Les workflows séparés Pages, Worker API et migrations D1 sont en place en préproduction. Les déploiements API et D1 demeurent bloqués tant que le secret GitHub ne porte pas les permissions Cloudflare Workers Scripts: Edit et D1: Edit limitées au compte Lugdurum. La branche ne doit pas tenter de contourner cette restriction; Pages reste son composant déployable séparément. La première bascule en production exige toujours une autorisation explicite.

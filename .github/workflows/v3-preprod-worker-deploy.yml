@@ -78,6 +78,7 @@ jobs:
           npm run generate:v3:schema
           git diff --exit-code -- db/migrations/0001_v3_schema.sql worker/source-schema.generated.mjs
           node --check worker/index.mjs
+          node --check worker/admin-data.mjs
           node --check worker/wix-diagnostics.mjs
           node --check worker/wix-import.mjs
           node --test tests/*.test.cjs
