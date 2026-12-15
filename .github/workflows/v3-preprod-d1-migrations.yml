@@ -9,6 +9,8 @@ on:
       - "ops/generate-v3-schema.cjs"
       - "package.json"
       - "package-lock.json"
+      - "tests/v3-*.test.cjs"
+      - "tests/v3-pages-package.test.cjs"
       - ".github/workflows/v3-preprod-d1-migrations.yml"
 
 permissions:
