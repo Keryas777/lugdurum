@@ -302,7 +302,10 @@ async function readAudit(url, env) {
 
 function csvCell(value) {
   const text = value === null || value === undefined ? "" : typeof value === "string" ? value : JSON.stringify(value);
-  return '"' + text.replaceAll('"', '""') + '"';
+  const safeText = typeof value === "string" && /^[\\u0000-\\u0020]*[=+\\-@]/.test(text)
+    ? "'" + text
+    : text;
+  return '"' + safeText.replaceAll('"', '""') + '"';
 }
 async function exportCsv(url, env) {
   const meta = tableMeta(url.searchParams.get("table"));
