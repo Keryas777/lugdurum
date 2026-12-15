@@ -4,7 +4,7 @@ Dernière mise à jour : 15 décembre 2026, PR #78.
 
 ## État opérationnel courant
 
-- HEAD : `2ceab857e6e1ca8c4f33ac7e7e5ea2913b84c164`; `main` : `53af26698073c2655606f8e4724a8a53a39221d3`. Le rattrapage de #104 est intégré; la comparaison indique 0 commit en retard. PR #78 reste ouverte, brouillon et non fusionnée.
+- Code qualifié sur `2ceab857e6e1ca8c4f33ac7e7e5ea2913b84c164`; HEAD documentaire courant à consulter sur la PR #78. `main` : `53af26698073c2655606f8e4724a8a53a39221d3`. Le rattrapage de #104 est intégré; la comparaison indique 0 commit en retard. PR #78 reste ouverte, brouillon et non fusionnée.
 - Navigateur #773 : 390/390 scénarios réussis sur WebKit iPhone, Chromium Android et desktop. Cinq répétitions hors ligne et cinq reprises de file sur WebKit sont vertes. Le faux positif #769 a été corrigé dans l’attente du test E2E, pas dans le code métier.
 - Pages préproduction run #30 : succès sur `2ceab857e6e1ca8c4f33ac7e7e5ea2913b84c164`; déploiement `https://831e1496.lugdurum-v3-preprod.pages.dev`, alias protégé `https://v3-preprod.lugdurum-v3-preprod.pages.dev`; 77 chemins Access contrôlés. Aucune production.
 - Fondation #628 : 544/544 tests locaux et vérifications syntaxe/build/schema réussis; health-check distant refuse le candidat car l’API publiée est `.50` et la D1 `0009`, au lieu de `.52` et `0011`. Aucune migration distante ni écriture métier par ce contrôle.
