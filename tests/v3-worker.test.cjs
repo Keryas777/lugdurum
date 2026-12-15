@@ -3125,7 +3125,7 @@ test('administration des données impose le rôle admin, pagine, journalise et c
     table: 'catalogue', record_id: 'TEST_SKU_OC_50', base_revision: detail.revision,
     changes: { note: 'Correction admin synthétique' }, reason: 'Correction de libellé', confirmed: true
   });
-  assert.equal(updateResponse.status, 200);
+  assert.equal(updateResponse.status, 200, JSON.stringify({ response: await updateResponse.clone().json(), batchError: h.env.DB.lastBatchError }));
   const updated = await updateResponse.json();
   assert.equal(updated.revision, 2);
   assert.equal(updated.operation, 'update');
