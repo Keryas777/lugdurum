@@ -3124,7 +3124,7 @@ test('administration des données impose le rôle admin, pagine, journalise et c
   assert.equal(detail.revision, 1);
   const updateResponse = await call('/api/v3/admin/data/record', 'POST', {
     table: 'catalogue', record_id: 'TEST_SKU_OC_50', base_revision: detail.revision,
-    changes: { note: 'Correction admin synthétique' }, reason: 'Correction de libellé', confirmed: true
+    changes: { note: '=1+1' }, reason: 'Correction de libellé', confirmed: true
   });
   assert.equal(updateResponse.status, 200, JSON.stringify({ response: await updateResponse.clone().json(), batchError: h.env.DB.lastBatchError, batchSql: h.env.DB.lastBatchSql }));
   const updated = await updateResponse.json();
@@ -3157,7 +3157,9 @@ test('administration des données impose le rôle admin, pagine, journalise et c
   const exportResponse = await call('/api/v3/admin/data/export?table=catalogue&q=TEST_SKU_OC_50&limit=10');
   assert.equal(exportResponse.status, 200);
   assert.match(exportResponse.headers.get('content-type'), /text\/csv/);
-  assert.match(await exportResponse.text(), /TEST_SKU_OC_50/);
+  const csv = await exportResponse.text();
+  assert.match(csv, /TEST_SKU_OC_50/);
+  assert.ok(csv.includes("\"'=1+1\""), "CSV must neutralize a cell that starts with a spreadsheet formula");
 });
 
 test('la migration 0010 rend les objectifs éditables sous contrôle de révision et journalise les corrections', () => {
