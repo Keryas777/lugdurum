@@ -166,14 +166,11 @@
     missions_vente: { mission_id: ["journees_vente"], inscription_id: ["inscriptions_evenements"] },
     journees_vente: { mission_id: ["missions_vente"], stock_mission_id: ["missions_stock"], cloture_id: ["clotures_journees"] },
     missions_stock: { mission_id: ["journees_vente"] },
-    mouvements_stock: { mission_id: ["missions_vente"], transaction_id: ["transactions"], from_journee_id: ["journees_vente"], to_journee_id: ["journees_vente"] },
+    mouvements_stock: { transaction_id: ["transactions"], from_journee_id: ["journees_vente"], to_journee_id: ["journees_vente"] },
     transactions: { transaction_id: ["ventes_lignes", "mouvements_stock"] },
-    ventes_lignes: { ligne_id: ["mouvements_stock"], mission_id: ["missions_vente"] },
-    frais: { frais_id: ["clotures_journees"], mission_id: ["missions_vente"] },
-    clotures_journees: { salon_id: ["missions_vente"], cloture_id: ["journees_vente"], mission_id: ["missions_vente"] },
+    frais: { mission_id: ["missions_vente"] },
     clients: { client_id: ["commandes_pro", "documents"] },
     commandes_pro: { commande_id: ["commandes_pro_lignes", "documents"] },
-    documents: { document_id: ["commandes_pro"] },
     recettes: { recette_id: ["recettes_ingredients", "cuvees"] },
     ingredients: { ingredient_id: ["recettes_ingredients", "cuvees_ingredients_reels"] },
     cuvees: { cuvee_id: ["cuvees_ingredients_reels", "cuvees_matieres_consommees"] },
@@ -182,10 +179,7 @@
     wix_orders: { wix_order_id: ["wix_order_lines"] },
     wix_order_lines: { wix_order_id: ["wix_orders"] },
     offres_vente: { offre_id: ["ventes_lignes"] },
-    recettes_ingredients: { recette_ingredient_id: ["recettes"] },
-    cuvees_ingredients_reels: { cuvee_ingredient_id: ["cuvees"] },
-    cuvees_matieres_consommees: { conso_id: ["cuvees"] },
-    mouvements_matieres: { mouvement_matiere_id: ["matieres_lots"] }
+    matieres_lots: { lot_id: ["mouvements_matieres", "cuvees_matieres_consommees"] }
   };
   function renderRelations(record) {
     const target = $("adminRelated");
