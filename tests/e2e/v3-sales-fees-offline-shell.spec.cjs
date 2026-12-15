@@ -34,15 +34,19 @@ for (const scenario of pages) {
     }, { cacheName: scenario.cache, assets: scenario.assets });
     expect(shellReady).toBe(true);
 
-    await page.evaluate(async () => {
-      const storage = window.LugdurumStorageV3.create();
-      await storage.putMeta('v3:offline-profile:v1', {
-        user_id: 'U_JEROME',
-        nom: 'Jay',
-        role: 'admin',
-        saved_at: new Date().toISOString()
+    // La prise de contrôle du service worker peut provoquer un reload concurrent.
+    // Réessayer l’écriture dans le nouveau contexte avant de couper le réseau.
+    await expect(async () => {
+      await page.evaluate(async () => {
+        const storage = window.LugdurumStorageV3.create();
+        await storage.putMeta('v3:offline-profile:v1', {
+          user_id: 'U_JEROME',
+          nom: 'Jay',
+          role: 'admin',
+          saved_at: new Date().toISOString()
+        });
       });
-    });
+    }).toPass({ timeout: 15_000 });
     await page.context().setOffline(true);
     await page.reload();
     await expect(page.locator('#v3AuthPanel')).toBeVisible();
