@@ -14,7 +14,49 @@ test("l’accueil de préproduction est neutre et ne charge que des ressources l
 });
 
 test("l’administration distingue l’évènement de la mission de stock dans la navigation des relations", async ({ page }) => {
-  await page.addInitScript(() => { window.__adminQueries = []; });
+  await page.addInitScript(() => {
+    const apiOrigin = "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev";
+    const originalFetch = window.fetch.bind(window);
+    window.__adminQueries = [];
+    window.fetch = async (input, init = {}) => {
+      const requestUrl = typeof input === "string" || input instanceof URL ? String(input) : input.url;
+      const url = new URL(requestUrl, location.href);
+      if (url.origin !== apiOrigin || !url.pathname.startsWith("/api/v3/admin/data/")) return originalFetch(input, init);
+      const table = url.searchParams.get("table") || "";
+      window.__adminQueries.push({ path: url.pathname, table, q: url.searchParams.get("q") || "" });
+      const json = (body, status = 200) => new Response(JSON.stringify(body), {
+        status, headers: { "content-type": "application/json" }
+      });
+      if (url.pathname.endsWith("/tables")) return json({ ok: true, tables: [
+        { name: "journees_vente", count: 1, key_field: "journee_id", editable_fields: 0, available: true },
+        { name: "missions_vente", count: 1, key_field: "mission_id", editable_fields: 0, available: true },
+        { name: "missions_stock", count: 1, key_field: "mission_id", editable_fields: 0, available: true },
+        { name: "admin_data_audit", count: 0, key_field: "change_id", editable_fields: 0, available: true }
+      ] });
+      if (url.pathname.endsWith("/audit")) return json({ ok: true, rows: [], total: 0, limit: 50, offset: 0 });
+      if (url.pathname.endsWith("/record")) {
+        const records = {
+          journees_vente: { journee_id: "DAY_SYNTH", mission_id: "EVT_SYNTH", stock_mission_id: "STOCK_SYNTH", date: "2026-12-01" },
+          missions_vente: { mission_id: "EVT_SYNTH", inscription_id: "INS_SYNTH", nom: "Évènement synthétique" },
+          missions_stock: { mission_id: "STOCK_SYNTH", nom: "Stock synthétique" }
+        };
+        return json({ ok: true, table, id: url.searchParams.get("id"), record: records[table] || {},
+          editable_fields: [], revision: null });
+      }
+      if (url.pathname.endsWith("/records")) {
+        const rows = table === "journees_vente"
+          ? [{ journee_id: "DAY_SYNTH", mission_id: "EVT_SYNTH", stock_mission_id: "STOCK_SYNTH", date: "2026-12-01" }]
+          : table === "missions_vente"
+            ? [{ mission_id: "EVT_SYNTH", nom: "Évènement synthétique" }]
+            : table === "missions_stock"
+              ? [{ mission_id: "STOCK_SYNTH", nom: "Stock synthétique" }]
+              : [];
+        return json({ ok: true, table, columns: rows.length ? Object.keys(rows[0]) : [], rows,
+          total: rows.length, limit: 50, offset: 0, editable_fields: [] });
+      }
+      return json({ ok: false, error: "route_not_found" }, 404);
+    };
+  });
   await page.route("**/lugdurum-v3-preprod-host.js*", (route) => route.fulfill({
     contentType: "application/javascript", body: "window.LugdurumV3PreprodHost = true;"
   }));
@@ -22,61 +64,13 @@ test("l’administration distingue l’évènement de la mission de stock dans l
     contentType: "application/javascript",
     body: "window.LugdurumV3Auth = { isAuthenticated: () => true, getAccessToken: () => 'synthetic.jwt.token', getSession: () => ({ user: { user_id: 'ADMIN_SYNTH', nom: 'Admin synthétique', role: 'admin' }, offline: false }), logout: async () => {} };"
   }));
-  await page.route("**/lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/admin/data/**", async (route) => {
-    const request = route.request();
-    const origin = request.headers().origin || "http://127.0.0.1:4174";
-    if (request.method() === "OPTIONS") {
-      return route.fulfill({ status: 204, headers: {
-        "access-control-allow-origin": origin,
-        "access-control-allow-methods": "GET, POST, OPTIONS",
-        "access-control-allow-headers": "authorization,content-type",
-        "access-control-max-age": "600"
-      } });
-    }
-    const url = new URL(request.url());
-    const table = url.searchParams.get("table") || "";
-    await route.fulfill({
-      status: 200, contentType: "application/json",
-      body: JSON.stringify((() => {
-        if (url.pathname.endsWith("/tables")) return { ok: true, tables: [
-          { name: "journees_vente", count: 1, key_field: "journee_id", editable_fields: 0, available: true },
-          { name: "missions_vente", count: 1, key_field: "mission_id", editable_fields: 0, available: true },
-          { name: "missions_stock", count: 1, key_field: "mission_id", editable_fields: 0, available: true },
-          { name: "admin_data_audit", count: 0, key_field: "change_id", editable_fields: 0, available: true }
-        ] };
-        if (url.pathname.endsWith("/audit")) return { ok: true, rows: [], total: 0, limit: 50, offset: 0 };
-        if (url.pathname.endsWith("/record")) {
-          const records = {
-            journees_vente: { journee_id: "DAY_SYNTH", mission_id: "EVT_SYNTH", stock_mission_id: "STOCK_SYNTH", date: "2026-12-01" },
-            missions_vente: { mission_id: "EVT_SYNTH", inscription_id: "INS_SYNTH", nom: "Évènement synthétique" },
-            missions_stock: { mission_id: "STOCK_SYNTH", nom: "Stock synthétique" }
-          };
-          return { ok: true, table, id: url.searchParams.get("id"), record: records[table] || {},
-            editable_fields: [], revision: null };
-        }
-        if (url.pathname.endsWith("/records")) {
-          const rows = table === "journees_vente"
-            ? [{ journee_id: "DAY_SYNTH", mission_id: "EVT_SYNTH", stock_mission_id: "STOCK_SYNTH", date: "2026-12-01" }]
-            : table === "missions_vente"
-              ? [{ mission_id: "EVT_SYNTH", nom: "Évènement synthétique" }]
-              : table === "missions_stock"
-                ? [{ mission_id: "STOCK_SYNTH", nom: "Stock synthétique" }]
-                : [];
-          return { ok: true, table, columns: rows.length ? Object.keys(rows[0]) : [], rows, total: rows.length, limit: 50, offset: 0, editable_fields: [] };
-        }
-        return { ok: false, error: "route_not_found" };
-      })())
-    });
-  });
-  const calls = [];
-  page.on("request", (request) => {
-    if (request.url().includes("/api/v3/admin/data/records?")) calls.push(new URL(request.url()));
-  });
   await page.goto("/admin-data-v3.html?backend=v3");
   await expect(page.getByRole("heading", { name: "Administration des données" })).toBeVisible();
   await page.locator("#adminTableSelect").selectOption("journees_vente");
   await expect(page.locator("#adminTableBody")).toContainText("DAY_SYNTH");
   await page.getByRole("button", { name: "Ouvrir" }).first().click();
+  await expect(page.locator("#adminRecordTitle")).toHaveText("journees_vente · DAY_SYNTH");
+  await expect(page.locator("#adminRecordPanel")).toBeVisible();
 
   const eventLink = page.getByRole("button", { name: "mission_id → missions_vente · EVT_SYNTH" });
   const stockLink = page.getByRole("button", { name: "stock_mission_id → missions_stock · STOCK_SYNTH" });
@@ -84,12 +78,18 @@ test("l’administration distingue l’évènement de la mission de stock dans l
   await expect(stockLink).toBeVisible();
   await expect(page.getByRole("button", { name: "journee_id → journees_vente · DAY_SYNTH" })).toHaveCount(0);
   await eventLink.click();
-  await expect.poll(() => calls.some((url) => url.searchParams.get("table") === "missions_vente" && url.searchParams.get("q") === "EVT_SYNTH")).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__adminQueries.some((call) =>
+    call.path.endsWith("/records") && call.table === "missions_vente" && call.q === "EVT_SYNTH"))).toBe(true);
 
+  await page.locator("#adminCloseRecord").click();
   await page.locator("#adminTableSelect").selectOption("journees_vente");
   await page.getByRole("button", { name: "Ouvrir" }).first().click();
-  await stockLink.click();
-  await expect.poll(() => calls.some((url) => url.searchParams.get("table") === "missions_stock" && url.searchParams.get("q") === "STOCK_SYNTH")).toBe(true);
+  const dayStockLink = page.getByRole("button", { name: "stock_mission_id → missions_stock · STOCK_SYNTH" });
+  await expect(dayStockLink).toBeVisible();
+  await dayStockLink.click();
+  await expect.poll(() => page.evaluate(() => window.__adminQueries.some((call) =>
+    call.path.endsWith("/records") && call.table === "missions_stock" && call.q === "STOCK_SYNTH"))).toBe(true);
+  await expect(page.locator("#adminTableBody")).toContainText("STOCK_SYNTH");
   await page.getByRole("button", { name: "Ouvrir" }).first().click();
   await expect(page.getByRole("button", { name: "mission_id → journees_vente · STOCK_SYNTH" })).toBeVisible();
   await expect(page.getByRole("button", { name: "mission_id → missions_vente · STOCK_SYNTH" })).toHaveCount(0);
