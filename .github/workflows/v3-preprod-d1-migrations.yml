@@ -6,6 +6,7 @@ on:
       - work/lugdurum-v3-indexeddb-d1
     paths:
       - "db/migrations/**"
+      - "worker/**"
       - "ops/generate-v3-schema.cjs"
       - "package.json"
       - "package-lock.json"
