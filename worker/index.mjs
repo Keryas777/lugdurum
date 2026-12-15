@@ -1246,7 +1246,7 @@ async function readCollectiveGoal(url, env) {
     if (!loaded.ok) return json({ ok: false, error: loaded.error }, loaded.status);
     const { goal } = loaded;
     const today = currentParisDate();
-    const total = `COALESCE(NULLIF(t.total_encaisse_ttc, ''), NULLIF(t.total_catalogue_ttc, ''), '0')`;
+    const total = `COALESCE(NULLIF(t.total_encaisse_ttc, ''), NULLIF(t.total_encaisse, ''), NULLIF(t.total_catalogue_ttc, ''), NULLIF(t.total_catalogue, ''), '0')`;
     const [rows, eligibleDays] = await Promise.all([
       env.DB.prepare(`${collectiveGoalScopeCteSql()}
         SELECT COALESCE(t.user_id, '') AS user_id,
