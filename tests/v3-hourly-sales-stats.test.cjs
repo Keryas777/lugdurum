@@ -55,7 +55,8 @@ test('les stats horaires agrègent dans D1 et appliquent heure de Paris, DST, fi
   assert.equal(response.status, 200);
   assert.equal(body.source, 'd1_aggregate');
   assert.equal(body.bins.length, 24);
-  assert.deepEqual(body.bins[11], { hour: 11, cents: 1750, count: 2 });
+  assert.deepEqual(body.bins[10], { hour: 10, cents: 500, count: 1 });
+  assert.deepEqual(body.bins[11], { hour: 11, cents: 1250, count: 1 });
   assert.deepEqual(body.bins[12], { hour: 12, cents: 2000, count: 1 });
   assert.equal(body.summary.count, 3);
   assert.equal(body.summary.cents, 3750);
