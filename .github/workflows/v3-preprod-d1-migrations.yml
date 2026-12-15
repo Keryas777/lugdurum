@@ -1,0 +1,158 @@
+name: Migrer la D1 de développement Lugdurum V3
+
+on:
+  push:
+    branches:
+      - work/lugdurum-v3-indexeddb-d1
+    paths:
+      - "db/migrations/**"
+      - "ops/generate-v3-schema.cjs"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/v3-preprod-d1-migrations.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lugdurum-v3-dev-d1-migrations
+  cancel-in-progress: false
+
+jobs:
+  migrate-development:
+    if: github.ref == 'refs/heads/work/lugdurum-v3-indexeddb-d1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: lugdurum-v3-preprod
+      url: https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/health
+    env:
+      CI: "true"
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Vérifier la cible D1 de développement
+        env:
+          CLOUDFLARE_ACCOUNT_ID: e2d01eb15dd9753c10ea381c46421cb6
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const config = fs.readFileSync("worker/wrangler.toml", "utf8");
+          const field = (name) => config.match(new RegExp("^\\s*" + name + "\\s*=\\s*[\"']([^\"']+)[\"']", "m"))?.[1];
+          if (field("name") !== "lugdurum-api-v3-dev" ||
+              field("database_name") !== "lugdurum-v3-dev" ||
+              field("database_id") !== "9d65d0be-1e1b-440a-8c37-fa927956800a" ||
+              field("ENVIRONMENT") !== "development" ||
+              /production/i.test(config) ||
+              process.env.CLOUDFLARE_ACCOUNT_ID !== "e2d01eb15dd9753c10ea381c46421cb6") {
+            throw new Error("Cible autre que la D1 de développement Lugdurum refusée.");
+          }
+          console.log("Configuration D1 de développement épinglée et validée.");
+          NODE
+
+      - name: Installer et qualifier les migrations localement
+        run: |
+          npm ci
+          npm run generate:v3:schema
+          git diff --exit-code -- db/migrations/0001_v3_schema.sql worker/source-schema.generated.mjs
+          npm run build:v3:preprod
+          npm run test:v3:pages
+          node --test tests/*.test.cjs
+          npm install --global wrangler@4.172.1
+          version="$(wrangler --version 2>&1)"
+          printf '%s\n' "$version"
+          printf '%s\n' "$version" | grep -Fq '4.172.1'
+          wrangler d1 migrations apply lugdurum-v3-dev \
+            --local \
+            --persist-to "$RUNNER_TEMP/lugdurum-v3-d1-test" \
+            --config worker/wrangler.toml
+
+      - name: Lister, sauvegarder et appliquer les migrations sur D1 développement
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: e2d01eb15dd9753c10ea381c46421cb6
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/lugdurum-d1-migrations.ndjson
+        run: |
+          set +x
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "Le secret CLOUDFLARE_D1_API_TOKEN manque dans l’environnement GitHub lugdurum-v3-preprod."
+            exit 1
+          fi
+          wrangler d1 migrations list lugdurum-v3-dev --remote --config worker/wrangler.toml
+          backup="$RUNNER_TEMP/lugdurum-v3-dev-before-migration.sql"
+          if ! wrangler d1 export lugdurum-v3-dev --remote --output "$backup" --config worker/wrangler.toml >"$RUNNER_TEMP/d1-export.log" 2>&1; then
+            echo "La sauvegarde D1 de pré-migration a échoué; aucune migration ne sera appliquée."
+            exit 1
+          fi
+          if [ ! -s "$backup" ]; then
+            echo "La sauvegarde D1 est vide; aucune migration ne sera appliquée."
+            exit 1
+          fi
+          wrangler d1 migrations apply lugdurum-v3-dev --remote --config worker/wrangler.toml
+          mkdir -p deployment-record
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const files = fs.readdirSync("db/migrations").filter(name => /^\\d+_.+\\.sql$/.test(name)).sort();
+          const schema = files.at(-1)?.match(/^(\\d+)_/)?.[1];
+          if (!schema) throw new Error("Aucune migration D1 versionnée.");
+          const record = {
+            component: "lugdurum-v3-dev-d1",
+            environment: "development",
+            branch: process.env.GITHUB_REF_NAME,
+            sha: process.env.GITHUB_SHA,
+            workflow_run_id: process.env.GITHUB_RUN_ID,
+            deployed_at: new Date().toISOString(),
+            d1_schema_version: schema,
+            migration_files: files,
+            pre_migration_backup: "export SQL produit avant application; artefact du run",
+            tests: "synthetic local migrations and repository suite passed"
+          };
+          fs.writeFileSync("deployment-record/lugdurum-d1-preprod.json", JSON.stringify(record, null, 2) + "\n");
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `schema_version=${schema}\n`);
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## D1 — préproduction\n\n- SHA : \`${record.sha}\`\n- Schéma cible : \`${schema}\`\n- Migrations versionnées : ${files.length}\n- Export de sauvegarde : produit avant application\n- Horodatage UTC : \`${record.deployed_at}\`\n`);
+          console.log(JSON.stringify(record));
+          NODE
+
+      - name: Vérifier l’intégrité D1 après migration
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: e2d01eb15dd9753c10ea381c46421cb6
+          EXPECTED_SCHEMA_VERSION: ${{ steps.migrate.outputs.schema_version }}
+          V3_API_HEALTH_URL: https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/health
+        run: |
+          node --input-type=module <<'NODE'
+          let lastError;
+          for (let attempt = 0; attempt < 15; attempt += 1) {
+            try {
+              const response = await fetch(process.env.V3_API_HEALTH_URL, { signal: AbortSignal.timeout(10000), headers: { accept: "application/json" } });
+              const body = await response.json();
+              if (response.ok && body.environment === "development" && body.database === "ready" &&
+                  body.schema_version === process.env.EXPECTED_SCHEMA_VERSION) {
+                console.log(JSON.stringify({ status: response.status, environment: body.environment, schema_version: body.schema_version, database: body.database }));
+                process.exit(0);
+              }
+              lastError = new Error(`D1 post-migration non conforme : HTTP ${response.status}, env=${body.environment}, schema=${body.schema_version}, attendu=${process.env.EXPECTED_SCHEMA_VERSION}, db=${body.database}`);
+            } catch (error) { lastError = error; }
+            await new Promise(resolve => setTimeout(resolve, 2000));
+          }
+          throw lastError || new Error("Health D1 indisponible après migration.");
+          NODE
+
+      - name: Archiver la trace et la sauvegarde pré-migration
+        uses: actions/upload-artifact@v4
+        with:
+          name: lugdurum-d1-preprod-${{ github.run_id }}
+          path: |
+            deployment-record/lugdurum-d1-preprod.json
+            ${{ runner.temp }}/lugdurum-v3-dev-before-migration.sql
+          if-no-files-found: error
+          retention-days: 30
