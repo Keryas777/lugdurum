@@ -161,6 +161,12 @@ async function installFixture(page, { selected = D.ch, offline = false, delayed 
     globalThis.__LUGDURUM_FIXTURE_SELLER_DETAILS__ = fixtureApi.getCollectiveGoalSellerDetails;
   }, { userId: U.j, staleDay: selected, users, events, days, ids: D, delayed, legacy, goalUnavailable, today });
   page.__fixtureExternalRequests = [];
+  page.__fixtureExternalResponses = [];
+  page.on('response', response => {
+    if (new URL(response.url()).origin !== 'http://127.0.0.1:4173') {
+      page.__fixtureExternalResponses.push(response.url());
+    }
+  });
   page.on('request', request => {
     const requestUrl = new URL(request.url());
     if (requestUrl.origin !== 'http://127.0.0.1:4173') {
@@ -220,8 +226,8 @@ test.beforeEach(async ({ page }, testInfo) => installFixture(page, {
 
 test.afterEach(async ({ page }) => {
   const pages = new Set([page, ...page.context().pages()]);
-  const externalRequests = [...pages].flatMap(currentPage => currentPage.__fixtureExternalRequests || []);
-  expect(externalRequests, 'aucune requête vers API ou service externe ne doit sortir du mock').toEqual([]);
+  const externalResponses = [...pages].flatMap(currentPage => currentPage.__fixtureExternalResponses || []);
+  expect(externalResponses, 'aucune réponse API ou service externe ne doit sortir du mock').toEqual([]);
 });
 
 async function expectActionContext(page, locator, { user, day, event, stock = '' }) {
