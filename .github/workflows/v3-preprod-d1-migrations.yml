@@ -91,11 +91,11 @@ jobs:
             const name = parts.at(-1);
             if (status !== "A") throw new Error(`Migration D1 immuable : seule l’ajout est automatique, reçu ${status} ${name}`);
             const sql = fs.readFileSync(name, "utf8");
-            if (/\\b(?:DROP\\s+(?:TABLE|COLUMN|INDEX)|TRUNCATE(?:\\s+TABLE)?|DELETE\\s+FROM|UPDATE)\\b/i.test(sql)) {
+            if (/\b(?:DROP\s+(?:TABLE|COLUMN|INDEX)|TRUNCATE(?:\s+TABLE)?|DELETE\s+FROM|UPDATE)\b/i.test(sql)) {
               throw new Error(`Migration potentiellement destructive ou corrective refusée par le pipeline automatique : ${name}`);
             }
           }
-          const all = fs.readdirSync("db/migrations").filter(name => /^\\d{4}_.+\\.sql$/.test(name)).sort();
+          const all = fs.readdirSync("db/migrations").filter(name => /^\d{4}_.+\.sql$/.test(name)).sort();
           const versions = all.map(name => Number(name.slice(0, 4)));
           if (new Set(versions).size !== versions.length || versions.some((version, index) => version !== index + 1)) {
             throw new Error("Les versions de migration D1 doivent être uniques et contiguës à partir de 0001.");
@@ -119,8 +119,8 @@ jobs:
           wrangler d1 execute lugdurum-v3-dev --remote --command "PRAGMA integrity_check;" --config worker/wrangler.toml
           node --input-type=module <<'NODE'
           import fs from "node:fs";
-          const files = fs.readdirSync("db/migrations").filter(name => /^\\d{4}_.+\\.sql$/.test(name)).sort();
-          const schema = files.at(-1)?.match(/^(\\d{4})_/)?.[1];
+          const files = fs.readdirSync("db/migrations").filter(name => /^\d{4}_.+\.sql$/.test(name)).sort();
+          const schema = files.at(-1)?.match(/^(\d{4})_/)?.[1];
           if (!schema) throw new Error("Aucune migration D1 versionnée.");
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `schema_version=${schema}\n`);
           console.log(JSON.stringify({ component: "lugdurum-v3-dev-d1", environment: "development", schema_version: schema, migration_files: files.length, sha: process.env.GITHUB_SHA, workflow_run_id: process.env.GITHUB_RUN_ID }));
@@ -147,7 +147,7 @@ jobs:
                   workflow_run_id: process.env.GITHUB_RUN_ID,
                   deployed_at: new Date().toISOString(),
                   d1_schema_version: body.schema_version,
-                  migration_files: fs.readdirSync("db/migrations").filter(name => /^\\d{4}_.+\\.sql$/.test(name)).length,
+                  migration_files: fs.readdirSync("db/migrations").filter(name => /^\d{4}_.+\.sql$/.test(name)).length,
                   tests: "synthetic local migrations and repository suite passed",
                   post_deploy: { status: 200, environment: body.environment, database: body.database }
                 };
