@@ -5,8 +5,8 @@ test.use({ serviceWorkers: 'allow' });
 test('shell évènement V3 et reprise du profil IndexedDB après fermeture hors ligne', async ({ page }) => {
   await page.goto('inscriptions-evenements.html?backend=v3');
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
-  // Use a second navigation to activate the installed worker; an immediate reload can detach Chromium's page.
-  await page.goto('inscriptions-evenements.html?backend=v3');
+  // clients.claim() controls the initial page; wait for it instead of navigating
+  // again while activation may already be reloading the document.
   await expect(page.locator('#v3AuthPanel')).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
 

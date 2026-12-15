@@ -1,9 +1,8 @@
 /*
-  Lugdurum Service Worker V28_V3_LAZY_SHELL_CACHE
+  Lugdurum Service Worker V29_V3_OFFLINE_SHELLS
 
-  - Le shell d’accueil et les portraits sont préchargés à l’installation.
-  - Les autres shells V3 sont mis en cache au premier passage réseau, puis servis
-    depuis leur cache dédié hors connexion.
+  - Tous les shells V3 et les portraits sont préchargés à l’installation.
+  - Les pages et leurs dépendances restent disponibles après un premier chargement, même hors connexion.
   - Les caches V3 précédents sont conservés jusqu’à l’activation réussie
     du nouveau service worker.
   - Les portraits gardent leur cache séparé.
@@ -344,7 +343,7 @@ self.addEventListener("install", (event) => {
   self.skipWaiting();
 
   event.waitUntil(
-    Promise.all([cacheV3HomeShell(), cacheAvatars()])
+    Promise.all([cacheV3ClosureShell(), cacheV3ClientsShell(), cacheV3ProOrdersShell(), cacheV3ProductionShell(), cacheV3StockPreparationShell(), cacheV3EventsShell(), cacheV3SalesShell(), cacheV3FeesShell(), cacheV3DashboardShell(), cacheV3HomeShell(), cacheAvatars()])
   );
 });
 
