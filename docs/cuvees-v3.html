@@ -33,7 +33,7 @@
       let registrationPromise = null;
       window.registerLugdurumV3ProductionServiceWorker = () => {
         if (!registrationPromise) {
-          registrationPromise = navigator.serviceWorker.register('./sw.js?v=v23-v3-material-lot-archive', {
+          registrationPromise = navigator.serviceWorker.register('./sw.js?v=v24-v3-preprod-gates-production', {
             updateViaCache: 'none'
           }).catch(() => null);
         }
@@ -45,7 +45,7 @@
   <script src="./lugdurum-v3-auth.js?v=2" defer></script>
   <script src="./lugdurum-api.js?v=31" defer></script>
   <script src="./lugdurum-sync-v3.js?v=3" defer></script>
-  <script src="./production-v3.js?v=2" defer></script>
+  <script src="./production-v3.js?v=3" defer></script>
 </head>
 <body class="page-v3-production">
   <div class="v3SaleShell" data-v3-production-page="cuvees">
