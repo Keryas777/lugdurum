@@ -162,10 +162,10 @@ test("le CI épingle explicitement le schéma D1 appliqué sans le déduire du d
     .filter((name) => /^\d{4}_.+\.sql$/.test(name)).sort();
   const latestMigration = migrations.at(-1)?.match(/^(\d{4})_/)?.[1];
   const expectedRemote = workflow.match(/const expectedSchemaVersion = '(\d{4})';/)?.[1];
-  assert.equal(expectedRemote, "0010");
-  assert.equal(latestMigration, "0010");
+  assert.equal(expectedRemote, "0011");
+  assert.equal(latestMigration, "0011");
   assert.equal(expectedRemote, latestMigration,
-    "le workflow doit épingler le schéma 0010 appliqué à D1 dev");
+    "le workflow doit épingler explicitement la migration D1 cible");
   assert.doesNotMatch(workflow, /migrationFiles\.at\(-1\)/,
     "le schéma distant ne doit pas être déduit du dernier fichier SQL du checkout");
 });
