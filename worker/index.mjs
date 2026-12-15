@@ -1139,7 +1139,21 @@ function parseGoalJsonArray(value, limit, maxLength = 128) {
 }
 
 function collectiveGoalTransactionFilterSql(alias = "t") {
-  const normalized = (column) => `replace(replace(replace(replace(replace(lower(trim(coalesce(${alias}."${column}", ''))), 'é', 'e'), 'è', 'e'), 'ê', 'e'), ' ', '_'), '-', '_')`;
+  const normalized = (column) => {
+    let expression = "lower(trim(coalesce(" + alias + ".\"" + column + "\", '')))";
+    const accents = [["á", "a"], ["à", "a"], ["â", "a"], ["ä", "a"], ["ã", "a"], ["å", "a"],
+      ["æ", "ae"], ["ç", "c"], ["é", "e"], ["è", "e"], ["ê", "e"], ["ë", "e"],
+      ["í", "i"], ["ì", "i"], ["î", "i"], ["ï", "i"], ["ó", "o"], ["ò", "o"],
+      ["ô", "o"], ["ö", "o"], ["õ", "o"], ["ú", "u"], ["ù", "u"], ["û", "u"],
+      ["ü", "u"], ["ý", "y"], ["ÿ", "y"], ["œ", "oe"]];
+    for (const [accent, plain] of accents) {
+      expression = "replace(" + expression + ", '" + accent + "', '" + plain + "')";
+    }
+    for (const codePoint of [768, 769, 770, 771, 776, 807]) {
+      expression = "replace(" + expression + ", char(" + codePoint + "), '')";
+    }
+    return "replace(replace(" + expression + ", ' ', '_'), '-', '_')";
+  };
   const status = normalized("statut");
   const payment = normalized("paiement_statut");
   const excluded = ["annule", "refuse", "rembourse", "sumup_lance", "partiellement_paye", "en_attente", "attente", "lance"];
