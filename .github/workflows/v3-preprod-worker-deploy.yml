@@ -140,7 +140,7 @@ jobs:
           fi
           deploy_log="$RUNNER_TEMP/lugdurum-worker-deploy.log"
           if ! wrangler deploy --config worker/wrangler.toml >"$deploy_log" 2>&1; then
-            code="$(grep -oE '\\[code: *[0-9]+\\]' "$deploy_log" | head -n1 | grep -oE '[0-9]+' || true)"
+            code="$(grep -oE '\[code: *[0-9]+\]' "$deploy_log" | head -n1 | grep -oE '[0-9]+' || true)"
             if [ -n "$code" ]; then
               echo "Wrangler a refusé le déploiement LugdurumAPI (code Cloudflare $code). Vérifier le jeton de l’environnement préproduction et la permission Workers Scripts: Edit. Sortie brute masquée."
             else
