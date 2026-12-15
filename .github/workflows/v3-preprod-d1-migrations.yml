@@ -144,21 +144,21 @@ jobs:
           const results = Array.isArray(payload?.result) ? payload.result[0]?.results : payload?.result?.results;
           if (!payload?.success || !Array.isArray(results)) throw new Error("Le Worker n’a pas pu lire la version D1 distante.");
           const applied = new Set(results.map(row => String(row.version).padStart(4, "0")));
-          const files = fs.readdirSync("db/migrations").filter(name => /^\\d{4}_.+\\.sql$/.test(name)).sort();
+          const files = fs.readdirSync("db/migrations").filter(name => /^\d{4}_.+\.sql$/.test(name)).sort();
           const pending = files.filter(name => !applied.has(name.slice(0, 4)));
           for (const name of pending) {
-            const sql = fs.readFileSync(`db/migrations/${name}`, "utf8").replace(/^\\s*--.*$/gm, "");
+            const sql = fs.readFileSync(`db/migrations/${name}`, "utf8").replace(/^\s*--.*$/gm, "");
             const statements = sql.split(";").map(statement => statement.trim()).filter(Boolean);
             if (!statements.length || statements.some(statement =>
-              /\\b(?:DROP|TRUNCATE|DELETE|UPDATE|REPLACE)\\b/i.test(statement) ||
-              (/\\bALTER\\s+TABLE\\b/i.test(statement) && !/\\bALTER\\s+TABLE\\b[\\s\\S]*?\\bADD\\s+COLUMN\\b/i.test(statement)) ||
-              !/^(?:CREATE\\s+(?:TABLE|INDEX|UNIQUE\\s+INDEX)\\b|ALTER\\s+TABLE\\b|INSERT\\s+OR\\s+IGNORE\\s+INTO\\s+schema_versions\\b)/i.test(statement))) {
+              /\b(?:DROP|TRUNCATE|DELETE|UPDATE|REPLACE)\b/i.test(statement) ||
+              (/\bALTER\s+TABLE\b/i.test(statement) && !/\bALTER\s+TABLE\b[\s\S]*?\bADD\s+COLUMN\b/i.test(statement)) ||
+              !/^(?:CREATE\s+(?:TABLE|INDEX|UNIQUE\s+INDEX)\b|ALTER\s+TABLE\b|INSERT\s+OR\s+IGNORE\s+INTO\s+schema_versions\b)/i.test(statement))) {
               throw new Error(`Migration en attente non additive ou non qualifiée, application automatique bloquée : ${name}`);
             }
           }
           const pendingVersions = pending.map(name => name.slice(0, 4));
           fs.appendFileSync(process.env.GITHUB_OUTPUT,
-            `pending=${pending.length ? "true" : "false"}\\npending_versions=${pendingVersions.join(",")}\\n`);
+            `pending=${pending.length ? "true" : "false"}\npending_versions=${pendingVersions.join(",")}\n`);
           console.log(JSON.stringify({ database: "lugdurum-v3-dev", applied_count: applied.size, pending_versions: pendingVersions }));
           NODE
 
@@ -197,7 +197,7 @@ jobs:
             retention: "Workers Free: 7 jours selon la rétention D1; restauration manuelle et destructive uniquement après autorisation"
           };
           fs.mkdirSync("deployment-record", { recursive: true });
-          fs.writeFileSync("deployment-record/lugdurum-d1-pre-migration-bookmark.json", JSON.stringify(record, null, 2) + "\\n");
+          fs.writeFileSync("deployment-record/lugdurum-d1-pre-migration-bookmark.json", JSON.stringify(record, null, 2) + "\n");
           console.log(JSON.stringify({ ...record, bookmark: "capturé" }));
           NODE
 
