@@ -92,7 +92,7 @@ test("le paquet Pages V3 est reproductible, autonome et sans données internes s
   assert.match(adminPage, /admin-data-v3\.js/);
   assert.match(adminScript, /api\/v3\/admin\/data\/tables/);
   assert.doesNotMatch(adminScript, /localStorage\.(?:get|set|remove)Item/);
-  assert.match(adminScript, /session\.user\?\.role !== "admin"/);
+  assert.match(adminScript, /current\.user\?\.role !== "admin"/);
   assert.match(adminScript, /navigator\.onLine/);
   const wixPage = fs.readFileSync(path.join(output, "ventes-site-v3.html"), "utf8");
   assert.doesNotMatch(wixPage, /type=["']file["']/i, "l’import technique CSV ne doit pas revenir dans l’interface V3");
