@@ -782,6 +782,7 @@ test('les trois paliers Noël restent compacts, proportionnels et recalculés au
     { amount: 22000, percent: '110 %', index: 'Objectif 3/3', target: '20 000', previous: [15000, 17500], complete: true },
     { amount: 17499.99, percent: '99 %', index: 'Objectif 2/3', target: '17 500', remaining: '0,01', previous: [15000], complete: false },
     { amount: 14999.99, percent: '99 %', index: 'Objectif 1/3', target: '15 000', remaining: '0,01', previous: [], complete: false },
+    { amount: 22000, percent: '110 %', index: 'Objectif 3/3', target: '20 000', previous: [15000, 17500], complete: true },
   ];
   let expectedCalls = await page.evaluate(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalCalls);
   for (const milestone of milestones) {
