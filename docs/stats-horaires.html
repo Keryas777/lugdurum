@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#a88f68" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Lugdurum" />
+  <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
+  <title>Lugdurum — Stats horaires</title>
+  <link rel="stylesheet" href="./style.css?v=25" />
+  <link rel="stylesheet" href="./stats-evenements.css?v=1" />
+  <link rel="stylesheet" href="./stats-horaires.css?v=1" />
+  <script src="./lugdurum-api.js?v=20261213" defer></script>
+  <script src="./home-cache-optimizer.js?v=4" defer></script>
+  <script src="./sales-cache-cleanup.js?v=8" defer></script>
+  <script src="./lugdurum-payment.js?v=1" defer></script>
+  <script src="./stats-horaires.js?v=1" defer></script>
+  <script src="./pwa.js?v=7" defer></script>
+</head>
+<body class="page-stats-events page-stats-hours">
+  <div class="appShell statsEventsShell">
+    <header class="topbar statsEventsTopbar">
+      <a class="backBtn" href="./dashboard.html" aria-label="Retour au Dashboard">←</a>
+      <div class="brandBlock"><div class="brandHeader">
+        <img class="brandLogo" src="./assets/icons/icon-180.png" alt="" />
+        <div><p class="brandName">LUGDURUM</p><h1>Stats horaires</h1></div>
+      </div></div>
+    </header>
+    <main class="statsEventsLayout">
+      <section class="statsEventsPanel hoursFilters">
+        <p class="sectionEyebrow">Période</p>
+        <div class="hoursPresets">
+          <button type="button" id="hoursAll">Tout</button>
+          <button type="button" id="hoursYear">Cette année</button>
+          <button type="button" id="hoursNoel">Noël 2026</button>
+        </div>
+        <div class="hoursDates">
+          <label>Du <input type="date" id="hoursFrom" /></label>
+          <label>Au <input type="date" id="hoursTo" /></label>
+        </div>
+        <label>Type d’événement
+          <select id="hoursType"><option value="">Tous les types</option></select>
+        </label>
+        <button type="button" id="hoursRefresh">Actualiser les données</button>
+      </section>
+      <p class="statsEventsStatus" id="hoursStatus" role="status" aria-live="polite">Chargement des ventes…</p>
+      <section class="hoursPanel" id="hoursPanel" hidden>
+        <p class="hoursPeriod" id="hoursPeriod"></p>
+        <h2 id="hoursHeading">Chiffre d’affaires par heure</h2>
+        <strong class="hoursTotal" id="hoursTotal"></strong>
+        <div class="hoursPresets" aria-label="Indicateur">
+          <button type="button" id="hoursRevenue" aria-pressed="true">CA</button>
+          <button type="button" id="hoursTickets" aria-pressed="false">Transactions</button>
+        </div>
+        <div id="hoursChart"></div>
+        <p class="hoursHint">Touchez une barre pour afficher son détail. Heure française.</p>
+        <div class="hoursSummary">
+          <article><span>Meilleure tranche</span><strong id="hoursBest"></strong></article>
+          <article><span>Panier moyen</span><strong id="hoursAverage"></strong></article>
+        </div>
+        <div class="hoursDetail" id="hoursDetail" aria-live="polite" hidden></div>
+        <p class="hoursHint" id="hoursExcluded"></p>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
