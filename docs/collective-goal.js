@@ -507,11 +507,19 @@
       }
     });
     window.addEventListener("lugdurum:sync-status", event => {
+      const detail = event.detail || {};
       if (!V3_COLLECTIVE_GOAL_PREVIEW) {
-        if (!navigator.onLine) renderOfflineCollectiveGoal();
+        if (!navigator.onLine) {
+          renderOfflineCollectiveGoal();
+          return;
+        }
+        // Re-read after successful sales syncs so the V2 goal and seller ranking
+        // reflect the transaction that was just accepted by the server.
+        if (detail.status === "synced" && (Number(detail.synced_count) > 0 || detail.last_synced_action)) {
+          refreshCollectiveGoal({ force: true });
+        }
         return;
       }
-      const detail = event.detail || {};
       const pendingCount = detail.pending_count == null ? NaN : Number(detail.pending_count);
       pendingWritesCountFromSyncEvent = Number.isFinite(pendingCount)
         ? Math.max(0, Math.trunc(pendingCount))
