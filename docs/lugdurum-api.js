@@ -246,6 +246,11 @@
   };
 
   let isFlushing = false;
+  // Le diagnostic complet doit permettre d'inspecter la file avant son rejeu.
+  // Le mode vendeur « stockage uniquement » conserve la synchronisation normale.
+  const diagnosticQueuePage = /(?:^|\/)diagnostic-sync\.html$/.test(window.location.pathname) &&
+    new URLSearchParams(window.location.search).get("storage_only") !== "1";
+  let diagnosticQueuePaused = diagnosticQueuePage;
   let flushTimer = null;
   let consecutiveSyncFailures = 0;
   let retryNotBefore = 0;
@@ -1251,6 +1256,25 @@
     };
   };
 
+  // Suppression explicite d'une seule entrée, sans POST ni modification des caches.
+  const discardDiagnosticPendingWrite = (id, expectedSnapshot) => {
+    if (!diagnosticQueuePage || !diagnosticQueuePaused || isFlushing) {
+      throw new Error("La synchronisation doit être suspendue avant toute suppression.");
+    }
+    const writes = getPendingWrites();
+    const matches = writes.filter(item => item && item.id === id);
+    if (!id || matches.length !== 1 || JSON.stringify(matches[0]) !== expectedSnapshot) {
+      throw new Error("La file a changé : actualise le diagnostic avant de supprimer.");
+    }
+    removePendingWritesByIds([id], {
+      status: "paused",
+      last_message: "Une écriture a été retirée manuellement de la file locale.",
+      last_error: ""
+    });
+    setDataState("local", { message: "Diagnostic : écriture locale retirée." });
+    return { ok: true, pending_count: getPendingWritesCount() };
+  };
+
   const clearLegacyPendingTransactions = () => {
     writeJson(STORAGE_KEYS.legacyPendingTransactions, []);
 
@@ -1353,6 +1377,9 @@
 
   const flushPendingWrites = async () => {
     if (LOCAL_V3_PREVIEW) return { ok: false, blocked: "legacy_v2_queue_disabled_in_v3_preview", pending_count: 0 };
+    if (diagnosticQueuePaused) {
+      return { ok: false, paused: true, pending_count: getPendingWritesCount() };
+    }
     if (isFlushing) {
       return {
         ok: true,
@@ -1590,11 +1617,16 @@
         pending_count: remaining,
         next_retry_at: nextRetryAt
       });
+      if (remaining === 0 && syncedCount > 0) {
+        // Une clôture hors ligne désormais confirmée devient éligible.
+        // La maintenance utilise des lectures sans flush préalable.
+        void window.LugdurumSalesCacheCleanup?.run();
+      }
     }
   };
 
   const scheduleFlush = (delay = 350) => {
-    if (LOCAL_V3_PREVIEW) return;
+    if (LOCAL_V3_PREVIEW || diagnosticQueuePaused) return;
     if (flushTimer !== null) {
       window.clearTimeout(flushTimer);
     }
@@ -4155,6 +4187,8 @@
     getLocalStorageDiagnostics,
     flushPendingWrites,
     clearPendingWrites,
+    isDiagnosticQueuePaused: () => diagnosticQueuePaused,
+    discardDiagnosticPendingWrite,
 
     getLegacyPendingTransactions,
     getLegacyPendingTransactionsCount,

@@ -544,13 +544,14 @@
       const cleanup = window.LugdurumSalesCacheCleanup;
       let result = cleanup?.recoverEmergency?.() || cleanup?.recoverImmediate?.();
       if (!result) throw new Error("Le moteur de récupération n’est pas chargé.");
-      if (!result.critical_reserve_available && navigator.onLine === true && typeof cleanup?.run === "function") {
+      if (navigator.onLine === true && typeof cleanup?.run === "function") {
         setText(els.storageRecoveryStatus, "Comparaison des ventes avec Sheets…");
         const before = result.beforeBytes;
-        await cleanup.run();
+        const verified = await cleanup.run();
         const retry = cleanup.recoverEmergency?.() || cleanup.recoverImmediate();
         result = { ...retry, removedBytes: Number.isFinite(before) && Number.isFinite(retry.afterBytes)
-          ? Math.max(0, before - retry.afterBytes) : retry.removedBytes };
+          ? Math.max(0, before - retry.afterBytes) : retry.removedBytes,
+          salesVerificationSkipped: verified?.skipped && verified.skipped !== "empty-cache" };
       }
       const writes = Number.isFinite(result.pendingWrites)
         ? result.pendingWrites > 0
@@ -562,7 +563,7 @@
         : "réserve critique indisponible";
       setText(
         els.storageRecoveryStatus,
-        `${formatStorageAmount(result.removedBytes)} libéré — stockage restant : ${formatStorageAmount(result.afterBytes)} — ${writes} — ${reserve}.`
+        `${formatStorageAmount(result.removedBytes)} libéré — stockage restant : ${formatStorageAmount(result.afterBytes)} — ${writes} — ${reserve}.${result.salesVerificationSkipped ? " Vérification Sheets incomplète : ventes incertaines conservées." : ""}`
       );
       renderStorageDiagnostics();
     } catch (error) {
@@ -813,7 +814,74 @@
     }
   };
 
+  const renderOfficialQueue = () => {
+    const list = document.getElementById("officialQueueList");
+    const mode = document.getElementById("officialQueueMode");
+    const status = document.getElementById("officialQueueStatus");
+    if (!list || !mode || !status) return;
+    list.replaceChildren();
+    const client = api();
+    if (typeof client?.getPendingWrites !== "function" ||
+        typeof client?.discardDiagnosticPendingWrite !== "function") {
+      mode.textContent = "Diagnostic API indisponible : aucune suppression possible.";
+      return;
+    }
+    const paused = client.isDiagnosticQueuePaused?.() === true;
+    const writes = client.getPendingWrites();
+    state.officialQueueCount = writes.length;
+    renderKpis();
+    mode.textContent = paused
+      ? "Synchronisation suspendue sur cet écran · " + writes.length + " opération(s)."
+      : "Synchronisation non suspendue : suppression désactivée.";
+    if (!writes.length) {
+      list.textContent = "Aucune opération API en attente sur cet appareil.";
+      return;
+    }
+    for (const item of writes) {
+      if (!item || typeof item !== "object") continue;
+      const snapshot = JSON.stringify(item);
+      const card = document.createElement("article");
+      card.className = "legacyTransactionCard";
+      const heading = document.createElement("h3");
+      heading.textContent = String(item.action || "Action inconnue");
+      const summary = document.createElement("p");
+      const tx = item.payload?.transaction;
+      summary.textContent = [
+        item.id, item.created_at, tx?.transaction_id, tx?.journee_id,
+        tx?.total_encaisse_ttc != null ? String(tx.total_encaisse_ttc) + " €" : "",
+        tx?.paiement_statut, "Tentatives : " + String(item.retry_count || 0),
+        "Dernière erreur : " + String(item.last_error || "aucune enregistrée")
+      ].filter(Boolean).join(" · ");
+      const details = document.createElement("details");
+      const label = document.createElement("summary");
+      label.textContent = "Afficher le contenu complet";
+      const pre = document.createElement("pre");
+      pre.style.whiteSpace = "pre-wrap";
+      pre.style.overflowWrap = "anywhere";
+      pre.textContent = JSON.stringify(item, null, 2);
+      details.append(label, pre);
+      const discard = document.createElement("button");
+      discard.type = "button";
+      discard.className = "diagnosticBtn isDanger";
+      discard.textContent = "Supprimer cette opération locale";
+      discard.disabled = !paused || typeof item.id !== "string" || !item.id;
+      discard.addEventListener("click", () => {
+        if (!window.confirm("As-tu vérifié que cette opération ne doit pas être envoyée ? Sa suppression est définitive pour la file locale. Aucun paiement ne sera annulé.")) return;
+        try {
+          client.discardDiagnosticPendingWrite(item.id, snapshot);
+          status.textContent = "Opération retirée de la file locale : " + item.id;
+        } catch (error) {
+          status.textContent = error.message || "Suppression impossible.";
+        }
+        renderOfficialQueue();
+      });
+      card.append(heading, summary, details, discard);
+      list.append(card);
+    }
+  };
+
   const render = () => {
+    renderOfficialQueue();
     renderKpis();
     renderList();
     renderButtons();
@@ -999,6 +1067,7 @@
   const bindEvents = () => {
     els.freeStorage?.addEventListener("click", freeStorageSpace);
     els.refresh?.addEventListener("click", refresh);
+    document.getElementById("refreshOfficialQueueBtn")?.addEventListener("click", renderOfficialQueue);
     els.cleanSynced?.addEventListener("click", cleanSynced);
     els.sendSelected?.addEventListener("click", sendSelected);
     els.deleteSelected?.addEventListener("click", deleteSelected);

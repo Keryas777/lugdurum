@@ -15,6 +15,7 @@
   const compact = (payload, {
     now = Date.now(),
     serverConfirmedMovements = false,
+    serverConfirmedSales = true,
     pendingIds,
     pendingMovementIds,
     pendingTransactionIds
@@ -63,14 +64,13 @@
     const lines = uniqueRows(allLines, (row) => row?.ligne_id || row?.vente_ligne_id || row?.id);
     const movements = uniqueRows(allMovements, (row) => row?.mouvement_stock_id || row?.movement_id || row?.id);
     if (!transactions || !lines || !movements) return null;
-    const filteredSales = window.LugdurumSalesCacheCleanup?.filterSalesData?.({
-      transactions,
-      lines,
-      stockMissions: missions,
-      days,
-      pendingIds,
-      now
-    });
+    // Une projection déjà stockée peut contenir un ticket incertain ;
+    // hors réseau, dédupliquer seulement.
+    const filteredSales = serverConfirmedSales
+      ? window.LugdurumSalesCacheCleanup?.filterSalesData?.({
+          transactions, lines, stockMissions: missions, days, pendingIds, now
+        })
+      : { transactions, lines };
     if (!filteredSales) return null;
     const filteredMovements = window.LugdurumSalesCacheCleanup?.filterStockMovements?.({
       movements,
@@ -115,5 +115,5 @@
     return envelopeKey ? { ...payload, [envelopeKey]: compactEnvelope } : compactEnvelope;
   };
 
-  window.LugdurumHomeCacheOptimizer = Object.freeze({ compact, version: "2-home-stock-retention" });
+  window.LugdurumHomeCacheOptimizer = Object.freeze({ compact, version: "3-closed-day-sales-retention" });
 })();

@@ -369,9 +369,9 @@ const oldDate = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toIS
   {
     const h = makeHarness({
       transactions: [
-        { transaction_id: "recent", date_vente: oldDate(6), stock_mission_id: "M_CLOSED" },
-        { transaction_id: "old-active", date_vente: oldDate(80), stock_mission_id: "M_OPEN" },
-        { transaction_id: "old-closed", date_vente: oldDate(20), stock_mission_id: "M_CLOSED" }
+        { transaction_id: "recent", date_vente: oldDate(6), stock_mission_id: "M_OPEN", journee_id: "J_RECENT_CLOSED" },
+        { transaction_id: "old-active", date_vente: oldDate(80), stock_mission_id: "M_OPEN", journee_id: "J_OPEN" },
+        { transaction_id: "old-closed", date_vente: oldDate(20), stock_mission_id: "M_CLOSED", journee_id: "J_OLD_CLOSED" }
       ],
       lines: [
         { ligne_id: "L_RECENT", transaction_id: "recent" },
@@ -382,7 +382,9 @@ const oldDate = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toIS
         { mission_id: "M_OPEN", statut: "en_cours" },
         { mission_id: "M_CLOSED", statut: "cloture", closed_at: oldDate(10) }
       ],
-      days: []
+      days: [{ journee_id: "J_RECENT_CLOSED", statut: "clôturée", stock_mission_id: "M_OPEN" },
+        { journee_id: "J_OPEN", statut: "en_cours", stock_mission_id: "M_OPEN" },
+        { journee_id: "J_OLD_CLOSED", statut: "cloture", stock_mission_id: "M_CLOSED" }]
     });
     setJson(h.storage, txKey, [{ transaction_id: "stale" }]);
     setJson(h.storage, lineKey, [{ ligne_id: "stale-line", transaction_id: "stale" }]);
@@ -391,8 +393,8 @@ const oldDate = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toIS
     const result = await h.cleanup.run();
     assert.equal(result.result, "refreshed");
     assert.equal(h.cleanup.isPartial(), true, "le cache réduit reste identifié comme historique partiel hors ligne");
-    assert.deepEqual(getJson(h.storage, txKey).map((row) => row.transaction_id).filter(Boolean), ["recent", "old-active", "stale"]);
-    assert.deepEqual(getJson(h.storage, lineKey).map((row) => row.ligne_id).filter(Boolean), ["L_RECENT", "L_ACTIVE", "stale-line"]);
+    assert.deepEqual(getJson(h.storage, txKey).map((row) => row.transaction_id).filter(Boolean), ["old-active", "stale"]);
+    assert.deepEqual(getJson(h.storage, lineKey).map((row) => row.ligne_id).filter(Boolean), ["L_ACTIVE", "stale-line"]);
     assert.equal(h.storage.getItem("lugdurum_transactions"), null, "la copie de ventes legacy est supprimée après migration sûre");
     assert.equal(h.storage.getItem("lugdurum_ventes_lignes"), null, "la copie de lignes legacy est supprimée après migration sûre");
     assert.equal(getJson(h.storage, txKey).some((row) => row.legacy), true, "l'entrée legacy incertaine reste dans la clé canonique");
@@ -423,7 +425,7 @@ const oldDate = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toIS
 
   {
     const transactions = Array.from({ length: 5000 }, (_, i) => ({
-      transaction_id: `D${i}`, date_vente: oldDate(1), stock_mission_id: `DM${i}`,
+      transaction_id: `D${i}`, date_vente: oldDate(1), stock_mission_id: `DM${i}`, journee_id: "J_CLOSED",
       total_encaisse_ttc: 42.5, mode_paiement: "CB"
     }));
     const lines = transactions.flatMap((transaction, i) => [
@@ -431,7 +433,7 @@ const oldDate = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toIS
       { ligne_id: `DL${i}-2`, transaction_id: transaction.transaction_id, sku_id: "SKU_VAN_20", quantite: 1 }
     ]);
     const missions = transactions.map((transaction, i) => ({ mission_id: `DM${i}`, statut: "cloture" }));
-    const h = makeHarness({ transactions, lines, missions });
+    const h = makeHarness({ transactions, lines, missions, days: [{ journee_id: "J_CLOSED", statut: "cloture" }] });
     for (const key of [txKey, "lugdurum_transactions"]) setJson(h.storage, key, transactions);
     for (const key of [lineKey, "lugdurum_ventes_lignes"]) setJson(h.storage, key, lines);
     const size = () => [txKey, lineKey, "lugdurum_transactions", "lugdurum_ventes_lignes"]
@@ -443,8 +445,8 @@ const oldDate = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toIS
     const result = await h.cleanup.run();
     const after = size();
     assert.equal(result.result, "refreshed");
-    assert.equal(getJson(h.storage, txKey).length, transactions.length, "les ventes récentes restent toutes en cache");
-    assert.equal(getJson(h.storage, lineKey).length, lines.length, "les lignes des ventes récentes restent toutes en cache");
+    assert.equal(getJson(h.storage, txKey).length, 0, "même les ventes clôturées de la veille sortent du cache");
+    assert.equal(getJson(h.storage, lineKey).length, 0, "les lignes des ventes clôturées sortent du cache");
     assert.equal(h.storage.getItem("lugdurum_transactions"), null);
     assert.equal(h.storage.getItem("lugdurum_ventes_lignes"), null);
     console.log(`sales-dedup-volume: before=${before} after=${after} saved=${before - after} bytes (${((before - after) / before * 100).toFixed(2)}%)`);
@@ -457,12 +459,12 @@ const oldDate = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toIS
     for (let i = 0; i < 5000; i += 1) {
       const transactionId = `T${i}`;
       const missionId = `M${i}`;
-      transactions.push({ transaction_id: transactionId, date_vente: oldDate(i < 5 ? 80 : i % 365), stock_mission_id: missionId, total_encaisse_ttc: 42.5, mode_paiement: "CB" });
+      transactions.push({ transaction_id: transactionId, date_vente: oldDate(i < 5 ? 80 : i % 365), stock_mission_id: missionId, journee_id: i < 5 ? "J_OPEN" : "J_CLOSED", total_encaisse_ttc: 42.5, mode_paiement: "CB" });
       lines.push({ ligne_id: `L${i}-1`, transaction_id: transactionId, sku_id: "SKU_VAN_50", quantite: 1, prix_unitaire_ttc: 42.5 });
       lines.push({ ligne_id: `L${i}-2`, transaction_id: transactionId, sku_id: "SKU_VAN_20", quantite: 1, prix_unitaire_ttc: 15 });
       missions.push({ mission_id: missionId, statut: i < 5 ? "en_cours" : "cloture" });
     }
-    const h = makeHarness({ transactions, lines, missions });
+    const h = makeHarness({ transactions, lines, missions, days: [{ journee_id: "J_OPEN", statut: "en_cours" }, { journee_id: "J_CLOSED", statut: "cloture" }] });
     for (const key of [txKey, "lugdurum_transactions"]) setJson(h.storage, key, transactions);
     for (const key of [lineKey, "lugdurum_ventes_lignes"]) setJson(h.storage, key, lines);
     const size = () => [txKey, lineKey, "lugdurum_transactions", "lugdurum_ventes_lignes"]
@@ -548,8 +550,8 @@ const oldDate = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toIS
 
   {
     const h = makeHarness({
-      transactions: [{ transaction_id: "tx", date_vente: oldDate(30) }],
-      lines: []
+      transactions: [{ transaction_id: "tx", date_vente: oldDate(30), journee_id: "J_CLOSED" }],
+      days: [{ journee_id: "J_CLOSED", statut: "cloture" }], lines: []
     });
     setJson(h.storage, txKey, [{ transaction_id: "old-cache" }]);
     setJson(h.storage, lineKey, [{ ligne_id: "line", transaction_id: "old-cache" }]);
@@ -562,6 +564,87 @@ const oldDate = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toIS
     assert.deepEqual(getJson(h.storage, lineKey), [{ ligne_id: "line", transaction_id: "old-cache" }]);
   }
 
+
+  {
+    const closed = { transaction_id: "TX_J1", journee_id: "J1", stock_mission_id: "M", total_encaisse_ttc: 32 };
+    const open = { transaction_id: "TX_J2", journee_id: "J2", stock_mission_id: "M", total_encaisse_ttc: 15 };
+    const pending = { transaction_id: "TX_PENDING", journee_id: "J1", stock_mission_id: "M", total_encaisse_ttc: 20 };
+    const uncertain = { transaction_id: "TX_UNCERTAIN", journee_id: "J1", stock_mission_id: "M", total_encaisse_ttc: 17 };
+    const orphan = { transaction_id: "TX_ORPHAN", journee_id: "J_UNKNOWN", stock_mission_id: "M" };
+    const all = [closed, open, pending, uncertain, orphan];
+    const lines = all.map(tx => ({ ligne_id: tx.transaction_id + "_L", transaction_id: tx.transaction_id, quantite: 1 }));
+    const days = [{ journee_id: "J1", statut: "cloturee" }, { journee_id: "J2", statut: "en_cours", date: oldDate(90) }];
+    const missions = [{ mission_id: "M", statut: "en_cours" }];
+    const h = makeHarness({ transactions: all, lines: lines.filter(line => line.transaction_id !== uncertain.transaction_id), missions, days });
+    setJson(h.storage, txKey, all); setJson(h.storage, lineKey, lines);
+    setJson(h.storage, "lugdurum_transactions_backup", all.map(tx => ({ ...tx, lignes: lines.filter(line => line.transaction_id === tx.transaction_id) })));
+    setJson(h.storage, "lugdurum_pending_sumup_ticket", { transaction: pending });
+    const paymentBefore = h.storage.getItem("lugdurum_pending_sumup_ticket");
+    setJson(h.storage, "lugdurum_cloture_snapshot_v1", { journee_id: "J1", data: {
+      transactions: all, ventesLignes: lines, journees: days, missionsStock: missions, mouvementsStock: []
+    } });
+    setJson(h.storage, "lugdurum_home_data_cache", { saved_at: new Date().toISOString(), payload: { data: {
+      transactions: all, ventesLignes: lines, journees: days, stockMissions: missions, mouvementsStock: []
+    } } });
+    assert.equal((await h.cleanup.run()).result, "refreshed");
+    const expected = ["TX_J2", "TX_PENDING", "TX_UNCERTAIN", "TX_ORPHAN"];
+    assert.deepEqual(getJson(h.storage, txKey).map(row => row.transaction_id), expected);
+    assert.deepEqual(getJson(h.storage, lineKey).map(row => row.transaction_id).sort(), [...expected].sort());
+    assert.deepEqual(getJson(h.storage, "lugdurum_transactions_backup").map(row => row.transaction_id), expected);
+    assert.deepEqual(getJson(h.storage, "lugdurum_cloture_snapshot_v1").data.transactions.map(row => row.transaction_id), expected);
+    assert.deepEqual(getJson(h.storage, "lugdurum_home_data_cache").payload.data.transactions.map(row => row.transaction_id), expected);
+    assert.equal(h.storage.getItem("lugdurum_pending_sumup_ticket"), paymentBefore);
+    const before = [txKey, lineKey, "lugdurum_transactions_backup"].map(key => h.storage.getItem(key));
+    await h.cleanup.run();
+    assert.deepEqual([txKey, lineKey, "lugdurum_transactions_backup"].map(key => h.storage.getItem(key)), before);
+  }
+  {
+    const tx = { transaction_id: "TX_CLOSURE_QUEUE", journee_id: "J1" };
+    const line = { ligne_id: "L_CLOSURE_QUEUE", transaction_id: tx.transaction_id };
+    const h = makeHarness({ transactions: [tx], lines: [line], days: [{ journee_id: "J1", statut: "cloture" }],
+      pendingWriteRows: [{ action: "batchUpsert", payload: { operations: [{ sheetKey: "journees", data: { journee_id: "J1", statut: "cloture" } }] } }]
+    });
+    setJson(h.storage, txKey, [tx]); setJson(h.storage, lineKey, [line]);
+    await h.cleanup.run();
+    assert.deepEqual(getJson(h.storage, txKey), [tx], "clôture partiellement synchronisée : pas de purge");
+    h.storage.removeItem("lugdurum_pending_writes");
+    await h.cleanup.run();
+    assert.deepEqual(getJson(h.storage, txKey), []);
+    assert.deepEqual(getJson(h.storage, lineKey), []);
+  }
+  {
+    const tx = { transaction_id: "TX_CONCURRENT", journee_id: "J1" };
+    const h = makeHarness({ transactions: [tx], days: [{ journee_id: "J1", statut: "cloture" }] });
+    setJson(h.storage, txKey, [tx]);
+    h.api.getTransactions = async () => {
+      setJson(h.storage, "lugdurum_pending_sumup_ticket", { transaction: tx });
+      return [tx];
+    };
+    assert.equal((await h.cleanup.run()).skipped, "local-state-changed");
+    assert.deepEqual(getJson(h.storage, txKey), [tx]);
+    assert.deepEqual(getJson(h.storage, "lugdurum_pending_sumup_ticket"), { transaction: tx });
+  }
+  {
+    const tx = { transaction_id: "TX_DIVERGENT", journee_id: "J1", total_encaisse_ttc: 32 };
+    const local = { ...tx, total_encaisse_ttc: 33 };
+    const h = makeHarness({ transactions: [tx], days: [{ journee_id: "J1", statut: "cloture" }] });
+    setJson(h.storage, txKey, [local]);
+    await h.cleanup.run();
+    assert.deepEqual(getJson(h.storage, txKey), [local], "divergence ni supprimée ni dupliquée");
+  }
+  {
+    const tx = { transaction_id: "TX_OFFLINE", journee_id: "J1" };
+    const h = makeHarness({ online: false });
+    setJson(h.storage, txKey, [tx]);
+    setJson(h.storage, "lugdurum_cloture_snapshot_v1", { journee_id: "J1", data: {
+      transactions: [tx], ventesLignes: [], journees: [{ journee_id: "J1", statut: "cloture" }],
+      missionsStock: [], mouvementsStock: []
+    } });
+    await h.cleanup.run();
+    assert.deepEqual(getJson(h.storage, txKey), [tx]);
+    assert.deepEqual(getJson(h.storage, "lugdurum_cloture_snapshot_v1").data.transactions, [tx]);
+  }
+
   for (const file of ["dashboard.js", "stats-annee.js", "stats-evenements.js", "stats-produits.js", "journees-cloturees.js"]) {
     const page = fs.readFileSync(path.join(__dirname, `../docs/${file}`), "utf8");
     assert.doesNotMatch(page, /writeJson\(CACHE_KEYS\.(transactions|ventesLignes),/, `${file} ne doit pas réécrire hors du filtre commun`);
@@ -571,7 +654,7 @@ const oldDate = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toIS
   assert.match(homeSource, /transactions: "lugdurum_transactions_cache"/, "l'accueil n'écrit plus la clé transactionnelle redondante");
   const dashboardSource = fs.readFileSync(path.join(__dirname, "../docs/dashboard.js"), "utf8");
   assert.doesNotMatch(dashboardSource, /writeJson\(CACHE_KEYS\.mouvementsStock,/, "le dashboard ne recrée pas de copie du cache mouvements");
-  console.log("sales-cache-cleanup: cache 7 jours, missions actives, écritures incertaines et échec réseau vérifiés");
+  console.log("sales-cache-cleanup: rétention par journée, écritures incertaines et échec réseau vérifiés");
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;

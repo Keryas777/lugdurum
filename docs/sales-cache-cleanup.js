@@ -18,10 +18,11 @@
     closureSnapshot: "lugdurum_cloture_snapshot_v1",
     transactionBackup: "lugdurum_transactions_backup"
   };
-  const VERSION = "7-emergency-storage-recovery";
+  const VERSION = "8-closed-day-sales-retention";
   const HOME_CACHE_BUDGET_BYTES = 3 * 1024 * 1024;
   const EMERGENCY_STORAGE_BYTES = 4 * 1024 * 1024;
-  const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+  // La fenêtre historique ne concerne désormais que les mouvements de stock.
+  const STOCK_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
   const RESERVE_CHARS = 16 * 1024;
 
   const asId = (value) => String(value ?? "").trim();
@@ -108,7 +109,20 @@
     return Number.isFinite(timestamp) ? timestamp : null;
   };
 
-  const filterSalesData = ({ transactions = [], lines = [], stockMissions = [], days = [], pendingIds, now = Date.now() } = {}) => {
+  const isClosedDay = (day) => Boolean(day && ["cloture", "cloturee"].includes(normalizeStatus(day.statut || day.status)));
+
+  // Comparaison conservatrice pour une copie locale : les champs renseignés
+  // doivent être retrouvés dans Sheets. Les horodatages techniques peuvent
+  // être normalisés par Apps Script ; les montants et identifiants ne le sont pas.
+  const confirmedRow = (local, remote) => Boolean(remote && local && Object.entries(local).every(([key, value]) => {
+    if (["lignes", "created_at", "updated_at"].includes(key) || value === undefined || value === null || value === "") return true;
+    const other = remote[key];
+    if (typeof value === "object") return JSON.stringify(value) === JSON.stringify(other);
+    if (["date_heure", "date_vente"].includes(key) && parseTimestamp(value) !== null && parseTimestamp(other) !== null) return parseTimestamp(value) === parseTimestamp(other);
+    return other !== undefined && other !== null && String(value) === String(other);
+  }));
+
+  const filterSalesData = ({ transactions = [], lines = [], stockMissions = [], days = [], pendingIds, now = Date.now(), serverConfirmedSales = true } = {}) => {
     if (![transactions, lines, stockMissions, days].every(Array.isArray)) return null;
     const hasUniqueKeys = (rows, getId) => {
       const ids = new Set();
@@ -124,30 +138,21 @@
         !hasUniqueKeys(stockMissions, (row) => asId(row.mission_id || row.stock_mission_id)) ||
         !hasUniqueKeys(days, (row) => asId(row.journee_id || row.day_id || row.id)) ||
         !hasUniqueKeys(lines, getLineId)) return null;
-    const safePendingIds = pendingIds instanceof Set ? pendingIds : getPendingTransactionIds(window.LugdurumAPI);
-    if (safePendingIds === null) return null;
+    let safePendingIds, pendingDays;
+    try {
+      safePendingIds = pendingIds instanceof Set ? pendingIds : getPendingMovementContext(window.LugdurumAPI)?.transactionIds ?? null;
+      pendingDays = getPendingDayIds();
+    } catch { return null; }
+    if (safePendingIds === null || pendingDays === null) return null;
     const dayById = new Map(days.map((day) => [asId(day?.journee_id || day?.day_id || day?.id), day]));
-    const knownMissionIds = new Set(stockMissions.map((mission) => asId(mission?.mission_id || mission?.stock_mission_id)).filter(Boolean));
-    const missionById = new Map(stockMissions.map((mission) => [asId(mission?.mission_id || mission?.stock_mission_id), mission]));
-    const activeMissionIds = new Set(stockMissions.filter((mission) => {
-      const status = normalizeStatus(mission?.statut || mission?.status);
-      return !["cloture", "cloturee", "termine", "terminee", "annule", "annulee", "refuse", "refusee", "rembourse", "remboursee"].includes(status);
-    }).map((mission) => asId(mission?.mission_id || mission?.stock_mission_id)).filter(Boolean));
+    // Une journée clôturée n'est plus un espace de travail, même quand
+    // sa mission de stock couvre d'autres journées encore ouvertes.
+    // Les références historiques absentes ou ambiguës restent conservées.
     const selectedTransactions = transactions.filter((row) => {
       const id = getTransactionId(row);
       if (id && safePendingIds.has(id)) return true;
-      const stockMissionId = getStockMissionId(row) || getStockMissionId(dayById.get(asId(row?.journee_id)));
-      if (stockMissionId && activeMissionIds.has(stockMissionId)) return true;
-      if (stockMissionId && !knownMissionIds.has(stockMissionId)) return true;
-      const timestamp = getTransactionDate(row, dayById);
-      if (timestamp !== null) return now - timestamp <= CACHE_MAX_AGE_MS;
-      // Quand Sheets confirme la transaction et sa mission est terminée,
-      // l'entrée du cache reconstructible peut être remplacée même si une
-      // réponse legacy n'expose pas de date. Les liens inconnus restent conservés.
-      const mission = stockMissionId ? missionById.get(stockMissionId) : null;
-      const status = normalizeStatus(mission?.statut || mission?.status);
-      if (mission && ["cloture", "cloturee", "termine", "terminee", "annule", "annulee", "refuse", "refusee", "rembourse", "remboursee"].includes(status)) return false;
-      return true;
+      const day = dayById.get(asId(row?.journee_id));
+      return !serverConfirmedSales || pendingDays.has(asId(row?.journee_id)) || !isClosedDay(day);
     });
     try {
       const pendingRows = [KEYS.transactions, KEYS.legacyTransactions]
@@ -210,7 +215,7 @@
           const sheet = asId(operation?.sheetKey || operation?.sheet_key || operation?.sheet || operation?.sheet_name);
           if (["transactions", "ventesLignes", "ventes_lignes"].includes(sheet)) {
             const row = operation?.row || operation?.data;
-            const id = getTransactionId(row) || getLineTransactionId(row);
+            const id = sheet === "transactions" ? getTransactionId(row) : getLineTransactionId(row);
             if (!id) return null;
             ids.add(id);
           }
@@ -253,6 +258,35 @@
         const id = getTransactionId(row);
         if (!id) return null;
         ids.add(id);
+      }
+    }
+    return ids;
+  };
+
+  // Un lot de clôture encore en file protège les tickets de cette journée,
+  // même si Sheets a déjà reçu une partie du lot.
+  const getPendingDayIds = () => {
+    const ids = new Set();
+    const add = (row, closure = false) => {
+      const id = asId(row?.journee_id || (closure ? row?.salon_id : ""));
+      if (!id) return false;
+      ids.add(id);
+      return true;
+    };
+    for (const write of readArray("lugdurum_pending_writes").value) {
+      const payload = write?.payload || {};
+      if (payload.journee && !add(payload.journee)) return null;
+      if (payload.cloture && !add(payload.cloture, true)) return null;
+      for (const tx of Array.isArray(payload.transactions) ? payload.transactions : []) {
+        if (tx?.journee_id) add(tx);
+      }
+      if (write?.action !== "batchUpsert") continue;
+      if (!Array.isArray(payload.operations)) return null;
+      for (const operation of payload.operations) {
+        const sheet = normalizeStatus(operation?.sheetKey || operation?.sheet_key || operation?.sheet || operation?.sheet_name);
+        const row = operation?.row || operation?.data;
+        if (["journees", "journees_vente"].includes(sheet) && !add(row)) return null;
+        if (["clotures", "clotures_journees"].includes(sheet) && !add(row, true)) return null;
       }
     }
     return ids;
@@ -375,7 +409,7 @@
       "cloture", "cloturee", "termine", "terminee", "annule", "annulee",
       "refuse", "refusee", "rembourse", "remboursee", "archive", "archivee"
     ]);
-    const cutoff = now - CACHE_MAX_AGE_MS;
+    const cutoff = now - STOCK_CACHE_MAX_AGE_MS;
     const seenMovements = new Map();
     const deduplicated = [];
     for (const movement of movements) {
@@ -462,7 +496,7 @@
     return compactJsonKey(KEYS.homeData, (cache) => {
       if (!cache || typeof cache !== "object" || Array.isArray(cache)) return null;
       const payload = cache.payload || cache;
-      const compacted = optimizer.compact(payload, { now, serverConfirmedMovements: true });
+      const compacted = optimizer.compact(payload, { now, serverConfirmedMovements: true, serverConfirmedSales: false });
       if (!compacted) return null;
       return cache.payload ? { ...cache, payload: compacted } : compacted;
     });
@@ -471,14 +505,6 @@
   const compactClosureSnapshot = (now, pending) => compactJsonKey(KEYS.closureSnapshot, (snapshot) => {
     const data = snapshot?.data;
     if (!data || !Array.isArray(data.mouvementsStock) || !Array.isArray(data.missionsStock) || !Array.isArray(data.journees)) return null;
-    const protectedTransactions = new Set(pending.transactionIds);
-    const dayId = asId(snapshot.journee_id);
-    for (const transaction of Array.isArray(data.transactions) ? data.transactions : []) {
-      if (asId(transaction?.journee_id) === dayId) {
-        const id = getTransactionId(transaction);
-        if (id) protectedTransactions.add(id);
-      }
-    }
     const filteredMovements = filterStockMovements({
       movements: data.mouvementsStock,
       stockMissions: data.missionsStock,
@@ -489,19 +515,9 @@
       pendingTransactionIds: pending.transactionIds
     });
     if (!filteredMovements) return null;
+    // Sans lecture Sheets, ne pas supprimer un ticket de ce snapshot :
+    // il peut s'agir de l'unique copie d'une vente non confirmée.
     const nextData = { ...data, mouvementsStock: filteredMovements };
-    const filteredSales = filterSalesData({
-      transactions: Array.isArray(data.transactions) ? data.transactions : [],
-      lines: Array.isArray(data.ventesLignes) ? data.ventesLignes : [],
-      stockMissions: data.missionsStock,
-      days: data.journees,
-      pendingIds: protectedTransactions,
-      now
-    });
-    if (filteredSales) {
-      nextData.transactions = filteredSales.transactions;
-      nextData.ventesLignes = filteredSales.lines;
-    }
     return { ...snapshot, data: nextData };
   });
 
@@ -683,10 +699,12 @@
     if (typeof navigator !== "undefined" && navigator.onLine === false) return finish({ skipped: "offline" });
 
     const keys = [KEYS.transactions, KEYS.lines, KEYS.legacyTransactions, KEYS.legacyLines];
+    const watchedKeys = [...keys, KEYS.transactionBackup, KEYS.homeData, KEYS.closureSnapshot, KEYS.legacyPendingTransactions, "lugdurum_pending_writes", "lugdurum_pending_sumup_ticket", "lugdurum_critical_sale_attempt", KEYS.mixedPaymentPartial, KEYS.mixedPaymentCancellations];
     let previous;
     let previousPartial = null;
     let beforeBytesByKey = null;
     let criticalPaymentSnapshots = null;
+    let watchedBefore = null;
     try {
       criticalPaymentSnapshots = Object.fromEntries(
         [KEYS.mixedPaymentPartial, KEYS.mixedPaymentCancellations].map((key) => [key, localStorage.getItem(key)])
@@ -704,13 +722,15 @@
         }
       }
       previous = Object.fromEntries(keys.map((key) => [key, readArray(key)]));
+      const backupBefore = readArray(KEYS.transactionBackup);
+      watchedBefore = Object.fromEntries(watchedKeys.map((key) => [key, localStorage.getItem(key)]));
       beforeBytesByKey = Object.fromEntries(keys.map((key) => [key, keyBytes(key)]));
-      if (keys.every((key) => previous[key].value.length === 0)) {
+      if (keys.every((key) => previous[key].value.length === 0) && backupBefore.value.length === 0 && !localStorage.getItem(KEYS.homeData) && !localStorage.getItem(KEYS.closureSnapshot)) {
         return finish({ skipped: "empty-cache" });
       }
       previousPartial = localStorage.getItem(KEYS.partialMarker);
       const api = window.LugdurumAPI;
-      const pendingBeforeRead = getPendingTransactionIds(api);
+      const pendingBeforeRead = getPendingMovementContext(api)?.transactionIds ?? null;
       if (pendingBeforeRead === null) return finish({ skipped: "writes-uncertain" });
       const [transactions, lines, stockMissions, days] = await Promise.all([
         getArray(api, "getTransactions", { maintenance: true }),
@@ -733,8 +753,38 @@
       if (!uniqueIds(stockMissions, (row) => asId(row.mission_id || row.stock_mission_id))) return finish({ skipped: "missions-uncertain" });
       if (!uniqueIds(days, (row) => asId(row.journee_id || row.day_id || row.id))) return finish({ skipped: "days-uncertain" });
 
-      const pendingIds = getPendingTransactionIds(api);
+      const pendingIds = getPendingMovementContext(api)?.transactionIds ?? null;
       if (pendingIds === null) return finish({ skipped: "writes-uncertain" });
+      // La lecture réseau n'est pas atomique : une vente créée, confirmée ou
+      // modifiée pendant celle-ci impose de recommencer, jamais de restaurer
+      // un ancien journal de paiement.
+      if (watchedKeys.some((key) => localStorage.getItem(key) !== watchedBefore[key])) return finish({ skipped: "local-state-changed" });
+      for (const id of pendingBeforeRead) pendingIds.add(id);
+      const pendingDays = getPendingDayIds();
+      if (pendingDays === null) return finish({ skipped: "writes-uncertain" });
+      for (const row of transactions) if (pendingDays.has(asId(row.journee_id))) pendingIds.add(getTransactionId(row));
+      const remoteTx = new Map(transactions.map((row) => [getTransactionId(row), row]));
+      const remoteLines = new Map(lines.map((row) => [getLineId(row), row]));
+      const localLines = [...previous[KEYS.lines].value, ...previous[KEYS.legacyLines].value];
+      const localTransactions = [...previous[KEYS.transactions].value, ...previous[KEYS.legacyTransactions].value, ...backupBefore.value];
+      // Un ticket ne doit pas disparaître si une ligne locale n'a pas été
+      // retrouvée dans Sheets, même si la transaction seule existe déjà.
+      const uncertainIds = new Set();
+      const lineConfirmed = (line, id = getLineTransactionId(line)) => {
+        const remote = remoteLines.get(getLineId(line));
+        return Boolean(id && remote && getLineTransactionId(remote) === id && confirmedRow(line, remote));
+      };
+      for (const line of localLines) {
+        const id = getLineTransactionId(line);
+        if (id && !lineConfirmed(line)) uncertainIds.add(id);
+      }
+      for (const row of localTransactions) {
+        const id = getTransactionId(row);
+        if (!id) continue;
+        if (!confirmedRow(row, remoteTx.get(id)) ||
+            (Array.isArray(row.lignes) && row.lignes.some((line) => !lineConfirmed(line, id)))) uncertainIds.add(id);
+      }
+      for (const id of uncertainIds) pendingIds.add(id);
       const filtered = filterSalesData({ transactions, lines, stockMissions, days, pendingIds });
       if (!filtered) return finish({ skipped: "remote-data-uncertain" });
 
@@ -770,7 +820,7 @@
       const remoteTransactionById = new Map(transactions.map((row) => [getTransactionId(row), row]));
       const filteredTransactionJson = new Set(filtered.transactions.map((row) => JSON.stringify(row)));
       const preservedTransactions = dedupeExactRows([
-        ...previous[KEYS.transactions].value.filter((row) => !getTransactionId(row) || !remoteTransactionIds.has(getTransactionId(row))),
+        ...previous[KEYS.transactions].value.filter((row) => !getTransactionId(row) || !remoteTransactionIds.has(getTransactionId(row)) || !confirmedRow(row, remoteTx.get(getTransactionId(row)))),
         ...previous[KEYS.legacyTransactions].value.filter((row) =>
           !hasReliableReconstruction(row, "transaction", dayById) || !remoteTransactionIds.has(getTransactionId(row))
         )
@@ -780,7 +830,7 @@
       const filteredLineJson = new Set(filtered.lines.map((row) => JSON.stringify(row)));
       const preservedLines = dedupeExactRows([
         ...previous[KEYS.lines].value.filter((row) =>
-          !getLineId(row) || uncertainTransactionIds.has(getLineTransactionId(row)) || !remoteLineIds.has(getLineId(row))
+          !getLineId(row) || uncertainTransactionIds.has(getLineTransactionId(row)) || !remoteLineIds.has(getLineId(row)) || !lineConfirmed(row)
         ),
         ...previous[KEYS.legacyLines].value.filter((row) =>
           !hasReliableReconstruction(row, "line") ||
@@ -788,14 +838,46 @@
           !remoteLineIds.has(getLineId(row))
         )
       ]).filter((row) => !filteredLineJson.has(JSON.stringify(row)));
-      const nextTransactions = [...filtered.transactions, ...preservedTransactions];
+      // Une divergence conserve la valeur canonique locale, sans dupliquer
+      // le même ID. Les versions legacy divergentes restent en legacy.
+      const mergeCanonical = (remoteRows, preservedRows, localRows, getId) => {
+        const out = [...remoteRows];
+        const positions = new Map(out.map((row, i) => [getId(row), i]).filter(([id]) => id));
+        for (const row of preservedRows) {
+          const id = getId(row);
+          if (!id || !positions.has(id)) {
+            if (id) positions.set(id, out.length);
+            out.push(row);
+          }
+        }
+        const preserve = new Set(preservedRows);
+        for (const row of localRows) {
+          const id = getId(row);
+          if (id && positions.has(id) && preserve.has(row)) out[positions.get(id)] = row;
+        }
+        return out;
+      };
+      const hasConflictingIds = (rows, getId) => {
+        const seen = new Map();
+        for (const row of rows) {
+          const id = getId(row);
+          if (!id) continue;
+          const json = JSON.stringify(row);
+          if (seen.has(id) && seen.get(id) !== json) return true;
+          seen.set(id, json);
+        }
+        return false;
+      };
+      if (hasConflictingIds(previous[KEYS.transactions].value, getTransactionId) ||
+          hasConflictingIds(previous[KEYS.lines].value, getLineId)) return finish({ skipped: "local-cache-conflict" });
+      const nextTransactions = mergeCanonical(filtered.transactions, preservedTransactions, previous[KEYS.transactions].value, getTransactionId);
       const retainedIds = new Set(nextTransactions.map(getTransactionId).filter(Boolean));
       const next = {
         [KEYS.transactions]: nextTransactions,
-        [KEYS.lines]: [
-          ...filtered.lines.filter((line) => Boolean(getLineId(line) && getLineTransactionId(line) && retainedIds.has(getLineTransactionId(line)))),
-          ...preservedLines
-        ]
+        [KEYS.lines]: mergeCanonical(
+          filtered.lines.filter((line) => Boolean(getLineId(line) && getLineTransactionId(line) && retainedIds.has(getLineTransactionId(line)))),
+          preservedLines, previous[KEYS.lines].value, getLineId
+        )
       };
       const removedTransactions = previous[KEYS.transactions].value.filter((row) => {
         const id = getTransactionId(row);
@@ -809,17 +891,10 @@
 
       // Un recontrôle juste avant les remplacements protège les ventes créées
       // pendant les lectures réseau. En cas d'incertitude, aucun cache n'est modifié.
-      const pendingBeforeWrite = getPendingTransactionIds(api);
+      const pendingBeforeWrite = getPendingMovementContext(api)?.transactionIds ?? null;
       if (pendingBeforeWrite === null) return finish({ skipped: "writes-pending-or-uncertain" });
-      for (const id of pendingBeforeWrite) {
-        if (!pendingIds.has(id)) {
-          const local = [...keys.flatMap((key) => readArray(key).value), ...readArray(KEYS.legacyPendingTransactions).value]
-            .find((row) => getTransactionId(row) === id);
-          if (local && !next[KEYS.transactions].some((row) => getTransactionId(row) === id)) {
-            next[KEYS.transactions].push(local);
-          }
-        }
-      }
+      if (watchedKeys.some((key) => localStorage.getItem(key) !== watchedBefore[key]) ||
+          [...pendingBeforeWrite].some((id) => !pendingIds.has(id))) return finish({ skipped: "local-state-changed" });
       try {
         // Si les clés legacy sont des copies exactes, la clé canonique conserve
         // déjà chaque octet utile : la retirer d'abord libère la place sous quota.
@@ -857,13 +932,6 @@
         if (legacyLineSafeToRemove) {
           try { localStorage.removeItem(KEYS.legacyLines); } catch { /* Migration retry on next load. */ }
         }
-        for (const [key, raw] of Object.entries(criticalPaymentSnapshots)) {
-          if (localStorage.getItem(key) !== raw) {
-            if (raw === null) localStorage.removeItem(key);
-            else localStorage.setItem(key, raw);
-            if (localStorage.getItem(key) !== raw) throw new Error(`Restauration critique impossible : ${key}`);
-          }
-        }
       } catch (error) {
         for (const key of canonicalKeys) {
           try {
@@ -878,17 +946,46 @@
           if (previousPartial === null) localStorage.removeItem(KEYS.partialMarker);
           else localStorage.setItem(KEYS.partialMarker, previousPartial);
         } catch { /* Best-effort rollback on quota failure. */ }
-        try {
-          for (const [key, raw] of Object.entries(criticalPaymentSnapshots)) {
-            if (raw === null) localStorage.removeItem(key);
-            else localStorage.setItem(key, raw);
-            if (localStorage.getItem(key) !== raw) throw new Error(`Restauration critique impossible : ${key}`);
-          }
-        } catch (criticalError) {
-          error.mixed_payment_restore_error = String(criticalError?.message || criticalError);
-        }
         throw error;
       }
+      // Les sauvegardes peuvent inclure les lignes imbriquées ; ne retirer
+      // que les tickets de journées confirmées et intégralement retrouvés.
+      const closedConfirmed = (row) => {
+        const id = getTransactionId(row);
+        const remote = remoteTx.get(id);
+        return Boolean(id && !pendingIds.has(id) && remote && !pendingDays.has(asId(remote.journee_id)) &&
+          isClosedDay(dayById.get(asId(remote.journee_id))) &&
+          confirmedRow(row, remote) &&
+          (!Array.isArray(row.lignes) || row.lignes.every((line) => lineConfirmed(line, id))));
+      };
+      const pruneProjection = (data) => {
+        if (!data || !Array.isArray(data.transactions)) return null;
+        const removed = new Set(data.transactions.filter(closedConfirmed).map(getTransactionId));
+        for (const row of data.transactions) if (!closedConfirmed(row)) removed.delete(getTransactionId(row));
+        const projectionLines = Array.isArray(data.ventesLignes) ? data.ventesLignes : [];
+        // Une ligne divergente protège aussi son ticket dans cette projection.
+        for (const line of projectionLines) if (!lineConfirmed(line)) removed.delete(getLineTransactionId(line));
+        const next = { ...data, transactions: data.transactions.filter((row) => !removed.has(getTransactionId(row))) };
+        if (Array.isArray(data.ventesLignes)) next.ventesLignes = projectionLines.filter((line) => !removed.has(getLineTransactionId(line)));
+        return next;
+      };
+      compactJsonKey(KEYS.transactionBackup, (rows) => Array.isArray(rows) ? rows.filter((row) => !closedConfirmed(row)) : null);
+      compactJsonKey(KEYS.closureSnapshot, (snapshot) => {
+        const data = pruneProjection(snapshot?.data);
+        return data ? { ...snapshot, data } : null;
+      });
+      compactJsonKey(KEYS.homeData, (cache) => {
+        const payload = cache?.payload;
+        if (!payload || typeof payload !== "object") return null;
+        const envelopeKey = ["homeData", "home_data", "home"].find((key) => payload[key] && typeof payload[key] === "object");
+        const envelope = envelopeKey ? payload[envelopeKey] : payload;
+        const tablesKey = ["tables", "coreData", "core_data", "data"].find((key) => envelope[key] && typeof envelope[key] === "object");
+        if (!tablesKey) return null;
+        const tables = pruneProjection(envelope[tablesKey]);
+        if (!tables) return null;
+        const nextEnvelope = { ...envelope, [tablesKey]: tables };
+        return { ...cache, payload: envelopeKey ? { ...payload, [envelopeKey]: nextEnvelope } : nextEnvelope };
+      });
       return finish({
         result: "refreshed",
         removedTransactions,

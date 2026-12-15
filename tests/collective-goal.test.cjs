@@ -232,7 +232,7 @@ test("Noël : Chozeau et les nouvelles journées sont inclus dans le total, le j
   assert.equal(goal.contributions.U_WILL,10);
   assert.equal(goal.daily_contributions.U_WILL,0);
   assert.equal(goal.transaction_count,3);
-  assert.equal(goal.remaining,2128.80);
+  assert.equal(goal.remaining,2128.80); // prochain palier actuel : 17 500 €
   const details = ctx.getCollectiveGoalSellerDetails_({goal_id:"noel-2026",seller_id:"U_ANTHONY"}).periods;
   assert.equal(details.total.revenue,goal.contributions.U_ANTHONY);
   assert.equal(details.daily.revenue,29.99);
