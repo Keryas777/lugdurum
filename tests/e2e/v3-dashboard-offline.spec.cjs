@@ -12,8 +12,13 @@ test('dashboard V3 reprend les agrégats utilisateur depuis IndexedDB après rel
 
   await page.goto('dashboard-v3.html?backend=v3');
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
-  // Use a second navigation to activate the installed worker; Chromium Android can abort an immediate reload here.
-  await page.goto('dashboard-v3.html?backend=v3');
+  // Activation calls clients.claim() and pwa.js can reload the same URL.
+  // Ignore only that expected navigation race, then verify actual control.
+  try {
+    await page.goto('dashboard-v3.html?backend=v3');
+  } catch (error) {
+    if (!String(error?.message || error).includes('interrupted by another navigation')) throw error;
+  }
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
 
   const shellReady = await page.evaluate(async () => {
