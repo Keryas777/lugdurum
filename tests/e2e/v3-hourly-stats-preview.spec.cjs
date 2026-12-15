@@ -51,7 +51,7 @@ test('stats horaires V3 lit les agrégats D1, filtre côté serveur et reprend l
     return route.fulfill({ status: 404, headers: cors, body: JSON.stringify({ ok: false, error: 'not_found' }) });
   });
 
-  await page.goto('/stats-horaires-v3.html?backend=v3');
+  await page.goto('stats-horaires-v3.html?backend=v3');
   await page.locator('#v3AuthUserId').fill(userId);
   await page.locator('#v3AuthAccessKey').fill(accessKey);
   await page.locator('#v3AuthSubmit').click();
