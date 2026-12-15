@@ -116,7 +116,16 @@ jobs:
           fi
           wrangler d1 migrations list lugdurum-v3-dev --remote --config worker/wrangler.toml
           wrangler d1 migrations apply lugdurum-v3-dev --remote --config worker/wrangler.toml
-          wrangler d1 execute lugdurum-v3-dev --remote --command "PRAGMA integrity_check;" --config worker/wrangler.toml
+          integrity_log="$RUNNER_TEMP/lugdurum-v3-d1-integrity.log"
+          if ! wrangler d1 execute lugdurum-v3-dev --remote --command "PRAGMA integrity_check;" --config worker/wrangler.toml >"$integrity_log" 2>&1; then
+            echo "La vérification D1 a échoué; la sortie brute est masquée."
+            exit 1
+          fi
+          if ! grep -Eq '(^|[^[:alpha:]])ok([^[:alpha:]]|$)' "$integrity_log"; then
+            echo "PRAGMA integrity_check n’a pas confirmé l’intégrité D1."
+            exit 1
+          fi
+          echo "D1 integrity_check: ok"
           node --input-type=module <<'NODE'
           import fs from "node:fs";
           const files = fs.readdirSync("db/migrations").filter(name => /^\d{4}_.+\.sql$/.test(name)).sort();
