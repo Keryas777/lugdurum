@@ -82,6 +82,7 @@ test("l’administration distingue l’évènement de la mission de stock dans l
   const stockLink = page.getByRole("button", { name: "stock_mission_id → missions_stock · STOCK_SYNTH" });
   await expect(eventLink).toBeVisible();
   await expect(stockLink).toBeVisible();
+  await expect(page.getByRole("button", { name: "journee_id → journees_vente · DAY_SYNTH" })).toHaveCount(0);
   await eventLink.click();
   await expect.poll(() => calls.some((url) => url.searchParams.get("table") === "missions_vente" && url.searchParams.get("q") === "EVT_SYNTH")).toBe(true);
 
