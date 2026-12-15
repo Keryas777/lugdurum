@@ -76,11 +76,37 @@ jobs:
             --persist-to "$RUNNER_TEMP/lugdurum-v3-d1-test" \
             --config worker/wrangler.toml
 
-      - name: Lister, sauvegarder et appliquer les migrations sur D1 développement
+      - name: Vérifier les fichiers de migration ajoutés
+        run: |
+          git fetch --no-tags --depth=2 origin "$GITHUB_EVENT_BEFORE"
+          node --input-type=module <<'NODE'
+          import { execFileSync } from "node:child_process";
+          import fs from "node:fs";
+          const base = process.env.GITHUB_EVENT_BEFORE;
+          if (!base || /^0+$/.test(base)) throw new Error("Référence de comparaison de migration absente.");
+          const names = execFileSync("git", ["diff", "--name-status", base, process.env.GITHUB_SHA, "--", "db/migrations"], { encoding: "utf8" }).trim().split(/\r?\n/).filter(Boolean);
+          for (const row of names) {
+            const [status, ...parts] = row.split(/\s+/);
+            const name = parts.at(-1);
+            if (status !== "A") throw new Error(`Migration D1 immuable : seule l’ajout est automatique, reçu ${status} ${name}`);
+            const sql = fs.readFileSync(name, "utf8");
+            if (/\\b(?:DROP\\s+(?:TABLE|COLUMN|INDEX)|TRUNCATE(?:\\s+TABLE)?|DELETE\\s+FROM|UPDATE)\\b/i.test(sql)) {
+              throw new Error(`Migration potentiellement destructive ou corrective refusée par le pipeline automatique : ${name}`);
+            }
+          }
+          const all = fs.readdirSync("db/migrations").filter(name => /^\\d{4}_.+\\.sql$/.test(name)).sort();
+          const versions = all.map(name => Number(name.slice(0, 4)));
+          if (new Set(versions).size !== versions.length || versions.some((version, index) => version !== index + 1)) {
+            throw new Error("Les versions de migration D1 doivent être uniques et contiguës à partir de 0001.");
+          }
+          console.log(JSON.stringify({ added_migrations: names.length, latest: all.at(-1) || null, destructive_changes: "blocked from automatic application" }));
+          NODE
+
+      - name: Lister et appliquer uniquement les migrations D1 de développement
+        id: migrate
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: e2d01eb15dd9753c10ea381c46421cb6
-          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/lugdurum-d1-migrations.ndjson
         run: |
           set +x
           if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
@@ -88,44 +114,19 @@ jobs:
             exit 1
           fi
           wrangler d1 migrations list lugdurum-v3-dev --remote --config worker/wrangler.toml
-          backup="$RUNNER_TEMP/lugdurum-v3-dev-before-migration.sql"
-          if ! wrangler d1 export lugdurum-v3-dev --remote --output "$backup" --config worker/wrangler.toml >"$RUNNER_TEMP/d1-export.log" 2>&1; then
-            echo "La sauvegarde D1 de pré-migration a échoué; aucune migration ne sera appliquée."
-            exit 1
-          fi
-          if [ ! -s "$backup" ]; then
-            echo "La sauvegarde D1 est vide; aucune migration ne sera appliquée."
-            exit 1
-          fi
           wrangler d1 migrations apply lugdurum-v3-dev --remote --config worker/wrangler.toml
-          mkdir -p deployment-record
+          wrangler d1 execute lugdurum-v3-dev --remote --command "PRAGMA integrity_check;" --config worker/wrangler.toml
           node --input-type=module <<'NODE'
           import fs from "node:fs";
-          const files = fs.readdirSync("db/migrations").filter(name => /^\\d+_.+\\.sql$/.test(name)).sort();
-          const schema = files.at(-1)?.match(/^(\\d+)_/)?.[1];
+          const files = fs.readdirSync("db/migrations").filter(name => /^\\d{4}_.+\\.sql$/.test(name)).sort();
+          const schema = files.at(-1)?.match(/^(\\d{4})_/)?.[1];
           if (!schema) throw new Error("Aucune migration D1 versionnée.");
-          const record = {
-            component: "lugdurum-v3-dev-d1",
-            environment: "development",
-            branch: process.env.GITHUB_REF_NAME,
-            sha: process.env.GITHUB_SHA,
-            workflow_run_id: process.env.GITHUB_RUN_ID,
-            deployed_at: new Date().toISOString(),
-            d1_schema_version: schema,
-            migration_files: files,
-            pre_migration_backup: "export SQL produit avant application; artefact du run",
-            tests: "synthetic local migrations and repository suite passed"
-          };
-          fs.writeFileSync("deployment-record/lugdurum-d1-preprod.json", JSON.stringify(record, null, 2) + "\n");
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `schema_version=${schema}\n`);
-          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## D1 — préproduction\n\n- SHA : \`${record.sha}\`\n- Schéma cible : \`${schema}\`\n- Migrations versionnées : ${files.length}\n- Export de sauvegarde : produit avant application\n- Horodatage UTC : \`${record.deployed_at}\`\n`);
-          console.log(JSON.stringify(record));
+          console.log(JSON.stringify({ component: "lugdurum-v3-dev-d1", environment: "development", schema_version: schema, migration_files: files.length, sha: process.env.GITHUB_SHA, workflow_run_id: process.env.GITHUB_RUN_ID }));
           NODE
 
-      - name: Vérifier l’intégrité D1 après migration
+      - name: Vérifier le schéma réellement publié
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: e2d01eb15dd9753c10ea381c46421cb6
           EXPECTED_SCHEMA_VERSION: ${{ steps.migrate.outputs.schema_version }}
           V3_API_HEALTH_URL: https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/health
         run: |
@@ -137,7 +138,23 @@ jobs:
               const body = await response.json();
               if (response.ok && body.environment === "development" && body.database === "ready" &&
                   body.schema_version === process.env.EXPECTED_SCHEMA_VERSION) {
-                console.log(JSON.stringify({ status: response.status, environment: body.environment, schema_version: body.schema_version, database: body.database }));
+                const record = {
+                  component: "lugdurum-v3-dev-d1",
+                  environment: "development",
+                  branch: process.env.GITHUB_REF_NAME,
+                  sha: process.env.GITHUB_SHA,
+                  workflow_run_id: process.env.GITHUB_RUN_ID,
+                  deployed_at: new Date().toISOString(),
+                  d1_schema_version: body.schema_version,
+                  migration_files: process.env.EXPECTED_SCHEMA_VERSION,
+                  tests: "synthetic local migrations and repository suite passed",
+                  post_deploy: { status: 200, environment: body.environment, database: body.database }
+                };
+                const fs = await import("node:fs");
+                fs.mkdirSync("deployment-record", { recursive: true });
+                fs.writeFileSync("deployment-record/lugdurum-d1-preprod.json", JSON.stringify(record, null, 2) + "\n");
+                fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## D1 — préproduction\n\n- SHA : \`${record.sha}\`\n- Schéma vérifié : \`${record.d1_schema_version}\`\n- Santé après migration : HTTP 200, D1 prête\n- Horodatage UTC : \`${record.deployed_at}\`\n- Migrations destructives/correctives : bloquées dans la chaîne automatique\n`);
+                console.log(JSON.stringify(record));
                 process.exit(0);
               }
               lastError = new Error(`D1 post-migration non conforme : HTTP ${response.status}, env=${body.environment}, schema=${body.schema_version}, attendu=${process.env.EXPECTED_SCHEMA_VERSION}, db=${body.database}`);
@@ -147,12 +164,10 @@ jobs:
           throw lastError || new Error("Health D1 indisponible après migration.");
           NODE
 
-      - name: Archiver la trace et la sauvegarde pré-migration
+      - name: Archiver la trace du déploiement
         uses: actions/upload-artifact@v4
         with:
           name: lugdurum-d1-preprod-${{ github.run_id }}
-          path: |
-            deployment-record/lugdurum-d1-preprod.json
-            ${{ runner.temp }}/lugdurum-v3-dev-before-migration.sql
+          path: deployment-record/lugdurum-d1-preprod.json
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
