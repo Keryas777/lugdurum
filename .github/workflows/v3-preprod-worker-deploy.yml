@@ -140,7 +140,12 @@ jobs:
           fi
           deploy_log="$RUNNER_TEMP/lugdurum-worker-deploy.log"
           if ! wrangler deploy --config worker/wrangler.toml >"$deploy_log" 2>&1; then
-            echo "Wrangler n’a pas déployé LugdurumAPI. La sortie brute est masquée."
+            node --input-type=module - "$deploy_log" <<'NODE'
+            import fs from "node:fs";
+            const log = fs.readFileSync(process.argv[2], "utf8");
+            const code = log.match(/\\[code:\\s*(\\d+)\\]/i)?.[1];
+            console.error(`Wrangler a refusé le déploiement LugdurumAPI${code ? ` (code Cloudflare ${code})` : ""}. Vérifier le jeton de l’environnement préproduction et la permission Workers Scripts: Edit. Sortie brute masquée.`);
+            NODE
             exit 1
           fi
           node --input-type=module <<'NODE'
