@@ -65,8 +65,11 @@ export async function readHourlySalesStats(url, env, authUser) {
   const amountValid = "(raw_amount <> '' AND amount_number NOT GLOB '*[^0-9.]*' AND " +
     "(length(amount_number) - length(replace(amount_number, '.', ''))) <= 1 AND " +
     substrSafe("amount_number") + " AND CAST(amount_number AS REAL) >= 0)";
-  const historical = "(instr(upper(COALESCE(source, '') || ' ' || COALESCE(payment_provider, '') || ' ' || " +
-    "COALESCE(transaction_id, '') || ' ' || COALESCE(journee_id, '') || ' ' || COALESCE(day_source, '')), 'HIST') > 0)";
+  const historyFields = "upper(COALESCE(source, '') || ' ' || COALESCE(payment_provider, '') || ' ' || " +
+    "COALESCE(transaction_id, '') || ' ' || COALESCE(journee_id, '') || ' ' || COALESCE(day_source, ''))";
+  const historyIds = "upper(COALESCE(transaction_id, '') || ' ' || COALESCE(journee_id, ''))";
+  const historical = "(instr(" + historyFields + ", 'HISTOR') > 0 OR " +
+    historyIds + " GLOB 'HIST_*' OR " + historyIds + " GLOB '*_HIST_*' OR " + historyIds + " GLOB '*_HIST')";
   const transactionStatus = "upper(trim(COALESCE(t.statut, '')))";
   const paymentStatus = "upper(trim(COALESCE(t.paiement_statut, '')))";
   const splitCents = "(" + centsSql("t.montant_esp") + " + " + centsSql("t.montant_cb") + " + " + centsSql("t.montant_chq") + ")";

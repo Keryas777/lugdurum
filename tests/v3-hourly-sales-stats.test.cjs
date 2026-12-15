@@ -18,6 +18,7 @@ function fixture() {
     INSERT INTO journees_vente (journee_id, mission_id, date) VALUES ('DAY-W','EVT-W','2026-01-02');
     INSERT INTO journees_vente (journee_id, mission_id, date) VALUES ('DAY-S','EVT-S','2026-07-12');
     INSERT INTO journees_vente (journee_id, mission_id, date, source) VALUES ('DAY-HIST','EVT-W','2026-01-02','HISTORIQUE');
+    INSERT INTO journees_vente (journee_id, mission_id, date) VALUES ('DAY_HIST','EVT-W','2026-01-02');
     INSERT INTO transactions (transaction_id,date_heure,journee_id,source,total_catalogue_ttc,total_encaisse_ttc,statut,paiement_statut,mode_paiement,montant_esp,montant_cb,montant_chq) VALUES
       ('TX-W','2026-01-02T10:00:00Z','DAY-W','V2','12.50','12.50','validee','paye','CB','0','12.50','0'),
       ('TX-W-OFFSET','2026-01-02T10:30:00+0100','DAY-W','V2','5.00','5.00','validee','paye','ESP','5.00','0','0'),
@@ -30,10 +31,13 @@ function fixture() {
       ('TX-STATUS-ONLY','2026-01-02T14:30:00Z','DAY-W','V2','7.00','7.00','validee','','CB','0','7.00','0'),
       ('TX-PAYMENT-ONLY','2026-01-02T14:45:00Z','DAY-W','V2','4.00','4.00','','paye','CB','0','4.00','0'),
       ('TX-CLOSED-ALIAS','2026-01-02T14:50:00Z','DAY-W','V2','11.00','11.00','cloturee','paye','CB','0','11.00','0'),
+      ('TXHISTX','2026-01-02T14:55:00Z','DAY-W','V2','1.25','1.25','validee','paye','CB','0','1.25','0'),
+      ('TX_HIST_ARCHIVE','2026-01-02T15:00:00Z','DAY-W','V2','3.00','3.00','validee','paye','CB','0','3.00','0'),
       ('TX-WRONG-DAY','2026-01-03T10:00:00Z','DAY-W','V2','7.00','7.00','validee','paye','CB','0','7.00','0');
     INSERT INTO transactions (transaction_id,date_heure,journee_id,source,total_catalogue_ttc,total_encaisse_ttc,statut,paiement_statut,mode_paiement,montant_esp,montant_cb,montant_chq) VALUES
       ('TX-CATALOGUE-ONLY','2026-01-02T15:00:00Z','DAY-W','V2','6.00','','validee','paye','CB','0','0','0'),
-      ('TX-DAY-HIST','2026-01-02T16:00:00Z','DAY-HIST','V2','9.00','9.00','validee','paye','CB','0','9.00','0');
+      ('TX-DAY-HIST','2026-01-02T16:00:00Z','DAY-HIST','V2','9.00','9.00','validee','paye','CB','0','9.00','0'),
+      ('TX-DAY-ID-HIST','2026-01-02T16:30:00Z','DAY_HIST','V2','2.00','2.00','validee','paye','CB','0','2.00','0');
     INSERT INTO transactions (transaction_id,date_heure,journee_id,source,payment_provider,total_catalogue_ttc,total_encaisse_ttc,statut,paiement_statut,mode_paiement,montant_esp,montant_cb,montant_chq)
       VALUES ('TX-PROVIDER-HIST','2026-01-02T15:30:00Z','DAY-W','V2','HISTORIQUE','8.00','8.00','validee','paye','CB','0','8.00','0');
   `);
@@ -65,11 +69,12 @@ test('les stats horaires agrègent dans D1 et appliquent heure de Paris, DST, fi
   assert.equal(body.source, 'd1_aggregate');
   assert.equal(body.bins.length, 24);
   assert.deepEqual(body.bins[10], { hour: 10, cents: 500, count: 1 });
+  assert.deepEqual(body.bins[15], { hour: 15, cents: 125, count: 1 });
   assert.deepEqual(body.bins[11], { hour: 11, cents: 1250, count: 1 });
   assert.deepEqual(body.bins[12], { hour: 12, cents: 2000, count: 1 });
-  assert.equal(body.summary.count, 3);
-  assert.equal(body.summary.cents, 3750);
-  assert.equal(body.summary.excluded, 7);
+  assert.equal(body.summary.count, 4);
+  assert.equal(body.summary.cents, 3875);
+  assert.equal(body.summary.excluded, 9);
   assert.deepEqual(body.types, [
     { type_evenement: 'MARCHE', label: 'Marché' },
     { type_evenement: 'SALON', label: 'Salon' }
