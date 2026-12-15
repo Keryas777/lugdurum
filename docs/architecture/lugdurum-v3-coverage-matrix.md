@@ -1,4 +1,4 @@
-## État de couverture — 12 décembre 2026 — lot import CSV Wix `.51` — PR #78
+## État de couverture — 15 décembre 2026 — PR #78
 
 - PR #78 reste ouverte, en brouillon et non fusionnée. Commit applicatif `.51` `c438402faf5604dfc2d44d53d58593237ca20cf4`. `main` `9a628825235bbf1990766d796d71452ab2036b89` (#99) est en cours d’intégration dans l’arbre local de la branche; voir la matrice main→V3.
 - Migration `0009` uniquement sur `lugdurum-v3-dev`; Worker `.50` et D1 `0009` en développement; gates Wix fermés, aucune donnée commande importée. Aucun write de vente/mouvement ni paiement distant.
@@ -7,6 +7,14 @@
 - V3 persiste les ventes, l’état en attente et les tentatives SumUp dans IndexedDB; le nettoyage d’urgence V2 de #99 n’est pas inclus dans le paquet V3. Il reste à prouver la synchronisation métier réelle en préproduction autorisée, la reprise complète après interruption et le retour arrière.
 - Preuves `.51` avant rattrapage : fondations `49011036026` et navigateur `49011035993` verts. Après intégration locale de `main` : Node `531/531`, paquet `3/3`, build reproductible assaini de 71 fichiers, syntaxe et `git diff --check` réussis. Le CI du nouvel arbre de fusion et la publication Pages restent à faire.
 - Aucun login applicatif live, aucune navigation interne authentifiée cloud, aucune validation physique iPhone ni performance complète V2/V3 n’est déclaré. Budget `0 €`; aucune fusion, production, migration d’appareil ou modification de Sheets/Apps Script/Wix.
+
+### Stats horaires reprises depuis main
+
+- Comparaison vérifiée avec `main` `53af26698073c2655606f8e4724a8a53a39221d3` : la fonctionnalité `stats-horaires` était absente de la branche V3.
+- Écran V3 ajouté avec dates, type d’évènement, choix CA/transactions et détail par tranche; lecture hors ligne via cache agrégé IndexedDB.
+- Route Worker admin-only `GET /api/v3/hourly-sales-stats`, agrégations SQL D1, dates métier, heure Europe/Paris et transitions DST.
+- Migration additive `0011_hourly_sales_stats_indexes.sql`; tests Worker synthétiques, paquet Pages et scénario Playwright ajoutés. Qualification CI et publication préproduction en attente; le contrôle D1 distant est bloqué par l’autorisation Cloudflare 7403.
+- Aucune évolution correspondante de `main` n’a été fusionnée ni publiée; la PR reste un brouillon non fusionné.
 
 ### Points de couverture restants
 

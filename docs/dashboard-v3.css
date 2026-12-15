@@ -235,3 +235,5 @@
 .v3DashboardTable td {
   overflow-wrap: anywhere;
 }
+
+.v3DashboardAnalyticsLink { display:inline-flex; align-items:center; min-height:42px; margin:0 0 14px; padding:8px 14px; border-radius:12px; background:#8a5a2b; color:#fffdf8; font-weight:800; text-decoration:none; }

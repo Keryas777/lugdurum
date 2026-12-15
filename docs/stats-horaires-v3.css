@@ -1,0 +1,35 @@
+.page-stats-hours-v3 [hidden] { display:none !important; }
+.v3HoursShell { width:min(100%, 920px); margin-inline:auto; }
+.v3HoursTopbar { align-items:flex-start; }
+.v3HoursTopbar .brandBlock { min-width:0; }
+.v3HoursSubtitle { color:var(--muted); font-size:.82rem; margin:.4rem 0 0; }
+.v3HoursLayout { display:grid; gap:14px; padding:12px; }
+.v3HoursAuth,.v3HoursPanel { min-width:0; border:1px solid #d9cdbb; border-radius:20px; background:#fffdf8; padding:14px; }
+.v3HoursFilters { display:grid; gap:10px; }
+.v3HoursFilters label { display:grid; gap:5px; font-size:.8rem; font-weight:800; color:var(--muted); min-width:0; }
+.v3HoursDates { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.v3HoursFilters input,.v3HoursFilters select,.v3HoursFilters button,.v3HoursPresets button { box-sizing:border-box; min-width:0; max-width:100%; min-height:42px; border:1px solid #d9cdbb; border-radius:12px; background:#fffdf8; color:#1f1b16; font:inherit; padding:8px; }
+.v3HoursFilters input,.v3HoursFilters select { width:100%; font-size:16px; }
+.v3HoursPresets { display:flex; flex-wrap:wrap; gap:7px; }
+.v3HoursPresets button { flex:1 1 auto; font-size:.85rem; font-weight:800; }
+.v3HoursPresets button[aria-pressed=true] { background:#8a5a2b; color:white; }
+.v3HoursRefresh { width:100%; font-weight:800 !important; background:#3f6f4f !important; color:white !important; }
+.v3HoursRefresh:disabled { opacity:.55; }
+.v3HoursStatus { margin:0; color:#665d50; font-size:.88rem; line-height:1.45; }
+.v3HoursStatus.isError { color:#9d3e2d; }
+.v3HoursResults { padding:14px 10px; background:#f6f1e8; }
+.v3HoursResults h2 { margin:8px 0; font-size:clamp(1.25rem,5vw,2rem); line-height:1.15; }
+.v3HoursPeriod { margin:0; font-size:.78rem; color:#665d50; text-transform:uppercase; }
+.v3HoursTotal { display:block; font-size:clamp(1.8rem,8vw,3rem); color:#8a5a2b; margin:4px 0 12px; font-variant-numeric:tabular-nums; }
+.v3HoursMetric button { min-height:40px; }
+#hoursChart { width:100%; min-width:0; margin-top:12px; }
+#hoursChart svg { display:block; width:100%; height:auto; overflow:visible; font-family:inherit; }
+#hoursChart .hoursBar { cursor:pointer; outline:none; }
+#hoursChart .hoursBar:focus .hoursRect,#hoursChart .hoursBar[aria-pressed=true] .hoursRect { stroke:#1f1b16; stroke-width:1.5; }
+.v3HoursHint { color:#665d50; font-size:.77rem; margin:8px 0; line-height:1.4; }
+.v3HoursSummary { border-top:1px solid #d9cdbb; padding-top:12px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.v3HoursSummary span { display:block; color:#665d50; font-size:.85rem; }
+.v3HoursSummary strong { display:block; margin-top:5px; font-size:clamp(1.05rem,4.5vw,1.5rem); color:#8a5a2b; }
+#hoursBest { color:#3f6f4f; }
+.v3HoursDetail { margin-top:10px; background:#fffdf8; padding:12px; border-radius:12px; line-height:1.5; font-size:.9rem; }
+.v3DashboardAnalyticsLink { display:inline-flex; align-items:center; min-height:42px; padding:8px 14px; border-radius:12px; background:#8a5a2b; color:#fffdf8; font-weight:800; text-decoration:none; }

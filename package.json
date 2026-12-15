@@ -14,6 +14,7 @@
     "test:v3:wix-sales": "node --test tests/v3-wix-sales.test.cjs",
     "test:v3:wix-sync": "node --test tests/v3-wix-sync.test.cjs",
     "test:v3:wix-import": "node --test tests/v3-wix-csv-import.test.cjs",
+    "test:v3:hourly": "node --test tests/v3-hourly-sales-stats.test.cjs",
     "build:v3:preprod": "node ops/build-v3-pages.cjs",
     "prepare:v3:import": "node ops/prepare-v3-import.cjs",
     "prepare:v3:wix-csv": "node ops/prepare-v3-wix-csv.cjs",

@@ -1,0 +1,85 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { DatabaseSync } = require('node:sqlite');
+const { readHourlySalesStats } = require('../worker/hourly-sales-stats.mjs');
+
+function fixture() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(`
+    CREATE TABLE transactions (
+      transaction_id TEXT PRIMARY KEY, date_heure TEXT, journee_id TEXT, source TEXT,
+      total_catalogue_ttc TEXT, total_encaisse_ttc TEXT, statut TEXT, paiement_statut TEXT,
+      mode_paiement TEXT, montant_esp TEXT, montant_cb TEXT, montant_chq TEXT
+    );
+    CREATE TABLE journees_vente (journee_id TEXT PRIMARY KEY, mission_id TEXT, date TEXT);
+    CREATE TABLE missions_vente (mission_id TEXT PRIMARY KEY, type_evenement TEXT, type_evenement_label TEXT);
+    INSERT INTO missions_vente VALUES ('EVT-W','MARCHE','Marché');
+    INSERT INTO missions_vente VALUES ('EVT-S','SALON','Salon');
+    INSERT INTO journees_vente VALUES ('DAY-W','EVT-W','2026-01-02');
+    INSERT INTO journees_vente VALUES ('DAY-S','EVT-S','2026-07-12');
+    INSERT INTO transactions VALUES
+      ('TX-W','2026-01-02T10:00:00Z','DAY-W','V2','12.50','12.50','validee','paye','CB','0','12.50','0'),
+      ('TX-W-OFFSET','2026-01-02T10:30:00+0100','DAY-W','V2','5.00','5.00','validee','paye','ESP','5.00','0','0'),
+      ('TX-S','2026-07-12T10:00:00+00:00','DAY-S','V2','20.00','20.00','validee','paye','CB','0','20.00','0'),
+      ('TX-NO-TZ','2026-01-02T12:00:00','DAY-W','V2','9.00','9.00','validee','paye','CB','0','9.00','0'),
+      ('TX-HIST','2026-01-02T12:00:00Z','DAY-W','HISTORIQUE','9.00','9.00','validee','paye','CB','0','9.00','0'),
+      ('TX-MIX-PARTIAL','2026-01-02T12:00:00Z','DAY-W','V2','10.00','10.00','validee','paye','MIXTE','5.00','0','0'),
+      ('TX-BAD-AMOUNT','2026-01-02T13:00:00Z','DAY-W','V2','oops','oops','validee','paye','CB','0','0','0'),
+      ('TX-UNPAID','2026-01-02T14:00:00Z','DAY-W','V2','8.00','8.00','en_attente','en_attente','ESP','8.00','0','0'),
+      ('TX-WRONG-DAY','2026-01-03T10:00:00Z','DAY-W','V2','7.00','7.00','validee','paye','CB','0','7.00','0');
+  `);
+  const env = { DB: {
+    prepare(sql) {
+      const statement = sqlite.prepare(sql);
+      return {
+        bind(...bindings) {
+          return {
+            all: async () => ({ results: statement.all(...bindings) }),
+            first: async () => statement.get(...bindings)
+          };
+        },
+        all: async () => ({ results: statement.all() }),
+        first: async () => statement.get()
+      };
+    }
+  } };
+  return { sqlite, env };
+}
+
+const admin = { user_id: 'ADMIN', role: 'admin' };
+
+test('les stats horaires agrègent dans D1 et appliquent heure de Paris, DST, filtres et exclusions', async () => {
+  const { sqlite, env } = fixture();
+  const response = await readHourlySalesStats(new URL('https://worker/api/v3/hourly-sales-stats'), env, admin);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.source, 'd1_aggregate');
+  assert.equal(body.bins.length, 24);
+  assert.deepEqual(body.bins[11], { hour: 11, cents: 1750, count: 2 });
+  assert.deepEqual(body.bins[12], { hour: 12, cents: 2000, count: 1 });
+  assert.equal(body.summary.count, 3);
+  assert.equal(body.summary.cents, 3750);
+  assert.equal(body.summary.excluded, 4);
+  assert.deepEqual(body.types, [
+    { type_evenement: 'MARCHE', label: 'Marché' },
+    { type_evenement: 'SALON', label: 'Salon' }
+  ]);
+  const filtered = await readHourlySalesStats(
+    new URL('https://worker/api/v3/hourly-sales-stats?from=2026-07-01&to=2026-07-31&type=SALON'),
+    env, admin
+  );
+  const filteredBody = await filtered.json();
+  assert.equal(filteredBody.summary.count, 1);
+  assert.equal(filteredBody.summary.cents, 2000);
+  assert.equal(filteredBody.summary.excluded, 0);
+  sqlite.close();
+});
+
+test('la route reste admin-only et valide ses paramètres avant la requête', async () => {
+  const { sqlite, env } = fixture();
+  assert.equal((await readHourlySalesStats(new URL('https://worker/api/v3/hourly-sales-stats'), env, { role: 'vendeur' })).status, 403);
+  assert.equal((await readHourlySalesStats(new URL('https://worker/api/v3/hourly-sales-stats?from=2026-02-31'), env, admin)).status, 400);
+  assert.equal((await readHourlySalesStats(new URL('https://worker/api/v3/hourly-sales-stats?from=2026-02-02&to=2026-02-01'), env, admin)).status, 400);
+  assert.equal((await readHourlySalesStats(new URL('https://worker/api/v3/hourly-sales-stats?type=MARCHE%3BDELETE'), env, admin)).status, 400);
+  sqlite.close();
+});

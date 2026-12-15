@@ -6,12 +6,13 @@ import { verifySumupTransaction } from "./sumup.mjs";
 import { readDashboardSummary, readDashboardDetails, notCancelledSql } from "./dashboard-summary.mjs";
 import { readWixSalesSummary, readWixSalesOrders, readWixProductDetails } from "./wix-sales.mjs";
 import { readProductStats, readProductStatsDetails } from "./product-stats.mjs";
+import { readHourlySalesStats } from "./hourly-sales-stats.mjs";
 import { syncWixOrdersPage } from "./wix-sync.mjs";
 import { processWixWebhookInbox, receiveWixOrderWebhook } from "./wix-webhook.mjs";
 import { readWixSyncDiagnostics } from "./wix-diagnostics.mjs";
 import { importWixCsvBatch, readWixCsvImportStatus } from "./wix-import.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.51";
+const API_VERSION = "lugdurum-api-v3-dev.52";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -4494,6 +4495,8 @@ export async function handleRequest(request, env = {}) {
     response = await readDashboardSummary(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/dashboard-details") {
     response = await readDashboardDetails(url, env, databaseUser.user);
+  } else if (request.method === "GET" && url.pathname === "/api/v3/hourly-sales-stats") {
+    response = await readHourlySalesStats(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/wix-sales/summary") {
     response = await readWixSalesSummary(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/wix-sales/orders") {

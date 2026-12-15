@@ -83,9 +83,16 @@ test("le paquet Pages V3 est reproductible, autonome et sans données internes s
     const html = fs.readFileSync(path.join(output, page), "utf8");
     assert.doesNotMatch(html, /(?:\.\/)?sw\.js\?/);
   }
-  for (const name of ["index.html", "admin-data-v3.html", "clients-v3.html", "cloture-v3.html", "dashboard-v3.html", "ventes-site-v3.html", "wix-csv-import-v3.html", "vente-rapide-v3.html"]) {
+  for (const name of ["index.html", "admin-data-v3.html", "clients-v3.html", "cloture-v3.html", "dashboard-v3.html", "stats-horaires-v3.html", "ventes-site-v3.html", "wix-csv-import-v3.html", "vente-rapide-v3.html"]) {
     assert.ok(fs.existsSync(path.join(output, name)), `${name} absent du paquet`);
   }
+  const hourlyPage = fs.readFileSync(path.join(output, "stats-horaires-v3.html"), "utf8");
+  const hourlyScript = fs.readFileSync(path.join(output, "stats-horaires-v3.js"), "utf8");
+  assert.match(hourlyPage, /Stats horaires/);
+  assert.match(hourlyPage, /stats-horaires-v3\.js/);
+  assert.match(hourlyScript, /api\/v3\/hourly-sales-stats/);
+  assert.match(hourlyScript, /LugdurumStorageV3/);
+  assert.doesNotMatch(hourlyScript, /localStorage\.(?:get|set|remove)Item/);
   const adminPage = fs.readFileSync(path.join(output, "admin-data-v3.html"), "utf8");
   const adminScript = fs.readFileSync(path.join(output, "admin-data-v3.js"), "utf8");
   assert.match(adminPage, /Administration des données/);

@@ -32,3 +32,10 @@ La PR #98 modifie le contrat de compatibilité MIXTE dans Apps Script (`capabili
 - Tant que Wix n’est pas explicitement autorisé pour un essai réel, utiliser fixtures synthétiques. Ne pas changer le site, ses webhooks, commandes, e-mails, paiements, expéditions ou stock de la V2.
 - Répéter cette comparaison régulièrement pendant le chantier. À la préparation de bascule, reprendre tous les commits de `main` jusqu’au SHA de référence alors courant et produire une dernière matrice des divergences.
 
+
+
+## Mise à jour du rattrapage — 15 décembre 2026
+
+La comparaison la plus récente utilise `main` `53af26698073c2655606f8e4724a8a53a39221d3` et le HEAD V3 vérifié à la reprise de ce lot. Six fichiers V2 liés aux statistiques horaires étaient absents de la branche V3, sans chevauchement avec les changements V3 existants. La parité est maintenant portée dans une page autonome V3, une route d’agrégation D1 protégée côté Worker et un cache IndexedDB limité aux agrégats. Les ventes individuelles ne sont pas chargées dans le navigateur.
+
+Les contrôles synthétiques et le scénario navigateur sont ajoutés à la qualification. Leur réussite CI et la disponibilité effective de la route distante restent à vérifier; le compte Cloudflare renvoie toujours une autorisation 7403 sur les écritures D1. Cette évolution de `main` n’a pas été fusionnée et aucune publication V2/production n’a eu lieu.

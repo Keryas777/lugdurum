@@ -52,12 +52,15 @@ const V3_CLIENTS_SHELL_PATHS = [
 const V3_PRO_ORDERS_CACHE_PREFIX = "lugdurum-cache-v3-pro-orders-";
 const V3_PRO_ORDERS_CACHE_NAME = "lugdurum-cache-v3-pro-orders-v6";
 const V3_DASHBOARD_CACHE_PREFIX = "lugdurum-cache-v3-dashboard-";
-const V3_DASHBOARD_CACHE_NAME = "lugdurum-cache-v3-dashboard-v1";
+const V3_DASHBOARD_CACHE_NAME = "lugdurum-cache-v3-dashboard-v2";
 const V3_DASHBOARD_SHELL_PATHS = [
   "dashboard-v3.html",
   "style.css",
   "dashboard.css",
   "dashboard-v3.css",
+  "stats-horaires-v3.html",
+  "stats-horaires-v3.css",
+  "stats-horaires-v3.js",
   "manifest.webmanifest",
   "assets/icons/icon-180.png",
   "lugdurum-storage-v3.js",

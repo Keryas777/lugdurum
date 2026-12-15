@@ -223,3 +223,12 @@ La page factures en mode `backend=v3` reste activée uniquement en prévisualisa
 - Le run fondation `49534228248` a passé les tests métier V2 et les fondations V3; il échoue uniquement au contrôle de santé distante. D1 `lugdurum-v3-dev` et Worker restent sur schéma 0009 / API .50. Le run migration précédent `49531575512` a échoué avant toute écriture distante avec Cloudflare 7403, le jeton Actions n’étant pas autorisé pour D1. Aucun contrôle distant n’a été assoupli.
 - La première tranche Admin n’est pas encore déclarée complète : restent la qualification fonctionnelle navigateur après le run, les parcours de correction métier dédiés pour les données sensibles, la preuve de propagation sur les appareils vendeurs, l’accès live/iPhone et les audits de sécurité/concurrence. Les gates restent ouverts.
 - Aucun paiement, facture, import métier, changement Sheets, migration d’appareil ou déploiement de production n’a été exécuté. Le Worker VosFactures historique et les ressources V2 restent intacts.
+
+
+### Lot statistiques horaires issu de main
+
+- La comparaison avec `main` `53af26698073c2655606f8e4724a8a53a39221d3` a identifié la page V2 `stats-horaires` comme fonctionnalité manquante dans la V3.
+- Portage dans le HEAD de la branche : page V3 admin, filtre dates/type, agrégation SQL D1 protégée par rôle, affichage heure Europe/Paris avec DST, cache d’agrégats dans IndexedDB et reprise offline.
+- Migration additive `0011` et tests Worker/Playwright ajoutés. La validation CI est à relever sur le commit courant; la ressource D1 distante n’a pas reçu la migration faute d’autorisation Cloudflare 7403.
+- Le résultat navigateur #49539890552 a terminé avec 386 scénarios réussis et 1 échec : navigation concurrente du service worker pendant l’écriture du profil hors ligne de la page frais. Un retry borné a été ajouté dans le test; sa requalification est en cours.
+- Les exigences de la section 10 « Administration des données » sont reçues intégralement et confirmées. La première tranche existante reste à qualifier avant d’être déclarée opérationnelle.
