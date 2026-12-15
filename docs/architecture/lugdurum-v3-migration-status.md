@@ -255,3 +255,12 @@ La page factures en mode `backend=v3` reste activée uniquement en prévisualisa
 - Run navigateur #765, sur ce dernier correctif : **en cours à l’étape d’installation de Chromium/WebKit** au moment de ce journal. Les étapes quota et répétitions hors ligne n’ont pas encore été qualifiées par ce run.
 - Vérification Apps Script #679, vente rapide #721 et smoke authentifié en lecture seule #418 : réussis. Préproduction Pages run #29 : publiée; les changements depuis cette publication concernent le Worker et les tests, pas les fichiers du frontend.
 - Aucun paiement, facture, import, changement Sheets/Wix, écriture métier ou déploiement de production n’a été effectué.
+
+
+## Addendum de qualification — 15 décembre 2026, HEAD de code `e17d7236d6b508fe43032611fc97020c7d6a1702`
+
+- Le filtre des stats horaires est maintenant strictement aligné sur la V2 : statut de transaction validé **et** statut de paiement payé; statuts alternatifs qui n’entrent pas dans les listes V2 exclus; exclusion des paiements MIXTE partiels conservée.
+- Les marqueurs historiques reprennent les deux règles V2 : mention `HISTOR` dans les champs source/prestataire/identifiants, ou `HIST` délimité par début/fin/underscore dans l’identifiant combiné transaction/journée. Une fixture `TXHISTX` confirme qu’une simple sous-chaîne non délimitée reste admise.
+- Les fondations #623 ont réussi **544 tests**, la génération de schéma, la syntaxe et la construction du paquet Pages; le seul échec est le contrôle de santé distant qui arrête avant tout déploiement (API `.50` et schéma `0009`, candidat API `.52` / `0011`).
+- Qualification navigateur #769 sur le nouveau HEAD et #765 sur le correctif de préparation restent au même point : installation de Chromium/WebKit, sans sortie de test disponible. Le run n’est pas considéré réussi tant que ses étapes de quota et de répétition hors ligne n’ont pas terminé.
+- D1 distante demeure en `0009`; la migration #35 est exécutée localement mais n’est pas autorisée par le jeton Actions (Cloudflare 7403). Aucun changement métier ni écriture de production.
