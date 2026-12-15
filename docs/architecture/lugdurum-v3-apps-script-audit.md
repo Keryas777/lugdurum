@@ -10,6 +10,12 @@ La comparaison du baseline `9a628825235bbf1990766d796d71452ab2036b89` avec `main
 
 Ce relevé est une base de contrôle, pas l’audit de couverture demandé. La description comportementale, les appels directs, l’équivalent V3, la destination, les tests, les résultats et les écarts restent à remplir et à démontrer. Chaque ligne est explicitement en état « audit non réalisé »; aucune fonction n’est déclarée inutile ou migrée par défaut. Une validation par parseur AST et une revue des constructions dynamiques sont requises pour confirmer qu’aucun cas de fonction dans une interpolation de gabarit ou un motif dynamique ne manque.
 
+## Qualification individuelle — lot HTTP
+
+Le fichier `apps-script/01_http_router.js` a été lu construction par construction : 33/33 lignes de ce fichier ont maintenant une description du comportement, des dépendances, une destination V3 candidate et un écart explicite dans le CSV. Ce lot inclut les 24 fonctions nommées et les 9 callbacks anonymes. Les destinations V3 restent candidates : aucune de ces 33 constructions n’est encore déclarée transposée, testée ou qualifiée en parité, et aucun test de parité individuel n’est associé.
+
+Compteurs à cette étape : **817 inventoriées; 33 analysées à la source; 0 équivalent fonctionnel démontré; 0 test de parité individuel exécuté; 784 constructions restant à analyser.** Les principaux écarts ouverts du routeur sont le contrat historique `action`, le batch multi-opération et ses résultats partiels, les upserts génériques, l’enveloppe de réponse, le JSONP, et le diagnostic de classeur. Ils sont détaillés ligne par ligne dans le CSV.
+
 Le symbole global withDocumentLock_ apparaît dans deux fichiers différents (02_sheets_core.js et 09_utils.js) : le risque de collision selon l’ordre de chargement doit être caractérisé. Les fonctions terminées par un trait de soulignement sont des conventions de nommage, pas une preuve d’inaccessibilité dans Apps Script.
 
 ## Déclencheurs et services d’exécution
