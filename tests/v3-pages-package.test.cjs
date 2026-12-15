@@ -169,14 +169,14 @@ test("les déploiements API et D1 sont indépendants, isolés et traçables en p
   }
   assert.match(api, /worker\\/\\*\\*/);
   assert.doesNotMatch(api, /db\\/migrations\\/\\*\\*/);
-  assert.match(api, /CLOUDFLARE_WORKERS_API_TOKEN/);
+  assert.match(api, /CLOUDFLARE_API_TOKEN/);
   assert.match(api, /wrangler deploy --config worker\\/wrangler\\.toml/);
   assert.match(api, /Vérifier la compatibilité du schéma déjà publié/);
   assert.match(api, /version_id/);
   assert.match(api, /GITHUB_STEP_SUMMARY/);
   assert.match(d1, /db\\/migrations\\/\\*\\*/);
   assert.doesNotMatch(d1, /worker\\/\\*\\*/);
-  assert.match(d1, /CLOUDFLARE_D1_API_TOKEN/);
+  assert.match(d1, /CLOUDFLARE_API_TOKEN/);
   assert.match(d1, /wrangler d1 migrations list/);
   assert.match(d1, /wrangler d1 migrations apply/);
   assert.match(d1, /potentiellement destructive ou corrective refusée/);
