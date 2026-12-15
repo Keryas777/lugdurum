@@ -61,6 +61,18 @@ test("le paquet Pages V3 est reproductible, autonome et sans données internes s
     }
   };
   visit(output);
+  const apiPreviewSource = fs.readFileSync(path.join(output, "lugdurum-api.js"), "utf8");
+  const homeSource = fs.readFileSync(path.join(output, "home.js"), "utf8");
+  const pwaSource = fs.readFileSync(path.join(output, "pwa.js"), "utf8");
+  const usersSource = fs.readFileSync(path.join(output, "lugdurum-users.js"), "utf8");
+  assert.match(apiPreviewSource, /window\.LugdurumV3PreprodHost\s*===\s*true/,
+    "la préproduction désactive les files V2 dans localStorage");
+  assert.match(apiPreviewSource, /La file métier V3 doit être écrite dans IndexedDB/);
+  assert.match(homeSource, /cacheRemoteData = \(data\) => \{\s*if \(V3_HOME_PREVIEW\) return;/,
+    "l’accueil V3 ne réécrit pas les caches métier locaux V2");
+  assert.match(pwaSource, /IS_V3_PREVIEW[\s\S]*?getPendingWriteCountFromStorage = \(\) => \{\s*if \(IS_V3_PREVIEW\) return 0/);
+  assert.match(usersSource, /const fromCache = \(\(\) => \{\s*if \(V3_PREVIEW\) return null/);
+
   const textFiles = allFiles.filter((file) => !/\.(?:png|webp|ico)$/i.test(file));
   const text = textFiles.map((file) => fs.readFileSync(file, "utf8")).join("\n");
 

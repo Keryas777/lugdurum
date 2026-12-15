@@ -49,7 +49,7 @@
     window.LugdurumV3Config?.environment === "development" &&
     Object.values(window.LugdurumV3Config?.modules || {}).includes("v3") &&
     new URLSearchParams(window.location.search || "").get("backend") === "v3" &&
-    ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase())
+    (window.LugdurumV3PreprodHost === true || ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase()))
   );
 
   const STORAGE_KEYS = {
@@ -852,6 +852,11 @@
   // Une vente mise en file est une donnée métier CRITIQUE, pas un cache.
   // Ne jamais annoncer une mise en attente si Safari refuse ou ignore l'écriture.
   const persistPendingWrites = (writes) => {
+    if (LOCAL_V3_PREVIEW) {
+      const error = new Error("La file métier V3 doit être écrite dans IndexedDB.");
+      error.queueable = false;
+      throw error;
+    }
     const serialized = JSON.stringify(writes);
     try {
       localStorage.setItem(STORAGE_KEYS.pendingWrites, serialized);

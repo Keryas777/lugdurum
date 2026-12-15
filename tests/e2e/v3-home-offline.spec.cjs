@@ -144,6 +144,12 @@ test('accueil V3 reprend journée et objectif depuis IndexedDB sans appeler le W
   await expect(page.locator('#collectiveGoalAmount')).toContainText('1\u202f589,54');
   await expect(page.locator('.lugdurumDataStateBadgeText')).toContainText('cache IndexedDB');
   expect(workerRequests).toEqual([]);
+  const businessLocalStorageKeys = await page.evaluate(() => {
+    const businessKey = /pending_writes|pending_transactions|transactions|mouvements_stock|inscriptions_evenements|evenements|missions_stock|journees|users_list_cache|home_data_cache/i;
+    return Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
+      .filter((key) => key && businessKey.test(key));
+  });
+  expect(businessLocalStorageKeys).toEqual([]);
 
   await page.context().setOffline(false);
   await page.waitForTimeout(250);

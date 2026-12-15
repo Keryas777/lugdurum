@@ -135,6 +135,7 @@
   const hasApi = () => Boolean(api());
 
   const safeLocalGet = (key) => {
+    if (V3_HOME_PREVIEW) return null;
     try {
       return localStorage.getItem(key);
     } catch {
@@ -143,6 +144,7 @@
   };
 
   const safeLocalSet = (key, value) => {
+    if (V3_HOME_PREVIEW) return;
     try {
       localStorage.setItem(key, value);
     } catch {
@@ -1045,6 +1047,7 @@
   };
 
   const cacheRemoteData = (data) => {
+    if (V3_HOME_PREVIEW) return;
     writeJson(STORAGE_KEYS.inscriptions, data.inscriptions);
     writeJson(STORAGE_KEYS.events, data.events);
     writeJson(STORAGE_KEYS.stockMissions, data.stockMissions);

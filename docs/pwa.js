@@ -15,6 +15,12 @@
   */
 
   const PWA_VERSION = "v29-v3-offline-full-shells";
+  const IS_V3_PREVIEW = Boolean(
+    window.LugdurumV3Config?.environment === "development" &&
+    Object.values(window.LugdurumV3Config?.modules || {}).includes("v3") &&
+    new URLSearchParams(window.location.search || "").get("backend") === "v3" &&
+    (window.LugdurumV3PreprodHost === true || ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase()))
+  );
   const V3_CACHE_PREFIXES = ["lugdurum-cache-v3-closure-", "lugdurum-cache-v3-clients-", "lugdurum-cache-v3-pro-orders-", "lugdurum-cache-v3-stock-prep-", "lugdurum-cache-v3-production-", "lugdurum-cache-v3-events-", "lugdurum-cache-v3-sales-", "lugdurum-cache-v3-fees-", "lugdurum-cache-v3-dashboard-", "lugdurum-cache-v3-home-"];
   const SW_URL = `./sw.js?v=${encodeURIComponent(PWA_VERSION)}`;
 
@@ -128,11 +134,15 @@
     const label = String(state?.label || DATA_STATE_LABELS[status]).trim();
     let pendingCount = Number(state?.pending_count);
     if (!Number.isFinite(pendingCount)) {
-      try {
-        const writes = JSON.parse(safeLocalGet("lugdurum_pending_writes") || "[]");
-        pendingCount = Array.isArray(writes) ? writes.length : 0;
-      } catch {
+      if (IS_V3_PREVIEW) {
         pendingCount = 0;
+      } else {
+        try {
+          const writes = JSON.parse(safeLocalGet("lugdurum_pending_writes") || "[]");
+          pendingCount = Array.isArray(writes) ? writes.length : 0;
+        } catch {
+          pendingCount = 0;
+        }
       }
     }
 
@@ -322,6 +332,7 @@
   };
 
   const getPendingWriteCountFromStorage = () => {
+    if (IS_V3_PREVIEW) return 0;
     try {
       const writes = JSON.parse(safeLocalGet("lugdurum_pending_writes") || "[]");
       return Array.isArray(writes) ? writes.length : 0;
