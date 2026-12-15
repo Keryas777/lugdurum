@@ -248,8 +248,8 @@
   let isFlushing = false;
   // Le diagnostic complet doit permettre d'inspecter la file avant son rejeu.
   // Le mode vendeur « stockage uniquement » conserve la synchronisation normale.
-  const diagnosticQueuePage = /(?:^|\/)diagnostic-sync\.html$/.test(window.location.pathname) &&
-    new URLSearchParams(window.location.search).get("storage_only") !== "1";
+  const diagnosticQueuePage = /(?:^|\/)diagnostic-sync\.html$/.test(String(window.location?.pathname || "")) &&
+    new URLSearchParams(String(window.location?.search || "")).get("storage_only") !== "1";
   let diagnosticQueuePaused = diagnosticQueuePage;
   let flushTimer = null;
   let consecutiveSyncFailures = 0;
