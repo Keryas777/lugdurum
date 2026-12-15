@@ -32,7 +32,7 @@
   let registrationPromise = null;
   window.registerLugdurumV3ClosureServiceWorker = () => {
     if (!registrationPromise) {
-      registrationPromise = navigator.serviceWorker.register("./sw.js?v=v21-v3-shared-shell", {
+      registrationPromise = navigator.serviceWorker.register("./sw.js?v=v22-v3-preprod-gates-cloture", {
         updateViaCache: "none"
       }).catch(() => {
         // Le parcours en ligne reste disponible si le navigateur refuse le service worker.
@@ -47,7 +47,7 @@
 <script src="./lugdurum-v3-auth.js?v=2" defer></script>
 <script src="./lugdurum-api.js?v=31" defer></script>
 <script src="./lugdurum-payment.js?v=1" defer></script>
-<script src="./cloture-v3.js?v=1" defer></script>
+<script src="./cloture-v3.js?v=2" defer></script>
 </head>
 <body class="page-v3-closure">
 <div class="v3SaleShell">

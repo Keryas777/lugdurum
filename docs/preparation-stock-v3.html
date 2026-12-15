@@ -27,14 +27,14 @@
       };
       window.registerLugdurumV3StockPreparationServiceWorker = () => {
         if (!("serviceWorker" in navigator)) return Promise.resolve(null);
-        return navigator.serviceWorker.register("./sw.js?v=v21-v3-stock-preparation", { scope: "./" });
+        return navigator.serviceWorker.register("./sw.js?v=v22-v3-preprod-gates-stock", { scope: "./" });
       };
     })();
   </script>
   <script src="./lugdurum-storage-v3.js?v=3" defer></script>
   <script src="./lugdurum-v3-auth.js?v=2" defer></script>
   <script src="./lugdurum-api.js?v=30" defer></script>
-  <script src="./preparation-stock-v3.js?v=1" defer></script>
+  <script src="./preparation-stock-v3.js?v=2" defer></script>
 </head>
 <body class="page-v3-stock-preparation">
   <div class="v3SaleShell">

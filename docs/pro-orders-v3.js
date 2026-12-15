@@ -5,7 +5,7 @@
   const enabled = config.environment === 'development' &&
     config.modules?.proOrders === 'v3' &&
     new URLSearchParams(location.search).get('backend') === 'v3' &&
-    ['localhost', '127.0.0.1'].includes(location.hostname);
+    (window.LugdurumV3PreprodHost === true || ['localhost', '127.0.0.1'].includes(String(location.hostname || '').toLowerCase()));
   const q = (selector) => document.querySelector(selector);
   const state = { storage: null, clients: [], products: [], referentials: {}, operations: [], documents: [], orders: [], orderLines: [], orderPage: 0, lineModels: [], busy: false };
   const clean = (value) => String(value == null ? '' : value).trim();

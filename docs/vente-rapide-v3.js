@@ -5,7 +5,7 @@
   const config = window.LugdurumV3Config || {};
   const PREVIEW_ENABLED = Boolean(config.environment === "development" &&
     config.modules?.quickSale === "v3" && params.get("backend") === "v3" &&
-    ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase()));
+    (window.LugdurumV3PreprodHost === true || ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase())));
   const SYNC_ENABLED = Boolean(PREVIEW_ENABLED && config.modules?.quickSaleSync === "v3" &&
     params.get("sync") === "v3");
   const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;

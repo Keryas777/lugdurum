@@ -14,7 +14,7 @@ test('accueil V3 reprend journée et objectif depuis IndexedDB sans appeler le W
 
   await page.goto('index.html?backend=v3');
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
-  await page.reload();
+  // clients.claim() should control the first page; a reload here races with activation on Android.
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
 
   const shellReady = await page.evaluate(async () => {

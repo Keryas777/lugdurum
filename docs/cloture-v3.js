@@ -3,7 +3,7 @@
 const params = new URLSearchParams(window.location.search || "");
 const config = window.LugdurumV3Config || {};
 const enabled = config.environment === "development" && config.modules?.closure === "v3" &&
-  params.get("backend") === "v3" && ["localhost","127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase());
+  params.get("backend") === "v3" && (window.LugdurumV3PreprodHost === true || ["localhost","127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase()));
 const state = { data:null, day:null, stock:null, transactions:[], fees:[], rows:[], payments:[],
   closure:null, pending:null, blockingOperations:[], isServerClosed:false, hasOpening:false, busy:false, user:null };
 const qs = (s) => document.querySelector(s);

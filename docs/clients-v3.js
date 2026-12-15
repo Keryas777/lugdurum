@@ -5,7 +5,7 @@
   const enabled = config.environment === 'development' &&
     config.modules?.clients === 'v3' &&
     new URLSearchParams(location.search).get('backend') === 'v3' &&
-    ['localhost', '127.0.0.1'].includes(location.hostname);
+    (window.LugdurumV3PreprodHost === true || ['localhost', '127.0.0.1'].includes(String(location.hostname || '').toLowerCase()));
   const q = (selector) => document.querySelector(selector);
   const state = { storage: null, rows: [], operations: [], referentials: {}, editingId: '', mode: 'local', busy: false };
   const CLIENT_TYPES = {

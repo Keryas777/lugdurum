@@ -107,7 +107,7 @@
     const enabled = config.environment === "development" &&
       config.modules?.production === "v3" &&
       new URLSearchParams(location.search).get("backend") === "v3" &&
-      ["localhost", "127.0.0.1"].includes(location.hostname);
+      (window.LugdurumV3PreprodHost === true || ["localhost", "127.0.0.1"].includes(String(location.hostname || "").toLowerCase()));
     const q = (selector, base = document) => base.querySelector(selector);
     const qa = (selector, base = document) => Array.from(base.querySelectorAll(selector));
     const nowIso = () => new Date().toISOString();

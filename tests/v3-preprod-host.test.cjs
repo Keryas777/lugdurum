@@ -93,3 +93,16 @@ test('la page neutre reste autonome et ne charge aucun script ou hôte externe',
   assert.match(html, /background:\s*#f6f1e8/i);
   assert.match(html, /href="\.\/index\.html\?backend=v3"/);
 });
+
+
+test('les modules V3 reconnaissent les pages de préproduction Cloudflare', () => {
+  const files = [
+    'clients-v3.js', 'cloture-v3.js', 'preparation-stock-v3.js',
+    'pro-orders-v3.js', 'pro-deposit-v3.js', 'production-v3.js',
+    'vente-rapide-v3.js', 'factures-pro.js'
+  ];
+  for (const file of files) {
+    const source = fs.readFileSync(path.join(ROOT, 'docs', file), 'utf8');
+    assert.match(source, /window\.LugdurumV3PreprodHost\s*===\s*true/, file);
+  }
+});

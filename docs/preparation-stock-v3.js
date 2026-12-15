@@ -3,7 +3,7 @@
   const params = new URLSearchParams(location.search);
   const hosts = new Set(["localhost", "127.0.0.1"]);
   const config = window.LugdurumV3Config || {};
-  const previewEnabled = hosts.has(location.hostname) && params.get("backend") === "v3" &&
+  const previewEnabled = (window.LugdurumV3PreprodHost === true || hosts.has(String(location.hostname || "").toLowerCase())) && params.get("backend") === "v3" &&
     config.environment === "development" && config.modules?.stockPreparation === "v3";
   const byId = (id) => document.getElementById(id);
   const auth = () => window.LugdurumV3Auth || null;
