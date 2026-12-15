@@ -22,6 +22,8 @@ on:
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/lugdurum-v3-check.yml"
+      - ".github/workflows/v3-preprod-worker-deploy.yml"
+      - ".github/workflows/v3-preprod-d1-migrations.yml"
   pull_request:
     paths:
       - "db/migrations/**"
@@ -41,6 +43,8 @@ on:
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/lugdurum-v3-check.yml"
+      - ".github/workflows/v3-preprod-worker-deploy.yml"
+      - ".github/workflows/v3-preprod-d1-migrations.yml"
   workflow_dispatch:
 
 permissions:
