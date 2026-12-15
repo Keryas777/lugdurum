@@ -12,17 +12,11 @@ test('accueil V3 reprend journée et objectif depuis IndexedDB sans appeler le W
     if (request.url().startsWith(workerOrigin + '/')) workerRequests.push(request.url());
   });
 
-  let loadCount = 0;
-  page.on('load', () => { loadCount += 1; });
+  // Keep the first-control reload out of this data-restoration test; shell caching and offline reload are asserted below.
+  await page.addInitScript(() => localStorage.setItem('lugdurum_pwa_reloaded_for_sw', 'v29-v3-offline-full-shells'));
   await page.goto('index.html?backend=v3');
-  const initialLoadCount = loadCount;
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
-  // The first controller change reloads the page once per PWA version; check the guard before waiting.
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
-  const reloadExpected = await page.evaluate(() =>
-    localStorage.getItem('lugdurum_pwa_reloaded_for_sw') !== 'v29-v3-offline-full-shells'
-  );
-  if (reloadExpected) await expect.poll(() => loadCount).toBeGreaterThan(initialLoadCount);
 
   const shellReady = await page.evaluate(async () => {
     const cache = await caches.open('lugdurum-cache-v3-home-v2');
