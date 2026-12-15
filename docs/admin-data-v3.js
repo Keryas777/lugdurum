@@ -151,29 +151,60 @@
     } catch (error) { status(error.message, true); }
   }
   const relationTables = {
-    user_id: "utilisateurs", responsable_user_id: "utilisateurs", sku_id: "catalogue", client_id: "clients",
-    recette_id: "recettes", recette_source_id: "recettes", ingredient_id: "ingredients", cuvee_id: "cuvees",
-    matiere_id: "matieres_premieres", mission_id: "missions_vente", evenement_id: "missions_vente",
-    journee_id: "journees_vente", stock_mission_id: "missions_stock", transaction_id: "transactions",
-    commande_id: "commandes_pro", commande_pro_id: "commandes_pro", facture_id: "documents", document_id: "documents",
-    wix_order_id: "wix_orders"
+    user_id: ["utilisateurs"], responsable_user_id: ["utilisateurs"], sku_id: ["catalogue"], client_id: ["clients"],
+    recette_id: ["recettes"], recette_source_id: ["recettes"], ingredient_id: ["ingredients"], cuvee_id: ["cuvees"],
+    matiere_id: ["matieres_premieres"], evenement_id: ["missions_vente"], journee_id: ["journees_vente"],
+    stock_mission_id: ["missions_stock"], transaction_id: ["transactions"], commande_id: ["commandes_pro"],
+    commande_pro_id: ["commandes_pro"], facture_id: ["documents"], document_id: ["documents"],
+    wix_order_id: ["wix_orders"], lot_id: ["matieres_lots"], offre_id: ["offres_vente"],
+    inscription_id: ["inscriptions_evenements"]
+  };
+  const tableRelationOverrides = {
+    utilisateurs: { user_id: ["transactions", "frais", "missions_stock", "mouvements_stock"] },
+    catalogue: { sku_id: ["ventes_lignes", "mouvements_stock", "commandes_pro_lignes", "wix_order_lines"] },
+    inscriptions_evenements: { inscription_id: ["missions_vente"], evenement_id: ["missions_vente"] },
+    missions_vente: { mission_id: ["journees_vente"], inscription_id: ["inscriptions_evenements"] },
+    journees_vente: { mission_id: ["missions_vente"], stock_mission_id: ["missions_stock"], cloture_id: ["clotures_journees"] },
+    missions_stock: { mission_id: ["journees_vente"] },
+    mouvements_stock: { mission_id: ["missions_vente"], transaction_id: ["transactions"], from_journee_id: ["journees_vente"], to_journee_id: ["journees_vente"] },
+    transactions: { transaction_id: ["ventes_lignes", "mouvements_stock"] },
+    ventes_lignes: { ligne_id: ["mouvements_stock"], mission_id: ["missions_vente"] },
+    frais: { frais_id: ["clotures_journees"], mission_id: ["missions_vente"] },
+    clotures_journees: { salon_id: ["missions_vente"], cloture_id: ["journees_vente"], mission_id: ["missions_vente"] },
+    clients: { client_id: ["commandes_pro", "documents"] },
+    commandes_pro: { commande_id: ["commandes_pro_lignes", "documents"] },
+    documents: { document_id: ["commandes_pro"] },
+    recettes: { recette_id: ["recettes_ingredients", "cuvees"] },
+    ingredients: { ingredient_id: ["recettes_ingredients", "cuvees_ingredients_reels"] },
+    cuvees: { cuvee_id: ["cuvees_ingredients_reels", "cuvees_matieres_consommees"] },
+    matieres_premieres: { matiere_id: ["matieres_lots", "mouvements_matieres", "cuvees_matieres_consommees"] },
+    matieres_lots: { lot_id: ["mouvements_matieres", "cuvees_matieres_consommees"] },
+    wix_orders: { wix_order_id: ["wix_order_lines"] },
+    wix_order_lines: { wix_order_id: ["wix_orders"] },
+    offres_vente: { offre_id: ["ventes_lignes"] },
+    recettes_ingredients: { recette_ingredient_id: ["recettes"] },
+    cuvees_ingredients_reels: { cuvee_ingredient_id: ["cuvees"] },
+    cuvees_matieres_consommees: { conso_id: ["cuvees"] },
+    mouvements_matieres: { mouvement_matiere_id: ["matieres_lots"] }
   };
   function renderRelations(record) {
     const target = $("adminRelated");
     target.replaceChildren();
     for (const [field, value] of Object.entries(record)) {
-      const nextTable = relationTables[field];
-      if (!nextTable || value === null || value === undefined || String(value).trim() === "") continue;
-      const button = document.createElement("button");
-      button.className = "v3AdminRelationButton"; button.type = "button";
-      button.textContent = field + " → " + String(value);
-      button.addEventListener("click", async () => {
-        if (!state.tables.some((item) => item.name === nextTable && item.available)) return;
-        state.table = nextTable; state.offset = 0; $("adminTableSelect").value = nextTable;
-        $("adminSearch").value = String(value); $("adminFilterColumn").value = ""; $("adminFilterValue").value = "";
-        renderTableOptions(); await loadRows(); window.scrollTo({ top: 0, behavior: "smooth" });
-      });
-      target.append(button);
+      if (value === null || value === undefined || String(value).trim() === "") continue;
+      const targets = tableRelationOverrides[state.table]?.[field] || relationTables[field] || [];
+      for (const nextTable of targets) {
+        const button = document.createElement("button");
+        button.className = "v3AdminRelationButton"; button.type = "button";
+        button.textContent = field + " → " + nextTable + " · " + String(value);
+        button.addEventListener("click", async () => {
+          if (!state.tables.some((item) => item.name === nextTable && item.available)) return;
+          state.table = nextTable; state.offset = 0; $("adminTableSelect").value = nextTable;
+          $("adminSearch").value = String(value); $("adminFilterColumn").value = ""; $("adminFilterValue").value = "";
+          renderTableOptions(); await loadRows(); window.scrollTo({ top: 0, behavior: "smooth" });
+        });
+        target.append(button);
+      }
     }
   }
   function inputType(field) {
