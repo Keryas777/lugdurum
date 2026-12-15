@@ -6,7 +6,7 @@ const workerOrigin = 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev';
 const userId = 'TEST_HOME_OFFLINE_ADMIN';
 const todayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date());
 
-test('accueil V3 reprend journée et objectif depuis IndexedDB sans appeler le Worker hors ligne', async ({ page }, testInfo) => {
+test('accueil V3 reprend journée et objectif depuis IndexedDB sans appeler le Worker hors ligne', async ({ page }) => {
   const workerRequests = [];
   page.on('request', request => {
     if (request.url().startsWith(workerOrigin + '/')) workerRequests.push(request.url());
@@ -17,11 +17,12 @@ test('accueil V3 reprend journée et objectif depuis IndexedDB sans appeler le W
   await page.goto('index.html?backend=v3');
   const initialLoadCount = loadCount;
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
-  // WebKit can reload once after its first controllerchange; Chromium may already be controlled on the first load.
+  // The first controller change reloads the page once per PWA version; check the guard before waiting.
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
-  if (testInfo.project.name.toLowerCase().includes('webkit')) {
-    await expect.poll(() => loadCount).toBeGreaterThan(initialLoadCount);
-  }
+  const reloadExpected = await page.evaluate(() =>
+    localStorage.getItem('lugdurum_pwa_reloaded_for_sw') !== 'v29-v3-offline-full-shells'
+  );
+  if (reloadExpected) await expect.poll(() => loadCount).toBeGreaterThan(initialLoadCount);
 
   const shellReady = await page.evaluate(async () => {
     const cache = await caches.open('lugdurum-cache-v3-home-v2');
