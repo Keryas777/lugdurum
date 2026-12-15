@@ -341,16 +341,16 @@ async function exportCsv(url, env) {
   });
 }
 
-function auditStatement(env, values, guardSql, guardBindings) {
+function auditStatement(env, values, tableName, guardSql, guardBindings) {
   return env.DB.prepare(
     "INSERT INTO admin_data_audit (change_id,user_id,changed_at,table_name,record_id,operation,old_values_json,new_values_json,reason,result) " +
-    "SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS (" + guardSql + ")"
+    "SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM " + quote(tableName) + " WHERE " + guardSql + ")"
   ).bind(...values, ...guardBindings);
 }
 function changeLogStatement(env, table, recordId, operation, revision, changedAt, operationId, guardSql, guardBindings) {
   return env.DB.prepare(
     "INSERT INTO change_log (entity_type,record_id,change_type,revision,changed_at,operation_id) " +
-    "SELECT ?,?,?,?,?,? WHERE EXISTS (" + guardSql + ")"
+    "SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM " + quote(table) + " WHERE " + guardSql + ")"
   ).bind(table, recordId, operation, revision, changedAt, operationId, ...guardBindings);
 }
 
@@ -463,7 +463,7 @@ async function mutateRecord(request, env, user) {
   const operation = isCreate ? "create" : "update";
   const auditValues = [changeId, user.user_id, changedAt, meta.name, recordId, operation,
     JSON.stringify(oldValues), JSON.stringify(newValues), reason, "success"];
-  statements.push(auditStatement(env, auditValues, guardSql, guardBindings));
+  statements.push(auditStatement(env, auditValues, meta.name, guardSql, guardBindings));
   statements.push(changeLogStatement(env, meta.name, recordId, "admin_" + operation, currentRevision, changedAt, changeId, guardSql, guardBindings));
   try {
     const results = await env.DB.batch(statements);
