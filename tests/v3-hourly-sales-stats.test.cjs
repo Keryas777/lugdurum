@@ -84,3 +84,11 @@ test('la route reste admin-only et valide ses paramètres avant la requête', as
   assert.equal((await readHourlySalesStats(new URL('https://worker/api/v3/hourly-sales-stats?type=MARCHE%3BDELETE'), env, admin)).status, 400);
   sqlite.close();
 });
+
+test('la route ne bascule pas sur un calcul local si D1 est indisponible', async () => {
+  const response = await readHourlySalesStats(
+    new URL('https://worker/api/v3/hourly-sales-stats'), { DB: null }, admin
+  );
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { ok: false, error: 'd1_binding_missing' });
+});
