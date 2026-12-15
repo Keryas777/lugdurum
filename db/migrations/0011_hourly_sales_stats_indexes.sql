@@ -1,4 +1,4 @@
--- Index ciblés pour l’agrégation des ventes par date métier et heure.
+-- Migration additive et idempotente : index ciblés pour l’agrégation des ventes par date métier et heure.
 CREATE INDEX IF NOT EXISTS idx_transactions_journee_heure
   ON transactions(journee_id, date_heure);
 CREATE INDEX IF NOT EXISTS idx_journees_vente_date_mission

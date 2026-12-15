@@ -30,6 +30,7 @@ function utcTimestampSql() {
   const value = "trim(COALESCE(t.date_heure, ''))";
   const shortOffset = "substr(" + value + ", -5, 1) IN ('+', '-') AND " +
     "substr(" + value + ", -4, 4) GLOB '[0-9][0-9][0-9][0-9]'";
+  // SQLite accepts ISO offsets with a colon; V2 also accepted legacy ISO offsets such as +0100.
   const normalized = "CASE WHEN " + shortOffset + " THEN " +
     "substr(" + value + ", 1, length(" + value + ") - 2) || ':' || substr(" + value + ", -2) " +
     "ELSE " + value + " END";

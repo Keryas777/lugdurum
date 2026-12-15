@@ -1,8 +1,8 @@
 ## État de couverture — 15 décembre 2026 — PR #78
 
-- PR #78 reste ouverte, en brouillon et non fusionnée. Commit applicatif `.51` `c438402faf5604dfc2d44d53d58593237ca20cf4`. `main` `9a628825235bbf1990766d796d71452ab2036b89` (#99) est en cours d’intégration dans l’arbre local de la branche; voir la matrice main→V3.
-- Migration `0009` uniquement sur `lugdurum-v3-dev`; Worker `.50` et D1 `0009` en développement; gates Wix fermés, aucune donnée commande importée. Aucun write de vente/mouvement ni paiement distant.
-- Pages preview courant `.50` : `https://44f0b625.lugdurum-v3-preprod.pages.dev`; déploiement `44f0b625-4fd4-42fc-bd98-c4b71999e671`. Le jalon `.51` est en CI et n’est pas publié.
+- PR #78 reste ouverte, en brouillon et non fusionnée. La branche inclut maintenant l’API cible `.52` et la migration additive `0011`; le SHA courant est consultable sur la PR.
+- Contrôle distant du 15 décembre : Worker `lugdurum-api-v3-dev.50`, schéma D1 `0009`. Le HEAD `.52` n’est pas publié. Le workflow de migration/deploiement reste à requalifier après les derniers correctifs locaux.
+- `main` de référence : `53af26698073c2655606f8e4724a8a53a39221d3`; l’évolution `stats-horaires` est portée dans la branche, pas fusionnée. Aucune donnée commande Wix réelle n’a été importée; aucune vente, mouvement ni paiement distant n’a été écrit.
 - L’écran CSV admin V3 gère le mapping automatique et manuel, le préflight local, la confirmation et la reprise de lots idempotents. Les remboursements partiels sans montant explicite échouent au préflight; les remboursements complets dérivent leur remboursement égal au montant payé. Aucun appel Wix réel ni fichier réel.
 - V3 persiste les ventes, l’état en attente et les tentatives SumUp dans IndexedDB; le nettoyage d’urgence V2 de #99 n’est pas inclus dans le paquet V3. Il reste à prouver la synchronisation métier réelle en préproduction autorisée, la reprise complète après interruption et le retour arrière.
 - Preuves `.51` avant rattrapage : fondations `49011036026` et navigateur `49011035993` verts. Après intégration locale de `main` : Node `531/531`, paquet `3/3`, build reproductible assaini de 71 fichiers, syntaxe et `git diff --check` réussis. Le CI du nouvel arbre de fusion et la publication Pages restent à faire.
@@ -13,7 +13,7 @@
 - Comparaison vérifiée avec `main` `53af26698073c2655606f8e4724a8a53a39221d3` : la fonctionnalité `stats-horaires` était absente de la branche V3.
 - Écran V3 ajouté avec dates, type d’évènement, choix CA/transactions et détail par tranche; lecture hors ligne via cache agrégé IndexedDB.
 - Route Worker admin-only `GET /api/v3/hourly-sales-stats`, agrégations SQL D1, dates métier, heure Europe/Paris et transitions DST.
-- Migration additive `0011_hourly_sales_stats_indexes.sql`; tests Worker synthétiques, paquet Pages et scénario Playwright ajoutés. Qualification CI et publication préproduction en attente; le contrôle D1 distant est bloqué par l’autorisation Cloudflare 7403.
+- Migration additive `0011_hourly_sales_stats_indexes.sql`; tests Worker synthétiques, paquet Pages et scénario Playwright ajoutés. Tests Worker synthétiques et fondations CI passés sur le dernier SHA observé; scénario Playwright en cours. Worker/D1 distants restent sur `.50`/`0009`; le dernier contrôle de santé refuse la version attendue `.52`/`0011`, et les écritures D1 restent connues pour échouer sous Cloudflare 7403.
 - Aucune évolution correspondante de `main` n’a été fusionnée ni publiée; la PR reste un brouillon non fusionné.
 
 ### Points de couverture restants
