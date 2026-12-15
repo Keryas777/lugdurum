@@ -3188,7 +3188,7 @@ test('administrateur peut créer un référentiel client avec identifiant géné
       reason: 'Création de fixture', confirmed: true
     })
   }), h.env);
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 200, JSON.stringify({ response: await response.clone().json(), batchError: h.env.DB.lastBatchError }));
   const created = await response.json();
   assert.equal(created.operation, 'create');
   assert.match(created.id, /^ADM_CLIENTS_/);
