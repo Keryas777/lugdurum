@@ -1,4 +1,4 @@
-name: Déployer LugdurumAPI et migrations D1 en préproduction
+name: Déployer LugdurumAPI en préproduction
 
 on:
   push:
@@ -6,8 +6,6 @@ on:
       - work/lugdurum-v3-indexeddb-d1
     paths:
       - "worker/**"
-      - "db/migrations/**"
-      - "ops/generate-v3-schema.cjs"
       - "package.json"
       - "package-lock.json"
       - "tests/v3-*.test.cjs"
@@ -43,6 +41,8 @@ jobs:
           cache: npm
 
       - name: Vérifier les cibles strictement limitées au développement
+        env:
+          CLOUDFLARE_ACCOUNT_ID: e2d01eb15dd9753c10ea381c46421cb6
         run: |
           node --input-type=module <<'NODE'
           import fs from "node:fs";
@@ -61,16 +61,12 @@ jobs:
               !config.includes('migrations_dir = "../db/migrations"')) {
             throw new Error("Wrangler target does not match the pinned Lugdurum development Worker/D1.");
           }
-          if (/production/i.test(config)) {
-            throw new Error("A production target is forbidden in this preproduction workflow.");
-          }
+          if (/production/i.test(config)) throw new Error("A production target is forbidden in this workflow.");
           if (process.env.CLOUDFLARE_ACCOUNT_ID !== expected.accountId) {
             throw new Error("The workflow account is not the dedicated Lugdurum Cloudflare account.");
           }
           console.log(JSON.stringify({ worker: expected.worker, database: expected.database, environment: "development", account: "pinned" }));
           NODE
-        env:
-          CLOUDFLARE_ACCOUNT_ID: e2d01eb15dd9753c10ea381c46421cb6
 
       - name: Installer les dépendances
         run: npm ci
@@ -105,29 +101,41 @@ jobs:
             --persist-to "$RUNNER_TEMP/lugdurum-v3-d1-test" \
             --config worker/wrangler.toml
 
-      - name: Vérifier et appliquer uniquement les migrations de la D1 de développement
+      - name: Vérifier la compatibilité du schéma déjà publié
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: e2d01eb15dd9753c10ea381c46421cb6
+          V3_API_HEALTH_URL: https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/health
         run: |
-          set +x
-          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
-            echo "Le secret CLOUDFLARE_API_TOKEN manque dans l’environnement GitHub lugdurum-v3-preprod."
-            exit 1
-          fi
-          wrangler d1 migrations list lugdurum-v3-dev --remote --config worker/wrangler.toml
-          wrangler d1 migrations apply lugdurum-v3-dev --remote --config worker/wrangler.toml
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const migrations = fs.readdirSync("db/migrations").filter(name => /^\\d+_.+\\.sql$/.test(name)).sort();
+          const expectedSchema = migrations.at(-1)?.match(/^(\\d+)_/)?.[1];
+          if (!expectedSchema) throw new Error("Aucune migration D1 versionnée.");
+          let lastError;
+          for (let attempt = 0; attempt < 18; attempt += 1) {
+            try {
+              const response = await fetch(process.env.V3_API_HEALTH_URL, { signal: AbortSignal.timeout(10000), headers: { accept: "application/json" } });
+              const body = await response.json();
+              if (response.ok && body.environment === "development" && body.database === "ready" && body.schema_version === expectedSchema) {
+                console.log(JSON.stringify({ environment: body.environment, schema_version: body.schema_version, database: body.database }));
+                process.exit(0);
+              }
+              lastError = new Error(`D1 non compatible pour le Worker candidat : HTTP ${response.status}, env=${body.environment}, schema=${body.schema_version}, attendu=${expectedSchema}, db=${body.database}`);
+            } catch (error) { lastError = error; }
+            await new Promise(resolve => setTimeout(resolve, 5000));
+          }
+          throw lastError || new Error("D1 de préproduction non joignable.");
+          NODE
 
       - name: Déployer LugdurumAPI en développement
         id: deploy
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: e2d01eb15dd9753c10ea381c46421cb6
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/lugdurum-worker-deploy.ndjson
         run: |
           set +x
           if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
-            echo "Le secret CLOUDFLARE_API_TOKEN manque dans l’environnement GitHub lugdurum-v3-preprod."
+            echo "Le secret CLOUDFLARE_WORKERS_API_TOKEN manque dans l’environnement GitHub lugdurum-v3-preprod."
             exit 1
           fi
           deploy_log="$RUNNER_TEMP/lugdurum-worker-deploy.log"
@@ -153,7 +161,6 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import fs from "node:fs";
-          import path from "node:path";
           const workerSource = fs.readFileSync("worker/index.mjs", "utf8");
           const expectedApi = workerSource.match(/const API_VERSION = "([^"]+)";/)?.[1];
           if (!expectedApi) throw new Error("API_VERSION introuvable.");
