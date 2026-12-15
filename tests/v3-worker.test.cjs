@@ -2060,6 +2060,19 @@ test('collective-goal summary preserves all legacy transaction amount fallbacks'
   assert.equal((await detail.json()).periods.total.revenue, 12.34);
 });
 
+test('collective-goal filter normalizes precomposed and decomposed French status accents', async () => {
+  const h = await saleHarness();
+  seedCollectiveGoalSales(h.database);
+  h.database.prepare('UPDATE transactions SET statut=?, paiement_statut=? WHERE transaction_id=?')
+    .run('clo\u0302ture\u0301e', '', 'GOAL_TX_ANTHONY');
+  const response = await handleRequest(new Request(
+    'https://dev.example/api/v3/collective-goal?goal_id=noel-2026',
+    { headers: { authorization: 'Bearer ' + h.token } }
+  ), h.env);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).amount, 35.67);
+});
+
 test('seller user listing omits email and exposes active profiles only', async () => {
   const h = await saleHarness();
   h.database.prepare(`INSERT INTO utilisateurs
