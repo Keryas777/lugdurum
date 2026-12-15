@@ -198,7 +198,11 @@ test("les déploiements API et D1 sont indépendants, isolés et traçables en p
   assert.ok(api.includes("version_id"));
   assert.ok(api.includes("GITHUB_STEP_SUMMARY"));
   assert.ok(d1.includes("db/migrations/**"));
-  assert.ok(d1.includes("worker/**"), "les changements Worker vérifient la compatibilité D1 avant le déploiement API");
+  assert.ok(d1.includes('"worker/wrangler.toml"'));
+  assert.ok(d1.includes('"worker/source-schema.generated.mjs"'));
+  assert.equal(d1.includes('"worker/**"'), false, "un changement Worker seul ne relance pas les migrations D1");
+  assert.ok(d1.includes("SELECT version FROM schema_versions"));
+  assert.ok(d1.includes("steps.plan.outputs.pending == 'true'"), "le bookmark précède toute migration distante");
   assert.ok(d1.includes("CLOUDFLARE_API_TOKEN"));
   assert.ok(d1.includes("wrangler d1 migrations list"));
   assert.ok(d1.includes("wrangler d1 migrations apply"));
