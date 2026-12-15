@@ -27,7 +27,9 @@ test("le paquet Pages V3 est reproductible, autonome et sans données internes s
   const workflowTriggers = deployWorkflow.match(/^on:\s*\n([\s\S]*?)^permissions:/m)?.[1] || "";
   assert.match(workflowTriggers, /^\s+push:\s*$/m, "le déploiement doit répondre à un push dédié");
   assert.match(workflowTriggers, /^\s+branches:\s*\n\s+- work\/lugdurum-v3-indexeddb-d1\s*$/m);
-  assert.match(workflowTriggers, /^\s+paths:\s*\n\s+- \.github\/v3-preprod-deploy\.trigger\s*$/m);
+  for (const requiredPath of ["docs/**", "ops/build-v3-pages.cjs", "package-lock.json", ".github/v3-preprod-deploy.trigger"]) {
+    assert.ok(workflowTriggers.includes(requiredPath), `déploiement Pages déclenché par ${requiredPath}`);
+  }
   assert.doesNotMatch(workflowTriggers, /^\s+(?:workflow_dispatch|pull_request|schedule):/m);
   assert.match(deployWorkflow, /if:\s*github\.ref\s*==\s*'refs\/heads\/work\/lugdurum-v3-indexeddb-d1'/);
   assert.match(deployWorkflow, /environment:\s*\n\s+name:\s*lugdurum-v3-preprod/);
