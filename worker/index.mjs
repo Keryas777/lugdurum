@@ -3,6 +3,7 @@ import { handleAdminDataRequest } from "./admin-data.mjs";
 import { buildHomeDataResponse_ } from "./home-data.mjs";
 import { loginWithAccessKey } from "./auth.mjs";
 import { verifySumupTransaction } from "./sumup.mjs";
+import { handleSumupCorrelationDiagnostic } from "./sumup-diagnostic.mjs";
 import { readDashboardSummary, readDashboardDetails, notCancelledSql } from "./dashboard-summary.mjs";
 import { readWixSalesSummary, readWixSalesOrders, readWixProductDetails } from "./wix-sales.mjs";
 import { readProductStats, readProductStatsDetails } from "./product-stats.mjs";
@@ -4507,6 +4508,8 @@ export async function handleRequest(request, env = {}) {
     response = await readProductStats(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/product-stats/details") {
     response = await readProductStatsDetails(url, env, databaseUser.user);
+  } else if (request.method === "POST" && url.pathname === "/api/v3/admin/sumup/correlation-diagnostic") {
+    response = await handleSumupCorrelationDiagnostic(request, env, databaseUser.user);
   } else if (url.pathname.startsWith("/api/v3/admin/data/")) {
     response = await handleAdminDataRequest(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/admin/wix/sync") {
