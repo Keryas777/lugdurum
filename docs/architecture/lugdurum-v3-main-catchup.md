@@ -39,3 +39,12 @@ La PR #98 modifie le contrat de compatibilité MIXTE dans Apps Script (`capabili
 La comparaison la plus récente utilise `main` `53af26698073c2655606f8e4724a8a53a39221d3` et le HEAD V3 vérifié à la reprise de ce lot. Six fichiers V2 liés aux statistiques horaires étaient absents de la branche V3, sans chevauchement avec les changements V3 existants. La parité est maintenant portée dans une page autonome V3, une route d’agrégation D1 protégée côté Worker et un cache IndexedDB limité aux agrégats. Les ventes individuelles ne sont pas chargées dans le navigateur.
 
 Les tests synthétiques du Worker, les fondations V3, la construction du paquet Pages et les contrôles authentifiés en lecture seule ont réussi sur le dernier SHA observé. La qualification navigateur tourne encore. La route distante n’est pas publiée : le Worker répond toujours `.50`/D1 `0009`, au lieu de `.52`/`0011`; les écritures D1 restent bloquées par l’autorisation Cloudflare 7403. Cette évolution de `main` n’a pas été fusionnée et aucune publication V2/production n’a eu lieu.
+
+
+## Rattrapage de `main` — comparaison du 15 décembre 2026
+
+La tête de `main` est `c2bf4ca112f2e981b850a7ef26ff30945f648a54`; elle contient sept commits absents de la branche et six fichiers nouveaux/modifiés. Ils ajoutent l’écran V2 Stats horaires, son script, sa feuille de style, les tests et le lien du dashboard. La branche inclut déjà la page équivalente `stats-horaires-v3`, l’agrégation agrégée côté Worker/D1, le cache IndexedDB limité aux résultats et le lien dashboard.
+
+La comparaison de comportement a trouvé deux écarts concrets : le Worker utilisait le total catalogue quand le montant encaissé était absent, alors que la V2 écarte cette transaction; il ignorait aussi les marqueurs historiques de `payment_provider` et de la source de journée. Ces règles sont corrigées et couvertes par des fixtures synthétiques dans `tests/v3-hourly-sales-stats.test.cjs`. Le jeu de données et les comptes de production n’ont pas été touchés.
+
+Les tests de fondation associés passent (**541 tests**). Le navigateur reste à requalifier après correction de ses attentes de rechargement service worker (run #765 en cours au checkpoint). La migration distante D1 est toujours bloquée par Cloudflare 7403 et le schéma distant `0009` n’est pas compatible avec le candidat `0011`; le garde-fou a empêché le déploiement Worker. Cette comparaison ne vaut ni validation fonctionnelle finale ni bascule.
