@@ -158,7 +158,7 @@ jobs:
             retention: "Workers Free: 7 jours selon la rétention D1; restauration manuelle et destructive uniquement après autorisation"
           };
           fs.mkdirSync("deployment-record", { recursive: true });
-          fs.writeFileSync("deployment-record/lugdurum-d1-pre-migration-bookmark.json", JSON.stringify(record, null, 2) + "\\n");
+          fs.writeFileSync("deployment-record/lugdurum-d1-pre-migration-bookmark.json", JSON.stringify(record, null, 2) + "\n");
           console.log(JSON.stringify({ ...record, bookmark: "capturé" }));
           NODE
 
