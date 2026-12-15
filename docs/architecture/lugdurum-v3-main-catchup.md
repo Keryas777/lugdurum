@@ -48,3 +48,8 @@ La tête de `main` est `c2bf4ca112f2e981b850a7ef26ff30945f648a54`; elle contient
 La comparaison de comportement a trouvé deux écarts concrets : le Worker utilisait le total catalogue quand le montant encaissé était absent, alors que la V2 écarte cette transaction; il ignorait aussi les marqueurs historiques de `payment_provider` et de la source de journée. Ces règles sont corrigées et couvertes par des fixtures synthétiques dans `tests/v3-hourly-sales-stats.test.cjs`. Le jeu de données et les comptes de production n’ont pas été touchés.
 
 Les tests de fondation associés passent (**541 tests**). Le navigateur reste à requalifier après correction de ses attentes de rechargement service worker (run #765 en cours au checkpoint). La migration distante D1 est toujours bloquée par Cloudflare 7403 et le schéma distant `0009` n’est pas compatible avec le candidat `0011`; le garde-fou a empêché le déploiement Worker. Cette comparaison ne vaut ni validation fonctionnelle finale ni bascule.
+
+
+### Complément de parité horaire
+
+La route V3 exige désormais simultanément les deux états acceptés par la V2 (`VALIDEE/VALIDÉE` et `PAYE/PAYÉ`) et reprend la détection exacte des marqueurs historiques délimités. Les fixtures vérifient les transactions valides/payées, les statuts historiques, le MIXTE partiel, l’absence d’horodatage, les dates de journée, les montants encaissés manquants et un identifiant contenant simplement `HIST` sans marqueur historique. Suite fondation #623 : **544 tests réussis**.
