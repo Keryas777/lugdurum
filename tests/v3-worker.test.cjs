@@ -2036,6 +2036,30 @@ test('collective-goal seller detail preserves mixed-payment legacy totals and co
   assert.equal((await denied.json()).error, 'seller_not_available');
 });
 
+test('collective-goal summary preserves all legacy transaction amount fallbacks', async () => {
+  const h = await saleHarness();
+  seedCollectiveGoalSales(h.database);
+  h.database.prepare(`UPDATE transactions
+    SET total_encaisse_ttc='', total_encaisse=?, total_catalogue_ttc='', total_catalogue=?
+    WHERE transaction_id=?`).run('12,34', '30,00', 'GOAL_TX_ANTHONY');
+
+  const summary = await handleRequest(new Request(
+    'https://dev.example/api/v3/collective-goal?goal_id=noel-2026',
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  assert.equal(summary.status, 200);
+  const result = await summary.json();
+  assert.equal(result.amount, 36.01);
+  assert.equal(result.contributions.U_ANTHONY, 12.34);
+
+  const detail = await handleRequest(new Request(
+    'https://dev.example/api/v3/collective-goal/seller-details?goal_id=noel-2026&seller_id=U_ANTHONY',
+    { headers: { authorization: `Bearer ${h.token}` } }
+  ), h.env);
+  assert.equal(detail.status, 200);
+  assert.equal((await detail.json()).periods.total.revenue, 12.34);
+});
+
 test('seller user listing omits email and exposes active profiles only', async () => {
   const h = await saleHarness();
   h.database.prepare(`INSERT INTO utilisateurs
