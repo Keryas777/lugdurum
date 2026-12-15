@@ -143,7 +143,7 @@ jobs:
             node --input-type=module - "$deploy_log" <<'NODE'
             import fs from "node:fs";
             const log = fs.readFileSync(process.argv[2], "utf8");
-            const code = log.match(/\\[code:\\s*(\\d+)\\]/i)?.[1];
+            const code = log.match(/\[code:\s*(\d+)\]/i)?.[1];
             console.error(`Wrangler a refusé le déploiement LugdurumAPI${code ? ` (code Cloudflare ${code})` : ""}. Vérifier le jeton de l’environnement préproduction et la permission Workers Scripts: Edit. Sortie brute masquée.`);
             NODE
             exit 1
