@@ -12,10 +12,14 @@ test('accueil V3 reprend journée et objectif depuis IndexedDB sans appeler le W
     if (request.url().startsWith(workerOrigin + '/')) workerRequests.push(request.url());
   });
 
+  let loadCount = 0;
+  page.on('load', () => { loadCount += 1; });
   await page.goto('index.html?backend=v3');
+  const initialLoadCount = loadCount;
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
-  // clients.claim() should control the first page; a reload here races with activation on Android.
+  // PWA reloads once after its first controllerchange; wait for that navigation to settle before seeding IndexedDB.
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await expect.poll(() => loadCount).toBeGreaterThan(initialLoadCount);
 
   const shellReady = await page.evaluate(async () => {
     const cache = await caches.open('lugdurum-cache-v3-home-v2');
