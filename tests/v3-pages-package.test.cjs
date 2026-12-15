@@ -154,3 +154,33 @@ test("le CI épingle explicitement le schéma D1 appliqué sans le déduire du d
   assert.doesNotMatch(workflow, /migrationFiles\.at\(-1\)/,
     "le schéma distant ne doit pas être déduit du dernier fichier SQL du checkout");
 });
+
+
+test("les déploiements API et D1 sont indépendants, isolés et traçables en préproduction", () => {
+  const api = fs.readFileSync(path.join(root, ".github/workflows/v3-preprod-worker-deploy.yml"), "utf8");
+  const d1 = fs.readFileSync(path.join(root, ".github/workflows/v3-preprod-d1-migrations.yml"), "utf8");
+  const pinnedBranch = /branches:\\s*\\n\\s+- work\\/lugdurum-v3-indexeddb-d1/;
+  for (const [name, workflow] of [["API", api], ["D1", d1]]) {
+    assert.match(workflow, pinnedBranch, `${name}: branche autorisée`);
+    assert.match(workflow, /if:\\s*github\\.ref\\s*==\\s*'refs\\/heads\\/work\\/lugdurum-v3-indexeddb-d1'/, `${name}: garde de branche`);
+    assert.match(workflow, /name:\\s*lugdurum-v3-preprod/, `${name}: environnement dédié`);
+    assert.match(workflow, /e2d01eb15dd9753c10ea381c46421cb6/, `${name}: compte Cloudflare Lugdurum épinglé`);
+    assert.doesNotMatch(workflow, /wrangler deploy[^\\n]*--env(?:ironment)?[=\\s]+production/i, `${name}: aucun déploiement production`);
+  }
+  assert.match(api, /worker\\/\\*\\*/);
+  assert.doesNotMatch(api, /db\\/migrations\\/\\*\\*/);
+  assert.match(api, /CLOUDFLARE_WORKERS_API_TOKEN/);
+  assert.match(api, /wrangler deploy --config worker\\/wrangler\\.toml/);
+  assert.match(api, /Vérifier la compatibilité du schéma déjà publié/);
+  assert.match(api, /version_id/);
+  assert.match(api, /GITHUB_STEP_SUMMARY/);
+  assert.match(d1, /db\\/migrations\\/\\*\\*/);
+  assert.doesNotMatch(d1, /worker\\/\\*\\*/);
+  assert.match(d1, /CLOUDFLARE_D1_API_TOKEN/);
+  assert.match(d1, /wrangler d1 migrations list/);
+  assert.match(d1, /wrangler d1 migrations apply/);
+  assert.match(d1, /potentiellement destructive ou corrective refusée/);
+  assert.match(d1, /PRAGMA integrity_check/);
+  assert.match(d1, /GITHUB_STEP_SUMMARY/);
+  assert.doesNotMatch(d1, /wrangler deploy/);
+});
