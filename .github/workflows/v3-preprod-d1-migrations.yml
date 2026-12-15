@@ -106,12 +106,12 @@ jobs:
       - name: Lister et appliquer uniquement les migrations D1 de développement
         id: migrate
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: e2d01eb15dd9753c10ea381c46421cb6
         run: |
           set +x
           if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
-            echo "Le secret CLOUDFLARE_D1_API_TOKEN manque dans l’environnement GitHub lugdurum-v3-preprod."
+            echo "Le secret CLOUDFLARE_API_TOKEN manque dans l’environnement GitHub lugdurum-v3-preprod."
             exit 1
           fi
           wrangler d1 migrations list lugdurum-v3-dev --remote --config worker/wrangler.toml
