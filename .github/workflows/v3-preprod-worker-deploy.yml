@@ -129,13 +129,13 @@ jobs:
       - name: Déployer LugdurumAPI en développement
         id: deploy
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: e2d01eb15dd9753c10ea381c46421cb6
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/lugdurum-worker-deploy.ndjson
         run: |
           set +x
           if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
-            echo "Le secret CLOUDFLARE_WORKERS_API_TOKEN manque dans l’environnement GitHub lugdurum-v3-preprod."
+            echo "Le secret CLOUDFLARE_API_TOKEN manque dans l’environnement GitHub lugdurum-v3-preprod."
             exit 1
           fi
           deploy_log="$RUNNER_TEMP/lugdurum-worker-deploy.log"
