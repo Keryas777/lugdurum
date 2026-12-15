@@ -148,8 +148,8 @@ test('le lot d’archivage invalide le shell hors ligne et les assets de product
   assert.match(sw, /V3_PRODUCTION_CACHE_NAME = "lugdurum-cache-v3-production-v3"/);
   for (const page of ['production-dashboard-v3.html', 'recipes-v3.html', 'cuvees-v3.html', 'materials-v3.html']) {
     const html = fs.readFileSync(path.join(root, 'docs', page), 'utf8');
-    assert.match(html, /production-v3\.js\?v=2/);
+    assert.match(html, /production-v3\.js\?v=3/);
     assert.match(html, /production-v3\.css\?v=2/);
-    assert.match(html, /sw\.js\?v=v23-v3-material-lot-archive/);
+    assert.match(html, /sw\.js\?v=v24-v3-preprod-gates-production/);
   }
 });
