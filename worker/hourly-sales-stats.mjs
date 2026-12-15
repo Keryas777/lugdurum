@@ -60,20 +60,20 @@ export async function readHourlySalesStats(url, env, authUser) {
 
   const dayDate = businessDateSql();
   const timestamp = utcTimestampSql();
-  const amountRaw = "trim(COALESCE(NULLIF(t.total_encaisse_ttc, ''), NULLIF(t.total_catalogue_ttc, ''), ''))";
+  const amountRaw = "trim(COALESCE(t.total_encaisse_ttc, ''))";
   const amountNumber = "replace(replace(replace(replace(replace(raw_amount, ' ', ''), char(160), ''), char(8239), ''), ',', '.'), '€', '')";
   const amountValid = "(raw_amount <> '' AND amount_number NOT GLOB '*[^0-9.]*' AND " +
     "(length(amount_number) - length(replace(amount_number, '.', ''))) <= 1 AND " +
     substrSafe("amount_number") + " AND CAST(amount_number AS REAL) >= 0)";
-  const historical = "(instr(upper(COALESCE(source, '') || ' ' || COALESCE(transaction_id, '') || ' ' || " +
-    "COALESCE(journee_id, '')), 'HIST') > 0)";
+  const historical = "(instr(upper(COALESCE(source, '') || ' ' || COALESCE(payment_provider, '') || ' ' || " +
+    "COALESCE(transaction_id, '') || ' ' || COALESCE(journee_id, '') || ' ' || COALESCE(day_source, '')), 'HIST') > 0)";
 
   const sql =
     "WITH base AS (" +
-      "SELECT t.transaction_id, t.date_heure, t.source, t.total_encaisse_ttc, t.total_catalogue_ttc, " +
+      "SELECT t.transaction_id, t.date_heure, t.source, t.payment_provider, t.total_encaisse_ttc, t.total_catalogue_ttc, " +
         "t.statut, t.paiement_statut, t.mode_paiement, t.montant_esp, t.montant_cb, t.montant_chq, " +
         amountRaw + " AS raw_amount, d.journee_id, " + dayDate + " AS business_date, " +
-        "COALESCE(NULLIF(trim(m.type_evenement), ''), '') AS type_evenement " +
+        "COALESCE(d.source, '') AS day_source, COALESCE(NULLIF(trim(m.type_evenement), ''), '') AS type_evenement " +
       "FROM transactions t " +
       "INNER JOIN journees_vente d ON d.journee_id = t.journee_id " +
       "LEFT JOIN missions_vente m ON m.mission_id = d.mission_id " +
