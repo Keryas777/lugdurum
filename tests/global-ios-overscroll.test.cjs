@@ -24,7 +24,7 @@ test("Toutes les pages HTML utilisent le correctif anti-rebond", () => {
     // Les fragments et les pages statiques neutres de préproduction ont leur propre shell.
     if (["v3-preprod-landing.html", "v3-preprod-hub.html"].includes(name) || !/<!doctype html/i.test(html)) continue;
     if (name === "diagnostic-sync.html") {
-      assert.match(html, /href="\.\/diagnostic-sync\.css\?v=6"/);
+      assert.match(html, /href="\.\/diagnostic-sync\.css\?v=7"/);
     } else if (name === "api-test.html") {
       assert.match(html, /html,\s*body\s*\{\s*overscroll-behavior-y:\s*none;/);
     } else {
