@@ -1,8 +1,9 @@
 /*
-  Lugdurum Service Worker V27_V3_MATERIAL_LOT_ARCHIVE
+  Lugdurum Service Worker V28_V3_LAZY_SHELL_CACHE
 
-  - Les shells de clôture, clients, commandes professionnelles, préparation du stock et inscriptions V3 sont versionnés, préchargés et servis réseau d’abord,
-    avec le dernier fichier valide en secours hors ligne.
+  - Le shell d’accueil et les portraits sont préchargés à l’installation.
+  - Les autres shells V3 sont mis en cache au premier passage réseau, puis servis
+    depuis leur cache dédié hors connexion.
   - Les caches V3 précédents sont conservés jusqu’à l’activation réussie
     du nouveau service worker.
   - Les portraits gardent leur cache séparé.
@@ -343,7 +344,7 @@ self.addEventListener("install", (event) => {
   self.skipWaiting();
 
   event.waitUntil(
-    Promise.all([cacheV3ClosureShell(), cacheV3ClientsShell(), cacheV3ProOrdersShell(), cacheV3ProductionShell(), cacheV3StockPreparationShell(), cacheV3EventsShell(), cacheV3SalesShell(), cacheV3FeesShell(), cacheV3DashboardShell(), cacheV3HomeShell(), cacheAvatars()])
+    Promise.all([cacheV3HomeShell(), cacheAvatars()])
   );
 });
 
