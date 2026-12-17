@@ -70,6 +70,11 @@ const mockWorker = async (page, role = 'admin') => {
       await route.fulfill({ status: 204, headers: cors });
       return;
     }
+    if (url.pathname === '/api/v3/reference-changes' && request.method() === 'GET') {
+      await route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' },
+        body: JSON.stringify({ ok: true, records: {}, next_cursor: 0, has_more: false }) });
+      return;
+    }
     calls.push({
       method: request.method(),
       pathname: url.pathname,
@@ -118,6 +123,9 @@ const mockWorkerInPage = async (page, role = 'admin') => {
       const url = new URL(requestUrl, window.location.href);
       if (url.origin !== workerOrigin) return nativeFetch(input, init);
       const method = String(init.method || input?.method || 'GET').toUpperCase();
+      if (url.pathname === '/api/v3/reference-changes' && method === 'GET') {
+        return Response.json({ ok: true, records: {}, next_cursor: 0, has_more: false });
+      }
       await window.__v3RecordWorkerRequest({ method, pathname: url.pathname, tables: url.searchParams.get('tables') });
       if (method === 'OPTIONS') return new Response(null, { status: 204 });
       if (url.pathname === '/api/v3/auth/login' && method === 'POST') {

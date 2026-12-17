@@ -68,3 +68,9 @@ Compteurs de travail
 ## Vérification des déclencheurs installés
 
 Le projet « Lugdurum API » ouvert depuis le classeur « Lugdurum WebApp » affiche zéro déclencheur dans la page Déclencheurs pour le compte Google connecté. Cette vue ne permet pas de confirmer l’absence de déclencheurs installés par d’autres comptes. Aucun déclencheur n’a été créé ou supprimé.
+
+## Normaliseurs historiques — reprise du 17 décembre 2026
+
+Les 53 constructions de 08_normalizers.js ont une transposition candidate dans worker/legacy-normalizers.mjs. L’adaptateur de dates utilise Europe/Paris comme le manifeste Apps Script. La route administrateur de prévisualisation normalise des lignes fournies sans écrire en base. Les tests comparent les fonctions et les alias au code historique sur des données synthétiques, y compris les dates proches de minuit. Les usages réels et les cas limites restent à qualifier.
+
+Total documenté 233 constructions analysées, 584 restantes, zéro qualification individuelle complète. Le script ops/describe-v3-normalizers.cjs permet de vérifier les emplacements et dépendances.

@@ -298,3 +298,11 @@ Le lot utilitaires purs ajoute 56 constructions analysées et transposées. Le t
 Le run navigateur 801 a trouvé trois échecs du test de cache sur les trois moteurs. Le shell a été renouvelé en v4 et le test consultait encore le cache v3, qu’il créait vide. Le test pointe désormais sur le cache v4. La nouvelle exécution CI reste nécessaire.
 
 Les runs D1 coordonnés 2 et 3 ont échoué sur la lecture du registre par Wrangler. Le Worker et la D1 de développement n’ont pas été modifiés par ces runs. La publication Pages 34 a réussi. Le health-check de fondation reste bloqué par les versions distantes .50 et 0009.
+
+## Normalisation et facturation candidates
+
+Le lot des normaliseurs ajoute 53 constructions transposées en candidat, soit 233/817 analysées et 584 restant à analyser. La prévisualisation administrateur ne réalise aucune écriture. Les tests différentiels sont synthétiques.
+
+L’intégration VosFactures candidate conserve les références de commande, bloque les documents historiques et réserve les opérations dans D1. Les tests couvrent les doublons, les erreurs réseau et la réconciliation. Aucun secret fournisseur n’a été configuré et les écritures restent désactivées par défaut. Le déploiement et la qualification du fournisseur restent à réaliser.
+
+La suite navigateur 802 a détecté des requêtes de synchronisation administrative non prévues dans deux simulations. Ces mocks reconnaissent désormais le flux de changements, sans contacter le Worker réel. La suite doit être relancée.

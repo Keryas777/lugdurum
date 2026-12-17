@@ -27,6 +27,13 @@ test('vente rapide V3 conserve un cadeau 20 cL et calcule la remise au centime',
   await page.route(workerOrigin + '/**', async route => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.pathname === '/api/v3/reference-changes') {
+      const headers = { 'access-control-allow-origin': request.headers().origin || appOrigin,
+        'access-control-allow-methods': 'GET, OPTIONS', 'access-control-allow-headers': 'authorization, content-type',
+        'content-type': 'application/json' };
+      return route.fulfill({ status: request.method() === 'OPTIONS' ? 204 : 200, headers,
+        body: request.method() === 'OPTIONS' ? '' : JSON.stringify({ ok: true, records: {}, next_cursor: 0, has_more: false }) });
+    }
     if (request.method() === 'OPTIONS') {
       await route.fulfill({ status: 204, headers: cors });
       return;
@@ -135,6 +142,13 @@ test('vente rapide V3 compose les coffrets 3 et 6 et préserve offres et supplé
   await page.route(`${workerOrigin}/**`, async route => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.pathname === '/api/v3/reference-changes') {
+      const headers = { 'access-control-allow-origin': request.headers().origin || appOrigin,
+        'access-control-allow-methods': 'GET, OPTIONS', 'access-control-allow-headers': 'authorization, content-type',
+        'content-type': 'application/json' };
+      return route.fulfill({ status: request.method() === 'OPTIONS' ? 204 : 200, headers,
+        body: request.method() === 'OPTIONS' ? '' : JSON.stringify({ ok: true, records: {}, next_cursor: 0, has_more: false }) });
+    }
     if (request.method() === 'OPTIONS') {
       await route.fulfill({ status: 204, headers: cors });
       return;
@@ -270,6 +284,13 @@ test('vente rapide V3 lit le Worker puis enregistre une vente durable locale san
   await page.route(`${workerOrigin}/**`, async route => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.pathname === '/api/v3/reference-changes') {
+      const headers = { 'access-control-allow-origin': request.headers().origin || appOrigin,
+        'access-control-allow-methods': 'GET, OPTIONS', 'access-control-allow-headers': 'authorization, content-type',
+        'content-type': 'application/json' };
+      return route.fulfill({ status: request.method() === 'OPTIONS' ? 204 : 200, headers,
+        body: request.method() === 'OPTIONS' ? '' : JSON.stringify({ ok: true, records: {}, next_cursor: 0, has_more: false }) });
+    }
     const origin = request.headers().origin || appOrigin;
     const cors = {
       'access-control-allow-origin': origin,
@@ -570,6 +591,13 @@ test('vente rapide V3 reprend une tentative SumUp et ne sauvegarde qu’après v
   await page.route(workerOrigin + '/**', async route => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.pathname === '/api/v3/reference-changes') {
+      const headers = { 'access-control-allow-origin': request.headers().origin || appOrigin,
+        'access-control-allow-methods': 'GET, OPTIONS', 'access-control-allow-headers': 'authorization, content-type',
+        'content-type': 'application/json' };
+      return route.fulfill({ status: request.method() === 'OPTIONS' ? 204 : 200, headers,
+        body: request.method() === 'OPTIONS' ? '' : JSON.stringify({ ok: true, records: {}, next_cursor: 0, has_more: false }) });
+    }
     const origin = request.headers().origin || appOrigin;
     const cors = {
       'access-control-allow-origin': origin,
@@ -763,6 +791,13 @@ test('vente rapide V3 annule un mixte après refus SumUp avec remboursement expl
   await page.route(workerOrigin + '/**', async route => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.pathname === '/api/v3/reference-changes') {
+      const headers = { 'access-control-allow-origin': request.headers().origin || appOrigin,
+        'access-control-allow-methods': 'GET, OPTIONS', 'access-control-allow-headers': 'authorization, content-type',
+        'content-type': 'application/json' };
+      return route.fulfill({ status: request.method() === 'OPTIONS' ? 204 : 200, headers,
+        body: request.method() === 'OPTIONS' ? '' : JSON.stringify({ ok: true, records: {}, next_cursor: 0, has_more: false }) });
+    }
     const headers = { ...cors, 'access-control-allow-origin': request.headers().origin || appOrigin };
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     calls.push(request.method() + ' ' + url.pathname);
