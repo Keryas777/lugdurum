@@ -241,7 +241,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.52');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.53');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 1);
 });
@@ -1975,7 +1975,7 @@ test('quick-sale totals stay complete when the transaction preview is capped at 
   assert.equal(next.resume.nb_transactions, 501);
 });
 
-test('collective-goal summary includes late matching days and excludes cancelled, out-of-range and other event days', async () => {
+test('collective-goal scope matches V2 for cancelled, late and configured days', async () => {
   const h = await saleHarness();
   const { today } = seedCollectiveGoalSales(h.database);
   const response = await handleRequest(new Request(
@@ -1986,16 +1986,16 @@ test('collective-goal summary includes late matching days and excludes cancelled
   const result = await response.json();
   assert.equal(result.available, true);
   assert.equal(result.goal_id, 'noel-2026');
-  assert.equal(result.amount, 35.67);
+  assert.equal(result.amount, 85.67);
   assert.equal(result.target_index, 3);
   assert.equal(result.target, 40);
-  assert.equal(result.percent, 89);
-  assert.equal(result.remaining, 4.33);
-  assert.equal(result.complete, false);
-  assert.equal(result.transaction_count, 3);
-  assert.equal(result.eligible_day_count, 2);
+  assert.equal(result.percent, 214);
+  assert.equal(result.remaining, 0);
+  assert.equal(result.complete, true);
+  assert.equal(result.transaction_count, 4);
+  assert.equal(result.eligible_day_count, 3);
   assert.equal(result.daily_date, today);
-  assert.deepEqual(result.contributions, { U_ANTHONY: 12, U_JEROME: 15.67, U_WILL: 8 });
+  assert.deepEqual(result.contributions, { U_ANTHONY: 12, U_JEROME: 15.67, U_WILL: 58 });
   assert.deepEqual(result.daily_contributions, { U_ANTHONY: 12, U_JEROME: 15.67, U_WILL: 0 });
 });
 
@@ -2024,7 +2024,7 @@ test('collective-goal seller detail preserves mixed-payment legacy totals and co
   ), h.env);
   assert.equal(willResponse.status, 200);
   const will = await willResponse.json();
-  assert.equal(will.periods.total.revenue, 8);
+  assert.equal(will.periods.total.revenue, 58);
   assert.equal(will.periods.daily.revenue, 0);
   assert.deepEqual(will.periods.total.bottles, { '20': 1, '50': 0 });
 
@@ -2040,8 +2040,10 @@ test('collective-goal summary preserves all legacy transaction amount fallbacks'
   const h = await saleHarness();
   seedCollectiveGoalSales(h.database);
   h.database.prepare(`UPDATE transactions
-    SET total_encaisse_ttc='', total_encaisse=?, total_catalogue_ttc='', total_catalogue=?
-    WHERE transaction_id=?`).run('12,34', '30,00', 'GOAL_TX_ANTHONY');
+    SET total_encaisse_ttc='', total_catalogue_ttc='', _source_values_json=?
+    WHERE transaction_id=?`).run(JSON.stringify({
+      headers: ['total_encaisse', 'total_catalogue'], values: ['12,34', '30,00']
+    }), 'GOAL_TX_ANTHONY');
 
   const summary = await handleRequest(new Request(
     'https://dev.example/api/v3/collective-goal?goal_id=noel-2026',
@@ -2049,7 +2051,7 @@ test('collective-goal summary preserves all legacy transaction amount fallbacks'
   ), h.env);
   assert.equal(summary.status, 200);
   const result = await summary.json();
-  assert.equal(result.amount, 36.01);
+  assert.equal(result.amount, 86.01);
   assert.equal(result.contributions.U_ANTHONY, 12.34);
 
   const detail = await handleRequest(new Request(
@@ -2070,7 +2072,15 @@ test('collective-goal filter normalizes precomposed and decomposed French status
     { headers: { authorization: 'Bearer ' + h.token } }
   ), h.env);
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).amount, 35.67);
+  assert.equal((await response.json()).amount, 85.67);
+  h.database.prepare('UPDATE transactions SET statut=?, paiement_statut=? WHERE transaction_id=?')
+    .run('CLÔTURÉE', '', 'GOAL_TX_ANTHONY');
+  const uppercase = await handleRequest(new Request(
+    'https://dev.example/api/v3/collective-goal?goal_id=noel-2026',
+    { headers: { authorization: 'Bearer ' + h.token } }
+  ), h.env);
+  assert.equal(uppercase.status, 200);
+  assert.equal((await uppercase.json()).amount, 85.67);
 });
 
 test('seller user listing omits email and exposes active profiles only', async () => {

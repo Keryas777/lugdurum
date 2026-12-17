@@ -13,7 +13,10 @@ test('accueil V3 reprend journée et objectif depuis IndexedDB sans appeler le W
   });
 
   // Keep the first-control reload out of this data-restoration test; shell caching and offline reload are asserted below.
-  await page.addInitScript(() => localStorage.setItem('lugdurum_pwa_reloaded_for_sw', 'v29-v3-offline-full-shells'));
+  await page.addInitScript(() => {
+    localStorage.setItem('lugdurum_pwa_version', 'v29-v3-offline-full-shells');
+    localStorage.setItem('lugdurum_pwa_reloaded_for_sw', 'v29-v3-offline-full-shells');
+  });
   await page.goto('index.html?backend=v3');
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);

@@ -1,0 +1,34 @@
+name: Publier D1 et LugdurumAPI en préproduction
+
+on:
+  push:
+    branches:
+      - work/lugdurum-v3-indexeddb-d1
+    paths:
+      - "db/migrations/**"
+      - "worker/**"
+      - "ops/generate-v3-schema.cjs"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/v3-preprod-d1-migrations.yml"
+      - ".github/workflows/v3-preprod-worker-deploy.yml"
+      - ".github/workflows/v3-preprod-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lugdurum-v3-dev-release
+  cancel-in-progress: false
+
+jobs:
+  database:
+    if: github.ref == 'refs/heads/work/lugdurum-v3-indexeddb-d1'
+    uses: ./.github/workflows/v3-preprod-d1-migrations.yml
+    secrets: inherit
+  worker:
+    needs: database
+    if: github.ref == 'refs/heads/work/lugdurum-v3-indexeddb-d1'
+    uses: ./.github/workflows/v3-preprod-worker-deploy.yml
+    secrets: inherit

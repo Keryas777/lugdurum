@@ -2231,6 +2231,8 @@
     const url = new URL(path, endpoint.origin);
     const queryKeys = path === "/api/v3/home-data"
       ? ["selected_type", "selected_id", "selected_day_id", "stock_mission_id", "work_context", "manual_day_selection", "preferred_day_selection"]
+      : path === "/api/v3/recettes-data"
+      ? ["view"]
       : path === "/api/v3/cloture-data"
       ? ["journee_id", "stock_mission_id"]
       : path === "/api/v3/frais-data"
@@ -3983,6 +3985,10 @@
         },
         options
       );
+    },
+
+    getRecettesDataV3(view = "dashboard", options = {}) {
+      return requestV3ReadData("/api/v3/recettes-data", "getRecettesData", { view }, options);
     },
 
     getCoreDataV3(tables = [], options = {}) {

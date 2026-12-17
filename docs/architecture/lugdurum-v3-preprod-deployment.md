@@ -55,3 +55,9 @@ Aucune production, Google Sheets, Apps Script, Wix, paiement SumUp, commande ré
 - Cloudflare — Direct Upload avec Wrangler : https://developers.cloudflare.com/pages/get-started/direct-upload/
 - Cloudflare — Direct Upload depuis une CI : https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/
 - Cloudflare — intégration Git Pages : https://developers.cloudflare.com/pages/configuration/git-integration/
+
+## Coordination D1 et API — 17 décembre 2026
+
+Le workflow `v3-preprod-release.yml` appelle d’abord les migrations D1 de développement, puis le déploiement LugdurumAPI. Les deux workflows restent exécutables séparément sur la branche V3. Le contrôle D1 lit directement les versions du schéma après migration. Le Worker vérifie ensuite le schéma par son endpoint de santé et sa propre version après publication. Le bookmark précède toute migration distante en attente. Un refus de permission bloque la chaîne et doit être traité dans le secret GitHub de l’environnement dédié.
+
+Les étapes Pages restent indépendantes. Les ressources et le compte de production restent exclus. Une restauration des données D1 nécessite une autorisation distincte. Un retour du code Worker doit préserver la compatibilité avec le schéma déjà appliqué.

@@ -286,3 +286,11 @@ Le shell PWA pro v6 précache les fichiers HTML/CSS/JS locaux; les API restent r
 
 Run GitHub Actions `48004663673` sur le HEAD `481cad5518dd8219664b32208f1094e90cefc21d` : **357/357** tests navigateur réussis. Contrôles ciblés : parcours évènement→préparation stock `45/45`, quota WebKit iPhone `1/1`, shell offline `5/5`, reprise de file `5/5`. Le mock de l’API Worker dans `window.fetch` stabilise le test lorsque le vrai service worker contrôle la page; le shell et la reprise offline conservent le service worker réel. Ce run valide le browser simulé, pas le login live du Worker ni la disponibilité du frontend sur Pages.
 
+
+## Complément du 17 décembre 2026
+
+| Domaine | État de la transposition | Preuve et limites |
+|---|---|---|
+| Objectifs collectifs | Périmètre et montants historiques corrigés | Tests synthétiques des journées annulées, des montants source et des accents. Qualification distante ouverte. |
+| Recettes et matières, lecture | Route et quatre vues candidates | Comparaison des vues au code Apps Script sur données synthétiques. Contrats de lecture et limites D1 encore à qualifier. |
+| Déploiement D1 et API | Coordination dans le workflow de préproduction | Contrôles de cible et de schéma maintenus. Résultat distant à relever dans GitHub Actions. |

@@ -1,15 +1,7 @@
 name: Déployer LugdurumAPI en préproduction
 
 on:
-  push:
-    branches:
-      - work/lugdurum-v3-indexeddb-d1
-    paths:
-      - "worker/**"
-      - "package.json"
-      - "package-lock.json"
-      - "tests/v3-*.test.cjs"
-      - ".github/workflows/v3-preprod-worker-deploy.yml"
+  workflow_call:
   workflow_dispatch:
 
 permissions:

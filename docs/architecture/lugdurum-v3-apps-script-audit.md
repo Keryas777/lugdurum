@@ -33,3 +33,23 @@ Le manifeste configure une Web App exécutée comme l’utilisateur qui déploie
 ## Définition de fin
 
 Le lot est clos seulement lorsque chacune des 817 lignes possède une description et des dépendances revues, un équivalent V3 ou une exception justifiée et validée, des tests associés avec résultats reproductibles, et aucun écart métier non résolu. Le contrôle final doit comparer l’inventaire au SHA de main le plus récent juste avant la bascule.
+
+## Reprise du 17 décembre 2026
+
+Le parseur Acorn retrouve 817 emplacements et les associe aux 817 lignes du CSV sans écart. Le rapport `lugdurum-v3-apps-script-ast-report.json` indique l’unique doublon global et les appels dynamiques directs détectés. Cette recherche statique ne prouve pas l’absence de déclencheurs installés ni de code construit indirectement.
+
+Les deux déclarations de `withDocumentLock_` diffèrent. Celle de `02_sheets_core.js` attend 30 secondes et ignore une erreur de libération. Celle de `09_utils.js` délègue à `withDocumentLock`, accepte un délai et laisse remonter l’erreur de libération. Le résultat dépend de la déclaration globale effectivement chargée. Les tests simulent les deux variantes. Le remplacement des verrous Sheets par les transactions D1 reste à qualifier pour chaque appelant.
+
+Le périmètre des objectifs reprend les identifiants explicitement configurés et les journées du type d’évènement dans la période, y compris les journées annulées. La V2 ne filtre pas leur statut dans le résolveur. Les montants historiques sont récupérés depuis les valeurs source conservées en JSON lorsque les champs canoniques sont absents. L’import préparatoire accepte uniquement les deux colonnes historiques supplémentaires prévues.
+
+Le lot `05_recettes_data.js` compte 52 constructions examinées et transposées en candidat dans `worker/recettes-data.mjs`, avec lecture D1 et route authentifiée. Les quatre vues et leurs alias sont comparés à la source exécutée sur des feuilles synthétiques. Le contrat de lecture, la limite de 5 000 lignes par table, les dates et les types restent à qualifier individuellement.
+
+Compteurs de travail après ce lot
+
+- Inventaire vérifié par AST, 817.
+- Analyse individuelle documentée, 124. Reste à analyser, 693.
+- Transposition candidate du lot recettes, 52. Le diagnostic SumUp dispose aussi d’une transposition candidate.
+- Tests synthétiques partagés pour les vues recettes et les objectifs. Qualification individuelle complète déclarée, 0.
+- Déclencheurs installés dans le projet Apps Script, inspection encore nécessaire.
+
+Les résultats locaux et les résultats CI sont suivis séparément. Aucun test ne lance de paiement, de facture ou de modification de données métier distantes.

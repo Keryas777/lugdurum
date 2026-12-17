@@ -1,3 +1,4 @@
+import { readRecettesData } from "./recettes-data.mjs";
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 import { handleAdminDataRequest } from "./admin-data.mjs";
 import { buildHomeDataResponse_ } from "./home-data.mjs";
@@ -13,7 +14,7 @@ import { processWixWebhookInbox, receiveWixOrderWebhook } from "./wix-webhook.mj
 import { readWixSyncDiagnostics } from "./wix-diagnostics.mjs";
 import { importWixCsvBatch, readWixCsvImportStatus } from "./wix-import.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.52";
+const API_VERSION = "lugdurum-api-v3-dev.53";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -1149,6 +1150,10 @@ function collectiveGoalTransactionFilterSql(alias = "t") {
     for (const [accent, plain] of accents) {
       expression = "replace(" + expression + ", '" + accent + "', '" + plain + "')";
     }
+    // SQLite lower() ne traite que l’ASCII par défaut.
+    for (const [accent, plain] of [["É", "e"], ["È", "e"], ["Ê", "e"], ["Ë", "e"], ["Ô", "o"], ["À", "a"], ["Â", "a"], ["Ç", "c"], ["Ù", "u"], ["Û", "u"]]) {
+      expression = "replace(" + expression + ", '" + accent + "', '" + plain + "')";
+    }
     for (const codePoint of [768, 769, 770, 771, 776, 807]) {
       expression = "replace(" + expression + ", char(" + codePoint + "), '')";
     }
@@ -1185,25 +1190,38 @@ async function loadCollectiveGoal(env, goalId) {
   return goal ? { ok: true, goal } : { ok: false, status: 503, error: "goal_config_invalid" };
 }
 
+// Le périmètre V2 conserve les identifiants configurés et ajoute les journées
+// du type demandé dans la période, quel que soit leur statut.
 function collectiveGoalScopeCteSql() {
   return `WITH configured_goal_days AS (
-      SELECT d.journee_id
-      FROM journees_vente AS d
-      JOIN json_each(?) AS configured ON configured.value = d.journee_id
+      SELECT value AS journee_id FROM json_each(?)
     ), goal_types AS (
       SELECT trim(mission_type) AS mission_type
       FROM objectifs_collectifs_scope
       WHERE goal_id = ? AND trim(COALESCE(mission_type, '')) <> ''
     ), eligible_goal_days AS (
+      SELECT configured.journee_id, substr(COALESCE(d.date, ''), 1, 10) AS journee_date
+      FROM configured_goal_days AS configured
+      LEFT JOIN journees_vente AS d ON d.journee_id = configured.journee_id
+      UNION
       SELECT d.journee_id, substr(COALESCE(d.date, ''), 1, 10) AS journee_date
       FROM journees_vente AS d
-      LEFT JOIN missions_vente AS m ON m.mission_id = d.mission_id
-      WHERE ${notCancelledSql("COALESCE(NULLIF(d.statut, ''), 'validee')")}
-        AND substr(trim(COALESCE(d.date, '')), 1, 10) >= ?
-        AND substr(trim(COALESCE(d.date, '')), 1, 10) <= ?
-        AND (EXISTS (SELECT 1 FROM configured_goal_days AS configured WHERE configured.journee_id = d.journee_id)
-          OR EXISTS (SELECT 1 FROM goal_types WHERE goal_types.mission_type = trim(COALESCE(m.type_evenement, ''))))
+      JOIN missions_vente AS m ON m.mission_id = d.mission_id
+      WHERE substr(COALESCE(d.date, ''), 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+        AND substr(COALESCE(d.date, ''), 1, 10) >= ?
+        AND substr(COALESCE(d.date, ''), 1, 10) <= ?
+        AND EXISTS (SELECT 1 FROM goal_types WHERE goal_types.mission_type = trim(COALESCE(m.type_evenement, '')))
     )`;
+}
+
+// Les anciens intitulés sont conservés dans le JSON source lors de l’import.
+// Ils ne sont pas des colonnes physiques du schéma V3.
+function collectiveGoalAmountSql(alias = "t") {
+  const source = `CASE WHEN json_valid(${alias}._source_values_json) THEN ${alias}._source_values_json ELSE '{}' END`;
+  const legacy = (header) => `(SELECT json_extract(${source}, '$.values[' || h.key || ']')
+    FROM json_each(${source}, '$.headers') AS h WHERE h.value = '${header}' LIMIT 1)`;
+  return `COALESCE(NULLIF(${alias}.total_encaisse_ttc, ''), NULLIF(${legacy("total_encaisse")}, ''),
+    NULLIF(${alias}.total_catalogue_ttc, ''), NULLIF(${legacy("total_catalogue")}, ''), '0')`;
 }
 
 function goalPeriod() {
@@ -1260,7 +1278,7 @@ async function readCollectiveGoal(url, env) {
     if (!loaded.ok) return json({ ok: false, error: loaded.error }, loaded.status);
     const { goal } = loaded;
     const today = currentParisDate();
-    const total = `COALESCE(NULLIF(t.total_encaisse_ttc, ''), NULLIF(t.total_encaisse, ''), NULLIF(t.total_catalogue_ttc, ''), NULLIF(t.total_catalogue, ''), '0')`;
+    const total = collectiveGoalAmountSql("t");
     const [rows, eligibleDays] = await Promise.all([
       env.DB.prepare(`${collectiveGoalScopeCteSql()}
         SELECT COALESCE(t.user_id, '') AS user_id,
@@ -1330,7 +1348,7 @@ async function readCollectiveGoalSellerDetails(url, env) {
     const [rows, catalogueRows] = await Promise.all([
       env.DB.prepare(`${collectiveGoalScopeCteSql()}
         SELECT t.user_id, t.journee_id, t.mode_paiement, t.paiement_statut,
-          t.statut, t.total_encaisse_ttc, t.total_catalogue_ttc,
+          t.statut, ${collectiveGoalAmountSql("t")} AS goal_total,
           t.montant_esp, t.montant_cb, t.montant_chq, t.detail_ticket,
           d.journee_date
         FROM transactions AS t
@@ -1343,7 +1361,7 @@ async function readCollectiveGoalSellerDetails(url, env) {
     const periods = { total: goalPeriod(), daily: goalPeriod() };
     const today = currentParisDate();
     for (const transaction of rows.results || []) {
-      const amountCents = amountFromTransactionCents(transaction);
+      const amountCents = centsFromReadValue(transaction.goal_total);
       const targets = [periods.total];
       if (String(transaction.journee_date || "") === today) targets.push(periods.daily);
       const mode = String(transaction.mode_paiement || "").trim().toUpperCase();
@@ -4502,6 +4520,21 @@ export async function handleRequest(request, env = {}) {
     });
   } else if (request.method === "GET" && url.pathname === "/api/v3/core-data") {
     response = await readCoreData(url, env, databaseUser.user);
+  } else if (request.method === "GET" && url.pathname === "/api/v3/recettes-data") {
+    if (databaseUser.user.role === "vendeur") {
+      response = json({ ok: false, error: "table_not_authorized" }, 403);
+    } else {
+      try {
+        const payload = await readRecettesData(url.searchParams.get("view"), async table => {
+          const rows = await readEntityRows(env, table, "", [], 5001);
+          if (rows.length > 5000) throw new RangeError("recettes_data_too_large");
+          return rows;
+        });
+        response = json({ ok: true, ...payload });
+      } catch {
+        response = json({ ok: false, error: "recettes_data_unavailable" }, 503);
+      }
+    }
   } else if (request.method === "GET" && url.pathname === "/api/v3/vente-rapide-data") {
     response = await readQuickSaleData(url, env, databaseUser.user);
   } else if (request.method === "GET" && url.pathname === "/api/v3/home-data") {

@@ -275,3 +275,12 @@ La page factures en mode `backend=v3` reste activée uniquement en prévisualisa
 - Les fondations #623 ont réussi **544 tests**, la génération de schéma, la syntaxe et la construction du paquet Pages; le seul échec est le contrôle de santé distant qui arrête avant tout déploiement (API `.50` et schéma `0009`, candidat API `.52` / `0011`).
 - Qualification navigateur #769 sur le nouveau HEAD et #765 sur le correctif de préparation restent au même point : installation de Chromium/WebKit, sans sortie de test disponible. Le run n’est pas considéré réussi tant que ses étapes de quota et de répétition hors ligne n’ont pas terminé.
 - D1 distante demeure en `0009`; la migration #35 est exécutée localement mais n’est pas autorisée par le jeton Actions (Cloudflare 7403). Aucun changement métier ni écriture de production.
+
+## Reprise du 17 décembre 2026 — PR 78
+
+- HEAD de départ `e4b5cf0e8b2065c0a49af86fd00c5fbaf75e757a`, main `53af26698073c2655606f8e4724a8a53a39221d3`. PR ouverte, brouillon, non fusionnée.
+- CI fondation #675 et #674 en échec, 547/550 tests sur le dernier contrôle. Navigateur #797, 389/390, navigation pendant la lecture du cache WebKit. Vérification Apps Script #708, vente rapide #750 et smoke lecture seule #448 réussis.
+- Corrections locales des objectifs, des montants historiques et de l’attente PWA. La version candidate du Worker est .53. Le test PWA reste à confirmer par CI WebKit.
+- Le workflow de publication coordonne désormais D1 puis API. Chaque étape reste disponible séparément. Le contrôle D1 vérifie directement les versions appliquées avant le contrôle de santé du Worker. La permission du secret GitHub reste à confirmer par une exécution réelle.
+- Compte Cloudflare dédié vérifié. Au début de la reprise, le Worker distant et la D1 sont toujours .50 et 0009. Pages preview aafe0ac8 est le dernier déploiement observé. Aucune production modifiée.
+- Audit AST et lot recettes documentés dans le journal Apps Script. La parité globale et les gates restent ouverts.

@@ -204,7 +204,12 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
       continue;
     }
     const expectedHeaders = table.columns.map((column) => column.header);
-    if (JSON.stringify(source.headers) !== JSON.stringify(expectedHeaders)) {
+    const extraHeaders = source.headers.slice(expectedHeaders.length);
+    const allowedLegacyHeaders = tableName === 'transactions' &&
+      extraHeaders.every(header => ['total_encaisse', 'total_catalogue'].includes(header)) &&
+      new Set(extraHeaders).size === extraHeaders.length;
+    if (JSON.stringify(source.headers.slice(0, expectedHeaders.length)) !== JSON.stringify(expectedHeaders) ||
+        (extraHeaders.length && !allowedLegacyHeaders)) {
       errors.push({ table: tableName, row: null, code: 'header_mismatch' });
       continue;
     }
@@ -221,11 +226,11 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
         errors.push({ table: tableName, row: sourceRowNumber, code: 'row_not_array' });
         continue;
       }
-      if (values.length > expectedHeaders.length) {
+      if (values.length > source.headers.length) {
         errors.push({ table: tableName, row: sourceRowNumber, code: 'row_has_extra_cells' });
         continue;
       }
-      const padded = [...values, ...Array(Math.max(0, expectedHeaders.length - values.length)).fill(null)];
+      const padded = [...values, ...Array(Math.max(0, source.headers.length - values.length)).fill(null)];
       if (padded.every((value) => value === null || value === undefined || value === '')) {
         blankRows += 1;
         continue;
@@ -234,7 +239,7 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
       let normalized;
       try {
         normalized = padded.map((value, index) =>
-          normalizeCell(value, table.columns[index].header, sourceTimeZone));
+          normalizeCell(value, source.headers[index], sourceTimeZone));
       } catch {
         errors.push({ table: tableName, row: sourceRowNumber, code: 'invalid_cell_value' });
         continue;
@@ -280,7 +285,7 @@ function prepareImport({ input, selectedTables = [], importId, batchSize = 50 })
       sourceRecordsByTable.get(tableName).push({ row: sourceRowNumber, record });
       if (!table.keyField) record._source_record_key = duplicateKey;
       record._source_row_number = sourceRowNumber;
-      record._source_values_json = JSON.stringify({ headers: expectedHeaders, values: padded });
+      record._source_values_json = JSON.stringify({ headers: source.headers, values: padded });
       statements.push(buildInsert(table, record, safeImportId));
       const keyColumn = table.keyField || '_source_record_key';
       if (!conflictChecks.has(tableName)) conflictChecks.set(tableName, []);

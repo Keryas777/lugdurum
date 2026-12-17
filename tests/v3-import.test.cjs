@@ -398,3 +398,17 @@ test('preflight fails closed when any D1 query result is missing or unsuccessful
   assert.equal(report.ok, false);
   assert.equal(report.errors.length, plan.preflight_queries.length);
 });
+
+test('les montants historiques supplémentaires des transactions restent dans le JSON source', () => {
+  const input = syntheticInput();
+  const table = input.tables.transactions;
+  table.headers.push('total_encaisse', 'total_catalogue');
+  table.rows[0].push('12,34', '15,00');
+  const plan = prepareImport({ input, importId: 'test-legacy-amounts' });
+  assert.equal(plan.errors.length, 0);
+  assert.match(plan.batches.flat().join(' '), /total_encaisse/);
+  table.headers.push('unknown_field');
+  table.rows[0].push('x');
+  const rejected = prepareImport({ input, importId: 'test-legacy-amounts' });
+  assert.ok(rejected.errors.some(error => error.code === 'header_mismatch'));
+});
