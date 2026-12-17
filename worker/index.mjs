@@ -1,3 +1,4 @@
+import { normalizeTableList_ } from "./legacy-sheet-values.mjs";
 import { formatDateIso } from "./legacy-http-utils.mjs";
 import { isValidPaidTransactionForVenteRapideGetData_, isValidClotureTransaction_ as isValidClosureTransaction, hasCompleteClotureTicketDetail_ as hasCompleteClosureTicketDetail } from "./legacy-sale-reads.mjs";
 import { legacyTransactionAmountSql } from "./transaction-amount-sql.mjs";
@@ -20,7 +21,7 @@ import { processWixWebhookInbox, receiveWixOrderWebhook } from "./wix-webhook.mj
 import { readWixSyncDiagnostics } from "./wix-diagnostics.mjs";
 import { importWixCsvBatch, readWixCsvImportStatus } from "./wix-import.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.60";
+const API_VERSION = "lugdurum-api-v3-dev.61";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -375,8 +376,7 @@ function parsePageCursors(url, requestedNames) {
 
 async function readCoreData(url, env, authUser) {
   if (!env.DB) return json({ ok: false, error: "d1_binding_missing" }, 503);
-  const requestedNames = [...new Set(String(url.searchParams.get("tables") || "")
-    .split(",").map((name) => name.trim()).filter(Boolean))];
+  const requestedNames = [...new Set(normalizeTableList_(url.searchParams.get("tables")))];
   if (!requestedNames.length || requestedNames.length > 20) {
     return json({ ok: false, error: "invalid_tables" }, 400);
   }

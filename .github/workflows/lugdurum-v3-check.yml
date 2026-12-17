@@ -91,7 +91,10 @@ jobs:
       - name: Valider les tests métier V2 et les fondations V3
         run: node --test tests/*.test.cjs
       - name: Vérifier la génération des lectures historiques
-        run: node ops/generate-v3-legacy-sale-reads.cjs --check
+        run: |
+          node ops/generate-v3-legacy-sale-reads.cjs --check
+          node ops/generate-v3-legacy-utilities.cjs --check
+          node ops/generate-v3-legacy-sheet-values.cjs --check
       - name: Simuler 3 000 ventes et les conflits de stock
         run: TZ=Europe/Paris node --test tests/simulations/v3-season.cjs
       - name: Vérifier la santé du Worker de préproduction

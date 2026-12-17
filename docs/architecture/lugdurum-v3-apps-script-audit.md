@@ -94,3 +94,9 @@ Total documenté 384 constructions analysées, 433 restantes, zéro qualificatio
 47 constructions supplémentaires de 09_utils.js sont décrites et transposées dans worker/legacy-http-utils.mjs. Le générateur adapte ContentService aux réponses HTTP, le fuseau à Europe/Paris et les UUID au runtime Worker. L’adaptateur d’évènement HTTP borne la taille du corps. Le formatage de date est utilisé par le Worker. Les fonctions JSONP restent disponibles pour comparaison sans route publique associée. Les verrous génériques et leurs appelants restent à examiner avec les transactions D1.
 
 Total documenté 431 constructions analysées, 386 restantes, zéro qualification individuelle complète. Le contrôle de génération se lance avec node ops/generate-v3-legacy-utilities.cjs --check.
+
+## Valeurs et tables Sheets — candidat .61
+
+14 constructions de 02_sheets_core.js sont transposées dans worker/legacy-sheet-values.mjs. Les dates sont formatées en Europe/Paris, avec décalage horaire pour les horodatages. La sélection des tables du Worker utilise le normaliseur historique. Les tests comparent les valeurs et opérations synthétiques à la source. Les upserts et verrous restent à qualifier avec les transactions D1.
+
+Total documenté 445 constructions analysées, 372 restantes et zéro qualification individuelle complète. Le générateur ops/generate-v3-legacy-sheet-values.cjs vérifie la transposition.

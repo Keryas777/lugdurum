@@ -336,3 +336,7 @@ Une procédure dédiée ajoute un mouvement de correction sans modifier le mouve
 ## Utilitaires HTTP et dates — candidat .60
 
 47 constructions supplémentaires sont transposées en candidat, avec adaptation des réponses HTTP, dates et UUID. Le Worker utilise le formatage de date parisien. Les routes publiques n’exposent pas de JSONP. Total documenté 431/817 constructions analysées, 386 restantes et zéro qualification individuelle complète.
+
+## Valeurs Sheets — candidat .61
+
+14 constructions supplémentaires sont transposées avec des tests différentiels. Total documenté 445/817 constructions analysées, 372 restantes et zéro qualification individuelle complète.
