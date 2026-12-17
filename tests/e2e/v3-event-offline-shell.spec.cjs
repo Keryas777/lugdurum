@@ -11,7 +11,7 @@ test('shell évènement V3 et reprise du profil IndexedDB après fermeture hors 
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
 
   const shellState = await page.evaluate(async () => {
-    const cache = await caches.open('lugdurum-cache-v3-events-v1');
+    const cache = await caches.open('lugdurum-cache-v3-events-v2');
     const paths = [
       'inscriptions-evenements.html',
       'inscriptions-evenements.css',
@@ -26,8 +26,8 @@ test('shell évènement V3 et reprise du profil IndexedDB après fermeture hors 
       Boolean(await cache.match(new URL(path, location.href).href))
     ));
     const retained = await Promise.all([
-      'lugdurum-cache-v3-stock-prep-v1',
-      'lugdurum-cache-v3-production-v3'
+      'lugdurum-cache-v3-stock-prep-v2',
+      'lugdurum-cache-v3-production-v4'
     ].map((name) => caches.has(name)));
     return { entries, retained };
   });
@@ -47,7 +47,7 @@ test('shell évènement V3 et reprise du profil IndexedDB après fermeture hors 
   await page.reload();
   await expect.poll(() => page.evaluate(async () =>
     (await Promise.all(
-      ['lugdurum-cache-v3-stock-prep-v1', 'lugdurum-cache-v3-production-v3']
+      ['lugdurum-cache-v3-stock-prep-v2', 'lugdurum-cache-v3-production-v4']
         .map((name) => caches.has(name))
     )).every(Boolean)
   )).toBe(true);

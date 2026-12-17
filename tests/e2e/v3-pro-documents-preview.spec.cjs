@@ -228,7 +228,7 @@ test.describe('factures pro V3 — shell PWA hors ligne', () => {
     { timeout: 15000 }
   );
   await warmupPage.waitForFunction(async () => {
-    const cache = await caches.open('lugdurum-cache-v3-pro-orders-v6');
+    const cache = await caches.open('lugdurum-cache-v3-pro-orders-v7');
     const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
     return ['factures-pro.html', 'factures-pro.css', 'factures-pro.js', 'pwa.js',
       'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js']

@@ -1,3 +1,4 @@
+import { legacyTransactionAmountSql } from "./transaction-amount-sql.mjs";
 import { centsSql, notCancelledSql, paidTransactionSql, validLineSql } from "./dashboard-summary.mjs";
 
 const CHANNELS = new Set(["ALL", "MARCHES", "CAVISTES", "WIX"]);
@@ -75,7 +76,7 @@ function sourceRowsSql(includeWix) {
   const ticketHeader =
     "SELECT t.transaction_id, item.value AS item_json, lower(trim(COALESCE(json_extract(item.value, '$.type'), ''))) AS item_type, " +
     marketDate + " AS business_date, " + ticketEventId + " AS event_id, COALESCE(NULLIF(trim(e.nom), ''), '') AS event_name, " +
-    "COALESCE(NULLIF(t.total_encaisse_ttc, ''), NULLIF(t.total_catalogue_ttc, ''), '0') AS transaction_total " +
+    legacyTransactionAmountSql("t") + " AS transaction_total " +
     "FROM transactions AS t LEFT JOIN journees_vente AS d ON d.journee_id = t.journee_id " +
     "LEFT JOIN missions_vente AS e ON e.mission_id = " + ticketEventId + " " +
     "CROSS JOIN json_each(CASE WHEN json_valid(t.detail_ticket) AND json_type(t.detail_ticket) = 'array' THEN t.detail_ticket ELSE '[]' END) AS item " +

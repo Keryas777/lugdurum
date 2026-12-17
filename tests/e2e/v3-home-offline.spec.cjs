@@ -14,15 +14,15 @@ test('accueil V3 reprend journée et objectif depuis IndexedDB sans appeler le W
 
   // Keep the first-control reload out of this data-restoration test; shell caching and offline reload are asserted below.
   await page.addInitScript(() => {
-    localStorage.setItem('lugdurum_pwa_version', 'v29-v3-offline-full-shells');
-    localStorage.setItem('lugdurum_pwa_reloaded_for_sw', 'v29-v3-offline-full-shells');
+    localStorage.setItem('lugdurum_pwa_version', 'v30-v3-offline-retry');
+    localStorage.setItem('lugdurum_pwa_reloaded_for_sw', 'v30-v3-offline-retry');
   });
   await page.goto('index.html?backend=v3');
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
 
   const shellReady = await page.evaluate(async () => {
-    const cache = await caches.open('lugdurum-cache-v3-home-v2');
+    const cache = await caches.open('lugdurum-cache-v3-home-v3');
     const paths = [
       'index.html', 'style.css', 'collective-goal.css',
       'lugdurum-storage-v3.js', 'lugdurum-v3-auth.js',

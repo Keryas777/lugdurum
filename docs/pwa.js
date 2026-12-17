@@ -14,7 +14,7 @@
     - Garde window.LugdurumDataState comme point d’entrée global.
   */
 
-  const PWA_VERSION = "v29-v3-offline-full-shells";
+  const PWA_VERSION = "v30-v3-offline-retry";
   const IS_V3_PREVIEW = Boolean(
     window.LugdurumV3Config?.environment === "development" &&
     Object.values(window.LugdurumV3Config?.modules || {}).includes("v3") &&

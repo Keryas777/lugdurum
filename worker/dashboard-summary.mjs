@@ -1,3 +1,4 @@
+import { legacyTransactionAmountSql } from "./transaction-amount-sql.mjs";
 const INVALID_STATUSES =
   "'annule','annulee','annulé','annulée','refuse','refusee','refusé','refusée','rembourse','remboursee','remboursé','remboursée'";
 
@@ -27,8 +28,7 @@ export function paidTransactionSql(alias) {
   const paid = "'paye','payee','payé','payée'";
   const splitCents = "(" + centsSql(alias + ".montant_esp") + " + " +
     centsSql(alias + ".montant_cb") + " + " + centsSql(alias + ".montant_chq") + ")";
-  const totalCents = centsSql("COALESCE(NULLIF(" + alias + ".total_encaisse_ttc, ''), " +
-    "NULLIF(" + alias + ".total_catalogue_ttc, ''), '0')");
+  const totalCents = centsSql(legacyTransactionAmountSql(alias));
   return status + " NOT IN (" + excluded + ") AND " +
     payment + " NOT IN (" + excluded + ") AND (" +
     status + " IN (" + valid + ") OR " + payment + " IN (" + paid + ")) AND NOT (" +
@@ -131,7 +131,7 @@ export async function readDashboardSummary(url, env, authUser) {
   const txYear = "COALESCE(NULLIF(substr(d.date, 1, 4), ''), NULLIF(substr(t.date_heure, 1, 4), ''))";
   const feeYear = "COALESCE(NULLIF(substr(d.date, 1, 4), ''), NULLIF(substr(f.date, 1, 4), ''))";
   const movementYear = "COALESCE(NULLIF(substr(d.date, 1, 4), ''), NULLIF(substr(m.date_heure, 1, 4), ''))";
-  const salesAmount = centsSql("COALESCE(NULLIF(t.total_encaisse_ttc, ''), NULLIF(t.total_catalogue_ttc, ''), '0')");
+  const salesAmount = centsSql(legacyTransactionAmountSql("t"));
   const feeAmount = centsSql("f.montant_ttc");
   const proDate = professionalBusinessDate("p");
   const proAmount = centsSql("p.montant_total_ttc");
@@ -274,7 +274,7 @@ export async function readDashboardDetails(url, env, authUser) {
   const txDate = "COALESCE(NULLIF(d.date, ''), NULLIF(t.date_heure, ''))";
   const feeYear = "COALESCE(NULLIF(substr(d.date, 1, 4), ''), NULLIF(substr(f.date, 1, 4), ''))";
   const feeDate = "COALESCE(NULLIF(d.date, ''), NULLIF(f.date, ''))";
-  const revenue = centsSql("COALESCE(NULLIF(t.total_encaisse_ttc, ''), NULLIF(t.total_catalogue_ttc, ''), '0')");
+  const revenue = centsSql(legacyTransactionAmountSql("t"));
   const fee = centsSql("f.montant_ttc");
   const proDate = professionalBusinessDate("p");
   const proRevenue = centsSql("p.montant_total_ttc");

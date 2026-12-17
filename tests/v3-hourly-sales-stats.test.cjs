@@ -9,7 +9,7 @@ function fixture() {
     CREATE TABLE transactions (
       transaction_id TEXT PRIMARY KEY, date_heure TEXT, journee_id TEXT, source TEXT, payment_provider TEXT,
       total_catalogue_ttc TEXT, total_encaisse_ttc TEXT, statut TEXT, paiement_statut TEXT,
-      mode_paiement TEXT, montant_esp TEXT, montant_cb TEXT, montant_chq TEXT
+      mode_paiement TEXT, montant_esp TEXT, montant_cb TEXT, montant_chq TEXT, _source_values_json TEXT
     );
     CREATE TABLE journees_vente (journee_id TEXT PRIMARY KEY, mission_id TEXT, date TEXT, source TEXT);
     CREATE TABLE missions_vente (mission_id TEXT PRIMARY KEY, type_evenement TEXT, type_evenement_label TEXT);
@@ -105,4 +105,16 @@ test('la route ne bascule pas sur un calcul local si D1 est indisponible', async
   );
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { ok: false, error: 'd1_binding_missing' });
+});
+
+test('les stats horaires conservent le montant encaissé sous son ancien intitulé', async () => {
+  const { sqlite, env } = fixture();
+  sqlite.prepare('UPDATE transactions SET total_encaisse_ttc=NULL, total_catalogue_ttc=NULL, _source_values_json=? WHERE transaction_id=?')
+    .run(JSON.stringify({ headers: ['total_encaisse'], values: ['12,50'] }), 'TX-W');
+  const response = await readHourlySalesStats(new URL('https://worker/api/v3/hourly-sales-stats'), env, admin);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.bins[11], { hour: 11, cents: 1250, count: 1 });
+  assert.equal(body.summary.cents, 3875);
+  sqlite.close();
 });

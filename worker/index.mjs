@@ -1,3 +1,4 @@
+import { legacyTransactionAmountSql } from "./transaction-amount-sql.mjs";
 import { normalizeSheetRows } from "./legacy-normalizers.mjs";
 import { handleVosFactures } from "./vosfactures/integration.mjs";
 import { readReferenceChanges } from "./reference-changes.mjs";
@@ -17,7 +18,7 @@ import { processWixWebhookInbox, receiveWixOrderWebhook } from "./wix-webhook.mj
 import { readWixSyncDiagnostics } from "./wix-diagnostics.mjs";
 import { importWixCsvBatch, readWixCsvImportStatus } from "./wix-import.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.56";
+const API_VERSION = "lugdurum-api-v3-dev.57";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -520,7 +521,7 @@ async function readQuickSaleSummary(env, dayId, authUser) {
     where.push(sellerScopeSql("transactions", authUser.user_id));
     bindings.push(authUser.user_id);
   }
-  const total = `COALESCE(NULLIF(total_encaisse_ttc, ''), NULLIF(total_catalogue_ttc, ''), '0')`;
+  const total = legacyTransactionAmountSql("transactions");
   const result = await env.DB.prepare(`SELECT UPPER(TRIM(COALESCE(NULLIF(mode_paiement, ''), 'AUTRE'))) AS mode,
     COUNT(*) AS tickets,
     COALESCE(SUM(${centsSql(total)}), 0) AS total_cents,
@@ -561,6 +562,7 @@ async function readEntityRows(env, tableName, whereSql = "", bindings = [], limi
   if (!table) throw new TypeError("table_not_available");
   const columns = [
     ...table.columns.map(quoteIdentifier),
+    ...(tableName === "transactions" ? ['"_source_values_json"'] : []),
     ...(includeRevision ? ['"_revision" AS "_server_revision"'] : [])
   ].join(", ");
   const order = table.keyField ? quoteIdentifier(table.keyField) : '"_source_row_number"';
@@ -574,6 +576,18 @@ async function readEntityRows(env, tableName, whereSql = "", bindings = [], limi
     // stores the canonical amount in `montant_ttc`.
     if (tableName === "frais" && output.montant === undefined) {
       output.montant = output.montant_ttc ?? null;
+    }
+    if (tableName === "transactions") {
+      // Only the two historical amount aliases are exposed, never the source row.
+      try {
+        const source = JSON.parse(row._source_values_json || "{}");
+        if (Array.isArray(source.headers) && Array.isArray(source.values)) {
+          for (const header of ["total_encaisse", "total_catalogue"]) {
+            const index = source.headers.indexOf(header);
+            if (index >= 0 && ["string", "number"].includes(typeof source.values[index])) output[header] = source.values[index];
+          }
+        }
+      } catch { /* Invalid legacy source metadata does not replace canonical amounts. */ }
     }
     if (includeRevision) output._server_revision = Number(row._server_revision) || 0;
     return output;
@@ -928,7 +942,7 @@ async function readHomeData(url, env, authUser) {
       const eventScope = authUser.role === "vendeur" ? sellerScopeSql("transactions", authUser.user_id) : "1 = 1";
       const eventBindings = authUser.role === "vendeur" ? [activeEventId, authUser.user_id] : [activeEventId];
       const eventAggregate = await env.DB.prepare(`SELECT COUNT(*) AS transaction_count,
-        COALESCE(SUM(${centsSql("COALESCE(NULLIF(total_encaisse_ttc, ''), NULLIF(total_catalogue_ttc, ''), '0')")}), 0) AS amount_cents
+        COALESCE(SUM(${centsSql(legacyTransactionAmountSql("transactions"))}), 0) AS amount_cents
         FROM transactions WHERE journee_id IN
         (SELECT d.journee_id FROM journees_vente AS d WHERE d.mission_id = ?)
         AND lower(trim(coalesce(nullif(statut, ''), nullif(paiement_statut, ''), ''))) NOT IN
@@ -1220,11 +1234,7 @@ function collectiveGoalScopeCteSql() {
 // Les anciens intitulés sont conservés dans le JSON source lors de l’import.
 // Ils ne sont pas des colonnes physiques du schéma V3.
 function collectiveGoalAmountSql(alias = "t") {
-  const source = `CASE WHEN json_valid(${alias}._source_values_json) THEN ${alias}._source_values_json ELSE '{}' END`;
-  const legacy = (header) => `(SELECT json_extract(${source}, '$.values[' || h.key || ']')
-    FROM json_each(${source}, '$.headers') AS h WHERE h.value = '${header}' LIMIT 1)`;
-  return `COALESCE(NULLIF(${alias}.total_encaisse_ttc, ''), NULLIF(${legacy("total_encaisse")}, ''),
-    NULLIF(${alias}.total_catalogue_ttc, ''), NULLIF(${legacy("total_catalogue")}, ''), '0')`;
+  return legacyTransactionAmountSql(alias);
 }
 
 function goalPeriod() {

@@ -1,3 +1,4 @@
+import { legacyTransactionAmountSql } from "./transaction-amount-sql.mjs";
 import { centsSql } from "./dashboard-summary.mjs";
 
 function json(body, status = 200) {
@@ -60,7 +61,7 @@ export async function readHourlySalesStats(url, env, authUser) {
 
   const dayDate = businessDateSql();
   const timestamp = utcTimestampSql();
-  const amountRaw = "trim(COALESCE(t.total_encaisse_ttc, ''))";
+  const amountRaw = "trim(" + legacyTransactionAmountSql("t", { collectedOnly: true, missing: "''" }) + ")";
   const amountNumber = "replace(replace(replace(replace(replace(raw_amount, ' ', ''), char(160), ''), char(8239), ''), ',', '.'), '€', '')";
   const amountValid = "(raw_amount <> '' AND amount_number NOT GLOB '*[^0-9.]*' AND " +
     "(length(amount_number) - length(replace(amount_number, '.', ''))) <= 1 AND " +
@@ -73,7 +74,7 @@ export async function readHourlySalesStats(url, env, authUser) {
   const transactionStatus = "upper(trim(COALESCE(t.statut, '')))";
   const paymentStatus = "upper(trim(COALESCE(t.paiement_statut, '')))";
   const splitCents = "(" + centsSql("t.montant_esp") + " + " + centsSql("t.montant_cb") + " + " + centsSql("t.montant_chq") + ")";
-  const collectedCents = centsSql("COALESCE(t.total_encaisse_ttc, t.total_catalogue_ttc)");
+  const collectedCents = centsSql(legacyTransactionAmountSql("t"));
   const hourlyEligible = transactionStatus + " IN ('VALIDEE', 'VALIDÉE') AND " +
     paymentStatus + " IN ('PAYE', 'PAYÉ') AND NOT (" +
     "upper(trim(COALESCE(t.mode_paiement, ''))) = 'MIXTE' AND " +

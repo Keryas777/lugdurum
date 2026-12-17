@@ -6,13 +6,13 @@ const pages = [
   {
     label: 'frais V3',
     path: 'frais.html',
-    cache: 'lugdurum-cache-v3-fees-v1',
+    cache: 'lugdurum-cache-v3-fees-v2',
     assets: ['frais.html', 'frais.css', 'lugdurum-storage-v3.js', 'lugdurum-sync-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js', 'lugdurum-users.js', 'frais.js', 'pwa.js']
   },
   {
     label: 'vente rapide V3',
     path: 'vente-rapide-v3.html',
-    cache: 'lugdurum-cache-v3-sales-v1',
+    cache: 'lugdurum-cache-v3-sales-v2',
     assets: ['vente-rapide-v3.html', 'vente-rapide-v3.css', 'lugdurum-storage-v3.js', 'lugdurum-sync-v3.js', 'lugdurum-v3-auth.js', 'lugdurum-api.js', 'vente-rapide-v3.js', 'pwa.js']
   }
 ];

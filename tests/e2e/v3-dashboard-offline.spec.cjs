@@ -17,7 +17,7 @@ test('dashboard V3 reprend les agrégats utilisateur depuis IndexedDB après rel
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
 
   const shellReady = await page.evaluate(async () => {
-    const cache = await caches.open('lugdurum-cache-v3-dashboard-v2');
+    const cache = await caches.open('lugdurum-cache-v3-dashboard-v3');
     const paths = [
       'dashboard-v3.html', 'dashboard.css', 'dashboard-v3.css',
       'stats-horaires-v3.html', 'stats-horaires-v3.css', 'stats-horaires-v3.js',

@@ -310,3 +310,11 @@ La suite navigateur 802 a détecté des requêtes de synchronisation administrat
 ## Reprise — lot accueil historique
 
 La projection accueil a été comparée à Apps Script sur des parcours synthétiques. Le contexte V3 accepte la date et les alias utilisateur historiques. Les 112 constructions de ce fichier sont analysées dans la matrice, avec leurs adaptations et limites. Total documenté 345/817 analysées, 472 restantes et zéro qualification individuelle complète. La publication Worker/D1 reste conditionnée à la réussite du workflow de préproduction.
+
+## Montants historiques — candidat .57
+
+Les agrégats de vente rapide, accueil, objectifs, tableau de bord et produits réutilisent une expression SQL commune pour les anciens intitulés de montants conservés dans le JSON source. Les statistiques horaires reconnaissent aussi l’ancien montant encaissé, tout en conservant leur exigence de montant encaissé renseigné. La lecture des transactions expose seulement les deux alias de montant, jamais la ligne source complète. Des tests SQLite synthétiques couvrent les priorités, les métadonnées invalides et la vente rapide. Le candidat reste à publier et qualifier sur D1 de préproduction.
+
+## Installation hors ligne — candidat V30
+
+Le contrôle navigateur #806 a obtenu 389/390, avec une expiration en attente du contrôleur WebKit lors du test des portraits. La cause exacte reste à confirmer. L’installation limite désormais les téléchargements simultanés à deux groupes, réessaie les erreurs transitoires et utilise de nouveaux caches versionnés. Un échec persistant empêche l’activation du nouveau service worker. Deux tests synthétiques vérifient ces comportements. La qualification navigateur doit être renouvelée.

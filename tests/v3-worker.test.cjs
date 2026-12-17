@@ -241,7 +241,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.56');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.57');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 1);
 });
@@ -3248,4 +3248,19 @@ test('administrateur peut créer un référentiel client avec identifiant géné
   assert.equal(row._revision, 1);
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM admin_data_audit WHERE table_name=? AND operation=?').get('clients', 'create').n, 1);
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE entity_type=? AND record_id=? AND change_type=?').get('clients', created.id, 'admin_create').n, 1);
+});
+
+test('les totaux de vente rapide retrouvent les anciens montants sans exposer la ligne source', async () => {
+  const h = await saleHarness();
+  const source = JSON.stringify({ headers: ['total_encaisse', 'total_catalogue', 'note'], values: ['12,25', '19', 'privé'] });
+  h.database.prepare(`UPDATE transactions SET statut='validee', paiement_statut='paye', mode_paiement='CB', total_encaisse_ttc=NULL, total_catalogue_ttc=NULL, _source_values_json=? WHERE transaction_id=?`)
+    .run(source, 'TEST_TX_20261205_001');
+  const response = await handleRequest(new Request(
+    'https://dev.example/api/v3/vente-rapide-data?stock_mission_id=TEST_STOCK_20261205&journee_id=TEST_DAY_20261205',
+    { headers: { authorization: `Bearer ${h.token}` } }), h.env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.resume.ca_jour_ttc, 12.25);
+  assert.equal(body.transactions[0].total_encaisse, '12,25');
+  assert.equal(body.transactions[0]._source_values_json, undefined);
 });

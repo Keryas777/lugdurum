@@ -12,7 +12,7 @@ function fixture({ withWix = true } = {}) {
     CREATE TABLE transactions (
       transaction_id TEXT PRIMARY KEY, date_heure TEXT, created_at TEXT, mission_id TEXT, journee_id TEXT,
       total_catalogue_ttc TEXT, total_encaisse_ttc TEXT, statut TEXT, paiement_statut TEXT, mode_paiement TEXT,
-      montant_esp TEXT, montant_cb TEXT, montant_chq TEXT, detail_ticket TEXT
+      montant_esp TEXT, montant_cb TEXT, montant_chq TEXT, detail_ticket TEXT, _source_values_json TEXT
     );
     CREATE TABLE ventes_lignes (
       ligne_id TEXT PRIMARY KEY, transaction_id TEXT, mission_id TEXT, journee_id TEXT, sku_id TEXT,
@@ -30,7 +30,7 @@ function fixture({ withWix = true } = {}) {
     INSERT INTO catalogue VALUES ('VAN_20','VAN','Vanille bleue','20'), ('CIT_20','CIT','Citron','20'), ('VAN_50','VAN','Vanille bleue','50');
     INSERT INTO missions_vente VALUES ('EVT-1','Marché synthétique');
     INSERT INTO journees_vente VALUES ('DAY-1','EVT-1','2026-01-02');
-    INSERT INTO transactions VALUES
+    INSERT INTO transactions (transaction_id,date_heure,created_at,mission_id,journee_id,total_catalogue_ttc,total_encaisse_ttc,statut,paiement_statut,mode_paiement,montant_esp,montant_cb,montant_chq,detail_ticket) VALUES
       ('TX-1','2026-01-02T10:00:00Z','2026-01-02T10:00:00Z','EVT-1','DAY-1','12.50','12.50','validee','paye','CB','0','12.50','0',''),
       ('TX-2','2026-01-02T11:00:00Z','2026-01-02T11:00:00Z','EVT-1','DAY-1','30','30','validee','paye','CB','0','30','0','[{"type":"box","quantite":1,"prix_ttc":30,"composition":[{"sku_id":"VAN_20","quantite":1},{"sku_id":"CIT_20","quantite":1}]}]'),
       ('TX-CANCEL','2026-01-02T12:00:00Z','2026-01-02T12:00:00Z','EVT-1','DAY-1','99','99','annulee','paye','CB','0','99','0','');

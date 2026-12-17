@@ -145,7 +145,7 @@ test('every V3 preview page has the same isolated API origin and backend guard',
 
 test('le lot d’archivage invalide le shell hors ligne et les assets de production', () => {
   const sw = fs.readFileSync(path.join(root, 'docs', 'sw.js'), 'utf8');
-  assert.match(sw, /V3_PRODUCTION_CACHE_NAME = "lugdurum-cache-v3-production-v3"/);
+  assert.match(sw, /V3_PRODUCTION_CACHE_NAME = "lugdurum-cache-v3-production-v4"/);
   for (const page of ['production-dashboard-v3.html', 'recipes-v3.html', 'cuvees-v3.html', 'materials-v3.html']) {
     const html = fs.readFileSync(path.join(root, 'docs', page), 'utf8');
     assert.match(html, /production-v3\.js\?v=3/);

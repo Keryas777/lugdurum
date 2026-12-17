@@ -314,7 +314,7 @@ test.describe('clients V3 — shell PWA hors ligne', () => {
   await expect(page.locator('#v3ClientList')).toContainText('Cave des tests');
   await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
   await expect.poll(() => page.evaluate(async () => {
-    const cache = await caches.open('lugdurum-cache-v3-clients-v2');
+    const cache = await caches.open('lugdurum-cache-v3-clients-v3');
     const paths = new Set((await cache.keys()).map((request) => new URL(request.url).pathname));
     return ['clients-v3.html', 'clients-v3.css', 'clients-v3.js', 'lugdurum-storage-v3.js',
       'lugdurum-v3-auth.js', 'lugdurum-api.js', 'lugdurum-sync-v3.js']

@@ -86,7 +86,7 @@ test.describe('Clôture V3 — shell PWA hors ligne',()=>{
   await expect(page.locator('#v3ClosureTitle')).toHaveText('Marché hors ligne');
   await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
   const precachedShell = await page.evaluate(async () => {
-    const cache = await caches.open('lugdurum-cache-v3-closure-v1');
+    const cache = await caches.open('lugdurum-cache-v3-closure-v2');
     const urls = await cache.keys();
     const paths = new Set(urls.map((request) => new URL(request.url).pathname));
     return [

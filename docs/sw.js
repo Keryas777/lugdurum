@@ -1,5 +1,5 @@
 /*
-  Lugdurum Service Worker V29_V3_OFFLINE_SHELLS
+  Lugdurum Service Worker V30_V3_OFFLINE_RETRY
 
   - Tous les shells V3 et les portraits sont préchargés à l’installation.
   - Les pages et leurs dépendances restent disponibles après un premier chargement, même hors connexion.
@@ -16,7 +16,7 @@ const AVATAR_PATHS = [
   "assets/avatars/jerome.webp"
 ];
 const V3_CLOSURE_CACHE_PREFIX = "lugdurum-cache-v3-closure-";
-const V3_CLOSURE_CACHE_NAME = "lugdurum-cache-v3-closure-v1";
+const V3_CLOSURE_CACHE_NAME = "lugdurum-cache-v3-closure-v2";
 const V3_CLOSURE_SHELL_PATHS = [
   "cloture-v3.html",
   "style.css",
@@ -33,7 +33,7 @@ const V3_CLOSURE_SHELL_PATHS = [
 ];
 
 const V3_CLIENTS_CACHE_PREFIX = "lugdurum-cache-v3-clients-";
-const V3_CLIENTS_CACHE_NAME = "lugdurum-cache-v3-clients-v2";
+const V3_CLIENTS_CACHE_NAME = "lugdurum-cache-v3-clients-v3";
 const V3_CLIENTS_SHELL_PATHS = [
   "clients-v3.html",
   "style.css",
@@ -50,9 +50,9 @@ const V3_CLIENTS_SHELL_PATHS = [
 ];
 
 const V3_PRO_ORDERS_CACHE_PREFIX = "lugdurum-cache-v3-pro-orders-";
-const V3_PRO_ORDERS_CACHE_NAME = "lugdurum-cache-v3-pro-orders-v6";
+const V3_PRO_ORDERS_CACHE_NAME = "lugdurum-cache-v3-pro-orders-v7";
 const V3_DASHBOARD_CACHE_PREFIX = "lugdurum-cache-v3-dashboard-";
-const V3_DASHBOARD_CACHE_NAME = "lugdurum-cache-v3-dashboard-v2";
+const V3_DASHBOARD_CACHE_NAME = "lugdurum-cache-v3-dashboard-v3";
 const V3_DASHBOARD_SHELL_PATHS = [
   "dashboard-v3.html",
   "style.css",
@@ -71,7 +71,7 @@ const V3_DASHBOARD_SHELL_PATHS = [
 ];
 
 const V3_HOME_CACHE_PREFIX = "lugdurum-cache-v3-home-";
-const V3_HOME_CACHE_NAME = "lugdurum-cache-v3-home-v2";
+const V3_HOME_CACHE_NAME = "lugdurum-cache-v3-home-v3";
 const V3_HOME_SHELL_PATHS = [
   "index.html",
   "style.css",
@@ -97,7 +97,7 @@ const V3_HOME_SHELL_PATHS = [
 ];
 
 const V3_SALES_CACHE_PREFIX = "lugdurum-cache-v3-sales-";
-const V3_SALES_CACHE_NAME = "lugdurum-cache-v3-sales-v1";
+const V3_SALES_CACHE_NAME = "lugdurum-cache-v3-sales-v2";
 const V3_SALES_SHELL_PATHS = [
   "vente-rapide-v3.html",
   "style.css",
@@ -114,7 +114,7 @@ const V3_SALES_SHELL_PATHS = [
 ];
 
 const V3_FEES_CACHE_PREFIX = "lugdurum-cache-v3-fees-";
-const V3_FEES_CACHE_NAME = "lugdurum-cache-v3-fees-v1";
+const V3_FEES_CACHE_NAME = "lugdurum-cache-v3-fees-v2";
 const V3_FEES_SHELL_PATHS = [
   "frais.html",
   "style.css",
@@ -132,7 +132,7 @@ const V3_FEES_SHELL_PATHS = [
 ];
 
 const V3_EVENTS_CACHE_PREFIX = "lugdurum-cache-v3-events-";
-const V3_EVENTS_CACHE_NAME = "lugdurum-cache-v3-events-v1";
+const V3_EVENTS_CACHE_NAME = "lugdurum-cache-v3-events-v2";
 const V3_EVENTS_SHELL_PATHS = [
   "inscriptions-evenements.html",
   "style.css",
@@ -149,7 +149,7 @@ const V3_EVENTS_SHELL_PATHS = [
 ];
 
 const V3_STOCK_PREP_CACHE_PREFIX = "lugdurum-cache-v3-stock-prep-";
-const V3_STOCK_PREP_CACHE_NAME = "lugdurum-cache-v3-stock-prep-v1";
+const V3_STOCK_PREP_CACHE_NAME = "lugdurum-cache-v3-stock-prep-v2";
 const V3_STOCK_PREP_SHELL_PATHS = [
   "preparation-stock-v3.html",
   "style.css",
@@ -166,7 +166,7 @@ const V3_STOCK_PREP_SHELL_PATHS = [
 ];
 
 const V3_PRODUCTION_CACHE_PREFIX = "lugdurum-cache-v3-production-";
-const V3_PRODUCTION_CACHE_NAME = "lugdurum-cache-v3-production-v3";
+const V3_PRODUCTION_CACHE_NAME = "lugdurum-cache-v3-production-v4";
 const V3_PRODUCTION_SHELL_PATHS = [
   "production-dashboard-v3.html",
   "recipes-v3.html",
@@ -342,9 +342,25 @@ const cacheAvatars = async () => {
 self.addEventListener("install", (event) => {
   self.skipWaiting();
 
-  event.waitUntil(
-    Promise.all([cacheV3ClosureShell(), cacheV3ClientsShell(), cacheV3ProOrdersShell(), cacheV3ProductionShell(), cacheV3StockPreparationShell(), cacheV3EventsShell(), cacheV3SalesShell(), cacheV3FeesShell(), cacheV3DashboardShell(), cacheV3HomeShell(), cacheAvatars()])
-  );
+  event.waitUntil((async () => {
+    // Limit simultaneous precache downloads on iOS. An unsuccessful install
+    // leaves the previous worker and its versioned caches intact.
+    const shells = [cacheV3ClosureShell, cacheV3ClientsShell, cacheV3ProOrdersShell,
+      cacheV3ProductionShell, cacheV3StockPreparationShell, cacheV3EventsShell,
+      cacheV3SalesShell, cacheV3FeesShell, cacheV3DashboardShell, cacheV3HomeShell];
+    for (let index = 0; index < shells.length; index += 2) {
+      await Promise.all(shells.slice(index, index + 2).map(async (load) => {
+        for (let attempt = 0; ; attempt += 1) {
+          try { await load(); return; }
+          catch (error) {
+            if (attempt >= 2) throw error;
+            await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
+          }
+        }
+      }));
+    }
+    await cacheAvatars();
+  })());
 });
 
 self.addEventListener("activate", (event) => {
