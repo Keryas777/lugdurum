@@ -1386,20 +1386,34 @@
     return url.toString();
   };
 
-  const openCalendarUrl = (url) => {
-    if (!url) return;
-
-    const opened = window.open(url, "_blank");
-
-    if (!opened) {
-      window.location.href = url;
+  const reserveCalendarWindow = () => {
+    try {
+      return window.open("", "_blank");
+    } catch {
+      return null;
     }
+  };
+
+  const openCalendarUrl = (url, reservedWindow = null) => {
+    if (!url) {
+      reservedWindow?.close();
+      return;
+    }
+    if (reservedWindow && !reservedWindow.closed) {
+      try {
+        reservedWindow.location.replace(url);
+        return;
+      } catch {
+        reservedWindow.close();
+      }
+    }
+    const opened = window.open(url, "_blank");
+    if (!opened) window.location.href = url;
   };
 
   const addToCalendar = async (inscriptionId) => {
     const items = getInscriptions();
     const inscription = items.find((item) => item.inscription_id === inscriptionId);
-
     if (!inscription) return;
 
     if (!isAcceptedInscription(inscription)) {
@@ -1409,11 +1423,17 @@
 
     const payload = buildCalendarPayload(inscription);
     const calendarUrl = buildGoogleCalendarUrl(payload);
+    if (!calendarUrl) {
+      setStatus("Les dates de l’évènement sont invalides.", "isError");
+      return;
+    }
 
+    // Réserver l’onglet pendant le clic Safari, avant toute attente IndexedDB ou réseau.
+    const canCreate = hasApi() && typeof api().createCalendarEvent === "function";
+    const reservedWindow = canCreate ? null : reserveCalendarWindow();
     try {
-      if (hasApi() && typeof api().createCalendarEvent === "function") {
+      if (canCreate) {
         const result = await api().createCalendarEvent(payload);
-
         const updated = {
           ...inscription,
           calendar_event_id: result.calendar_event_id || result.id || "",
@@ -1421,9 +1441,7 @@
           calendar_payload: payload,
           updated_at: new Date().toISOString()
         };
-
         await saveInscriptionOnly(updated);
-
         setStatus("Évènement ajouté au calendrier.", "isSuccess");
         renderAll();
         return;
@@ -1432,25 +1450,17 @@
       const updated = {
         ...inscription,
         calendar_statut: "a_synchroniser",
-        calendar_payload: {
-          ...payload,
-          calendar_url: calendarUrl
-        },
+        calendar_payload: { ...payload, calendar_url: calendarUrl },
         updated_at: new Date().toISOString()
       };
-
       await saveInscriptionOnly(updated);
-
       setStatus("Lien calendrier ouvert. Le suivi est marqué à synchroniser.", "isSuccess");
       renderAll();
-
-      openCalendarUrl(calendarUrl);
+      openCalendarUrl(calendarUrl, reservedWindow);
     } catch (error) {
+      reservedWindow?.close();
       setStatus(`Erreur calendrier : ${error.message}`, "isError");
-
-      if (calendarUrl) {
-        openCalendarUrl(calendarUrl);
-      }
+      if (canCreate) openCalendarUrl(calendarUrl);
     }
   };
 

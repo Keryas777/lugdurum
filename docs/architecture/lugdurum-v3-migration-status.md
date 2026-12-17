@@ -346,3 +346,7 @@ Une procédure dédiée ajoute un mouvement de correction sans modifier le mouve
 24 constructions de 06_write_bundles_vente.js sont transposées dans worker/legacy-sale-writes.mjs et comparées à la source sur des cas synthétiques. Le Worker utilise les prédicats historiques avant de créer les mouvements, en conservant ses contrôles supplémentaires de paiement et de contexte. Les écritures restent atomiques dans D1. Les autres appelants et la qualification individuelle restent ouverts.
 
 Total documenté 469 constructions analysées, 348 restantes, zéro qualification individuelle complète. Le générateur ops/generate-v3-legacy-sale-writes.cjs contrôle la transposition.
+
+## Agenda des inscriptions
+
+Le lien Google Agenda réserve son onglet pendant le clic, avant la sauvegarde asynchrone. La navigation intervient après l’enregistrement du statut à synchroniser. En cas d’échec de sauvegarde, l’onglet réservé est fermé. Le repli vers la page courante reste disponible si les fenêtres sont bloquées. Quatre tests synthétiques vérifient ces parcours. Le service worker renouvelle le cache des inscriptions. Le comportement physique Safari iPhone reste à valider.

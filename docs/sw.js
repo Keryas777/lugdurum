@@ -1,5 +1,5 @@
 /*
-  Lugdurum Service Worker V30_V3_OFFLINE_RETRY
+  Lugdurum Service Worker V31_V3_CALENDAR_WINDOW
 
   - Tous les shells V3 et les portraits sont préchargés à l’installation.
   - Les pages et leurs dépendances restent disponibles après un premier chargement, même hors connexion.
@@ -132,7 +132,7 @@ const V3_FEES_SHELL_PATHS = [
 ];
 
 const V3_EVENTS_CACHE_PREFIX = "lugdurum-cache-v3-events-";
-const V3_EVENTS_CACHE_NAME = "lugdurum-cache-v3-events-v2";
+const V3_EVENTS_CACHE_NAME = "lugdurum-cache-v3-events-v3";
 const V3_EVENTS_SHELL_PATHS = [
   "inscriptions-evenements.html",
   "style.css",
