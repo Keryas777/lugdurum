@@ -64,3 +64,7 @@ Compteurs de travail
 - Analyse individuelle documentée, 180. Reste à analyser, 637.
 - Transpositions candidates supplémentaires, 56.
 - Qualification individuelle complète déclarée, 0.
+
+## Vérification des déclencheurs installés
+
+Le projet « Lugdurum API » ouvert depuis le classeur « Lugdurum WebApp » affiche zéro déclencheur dans la page Déclencheurs pour le compte Google connecté. Cette vue ne permet pas de confirmer l’absence de déclencheurs installés par d’autres comptes. Aucun déclencheur n’a été créé ou supprimé.

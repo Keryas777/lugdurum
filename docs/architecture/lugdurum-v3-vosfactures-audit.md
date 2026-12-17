@@ -46,3 +46,9 @@ Les secrets restent dans les bindings serveur du compte Cloudflare Lugdurum. L�
 Écrire les tests avec un fournisseur simulé et des réponses déterministes : configuration manquante, auth refusée, connectivité réussie/échouée, création validée en franchise, même idempotency key rejouée, deux requêtes concurrentes, timeout après acceptation fournisseur suivi d’une réconciliation, erreur provider, lecture liste/détail, PDF, envoi e-mail et reprise après fermeture réseau. Vérifier qu’aucun cas ne génère une vraie facture et que le ticket ou l’état métier ne se duplique pas.
 
 État : source récupérée et snapshot versionné; audit fonctionnel initial fait; intégration Worker D1 et tests de qualification restent à réaliser. Aucune ressource du compte personnel n’a été modifiée.
+
+## Intégration candidate dans LugdurumAPI
+
+Le module worker/vosfactures/integration.mjs reprend les routes de consultation, PDF, émission et envoi du contrat historique. Le rôle administrateur est contrôlé côté Worker. La création exige un document brouillon sans numéro historique, un montant concordant et une TVA nulle avec la mention de franchise. La référence de commande sert d’oid, comme dans la V2. Une réservation unique dans sync_operations protège les reprises et la concurrence. Une réponse ambiguë bloque toute nouvelle émission jusqu’à réconciliation explicite par lecture du prestataire. Les références confirmées sont enregistrées dans documents avec contrôle de révision.
+
+Les écritures sont désactivées par défaut et nécessitent une configuration serveur dédiée en développement. Aucun secret n’a été copié. Les tests utilisent exclusivement un faux fournisseur et SQLite en mémoire. La configuration du compte dédié, la qualification du contrat réel en lecture, l’interface de gestion des brouillons et la résolution manuelle des envois ambigus restent à terminer. Le Worker historique n’a pas été modifié.

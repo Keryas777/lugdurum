@@ -1,3 +1,4 @@
+import { handleVosFactures } from "./vosfactures/integration.mjs";
 import { readReferenceChanges } from "./reference-changes.mjs";
 import { readRecettesData } from "./recettes-data.mjs";
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
@@ -15,7 +16,7 @@ import { processWixWebhookInbox, receiveWixOrderWebhook } from "./wix-webhook.mj
 import { readWixSyncDiagnostics } from "./wix-diagnostics.mjs";
 import { importWixCsvBatch, readWixCsvImportStatus } from "./wix-import.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.54";
+const API_VERSION = "lugdurum-api-v3-dev.55";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -4558,6 +4559,8 @@ export async function handleRequest(request, env = {}) {
     response = await readProductStatsDetails(url, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/admin/sumup/correlation-diagnostic") {
     response = await handleSumupCorrelationDiagnostic(request, env, databaseUser.user);
+  } else if (url.pathname.startsWith("/api/v3/admin/vosfactures/")) {
+    response = await handleVosFactures(request, env, databaseUser.user);
   } else if (url.pathname.startsWith("/api/v3/admin/data/")) {
     response = await handleAdminDataRequest(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/admin/wix/sync") {

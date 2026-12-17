@@ -74,7 +74,7 @@ function setup(saveBundle, pendingCount = () => 0, options = {}) {
     history: { replaceState() {} },
     crypto: { randomUUID: () => "device-" + id + "-uuid-" + ++seq },
     LugdurumDayContext: {
-      parisDateIso: () => new Date().toISOString().slice(0, 10),
+      parisDateIso: () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Paris" }).format(new Date()),
       isOpen: () => true,
       isAuthorized: () => true,
       canSell: (day, userId, stock) => ({ allowed: Boolean(day && stock), reason: "" })
@@ -124,7 +124,7 @@ function setup(saveBundle, pendingCount = () => 0, options = {}) {
   }, { filename: "vente-rapide.js" });
 
   const api = window.__test;
-  const testDate = new Date().toISOString().slice(0, 10);
+  const testDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Paris" }).format(new Date());
   api.state.journeeActive = {
     mission_id: "MS_TEST", stock_mission_id: "MS_TEST",
     event_id: "EV_TEST", journee_id: "JV_TEST",
@@ -569,10 +569,7 @@ test("CB externe après refus de SumUp : panier restauré et pas de paiement lan
   assert.equal(app.calls[0].transaction.sumup_foreign_tx_id, "");
 });
 
-const todayIsoLocal = () => {
-  const date = new Date();
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-};
+const todayIsoLocal = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Paris" }).format(new Date());
 
 const gerzatSharedFixture = () => {
   const date = todayIsoLocal();
