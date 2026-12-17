@@ -104,7 +104,10 @@ test("la shell V3 sâ€™installe et recharge les modules hors ligne sans servir lâ
   })).toBe(true);
 
   const cachedRequests = await page.evaluate(async () => {
-    const cache = await caches.open("lugdurum-v3-preprod-shell-v3");
+    const keys = await caches.keys();
+    const name = keys.find(key => key === "lugdurum-v3-preprod-shell-v4");
+    if (!name) return [];
+    const cache = await caches.open(name);
     return (await cache.keys()).map((request) => new URL(request.url).pathname);
   });
   expect(cachedRequests).toContain("/vente-rapide-v3.html");

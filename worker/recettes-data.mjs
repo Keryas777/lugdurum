@@ -1,3 +1,4 @@
+import { utilsNumber } from "./legacy-utils.mjs";
 // Transposition des vues de apps-script/05_recettes_data.js.
 // Les lectures sont fournies par le Worker via D1.
 var RECETTES_DATA_VERSION = "V16_RECETTES_DATA_VIEWS_SPLIT";
@@ -387,26 +388,8 @@ function recettesDataNormalizeText_(value) {
 }
 
 function recettesDataToNumber_(value, fallback) {
-  if (typeof fallback === "undefined") {
-    fallback = 0;
-  }
-
-  if (typeof value === "number" && isFinite(value)) {
-    return value;
-  }
-
-  var normalized = String(value === null || value === undefined ? "" : value)
-    .trim()
-    .replace(/\s/g, "")
-    .replace(",", ".");
-
-  if (!normalized) {
-    return fallback;
-  }
-
-  var number = Number(normalized);
-
-  return isFinite(number) ? number : fallback;
+  const result = utilsNumber(value, NaN);
+  return Number.isNaN(result) ? (fallback === undefined ? 0 : fallback) : result;
 }
 
 function recettesDataToBoolean_(value, fallback) {

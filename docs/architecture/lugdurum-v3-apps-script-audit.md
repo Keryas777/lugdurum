@@ -53,3 +53,14 @@ Compteurs de travail après ce lot
 - Déclencheurs installés dans le projet Apps Script, inspection encore nécessaire.
 
 Les résultats locaux et les résultats CI sont suivis séparément. Aucun test ne lance de paiement, de facture ou de modification de données métier distantes.
+
+## Utilitaires purs — reprise du 17 décembre 2026
+
+Le lot 09_utils.js ajoute 56 constructions analysées et transposées en candidat dans worker/legacy-utils.mjs, comprenant les fonctions de conversion, JSON, normalisation, collections, objets et leurs alias, ainsi que leurs callbacks. La lecture des nombres des recettes utilise maintenant cet utilitaire partagé. Les tests comparent les résultats au code Apps Script exécuté sur des valeurs synthétiques. Le script ops/describe-v3-legacy-utils.cjs expose les emplacements et dépendances pour vérifier la matrice. Les adaptateurs HTTP, dates, identifiants, verrous et journaux de ce fichier restent à examiner.
+
+Compteurs de travail
+
+- Inventaire AST, 817.
+- Analyse individuelle documentée, 180. Reste à analyser, 637.
+- Transpositions candidates supplémentaires, 56.
+- Qualification individuelle complète déclarée, 0.

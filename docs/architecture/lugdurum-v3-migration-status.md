@@ -290,3 +290,11 @@ La page factures en mode `backend=v3` reste activée uniquement en prévisualisa
 Le Worker candidat .54 expose un flux de changements administratifs limité aux tables disposant d’un stockage IndexedDB à clé stable. Les vendeurs reçoivent uniquement catalogue et offres. Les administrateurs peuvent également recevoir utilisateurs, inscriptions, clients, recettes, ingrédients et matières premières. Les lectures sont filtrées côté serveur. Les mises à jour locales en attente sont conservées et empêchent l’avancement du curseur jusqu’à résolution. Une révision plus ancienne ne remplace jamais une révision locale plus récente. Le cache du shell préproduction est renouvelé.
 
 Les listes à clé composite, les objectifs collectifs et les référentiels nécessitent encore un mécanisme de rafraîchissement adapté. Les écrans déjà ouverts doivent encore être qualifiés pour la prise en compte des changements en mémoire. Les tests de ce lot utilisent SQLite et IndexedDB synthétiques. Le déploiement distant reste soumis aux permissions GitHub Actions et aux contrôles de santé.
+
+## Suivi des contrôles du 17 décembre 2026
+
+Le lot utilitaires purs ajoute 56 constructions analysées et transposées. Le total documenté est de 180/817, avec 637 constructions à analyser et aucune qualification individuelle complète déclarée. Les tests différentiels synthétiques comparent les utilitaires à leur source Apps Script.
+
+Le run navigateur 801 a trouvé trois échecs du test de cache sur les trois moteurs. Le shell a été renouvelé en v4 et le test consultait encore le cache v3, qu’il créait vide. Le test pointe désormais sur le cache v4. La nouvelle exécution CI reste nécessaire.
+
+Les runs D1 coordonnés 2 et 3 ont échoué sur la lecture du registre par Wrangler. Le Worker et la D1 de développement n’ont pas été modifiés par ces runs. La publication Pages 34 a réussi. Le health-check de fondation reste bloqué par les versions distantes .50 et 0009.
