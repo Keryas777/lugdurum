@@ -198,7 +198,7 @@ test("les déploiements API et D1 sont isolés et coordonnés en préproduction"
   assert.ok(api.includes("version_id"));
   assert.ok(api.includes("GITHUB_STEP_SUMMARY"));
   for (const text of ["SELECT version FROM schema_versions", "steps.plan.outputs.pending == 'true'",
-    "CLOUDFLARE_API_TOKEN", "wrangler d1 migrations list", "wrangler d1 migrations apply",
+    "CLOUDFLARE_API_TOKEN", "wrangler d1 execute", "--file", "pendingMigrations",
     "potentiellement destructive ou corrective refusée", "PRAGMA integrity_check"]) assert.ok(d1.includes(text), text);
   assert.equal(d1.includes("wrangler deploy"), false);
 });

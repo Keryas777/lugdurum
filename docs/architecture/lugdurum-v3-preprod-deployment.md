@@ -61,3 +61,9 @@ Aucune production, Google Sheets, Apps Script, Wix, paiement SumUp, commande ré
 Le workflow `v3-preprod-release.yml` appelle d’abord les migrations D1 de développement, puis le déploiement LugdurumAPI. Les deux workflows restent exécutables séparément sur la branche V3. Le contrôle D1 lit directement les versions du schéma après migration. Le Worker vérifie ensuite le schéma par son endpoint de santé et sa propre version après publication. Le bookmark précède toute migration distante en attente. Un refus de permission bloque la chaîne et doit être traité dans le secret GitHub de l’environnement dédié.
 
 Les étapes Pages restent indépendantes. Les ressources et le compte de production restent exclus. Une restauration des données D1 nécessite une autorisation distincte. Un retour du code Worker doit préserver la compatibilité avec le schéma déjà appliqué.
+
+## Registre D1 et accès GitHub Actions — 17 décembre 2026
+
+La D1 distante contient les marqueurs `schema_versions` de 0001 à 0009 et ne contient pas la table `d1_migrations`. Le pipeline vérifie désormais le préfixe et les sommes déclarées du registre existant avant de sélectionner les seuls fichiers en attente. Il teste les migrations sur SQLite et Wrangler local, refuse les instructions non additives et capture un bookmark avant toute écriture distante. Le contrôle final relit les versions réelles. Une migration interrompue doit être examinée avant reprise si son schéma a été partiellement appliqué.
+
+Le run coordonné a rencontré l’erreur Cloudflare 7403 sur la lecture D1 avec le secret GitHub. Vérifier le secret `CLOUDFLARE_API_TOKEN` de l’environnement GitHub `lugdurum-v3-preprod`, son compte et ses permissions D1 Edit et Workers Scripts Edit. Le connecteur Cloudflare et GitHub Actions ont des identifiants distincts. Aucun secret ne doit être transmis dans une conversation ou enregistré dans le dépôt. La lecture native Cloudflare ne prouve pas que le secret GitHub fonctionne.
