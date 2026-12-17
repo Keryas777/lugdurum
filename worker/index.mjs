@@ -1,3 +1,4 @@
+import { isValidPaidTransactionForVenteRapideGetData_, isValidClotureTransaction_ as isValidClosureTransaction, hasCompleteClotureTicketDetail_ as hasCompleteClosureTicketDetail } from "./legacy-sale-reads.mjs";
 import { legacyTransactionAmountSql } from "./transaction-amount-sql.mjs";
 import { normalizeSheetRows } from "./legacy-normalizers.mjs";
 import { handleVosFactures } from "./vosfactures/integration.mjs";
@@ -18,7 +19,7 @@ import { processWixWebhookInbox, receiveWixOrderWebhook } from "./wix-webhook.mj
 import { readWixSyncDiagnostics } from "./wix-diagnostics.mjs";
 import { importWixCsvBatch, readWixCsvImportStatus } from "./wix-import.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.57";
+const API_VERSION = "lugdurum-api-v3-dev.58";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -482,8 +483,7 @@ function isSaleIncludedInQuickSummary(transaction) {
   const excluded = new Set(["paiement_en_attente", "sumup_lance", "partiellement_paye", "en_attente", "attente",
     "annule", "annulee", "refuse", "refusee", "rembourse", "remboursee"]);
   if (excluded.has(status) || excluded.has(paymentStatus)) return false;
-  return new Set(["validee", "valide", "cloture", "cloturee"]).has(status) ||
-    new Set(["paye", "payee"]).has(paymentStatus);
+  return isValidPaidTransactionForVenteRapideGetData_(transaction);
 }
 
 function centsFromReadValue(value) {
@@ -958,31 +958,6 @@ async function readHomeData(url, env, authUser) {
       ? "home_data_too_large" : "home_data_unavailable";
     return json({ ok: false, error: code }, code === "home_data_too_large" ? 413 : 503);
   }
-}
-
-function isValidClosureTransaction(transaction) {
-  const status = normalizedStatus(transaction?.statut);
-  const paymentStatus = normalizedStatus(transaction?.paiement_statut);
-  const rejected = ["annule", "refuse", "rembourse", "attente"];
-  return !rejected.some((value) => status.includes(value)) &&
-    ![...rejected, "lance"].some((value) => paymentStatus.includes(value));
-}
-
-function hasCompleteClosureTicketDetail(transaction) {
-  if (Array.isArray(transaction?.lignes) && transaction.lignes.length) {
-    return transaction.lignes.every((line) => Boolean(line && line.sku_id));
-  }
-  let detail = transaction?.detail_ticket;
-  if (typeof detail === "string") {
-    try { detail = JSON.parse(detail || "[]"); } catch { return false; }
-  }
-  if (!Array.isArray(detail) || !detail.length) return false;
-  return detail.every((item) => {
-    if (!item || typeof item !== "object") return false;
-    if (item.type === "box") return Array.isArray(item.composition) && item.composition.length > 0 &&
-      item.composition.every((part) => Boolean(part && part.sku_id));
-    return Boolean(item.sku_id);
-  });
 }
 
 async function readClosureRows(env, tableName, whereSql, bindings = [], limit = MAX_CLOSURE_ROWS, includeRevision = false) {

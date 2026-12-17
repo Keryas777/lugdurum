@@ -318,3 +318,7 @@ Les agrégats de vente rapide, accueil, objectifs, tableau de bord et produits r
 ## Installation hors ligne — candidat V30
 
 Le contrôle navigateur #806 a obtenu 389/390, avec une expiration en attente du contrôleur WebKit lors du test des portraits. La cause exacte reste à confirmer. L’installation limite désormais les téléchargements simultanés à deux groupes, réessaie les erreurs transitoires et utilise de nouveaux caches versionnés. Un échec persistant empêche l’activation du nouveau service worker. Deux tests synthétiques vérifient ces comportements. La qualification navigateur doit être renouvelée.
+
+## Lectures historiques de vente et clôture — candidat .58
+
+39 constructions supplémentaires sont transposées et comparées à la source sur des cas synthétiques. Le Worker utilise les validations historiques de clôture et de paiement avec ses garde-fous supplémentaires. La matrice totalise 384/817 constructions analysées, 433 restantes et zéro qualification individuelle complète.

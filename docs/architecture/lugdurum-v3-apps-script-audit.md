@@ -82,3 +82,9 @@ Les 112 constructions de 04_home_data.js sont décrites dans la matrice. Une com
 Les tests différentiels comparent les parcours synthétiques d’accueil, de sélection et de contexte personnel. Le contexte V3 respecte maintenant la date et les alias utilisateur transmis à la projection. Les comportements sur données D1 et les limites de lecture restent à qualifier.
 
 Total documenté 345 constructions analysées, 472 restantes, zéro qualification individuelle complète. Le script ops/describe-v3-home-data.cjs permet de retrouver les emplacements et dépendances.
+
+## Lectures de vente et clôture — candidat
+
+39 constructions de 03_get_data.js sont transposées dans worker/legacy-sale-reads.mjs. Le générateur ops/generate-v3-legacy-sale-reads.cjs vérifie les dépendances directes des fonctions sélectionnées et produit le module. Les validations de détail et de paiement sont utilisées dans le Worker. Les résolveurs historiques restent des candidats de comparaison, car le contexte D1 applique des contrôles d’accès plus stricts. Les 18 fonctions sont comparées sur des données synthétiques.
+
+Total documenté 384 constructions analysées, 433 restantes, zéro qualification individuelle complète. Le contrôle de génération se lance avec node ops/generate-v3-legacy-sale-reads.cjs --check.
