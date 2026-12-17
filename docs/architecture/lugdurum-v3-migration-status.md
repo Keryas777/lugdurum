@@ -322,3 +322,9 @@ Le contrôle navigateur #806 a obtenu 389/390, avec une expiration en attente du
 ## Lectures historiques de vente et clôture — candidat .58
 
 39 constructions supplémentaires sont transposées et comparées à la source sur des cas synthétiques. Le Worker utilise les validations historiques de clôture et de paiement avec ses garde-fous supplémentaires. La matrice totalise 384/817 constructions analysées, 433 restantes et zéro qualification individuelle complète.
+
+## Simulation de volume locale
+
+Le scénario tests/simulations/v3-season.cjs exécute 3 000 ventes synthétiques via les routes Worker avec trois clients, des rejouements après accusé perdu et des contenus divergents. Il vérifie les nombres de transactions, lignes, mouvements, reçus et le chiffre d’affaires. Deux scénarios supplémentaires vérifient la dernière bouteille et un stock partagé avec report et réapprovisionnement entre deux évènements. L’adaptateur SQLite local simule les requêtes concurrentes dans un seul processus. La latence et la concurrence réelles de D1 restent à qualifier. Le contrôle GitHub ne reçoit aucun secret pour ces simulations.
+
+Le contrôle navigateur #809 du commit 6bd75356e1c999c929f4d5d85eb8e6fa5a5c606d a réussi 390/390, avec les contrôles hors ligne et de reprise associés. Pages #35 a réussi sur ce même commit. Le Worker et D1 distants restent à vérifier après rétablissement du jeton GitHub.

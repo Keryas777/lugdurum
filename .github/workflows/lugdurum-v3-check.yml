@@ -19,6 +19,7 @@ on:
       - "tests/v3-pages-package.test.cjs"
       - "worker/**"
       - "tests/v3-*.test.cjs"
+      - "tests/simulations/**"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/lugdurum-v3-check.yml"
@@ -40,6 +41,7 @@ on:
       - "tests/v3-pages-package.test.cjs"
       - "worker/**"
       - "tests/v3-*.test.cjs"
+      - "tests/simulations/**"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/lugdurum-v3-check.yml"
@@ -53,7 +55,7 @@ permissions:
 jobs:
   migration-foundations:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -88,6 +90,10 @@ jobs:
           git diff --exit-code -- db/migrations/0001_v3_schema.sql worker/source-schema.generated.mjs
       - name: Valider les tests métier V2 et les fondations V3
         run: node --test tests/*.test.cjs
+      - name: Vérifier la génération des lectures historiques
+        run: node ops/generate-v3-legacy-sale-reads.cjs --check
+      - name: Simuler 3 000 ventes et les conflits de stock
+        run: TZ=Europe/Paris node --test tests/simulations/v3-season.cjs
       - name: Vérifier la santé du Worker de préproduction
         if: (github.event_name == 'pull_request' && github.head_ref == 'work/lugdurum-v3-indexeddb-d1') || github.ref == 'refs/heads/work/lugdurum-v3-indexeddb-d1'
         run: |
