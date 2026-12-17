@@ -48,6 +48,7 @@ const files = [
   "lugdurum-api.js",
   "lugdurum-storage-v3.js",
   "lugdurum-sync-v3.js",
+  "lugdurum-reference-sync-v3.js",
   "lugdurum-payment.js",
   "lugdurum-v3-auth.js",
   "lugdurum-v3-preprod-host.js",
@@ -126,7 +127,7 @@ for (const file of files) copy(file);
 for (const page of pages) pageWithIsolatedServiceWorker(page);
 
 const serviceWorker = `"use strict";
-const CACHE = "lugdurum-v3-preprod-shell-v3";
+const CACHE = "lugdurum-v3-preprod-shell-v4";
 const SHELL = ${JSON.stringify([...new Set(cacheFiles)])};
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));

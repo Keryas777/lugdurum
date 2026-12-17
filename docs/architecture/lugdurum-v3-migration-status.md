@@ -284,3 +284,9 @@ La page factures en mode `backend=v3` reste activée uniquement en prévisualisa
 - Le workflow de publication coordonne désormais D1 puis API. Chaque étape reste disponible séparément. Le contrôle D1 vérifie directement les versions appliquées avant le contrôle de santé du Worker. La permission du secret GitHub reste à confirmer par une exécution réelle.
 - Compte Cloudflare dédié vérifié. Au début de la reprise, le Worker distant et la D1 sont toujours .50 et 0009. Pages preview aafe0ac8 est le dernier déploiement observé. Aucune production modifiée.
 - Audit AST et lot recettes documentés dans le journal Apps Script. La parité globale et les gates restent ouverts.
+
+## Reprise du 17 décembre 2026 — synchronisation administrative
+
+Le Worker candidat .54 expose un flux de changements administratifs limité aux tables disposant d’un stockage IndexedDB à clé stable. Les vendeurs reçoivent uniquement catalogue et offres. Les administrateurs peuvent également recevoir utilisateurs, inscriptions, clients, recettes, ingrédients et matières premières. Les lectures sont filtrées côté serveur. Les mises à jour locales en attente sont conservées et empêchent l’avancement du curseur jusqu’à résolution. Une révision plus ancienne ne remplace jamais une révision locale plus récente. Le cache du shell préproduction est renouvelé.
+
+Les listes à clé composite, les objectifs collectifs et les référentiels nécessitent encore un mécanisme de rafraîchissement adapté. Les écrans déjà ouverts doivent encore être qualifiés pour la prise en compte des changements en mémoire. Les tests de ce lot utilisent SQLite et IndexedDB synthétiques. Le déploiement distant reste soumis aux permissions GitHub Actions et aux contrôles de santé.

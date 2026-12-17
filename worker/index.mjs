@@ -1,3 +1,4 @@
+import { readReferenceChanges } from "./reference-changes.mjs";
 import { readRecettesData } from "./recettes-data.mjs";
 import { MONEY_FIELDS, SOURCE_TABLES } from "./source-schema.generated.mjs";
 import { handleAdminDataRequest } from "./admin-data.mjs";
@@ -14,7 +15,7 @@ import { processWixWebhookInbox, receiveWixOrderWebhook } from "./wix-webhook.mj
 import { readWixSyncDiagnostics } from "./wix-diagnostics.mjs";
 import { importWixCsvBatch, readWixCsvImportStatus } from "./wix-import.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.53";
+const API_VERSION = "lugdurum-api-v3-dev.54";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -4577,6 +4578,8 @@ export async function handleRequest(request, env = {}) {
     response = await readCollectiveGoal(url, env);
   } else if (request.method === "GET" && url.pathname === "/api/v3/collective-goal/seller-details") {
     response = await readCollectiveGoalSellerDetails(url, env);
+  } else if (request.method === "GET" && url.pathname === "/api/v3/reference-changes") {
+    response = await readReferenceChanges(url, env, databaseUser.user, normalizedDatabaseValue);
   } else if (request.method === "GET" && url.pathname === "/api/v3/changes") {
     try { response = await getChanges(url, env, databaseUser.user); }
     catch { response = json({ ok: false, error: "change_feed_unavailable" }, 503); }

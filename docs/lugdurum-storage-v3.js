@@ -215,6 +215,7 @@
         const transaction = db.transaction(storeNames, "readwrite");
         let written = 0;
         let skipped = 0;
+        let pendingSkipped = 0;
         let failure;
         const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
 
@@ -223,8 +224,14 @@
           const request = store.get(entry.key);
           request.onsuccess = () => {
             const previous = request.result;
+            if (options.preservePending && previous?._v3_sync_state === "pending") {
+              pendingSkipped += 1;
+              skipped += 1;
+              return;
+            }
             if ((options.preserveExisting && previous) ||
-                (options.preservePending && previous?._v3_sync_state === "pending")) {
+                (options.newerRevisionOnly && previous &&
+                  Number(previous._server_revision || 0) >= Number(entry.record._server_revision || 0))) {
               skipped += 1;
               return;
             }
@@ -240,7 +247,7 @@
           request.onerror = () => abort(request.error || new Error(`Lecture locale impossible pour ${entry.storeName}:${entry.key}.`));
         }
 
-        transaction.oncomplete = () => resolve({ written, skipped });
+        transaction.oncomplete = () => resolve({ written, skipped, ...(options.newerRevisionOnly ? { pendingSkipped } : {}) });
         transaction.onabort = () => reject(failure || transaction.error || new Error("Écriture groupée IndexedDB annulée."));
         transaction.onerror = () => { failure = failure || transaction.error; };
       });
