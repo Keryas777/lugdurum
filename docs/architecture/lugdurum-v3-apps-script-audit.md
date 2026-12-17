@@ -88,3 +88,9 @@ Total documenté 345 constructions analysées, 472 restantes, zéro qualificatio
 39 constructions de 03_get_data.js sont transposées dans worker/legacy-sale-reads.mjs. Le générateur ops/generate-v3-legacy-sale-reads.cjs vérifie les dépendances directes des fonctions sélectionnées et produit le module. Les validations de détail et de paiement sont utilisées dans le Worker. Les résolveurs historiques restent des candidats de comparaison, car le contexte D1 applique des contrôles d’accès plus stricts. Les 18 fonctions sont comparées sur des données synthétiques.
 
 Total documenté 384 constructions analysées, 433 restantes, zéro qualification individuelle complète. Le contrôle de génération se lance avec node ops/generate-v3-legacy-sale-reads.cjs --check.
+
+## Utilitaires HTTP et dates — candidat .60
+
+47 constructions supplémentaires de 09_utils.js sont décrites et transposées dans worker/legacy-http-utils.mjs. Le générateur adapte ContentService aux réponses HTTP, le fuseau à Europe/Paris et les UUID au runtime Worker. L’adaptateur d’évènement HTTP borne la taille du corps. Le formatage de date est utilisé par le Worker. Les fonctions JSONP restent disponibles pour comparaison sans route publique associée. Les verrous génériques et leurs appelants restent à examiner avec les transactions D1.
+
+Total documenté 431 constructions analysées, 386 restantes, zéro qualification individuelle complète. Le contrôle de génération se lance avec node ops/generate-v3-legacy-utilities.cjs --check.

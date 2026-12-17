@@ -332,3 +332,7 @@ Le contrôle navigateur #809 du commit 6bd75356e1c999c929f4d5d85eb8e6fa5a5c606d 
 ## Correction de stock administrative — candidat .59
 
 Une procédure dédiée ajoute un mouvement de correction sans modifier le mouvement original. Elle exige une session administrateur, un motif, une confirmation en ligne et un contrôle de disponibilité dans le batch D1. Le reçu, le journal et l’événement de changement sont atomiques. Le formulaire conserve une demande incertaine dans IndexedDB. Le gate ADMIN_STOCK_ADJUSTMENTS_ENABLED reste fermé par défaut. Les tests synthétiques couvrent les accès, la révision, le stock insuffisant, le rejeu et les conflits. Les autres corrections sensibles restent ouvertes.
+
+## Utilitaires HTTP et dates — candidat .60
+
+47 constructions supplémentaires sont transposées en candidat, avec adaptation des réponses HTTP, dates et UUID. Le Worker utilise le formatage de date parisien. Les routes publiques n’exposent pas de JSONP. Total documenté 431/817 constructions analysées, 386 restantes et zéro qualification individuelle complète.

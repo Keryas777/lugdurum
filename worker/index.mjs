@@ -1,3 +1,4 @@
+import { formatDateIso } from "./legacy-http-utils.mjs";
 import { isValidPaidTransactionForVenteRapideGetData_, isValidClotureTransaction_ as isValidClosureTransaction, hasCompleteClotureTicketDetail_ as hasCompleteClosureTicketDetail } from "./legacy-sale-reads.mjs";
 import { legacyTransactionAmountSql } from "./transaction-amount-sql.mjs";
 import { normalizeSheetRows } from "./legacy-normalizers.mjs";
@@ -19,7 +20,7 @@ import { processWixWebhookInbox, receiveWixOrderWebhook } from "./wix-webhook.mj
 import { readWixSyncDiagnostics } from "./wix-diagnostics.mjs";
 import { importWixCsvBatch, readWixCsvImportStatus } from "./wix-import.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.59";
+const API_VERSION = "lugdurum-api-v3-dev.60";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -595,7 +596,7 @@ async function readEntityRows(env, tableName, whereSql = "", bindings = [], limi
 }
 
 function currentParisDate() {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
+  return formatDateIso(new Date());
 }
 
 async function readQuickSaleData(url, env, authUser) {
