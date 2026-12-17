@@ -241,7 +241,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.58');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.59');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 1);
 });
@@ -3263,4 +3263,39 @@ test('les totaux de vente rapide retrouvent les anciens montants sans exposer la
   assert.equal(body.resume.ca_jour_ttc, 12.25);
   assert.equal(body.transactions[0].total_encaisse, '12,25');
   assert.equal(body.transactions[0]._source_values_json, undefined);
+});
+
+test('correction administrative de stock : autorisation, audit, concurrence et rejeu', async () => {
+  const h = await saleHarness();
+  const path = '/api/v3/admin/data/stock-adjustments';
+  const base = { operation_id: 'admin-stock:test-001', reference_movement_id: 'TEST_PREPARATION_20261205_001',
+    expected_revision: 1, direction: 'entree', quantity: 2, reason: 'Correction synthétique', confirmed: true };
+  const call = (token, body = base) => handleRequest(new Request('https://dev.example' + path, {
+    method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  }), h.env);
+  assert.equal((await call(h.token)).status, 403);
+  h.database.prepare("UPDATE utilisateurs SET role='admin' WHERE user_id=?").run('TEST_USER_JEROME');
+  const token = await signedToken('worker-test-secret', { aud: 'lugdurum-v3', sub: 'TEST_USER_JEROME',
+    role: 'admin', exp: Math.floor(Date.now() / 1000) + 3600 });
+  assert.equal((await call(token)).status, 503);
+  h.env.ADMIN_STOCK_ADJUSTMENTS_ENABLED = 'true';
+  assert.equal((await call(token, { ...base, confirmed: false })).status, 400);
+  assert.equal((await call(token, { ...base, expected_revision: 99 })).status, 409);
+  assert.equal((await call(token, { ...base, direction: 'sortie', quantity: 999 })).status, 409);
+  const responses = await Promise.all([call(token), call(token)]);
+  const bodies = await Promise.all(responses.map(r => r.json()));
+  assert.deepEqual(responses.map(r => r.status), [200, 200], JSON.stringify({ bodies, error: h.env.DB.lastBatchError }));
+  assert.equal(bodies[0].mouvement_stock_id, bodies[1].mouvement_stock_id);
+  assert.ok(bodies.some(b => b.idempotent));
+  assert.equal((await call(token, { ...base, quantity: 3 })).status, 409);
+  const movement = h.database.prepare('SELECT * FROM mouvements_stock WHERE mouvement_stock_id=?').get(bodies[0].mouvement_stock_id);
+  assert.equal(movement.type_mouvement, 'entree_stock');
+  assert.equal(movement.quantite, '2');
+  const audit = h.database.prepare('SELECT * FROM admin_data_audit WHERE change_id=?').get(bodies[0].audit_id);
+  assert.equal(audit.reason, base.reason);
+  assert.equal(audit.user_id, 'TEST_USER_JEROME');
+  assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?').get(base.operation_id).n, 1);
+  h.env.ENVIRONMENT = 'production';
+  assert.equal((await call(token, { ...base, operation_id: 'admin-stock:test-002' })).status, 503);
 });

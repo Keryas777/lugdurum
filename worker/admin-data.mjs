@@ -228,7 +228,7 @@ async function listTables(env) {
         editable_fields: (EDITABLE_FIELDS[name] || []).length, available: false };
     }
   }));
-  return json({ ok: true, tables: entries });
+  return json({ ok: true, tables: entries, capabilities: { stock_adjustments: env.ENVIRONMENT === "development" && env.ADMIN_STOCK_ADJUSTMENTS_ENABLED === "true" } });
 }
 
 async function readRecords(url, env, exportLimit = 0) {

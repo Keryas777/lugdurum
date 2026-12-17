@@ -38,7 +38,7 @@
   <script src="./lugdurum-storage-v3.js?v=2" defer></script>
   <script src="./lugdurum-reference-sync-v3.js?v=1" defer></script>
     <script src="./lugdurum-v3-auth.js?v=2" defer></script>
-  <script src="./admin-data-v3.js?v=1" defer></script>
+  <script src="./admin-data-v3.js?v=2" defer></script>
 </head>
 <body class="page-v3-admin-data">
   <div class="v3SaleShell">
@@ -119,6 +119,15 @@
             <button id="adminSaveRecord" class="v3SaleButton primary" type="submit">Enregistrer la correction</button>
             <p id="adminRecordStatus" role="status" aria-live="polite"></p>
           </div>
+        </form>
+        <button id="adminOpenStockAdjustment" class="v3SaleButton ghost" type="button" hidden>Corriger ce stock</button>
+        <form id="adminStockAdjustment" hidden>
+          <p>Un mouvement supplémentaire sera créé et journalisé. Le mouvement d’origine reste intact.</p>
+          <label class="v3SaleField"><span>Sens</span><select id="adminStockDirection"><option value="entree">Entrée</option><option value="sortie">Sortie</option></select></label>
+          <label class="v3SaleField"><span>Nombre de bouteilles</span><input id="adminStockQuantity" type="number" min="1" max="10000" step="1" required /></label>
+          <label class="v3SaleField"><span>Motif</span><textarea id="adminStockReason" minlength="5" maxlength="200" required></textarea></label>
+          <button id="adminSubmitStockAdjustment" class="v3SaleButton primary" type="submit">Confirmer le mouvement</button>
+          <p id="adminStockStatus" role="status" aria-live="polite"></p>
         </form>
       </section>
 

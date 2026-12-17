@@ -36,7 +36,9 @@
         invalid_change_or_reason: "Vérifie les champs et indique un motif de cinq caractères minimum.",
         record_not_found: "L’enregistrement n’existe plus ou n’est plus disponible."
       };
-      throw new Error(messages[failure.error] || "L’opération a échoué (" + (failure.error || response.status) + ").");
+      const error = new Error(messages[failure.error] || "L’opération a échoué (" + (failure.error || response.status) + ").");
+      error.code = failure.error;
+      throw error;
     }
     return response;
   }
@@ -134,6 +136,7 @@
     status("Chargement de la liste des tables…");
     const result = await getJson("/api/v3/admin/data/tables");
     state.tables = result.tables || [];
+    state.capabilities = result.capabilities || {};
     renderTableOptions();
     await loadRows();
     await loadAudit();
@@ -264,6 +267,9 @@
       renderRecordFields(result.record, editable, false);
       renderRelations(result.record);
       $("adminReason").value = "";
+      $("adminStockAdjustment").hidden = true;
+      $("adminOpenStockAdjustment").hidden = !(state.capabilities?.stock_adjustments && state.table === "mouvements_stock" &&
+        result.record.stock_mission_id && result.record.journee_id && result.record.sku_id && result.revision);
       $("adminSaveRecord").hidden = editable.length === 0;
       $("adminReason").closest("label").hidden = editable.length === 0;
       $("adminRecordStatus").textContent = editable.length ? "Les champs modifiables sont enregistrés avec contrôle de révision." : "Consultation en lecture seule.";
@@ -287,6 +293,8 @@
     state.current = { table: state.table, id: "", revision: null, record: {}, editable_fields: fields[state.table] || [] };
     state.recordEditable = fields[state.table] || [];
     state.create = true;
+    $("adminOpenStockAdjustment").hidden = true;
+    $("adminStockAdjustment").hidden = true;
     $("adminRecordPanel").hidden = false;
     $("adminRecordTitle").textContent = "Créer · " + state.table;
     $("adminRecordMeta").textContent = "L’identifiant est généré par le Worker si la table possède une clé métier.";
@@ -325,6 +333,85 @@
       $("adminRecordStatus").dataset.error = "true";
     } finally { button.disabled = false; }
   }
+  // Une demande incertaine reste en IndexedDB pour pouvoir rejouer le même identifiant.
+  function stockRequestStore(mode, action) {
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open("lugdurum-admin-stock-v3", 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("requests");
+      open.onerror = () => reject(open.error);
+      open.onblocked = () => reject(new Error("Stockage local indisponible."));
+      open.onsuccess = () => {
+        const db = open.result;
+        const tx = db.transaction("requests", mode);
+        let value;
+        const req = action(tx.objectStore("requests"));
+        req.onsuccess = () => { value = req.result; };
+        tx.oncomplete = () => { db.close(); resolve(value); };
+        tx.onerror = tx.onabort = () => { db.close(); reject(tx.error || new Error("Stockage local indisponible.")); };
+      };
+    });
+  }
+  async function openStockAdjustment() {
+    const current = state.current;
+    if (state.table !== "mouvements_stock" || !current?.id) return;
+    const form = $("adminStockAdjustment");
+    form.hidden = false;
+    $("adminStockStatus").textContent = "";
+    $("adminStockDirection").value = "entree";
+    $("adminStockQuantity").value = "";
+    $("adminStockReason").value = "";
+    for (const id of ["adminStockDirection", "adminStockQuantity", "adminStockReason"]) $(id).disabled = false;
+    try {
+      const saved = await stockRequestStore("readonly", store => store.get(session().user.user_id + ":" + current.id));
+      if (saved) {
+        $("adminStockDirection").value = saved.direction;
+        $("adminStockQuantity").value = saved.quantity;
+        $("adminStockReason").value = saved.reason;
+        for (const id of ["adminStockDirection", "adminStockQuantity", "adminStockReason"]) $(id).disabled = true;
+        $("adminStockStatus").textContent = "Une demande précédente attend sa confirmation. Tu peux la rejouer.";
+      }
+    } catch { $("adminStockStatus").textContent = "Stockage local indisponible. Correction bloquée."; }
+  }
+  async function submitStockAdjustment(event) {
+    event.preventDefault();
+    const current = state.current;
+    if (state.table !== "mouvements_stock" || !current?.id || !state.capabilities?.stock_adjustments) return;
+    const status = $("adminStockStatus"), button = $("adminSubmitStockAdjustment");
+    button.disabled = true;
+    try {
+      let body = await stockRequestStore("readonly", store => store.get(session().user.user_id + ":" + current.id));
+      if (!body) {
+        const quantity = Number($("adminStockQuantity").value), reason = $("adminStockReason").value.trim();
+        if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 10000 || reason.length < 5 || reason.length > 200) {
+          throw new Error("Vérifie la quantité et le motif.");
+        }
+        if (!window.confirm("Confirmer ce mouvement de correction de stock ?")) return;
+        body = { operation_id: "admin-stock:" + crypto.randomUUID(), reference_movement_id: current.id,
+          expected_revision: current.revision, direction: $("adminStockDirection").value, quantity, reason, confirmed: true };
+        await stockRequestStore("readwrite", store => store.add(body, session().user.user_id + ":" + current.id));
+      } else if (!window.confirm("Reprendre la demande de correction en attente ?")) return;
+      let response;
+      try {
+        response = await request("/api/v3/admin/data/stock-adjustments", { method: "POST", body });
+      } catch (error) {
+        if (["stock_reference_conflict", "stock_adjustment_conflict", "invalid_stock_adjustment"].includes(error.code)) {
+          await stockRequestStore("readwrite", store => store.delete(session().user.user_id + ":" + current.id));
+          for (const id of ["adminStockDirection", "adminStockQuantity", "adminStockReason"]) $(id).disabled = false;
+        }
+        throw error;
+      }
+      const result = await response.json();
+      if (!result.ok) throw new Error("Correction non confirmée.");
+      await stockRequestStore("readwrite", store => store.delete(session().user.user_id + ":" + current.id));
+      $("adminStockAdjustment").hidden = true;
+      status.textContent = "Correction confirmée · journal " + result.audit_id;
+      await loadRows();
+      await loadAudit();
+    } catch (error) {
+      status.textContent = error.message + " Vérifie la demande avant de réessayer.";
+    } finally { button.disabled = false; }
+  }
+
   async function loadAudit() {
     try {
       const result = await getJson("/api/v3/admin/data/audit?limit=50&offset=0");
@@ -373,6 +460,8 @@
     $("adminCreate").addEventListener("click", () => void openCreate());
     $("adminRecordForm").addEventListener("submit", (event) => void submitRecord(event));
     $("adminCloseRecord").addEventListener("click", () => { $("adminRecordPanel").hidden = true; });
+    $("adminOpenStockAdjustment").addEventListener("click", openStockAdjustment);
+    $("adminStockAdjustment").addEventListener("submit", submitStockAdjustment);
     $("adminRefreshTables").addEventListener("click", () => void loadTables().catch((error) => status(error.message, true)));
     $("adminRefreshAudit").addEventListener("click", () => void loadAudit());
     $("adminSwitchAccount").addEventListener("click", () => window.LugdurumV3Auth?.logout?.());

@@ -19,7 +19,7 @@ import { processWixWebhookInbox, receiveWixOrderWebhook } from "./wix-webhook.mj
 import { readWixSyncDiagnostics } from "./wix-diagnostics.mjs";
 import { importWixCsvBatch, readWixCsvImportStatus } from "./wix-import.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.58";
+const API_VERSION = "lugdurum-api-v3-dev.59";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -1865,6 +1865,109 @@ function makeFeeUpsert(fee, operationId, fingerprint, expectedRevision) {
       WHERE "frais"."_revision" = ?`,
     params: [...Object.values(fee), JSON.stringify(fee), operationId, fingerprint, expectedRevision]
   };
+}
+
+// Corrections append-only, réservées à la préproduction et à une session administrateur.
+async function saveAdminStockAdjustment(request, env, user) {
+  if (user?.role !== "admin") return json({ ok: false, error: "admin_only" }, 403);
+  if (env.ENVIRONMENT !== "development" || env.ADMIN_STOCK_ADJUSTMENTS_ENABLED !== "true") {
+    return json({ ok: false, error: "admin_stock_adjustments_disabled" }, 503);
+  }
+  if (!env.DB || typeof env.DB.batch !== "function") return json({ ok: false, error: "d1_batch_unavailable" }, 503);
+  let body;
+  try {
+    const raw = await request.text();
+    if (new TextEncoder().encode(raw).byteLength > 4096) return json({ ok: false, error: "payload_too_large" }, 413);
+    body = JSON.parse(raw);
+  } catch { return json({ ok: false, error: "invalid_json" }, 400); }
+  const operationId = String(body?.operation_id || "").trim();
+  const referenceId = String(body?.reference_movement_id || "").trim();
+  const reason = String(body?.reason || "").trim();
+  const direction = String(body?.direction || "");
+  const quantity = Number(body?.quantity);
+  const revision = Number(body?.expected_revision);
+  if (body?.confirmed !== true || !/^[A-Za-z0-9._:-]{8,128}$/.test(operationId) ||
+      !referenceId || referenceId.length > 128 || reason.length < 5 || reason.length > 200 ||
+      !["entree", "sortie"].includes(direction) || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 10000 ||
+      !Number.isSafeInteger(revision) || revision < 1) {
+    return json({ ok: false, error: "invalid_stock_adjustment" }, 400);
+  }
+  const payload = { reference_movement_id: referenceId, expected_revision: revision, direction, quantity, reason };
+  const fingerprint = await sha256(JSON.stringify(canonicalize(payload)));
+  const digest = await sha256(operationId);
+  const movementId = "MVT_ADMIN_" + digest.slice(0, 32);
+  const auditId = "audit_stock_" + digest.slice(0, 32);
+  const now = new Date().toISOString();
+  const readReceipt = () => env.DB.prepare("SELECT operation_type,user_id,payload_fingerprint,status,result_json,server_cursor FROM sync_operations WHERE operation_id = ?")
+    .bind(operationId).first();
+  const receiptResponse = (receipt, idempotent) => {
+    if (receipt.operation_type !== "admin.stock_adjustment" || receipt.user_id !== user.user_id ||
+        receipt.payload_fingerprint !== fingerprint || receipt.status !== "confirmed") {
+      return json({ ok: false, error: "idempotency_conflict" }, 409);
+    }
+    return json({ ok: true, status: "confirmed", idempotent, ...JSON.parse(receipt.result_json),
+      server_cursor: Number(receipt.server_cursor || 0) });
+  };
+  try {
+    const previous = await readReceipt();
+    if (previous) return receiptResponse(previous, true);
+    const ref = await env.DB.prepare(`SELECT m.stock_mission_id,m.journee_id,m.sku_id,m.parfum_code,m.parfum_nom,m.format_cl,
+        d.mission_id FROM mouvements_stock m
+      JOIN journees_vente d ON d.journee_id = m.journee_id AND d.stock_mission_id = m.stock_mission_id
+      JOIN missions_stock s ON s.mission_id = m.stock_mission_id
+      JOIN catalogue c ON c.sku_id = m.sku_id
+      WHERE m.mouvement_stock_id = ? AND m._revision = ? LIMIT 1`).bind(referenceId, revision).first();
+    if (!ref || !ref.stock_mission_id || !ref.journee_id || !ref.sku_id) {
+      return json({ ok: false, error: "stock_reference_conflict" }, 409);
+    }
+    const availability = saleStockAvailabilitySql(ref.stock_mission_id, ref.journee_id, "?", [ref.sku_id]);
+    const guard = `EXISTS (SELECT 1 FROM utilisateurs u
+      JOIN mouvements_stock m ON m.mouvement_stock_id = ? AND m._revision = ?
+      JOIN journees_vente d ON d.journee_id = m.journee_id AND d.stock_mission_id = m.stock_mission_id
+      JOIN missions_stock s ON s.mission_id = d.stock_mission_id
+      WHERE u.user_id = ? AND lower(trim(coalesce(u.role,''))) IN ('admin','administrateur','administrator')
+        AND lower(coalesce(u.actif,'')) IN ('true','1','oui','yes')
+        AND m.stock_mission_id = ? AND m.journee_id = ? AND m.sku_id = ? AND d.mission_id = ?
+        AND coalesce(d.closed_at,'') = '' AND coalesce(s.closed_at,'') = ''
+        AND lower(coalesce(d.statut,'')) NOT LIKE '%clotur%' AND lower(coalesce(d.statut,'')) NOT LIKE '%annul%'
+        AND lower(coalesce(s.statut,'')) NOT LIKE '%clotur%' AND lower(coalesce(s.statut,'')) NOT LIKE '%annul%'
+        AND (${availability.sql}) >= ?)`;
+    const guardParams = [referenceId, revision, user.user_id, ref.stock_mission_id, ref.journee_id, ref.sku_id,
+      ref.mission_id, ...availability.params, direction === "sortie" ? quantity : 0];
+    const movement = prepareSourceRow("mouvements_stock", {
+      mouvement_stock_id: movementId, date_heure: now, mission_id: ref.mission_id,
+      stock_mission_id: ref.stock_mission_id, journee_id: ref.journee_id, sku_id: ref.sku_id,
+      parfum_code: ref.parfum_code || "", parfum_nom: ref.parfum_nom || "", format_cl: ref.format_cl || "",
+      type_mouvement: direction === "entree" ? "entree_stock" : "sortie_stock",
+      sens: direction === "entree" ? "ENTREE" : "SORTIE", quantite: quantity,
+      source: "ADMIN_CORRECTION", source_id: referenceId, user_id: user.user_id, statut: "valide"
+    });
+    const insert = makeInsert("mouvements_stock", movement);
+    const result = JSON.stringify({ mouvement_stock_id: movementId, audit_id: auditId });
+    const pending = "EXISTS (SELECT 1 FROM sync_operations WHERE operation_id = ? AND payload_fingerprint = ? AND status = 'pending')";
+    const statements = [
+      env.DB.prepare(`INSERT OR IGNORE INTO sync_operations
+        (operation_id,operation_type,user_id,payload_json,payload_fingerprint,status,result_json,created_at,updated_at,server_cursor)
+        SELECT ?,'admin.stock_adjustment',?,?,?,'pending',?,?,?,NULL WHERE ${guard}`)
+        .bind(operationId, user.user_id, JSON.stringify(payload), fingerprint, result, now, now, ...guardParams),
+      env.DB.prepare(insert.sql + " WHERE " + pending).bind(...insert.params, operationId, fingerprint),
+      env.DB.prepare(`INSERT INTO admin_data_audit
+        (change_id,user_id,changed_at,table_name,record_id,operation,old_values_json,new_values_json,reason,result)
+        SELECT ?,?,?,'mouvements_stock',?,'create','{}',?,?,'success' WHERE ${pending}`)
+        .bind(auditId, user.user_id, now, movementId, JSON.stringify(movement), reason, operationId, fingerprint),
+      env.DB.prepare(`INSERT INTO change_log (entity_type,record_id,change_type,revision,changed_at,operation_id)
+        SELECT 'mouvements_stock',?,'create',1,?,? WHERE ${pending}`)
+        .bind(movementId, now, operationId, operationId, fingerprint),
+      env.DB.prepare(`UPDATE sync_operations SET status = 'confirmed', updated_at = ?,
+        server_cursor = (SELECT max(cursor) FROM change_log WHERE operation_id = ?)
+        WHERE operation_id = ? AND payload_fingerprint = ? AND status = 'pending'`)
+        .bind(now, operationId, operationId, fingerprint)
+    ];
+    const results = await env.DB.batch(statements);
+    const receipt = await readReceipt();
+    if (!receipt) return json({ ok: false, error: "stock_adjustment_conflict" }, 409);
+    return receiptResponse(receipt, Number(results?.[0]?.meta?.changes || 0) === 0);
+  } catch { return json({ ok: false, error: "stock_adjustment_unavailable" }, 503); }
 }
 
 async function saveFeeBundle(request, env, authUser) {
@@ -4559,6 +4662,8 @@ export async function handleRequest(request, env = {}) {
     }
   } else if (url.pathname.startsWith("/api/v3/admin/vosfactures/")) {
     response = await handleVosFactures(request, env, databaseUser.user);
+  } else if (request.method === "POST" && url.pathname === "/api/v3/admin/data/stock-adjustments") {
+    response = await saveAdminStockAdjustment(request, env, databaseUser.user);
   } else if (url.pathname.startsWith("/api/v3/admin/data/")) {
     response = await handleAdminDataRequest(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/admin/wix/sync") {
