@@ -74,3 +74,11 @@ Le projet « Lugdurum API » ouvert depuis le classeur « Lugdurum WebApp » aff
 Les 53 constructions de 08_normalizers.js ont une transposition candidate dans worker/legacy-normalizers.mjs. L’adaptateur de dates utilise Europe/Paris comme le manifeste Apps Script. La route administrateur de prévisualisation normalise des lignes fournies sans écrire en base. Les tests comparent les fonctions et les alias au code historique sur des données synthétiques, y compris les dates proches de minuit. Les usages réels et les cas limites restent à qualifier.
 
 Total documenté 233 constructions analysées, 584 restantes, zéro qualification individuelle complète. Le script ops/describe-v3-normalizers.cjs permet de vérifier les emplacements et dépendances.
+
+## Accueil — lot candidat
+
+Les 112 constructions de 04_home_data.js sont décrites dans la matrice. Une comparaison AST confirme l’identité de 51 des 58 fonctions nommées avec la projection V3. Les autres sont adaptées à D1, aux messages de diagnostic et au fuseau horaire. La lecture D1 est bornée et signale les erreurs, contrairement aux lectures facultatives Sheets. L’index historique complet des transactions reste volontairement indisponible côté V3.
+
+Les tests différentiels comparent les parcours synthétiques d’accueil, de sélection et de contexte personnel. Le contexte V3 respecte maintenant la date et les alias utilisateur transmis à la projection. Les comportements sur données D1 et les limites de lecture restent à qualifier.
+
+Total documenté 345 constructions analysées, 472 restantes, zéro qualification individuelle complète. Le script ops/describe-v3-home-data.cjs permet de retrouver les emplacements et dépendances.

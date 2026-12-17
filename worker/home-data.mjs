@@ -31,9 +31,9 @@ export function buildHomeDataResponse_(params, loadedTables) {
   const startedAt = Date.now();
 
   const safeParams = params || {};
-  const today = getTodayIsoHomeData_();
+  const today = String(safeParams.today || getTodayIsoHomeData_()).slice(0, 10);
 
-  const userId = String(safeParams.user_id || "").trim();
+  const userId = String(safeParams.user_id || safeParams.current_user_id || safeParams.responsable_user_id || "").trim();
 
   const selectedType = normalizeKeyHomeData_(
     safeParams.selected_type ||

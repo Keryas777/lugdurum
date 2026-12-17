@@ -306,3 +306,7 @@ Le lot des normaliseurs ajoute 53 constructions transposées en candidat, soit 2
 L’intégration VosFactures candidate conserve les références de commande, bloque les documents historiques et réserve les opérations dans D1. Les tests couvrent les doublons, les erreurs réseau et la réconciliation. Aucun secret fournisseur n’a été configuré et les écritures restent désactivées par défaut. Le déploiement et la qualification du fournisseur restent à réaliser.
 
 La suite navigateur 802 a détecté des requêtes de synchronisation administrative non prévues dans deux simulations. Ces mocks reconnaissent désormais le flux de changements, sans contacter le Worker réel. La suite doit être relancée.
+
+## Reprise — lot accueil historique
+
+La projection accueil a été comparée à Apps Script sur des parcours synthétiques. Le contexte V3 accepte la date et les alias utilisateur historiques. Les 112 constructions de ce fichier sont analysées dans la matrice, avec leurs adaptations et limites. Total documenté 345/817 analysées, 472 restantes et zéro qualification individuelle complète. La publication Worker/D1 reste conditionnée à la réussite du workflow de préproduction.
