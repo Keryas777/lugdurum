@@ -1,3 +1,4 @@
+import { writeVenteShouldCreateStockMovementsForTransaction_, writeVenteShouldCreateStockMovementForLine_ } from "./legacy-sale-writes.mjs";
 import { normalizeTableList_ } from "./legacy-sheet-values.mjs";
 import { formatDateIso } from "./legacy-http-utils.mjs";
 import { isValidPaidTransactionForVenteRapideGetData_, isValidClotureTransaction_ as isValidClosureTransaction, hasCompleteClotureTicketDetail_ as hasCompleteClosureTicketDetail } from "./legacy-sale-reads.mjs";
@@ -21,7 +22,7 @@ import { processWixWebhookInbox, receiveWixOrderWebhook } from "./wix-webhook.mj
 import { readWixSyncDiagnostics } from "./wix-diagnostics.mjs";
 import { importWixCsvBatch, readWixCsvImportStatus } from "./wix-import.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.61";
+const API_VERSION = "lugdurum-api-v3-dev.62";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -1512,6 +1513,8 @@ function validateSaleShape(body, authUser) {
   if (String(transaction.paiement_statut || "").trim().toUpperCase() !== "PAYE") throw new TypeError("payment_not_confirmed");
   if (!new Set(["validee", "valide"]).has(String(transaction.statut || "").trim().toLowerCase())) throw new TypeError("sale_not_finalized");
 
+  if (!writeVenteShouldCreateStockMovementsForTransaction_(transaction)) throw new TypeError("sale_stock_movement_not_allowed");
+
   const paymentMode = String(transaction.mode_paiement || "").trim().toUpperCase();
   if (!new Set(["ESP", "ESPECES", "CHQ", "CHEQUE", "CB", "MIXTE"]).has(paymentMode)) throw new TypeError("unsupported_payment_mode");
   const provider = String(transaction.paiement_provider || "").trim().toUpperCase();
@@ -1549,6 +1552,7 @@ function validateSaleShape(body, authUser) {
     if (new Set(["annule", "annulee", "annulee", "cancelled", "canceled"]).has(String(line.statut || "").trim().toLowerCase())) {
       throw new TypeError("cancelled_line");
     }
+    if (!writeVenteShouldCreateStockMovementForLine_(line)) throw new TypeError("line_stock_movement_not_allowed");
     return line;
   });
   if (new Set(lines.map((line) => line.ligne_id)).size !== lines.length) throw new TypeError("duplicate_line_id");

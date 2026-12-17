@@ -340,3 +340,9 @@ Une procédure dédiée ajoute un mouvement de correction sans modifier le mouve
 ## Valeurs Sheets — candidat .61
 
 14 constructions supplémentaires sont transposées avec des tests différentiels. Total documenté 445/817 constructions analysées, 372 restantes et zéro qualification individuelle complète.
+
+## Règles d’écriture des ventes — candidat .62
+
+24 constructions de 06_write_bundles_vente.js sont transposées dans worker/legacy-sale-writes.mjs et comparées à la source sur des cas synthétiques. Le Worker utilise les prédicats historiques avant de créer les mouvements, en conservant ses contrôles supplémentaires de paiement et de contexte. Les écritures restent atomiques dans D1. Les autres appelants et la qualification individuelle restent ouverts.
+
+Total documenté 469 constructions analysées, 348 restantes, zéro qualification individuelle complète. Le générateur ops/generate-v3-legacy-sale-writes.cjs contrôle la transposition.

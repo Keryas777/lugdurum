@@ -100,3 +100,9 @@ Total documenté 431 constructions analysées, 386 restantes, zéro qualificatio
 14 constructions de 02_sheets_core.js sont transposées dans worker/legacy-sheet-values.mjs. Les dates sont formatées en Europe/Paris, avec décalage horaire pour les horodatages. La sélection des tables du Worker utilise le normaliseur historique. Les tests comparent les valeurs et opérations synthétiques à la source. Les upserts et verrous restent à qualifier avec les transactions D1.
 
 Total documenté 445 constructions analysées, 372 restantes et zéro qualification individuelle complète. Le générateur ops/generate-v3-legacy-sheet-values.cjs vérifie la transposition.
+
+## Règles d’écriture des ventes — candidat .62
+
+24 constructions de 06_write_bundles_vente.js sont transposées dans worker/legacy-sale-writes.mjs et comparées à la source sur des cas synthétiques. Le Worker utilise les prédicats historiques avant de créer les mouvements, en conservant ses contrôles supplémentaires de paiement et de contexte. Les écritures restent atomiques dans D1. Les autres appelants et la qualification individuelle restent ouverts.
+
+Total documenté 469 constructions analysées, 348 restantes, zéro qualification individuelle complète. Le générateur ops/generate-v3-legacy-sale-writes.cjs contrôle la transposition.
