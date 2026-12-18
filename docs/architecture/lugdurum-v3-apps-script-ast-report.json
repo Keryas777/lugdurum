@@ -1,0 +1,17 @@
+{
+  "ast_count": 817,
+  "csv_count": 817,
+  "ast_missing_from_csv": [],
+  "csv_missing_from_ast": [],
+  "duplicate_csv_locations": 0,
+  "duplicate_globals": [
+    {
+      "name": "withDocumentLock_",
+      "locations": [
+        "apps-script/02_sheets_core.js:1094:1",
+        "apps-script/09_utils.js:924:1"
+      ]
+    }
+  ],
+  "dynamic_calls": []
+}

@@ -256,7 +256,7 @@ test("le front reçoit un unique work_context et ignore les IDs historiques de l
   assert.match(frontend, /ignore_legacy_context: true/);
   assert.match(frontend, /preferred_day_selection: state\.forceSelectedDay/);
   assert.match(api, /preferred_day_selection: params\.preferred_day_selection === true/);
-  assert.match(api, /ignoreLegacyContext = params\.ignore_legacy_context === true \|\| params\.work_context === true/);
+  assert.match(api, /ignoreLegacyContext = LOCAL_V3_PREVIEW \|\| params\.ignore_legacy_context === true \|\| params\.work_context === true/);
   assert.match(api, /ignoreLegacyContext \? "" : \(\s*getUrlParam\("stock_mission_id"\)/);
   assert.doesNotMatch(frontend, /Le choix est temporaire|renderEventSelector|upcomingItems/);
 });

@@ -2,7 +2,9 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 
-const root = path.resolve(__dirname, '../..');
+const root = process.env.PLAYWRIGHT_ROOT
+  ? path.resolve(process.env.PLAYWRIGHT_ROOT)
+  : path.resolve(__dirname, '../..');
 const port = Number(process.env.PLAYWRIGHT_PORT || 4173);
 const types = {
   '.css': 'text/css; charset=utf-8',

@@ -574,7 +574,8 @@ test("Performance SumUp : première lecture NOT_FOUND, seconde SUCCESSFUL = une 
 // Tester le VRAI module LugdurumAPI, pas uniquement son mock frontend.
 // Pas de fetch vers Apps Script : toute la sauvegarde doit être synchrone
 // et immédiatement lisible depuis la file locale.
-function createApiQueueHarness({ storageFails = false, silentFailure = false, cleanupRecovery = false, online = false } = {}) {
+function createApiQueueHarness({ storageFails = false, silentFailure = false, cleanupRecovery = false, online = false,
+  v3Config = null, v3Auth = null, v3Fetch = null } = {}) {
   const apiSource = fs.readFileSync(
     path.join(__dirname, "..", "docs", "lugdurum-api.js"), "utf8"
   );
@@ -600,6 +601,8 @@ function createApiQueueHarness({ storageFails = false, silentFailure = false, cl
   const window = {
     addEventListener() {}, dispatchEvent() {},
     setTimeout() { return 1; }, clearTimeout() {},
+    LugdurumV3Config: v3Config || undefined,
+    LugdurumV3Auth: v3Auth || undefined,
     LugdurumSalesCacheCleanup: cleanupRecovery ? {
       async run() {
         recovery.calls += 1;
@@ -620,7 +623,11 @@ function createApiQueueHarness({ storageFails = false, silentFailure = false, cl
   vm.runInNewContext(apiSource, {
     window, document, localStorage, navigator: { onLine: online },
     CustomEvent, console, URL, URLSearchParams,
-    fetch() { networkCalls++; throw new Error("Réseau interdit dans la caisse"); }
+    fetch(...args) {
+      networkCalls++;
+      if (v3Fetch) return v3Fetch(...args);
+      throw new Error("Réseau interdit dans la caisse");
+    }
   }, { filename: "lugdurum-api.js" });
 
   const makeBundle = (id = ID, amount = 34.90) => ({
@@ -642,6 +649,55 @@ function createApiQueueHarness({ storageFails = false, silentFailure = false, cl
   return { api: window.LugdurumAPI, makeBundle, memory, storage, recovery,
     get networkCalls() { return networkCalls; } };
 }
+
+test("LugdurumAPI : getCoreData V3 est opt-in, authentifié et conserve le contrat des clés V2", async () => {
+  let request;
+  const h = createApiQueueHarness({
+    v3Config: {
+      environment: "development",
+      apiBaseUrl: "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev"
+    },
+    v3Auth: { async getAccessToken() { return "synthetic-v3-token"; } },
+    async v3Fetch(url, options) {
+      request = { url: new URL(url), options };
+      return new Response(JSON.stringify({
+        ok: true, api_mode: "getCoreData", catalogue: [{ sku_id: "FIXTURE_SKU" }],
+        offresVente: [], pagination: { catalogue: { limit: 25, has_more: false, next_cursor: null } }
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+
+  const result = await h.api.getCoreData(["catalogue", "offres_vente"], {
+    backend: "v3", limit: 25, cursor: { catalogue: "FIXTURE_SKU_0" }
+  });
+  assert.equal(request.url.pathname, "/api/v3/core-data");
+  assert.equal(request.url.searchParams.get("tables"), "catalogue,offresVente");
+  assert.equal(request.url.searchParams.get("limit"), "25");
+  assert.deepEqual(JSON.parse(request.url.searchParams.get("cursor")), { catalogue: "FIXTURE_SKU_0" });
+  assert.equal(request.options.credentials, "omit");
+  assert.equal(request.options.cache, "no-store");
+  assert.equal(request.options.headers.Authorization, "Bearer synthetic-v3-token");
+  assert.equal(result.catalogue[0].sku_id, "FIXTURE_SKU");
+  assert.equal(result.api_mode, "getCoreData");
+});
+
+test("LugdurumAPI : transport V3 refuse une origine non développement ou sans identité", async () => {
+  const invalidOrigin = createApiQueueHarness({
+    v3Config: { environment: "production", apiBaseUrl: "https://api.example.com" },
+    v3Auth: { async getAccessToken() { return "token"; } }
+  });
+  await assert.rejects(invalidOrigin.api.getCoreDataV3(["catalogue"]), /développement/);
+  assert.equal(invalidOrigin.networkCalls, 0);
+
+  const noIdentity = createApiQueueHarness({
+    v3Config: {
+      environment: "development",
+      apiBaseUrl: "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev"
+    }
+  });
+  await assert.rejects(noIdentity.api.getCoreData(["catalogue"], { backend: "v3" }), /fournisseur de jeton/);
+  assert.equal(noIdentity.networkCalls, 0);
+});
 
 test("LugdurumAPI : paiement SumUp stocké durablement sans POST, avec lignes et sortie", () => {
   const h = createApiQueueHarness();

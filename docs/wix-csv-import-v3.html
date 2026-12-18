@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#a88f68" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Lugdurum" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
+  <title>Lugdurum — Préflight CSV Wix V3</title>
+  <script src="./lugdurum-v3-preprod-host.js?v=1"></script>
+  <script>
+    (() => {
+      if ((window.LugdurumV3PreprodHost === true || ['localhost', '127.0.0.1'].includes(String(location.hostname || '').toLowerCase())) &&
+          new URLSearchParams(location.search).get('backend') === 'v3') {
+        window.LugdurumV3Config = {
+          environment: 'development',
+          apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev',
+          modules: { wixSales: 'v3' }
+        };
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="./style.css?v=29" />
+  <link rel="stylesheet" href="./ventes-site-v3.css?v=2" />
+  <link rel="stylesheet" href="./wix-csv-import-v3.css?v=1" />
+  <script src="./lugdurum-v3-auth.js?v=2" defer></script>
+  <script src="./lugdurum-api.js?v=37" defer></script>
+  <script src="./lugdurum-wix-csv-core.js?v=1" defer></script>
+  <script src="./wix-csv-import-v3.js?v=1" defer></script>
+  <script src="./pwa.js?v=7" defer></script>
+</head>
+<body class="page-v3-website-sales">
+  <div class="v3SaleShell">
+    <header class="v3SaleHeader">
+      <a class="v3SaleBack" href="./ventes-site-v3.html?backend=v3" aria-label="Retour aux ventes du site">←</a>
+      <div><p class="sectionKicker">Administration · préproduction</p><h1>Préflight CSV Wix</h1></div>
+      <img src="./assets/icons/icon-180.png" alt="" width="44" height="44" />
+    </header>
+
+    <section id="v3AuthPanel" class="v3SalePanel v3AuthPanel" aria-labelledby="v3AuthTitle" hidden>
+      <div class="v3SaleSectionHeading"><p class="sectionKicker">Session temporaire</p><h2 id="v3AuthTitle">Connexion V3</h2></div>
+      <p class="v3AuthIntro">Connecte-toi avec un compte administrateur. La clé reste en mémoire pendant la session.</p>
+      <form id="v3AuthForm" class="v3AuthForm">
+        <label class="v3SaleField"><span>Identifiant utilisateur</span><input id="v3AuthUserId" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="128" required /></label>
+        <label class="v3SaleField"><span>Clé d’accès</span><input id="v3AuthAccessKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" pattern="(?:[A-Za-z0-9_]|-){43}" required /></label>
+        <button id="v3AuthSubmit" class="v3SaleButton primary" type="submit">Se connecter</button>
+      </form>
+      <button id="v3AuthOffline" class="v3SaleButton ghost" type="button" hidden>Reprendre le cache hors ligne</button>
+      <p id="v3AuthSession" class="v3AuthSession" hidden></p>
+      <button id="v3AuthLogout" class="v3SaleButton ghost" type="button" hidden>Se déconnecter</button>
+      <p id="v3AuthStatus" class="v3AuthStatus" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="v3WixCsvDenied" class="v3SalePanel" hidden>
+      <p class="sectionKicker">Accès restreint</p>
+      <h2>Compte administrateur en ligne requis</h2>
+      <p>Le préflight et l’import CSV sont réservés aux administrateurs connectés. Aucun fichier ne peut être repris hors ligne.</p>
+      <button id="v3WixCsvDeniedLogout" class="v3SaleButton ghost" type="button">Changer de compte</button>
+    </section>
+
+    <main id="v3WixCsvApp" class="v3SalePanel v3WixCsvApp" hidden>
+      <div class="v3SaleSectionHeading"><p class="sectionKicker">Préparation locale</p><h2>Contrôler un export Wix</h2></div>
+      <p class="v3WixCsvNotice">Le préflight lit le fichier dans ce navigateur et garde temporairement les lignes en mémoire jusqu’au changement de fichier ou à la fermeture de cette page. Les coordonnées ne sont pas affichées ni persistées. Rien n’est transmis avant confirmation; l’envoi n’est proposé que si le diagnostic Worker de développement indique que le gate CSV est ouvert.</p>
+      <label class="v3SaleField" for="v3WixCsvFile"><span>Fichier CSV Wix · 10 Mo maximum</span><input id="v3WixCsvFile" type="file" accept=".csv,text/csv,text/plain" /></label>
+      <section id="v3WixCsvMapping" class="v3WixCsvMapping" aria-labelledby="v3WixCsvMappingTitle" hidden>
+        <div><h3 id="v3WixCsvMappingTitle">Vérifier les colonnes détectées</h3><p>Les propositions sont faites depuis les en-têtes. Tu peux choisir une autre colonne; aucune valeur de commande ou de client n’est affichée ici.</p></div>
+        <div id="v3WixCsvRequiredMapping" class="v3WixCsvMappingGrid"></div>
+        <details>
+          <summary>Associer les autres colonnes disponibles</summary>
+          <div id="v3WixCsvOptionalMapping" class="v3WixCsvMappingGrid"></div>
+        </details>
+      </section>
+      <div class="v3WixCsvActions">
+        <button id="v3WixCsvPreview" class="v3SaleButton primary" type="button">Analyser le fichier localement</button>
+        <button id="v3WixCsvApply" class="v3SaleButton ghost" type="button" disabled>Importer les lots vers D1</button>
+      </div>
+      <p id="v3WixCsvGate" class="v3WixCsvGate" role="status" aria-live="polite">Lecture de l’état du gate…</p>
+      <p id="v3WixCsvStatus" class="v3SaleStatus" role="status" aria-live="polite">Choisis un export CSV pour commencer.</p>
+      <section id="v3WixCsvSummary" class="v3WixCsvSummary" aria-label="Résumé du préflight" hidden>
+        <article><span>Lignes d’export</span><strong id="v3WixCsvRows">0</strong></article>
+        <article><span>Commandes distinctes</span><strong id="v3WixCsvOrders">0</strong></article>
+        <article><span>Lignes produit</span><strong id="v3WixCsvLines">0</strong></article>
+        <article><span>Réglé net déclaré</span><strong id="v3WixCsvNet">0 €</strong></article>
+      </section>
+      <ul id="v3WixCsvWarnings" class="v3WixCsvWarnings" hidden></ul>
+      <p class="v3SaleMuted">Au moment de l’application, le Worker rapproche les SKU exacts du catalogue; les lignes ambiguës restent à contrôler. Les commandes déjà issues de l’API gardent la priorité. Une reprise saute uniquement les lots dont le reçu et l’empreinte correspondent au fichier analysé.</p>
+    </main>
+  </div>
+</body>
+</html>

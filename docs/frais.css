@@ -112,6 +112,42 @@
   padding: 16px;
 }
 
+.v3AuthPanel {
+  display: grid;
+  gap: 12px;
+  border-color: rgba(138, 90, 43, 0.3);
+}
+
+.v3AuthPanel[hidden],
+.v3AuthForm[hidden],
+.v3AuthSession[hidden],
+#v3AuthLogout[hidden] {
+  display: none;
+}
+
+.v3AuthIntro,
+.v3AuthSession,
+.v3AuthStatus {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 720;
+  line-height: 1.4;
+}
+
+.v3AuthForm {
+  display: grid;
+  gap: 12px;
+}
+
+.v3AuthStatus.isError {
+  color: var(--red);
+}
+
+.page-expenses.v3PreviewFees:not(.v3AuthReady) .expensesLayout > :not(.v3AuthPanel) {
+  display: none;
+}
+
 .expenseDayChips {
   display: grid;
   gap: 10px;

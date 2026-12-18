@@ -30,8 +30,8 @@
   */
 
   const CURRENT_USER = {
-    user_id: "U_JEROME",
-    nom: "Jérôme"
+    get user_id() { return window.LugdurumV3Auth?.getSession?.()?.user?.user_id || window.LugdurumAPI?.getCurrentUserId?.() || ""; },
+    get nom() { return window.LugdurumV3Auth?.getSession?.()?.user?.nom || window.LugdurumUsers?.getCurrent?.()?.nom || ""; }
   };
 
   const HISTORICAL_SOURCE = "SAISIE_HISTORIQUE";
@@ -199,6 +199,75 @@
   const api = () => window.LugdurumAPI || null;
 
   const hasApi = () => Boolean(api());
+  const isV3Historical = () => window.LugdurumV3Config?.environment === "development" &&
+    window.LugdurumV3Config?.modules?.historicalDay === "v3";
+  const getV3Storage = () => {
+    if (!window.LugdurumStorageV3?.create) throw new Error("IndexedDB V3 indisponible.");
+    return window.LugdurumStorageV3.create();
+  };
+  const getV3Rows = async (table) => {
+    const storage = getV3Storage();
+    try {
+      const session = window.LugdurumV3Auth?.getSession?.();
+      if (session?.user?.role !== "admin") throw new Error("Connexion administrateur requise.");
+      const rows = [];
+      let cursor = "";
+      do {
+        const result = await api().getCoreDataV3([table], { cursor, includeRevisions: true });
+        rows.push(...(Array.isArray(result[table]) ? result[table] : []));
+        const page = result.pagination?.[table];
+        cursor = page?.has_more ? String(page.next_cursor || "") : "";
+        if ((page?.has_more && !cursor) || rows.length > 5000) throw new Error("Pagination historique invalide.");
+      } while (cursor);
+      await storage.putEntities({ [table]: rows }, { preservePending: true });
+    } catch (error) {
+      if (window.LugdurumV3Auth?.getSession?.()?.user?.role !== "admin") throw error;
+      // Le cache IndexedDB reste utilisable pendant une coupure réseau.
+    }
+    return storage.getAll(table, { limit: 5000 });
+  };
+  const saveHistoricalV3 = async ({ rows, transactions, fraisRows }) => {
+    const session = window.LugdurumV3Auth?.getSession?.();
+    if (session?.user?.role !== "admin") throw new Error("Connexion administrateur requise.");
+    const endpoint = new URL(String(window.LugdurumV3Config?.apiBaseUrl || ""));
+    if (endpoint.origin !== "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev" ||
+        endpoint.pathname !== "/" || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) {
+      throw new Error("Origine du Worker de développement invalide.");
+    }
+    const entries = [
+      { table: "missions_vente", row: rows.missionVente },
+      { table: "missions_stock", row: rows.missionStock },
+      { table: "journees_vente", row: rows.journee },
+      ...transactions.map(row => ({ table: "transactions", row })),
+      ...transactions.flatMap(tx => (Array.isArray(tx.lignes) ? tx.lignes : []).map(row => ({ table: "ventes_lignes", row }))),
+      ...fraisRows.map(row => ({ table: "frais", row }))
+    ].map(({ table, row }) => {
+      const expected_revision = Number(row._server_revision || 0);
+      const clean = Object.fromEntries(Object.entries(row).filter(([key]) =>
+        !key.startsWith("_") && !["lignes", "lines", "ventes_lignes", "ventesLignes"].includes(key)));
+      if (table === "transactions") { delete clean.evenement_id; delete clean.mode_paiement_label; }
+      // Les anciennes lignes annulées peuvent provenir d’un ancien formulaire.
+      clean.source = "SAISIE_HISTORIQUE";
+      return { table, row: clean, expected_revision };
+    });
+    if (entries.length > 40) throw new Error("Cette journée dépasse la limite de 40 lignes du lot V3.");
+    const random = new Uint8Array(16);
+    crypto.getRandomValues(random);
+    const operationId = "historical:" + Array.from(random, value => value.toString(16).padStart(2, "0")).join("");
+    const timestamp = new Date().toISOString();
+    const storage = getV3Storage();
+    const local = await storage.persistProductionBundle({ bundle_type: "historical", rows: entries }, {
+      operation_id: operationId, type: "historical-day.save", user_id: session.user.user_id,
+      state: "pending", created_at: timestamp, next_attempt_at: timestamp, attempts: 0
+    });
+    const sync = window.LugdurumSyncV3?.create({
+      baseUrl: window.LugdurumV3Config.apiBaseUrl, storage,
+      getAccessToken: () => window.LugdurumV3Auth.getAccessToken()
+    });
+    let result = null;
+    try { if (sync) result = await sync.syncOnce({ operationId }); } catch {}
+    return { local, confirmed: result?.results?.some(item => item.operation_id === operationId && item.state === "confirmed") === true };
+  };
 
   const readJson = (key, fallback) => {
     try {
@@ -311,7 +380,7 @@
       els.clearProductsBtn,
       els.addExpenseBtn
     ].forEach((button) => {
-      if (button) button.disabled = isSaving;
+      if (button) button.disabled = isSaving || Boolean(state.historicalPending);
     });
   };
 
@@ -344,6 +413,7 @@
   };
 
   const getReturnUrl = () => {
+    if (isV3Historical()) return "./index.html?backend=v3";
     const returnUrl = urlParams.get("return_url");
 
     if (returnUrl && !returnUrl.startsWith("http")) {
@@ -1497,7 +1567,7 @@
   };
 
   const saveOldDay = async () => {
-    if (state.isSaving) return;
+    if (state.isSaving || state.historicalPending) return;
     if (!validateForm()) return;
 
     const emptyDraft = isEmptyHistoricalDraft();
@@ -1517,6 +1587,17 @@
     );
 
     try {
+      if (isV3Historical()) {
+        const result = await saveHistoricalV3({ rows, transactions, fraisRows });
+        if (!result.confirmed) {
+          state.historicalPending = true;
+          setStatus("Journée conservée dans IndexedDB, en attente de confirmation V3. Ne la saisis pas une seconde fois.", "isError");
+          return;
+        }
+        setStatus(getSuccessMessage(emptyDraft), "isSuccess");
+        redirectAfterSave();
+        return;
+      }
       if (typeof api().saveJourneeHistoriqueBundle === "function") {
         await api().saveJourneeHistoriqueBundle({
           mission: rows.missionVente,
@@ -1603,11 +1684,11 @@
   };
 
   const loadLocalCatalogueFallback = () => {
-    state.catalogue = readJson(STORAGE_KEYS.catalogueCache, [])
+    state.catalogue = (isV3Historical() ? [] : readJson(STORAGE_KEYS.catalogueCache, []))
       .map((row, index) => normalizeProduct(row, index))
       .filter((product) => product.sku_id && product.parfum_code && product.format_cl);
 
-    state.offresVente = readJson(STORAGE_KEYS.offresVenteCache, [])
+    state.offresVente = (isV3Historical() ? [] : readJson(STORAGE_KEYS.offresVenteCache, []))
       .map((row, index) => normalizeOffer(row, index))
       .filter((offer) => offer.offre_id && offer.type_offre && offer.format_cl);
 
@@ -1628,8 +1709,8 @@
     }
 
     const [catalogueRows, offresRows] = await Promise.all([
-      api().getCatalogue(),
-      api().getOffresVente()
+      isV3Historical() ? getV3Rows("catalogue") : api().getCatalogue(),
+      isV3Historical() ? getV3Rows("offres_vente") : api().getOffresVente()
     ]);
 
     state.catalogue = Array.isArray(catalogueRows)
@@ -1646,8 +1727,10 @@
 
     state.dataLoaded = true;
 
-    writeJson(STORAGE_KEYS.catalogueCache, state.catalogue);
-    writeJson(STORAGE_KEYS.offresVenteCache, state.offresVente);
+    if (!isV3Historical()) {
+      writeJson(STORAGE_KEYS.catalogueCache, state.catalogue);
+      writeJson(STORAGE_KEYS.offresVenteCache, state.offresVente);
+    }
   };
 
   const parseDetailTicketLines = (transaction) => {
@@ -1811,19 +1894,20 @@
       transactions,
       lignes,
       frais
-    ] = await Promise.all([
-      callArray("getJournees"),
-      callArray("getMissionsStock"),
-      callArray("getMissions"),
-      callArray("getTransactions"),
-      callArray("getVentesLignes"),
-      callArray("getFrais")
-    ]);
+    ] = isV3Historical()
+      ? await Promise.all(["journees_vente", "missions_stock", "missions_vente", "transactions", "ventes_lignes", "frais"].map(getV3Rows))
+      : await Promise.all([
+        callArray("getJournees"), callArray("getMissionsStock"), callArray("getMissions"),
+        callArray("getTransactions"), callArray("getVentesLignes"), callArray("getFrais")
+      ]);
 
     const journee = journees.find((item) => getJourneeId(item) === state.edit.journeeId) || null;
 
     if (!journee) {
       throw new Error(`Journée introuvable : ${state.edit.journeeId}`);
+    }
+    if (isV3Historical() && String(journee.source || "") !== HISTORICAL_SOURCE) {
+      throw new Error("Seules les journées de saisie historique peuvent être modifiées ici.");
     }
 
     const stockMissionId = String(journee.stock_mission_id || "").trim();
@@ -2005,5 +2089,10 @@
     }
   };
 
+  if (isV3Historical()) {
+    window.addEventListener("lugdurum-v3-auth-change", event => {
+      if (event.detail?.authenticated) void init();
+    });
+  }
   init();
 })();

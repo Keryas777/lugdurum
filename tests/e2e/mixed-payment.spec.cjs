@@ -1,6 +1,9 @@
 const { test, expect } = require('@playwright/test');
 
 test('Paiement mixte : la modale mobile calcule le complément CB en centimes', async ({ page }, testInfo) => {
+  // Le scénario parcourt trois paiements, une reprise après rechargement et
+  // une capture mobile; WebKit iPhone dépasse parfois 30 s sous charge CI.
+  test.setTimeout(60000);
   await page.addInitScript(() => {
     const NativeDate = globalThis.Date;
     const fixedNow = NativeDate.parse('2026-12-05T11:00:00.000Z');

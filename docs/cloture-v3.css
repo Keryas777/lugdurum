@@ -1,0 +1,21 @@
+.page-v3-closure { --v3-ink: #1f1b16; }
+.v3ClosureApp[hidden],#v3ClosureLocalOnlyError[hidden] { display:none; }
+.v3ClosureStats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+.v3ClosureStats article { display:grid; gap:5px; min-width:0; padding:12px; border:1px solid var(--border); border-radius:15px; background:#fffdf8; }
+.v3ClosureStats article span { color:var(--muted); font-size:.8rem; }
+.v3ClosureStats article strong { color:var(--rum); font-size:1.06rem; overflow-wrap:anywhere; }
+.v3ClosureTableWrap { overflow:auto; margin:0 -4px; }
+.v3ClosureTable { width:100%; border-collapse:collapse; min-width:590px; }
+.v3ClosureTable th,.v3ClosureTable td { padding:10px 8px; border-bottom:1px solid var(--border); text-align:right; vertical-align:middle; }
+.v3ClosureTable th:first-child,.v3ClosureTable td:first-child { text-align:left; }
+.v3ClosureTable th { color:var(--muted); font-size:.76rem; font-weight:750; }
+.v3ClosureTable td:first-child { min-width:150px; font-weight:740; }
+.v3ClosureTable td small { display:block; margin-top:3px; color:var(--muted); font-size:.74rem; font-weight:500; }
+.v3ClosureTable input { width:78px; min-height:42px; padding:7px; border:1px solid var(--border-strong); border-radius:10px; background:#fff; color:var(--text); font:inherit; font-weight:750; text-align:right; }
+.v3ClosureTotals { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px 16px; padding:13px 0; color:var(--muted); }
+.v3ClosureTotals strong { color:var(--rum); }
+.v3ClosureNote { margin:10px 0 0; }
+.v3ClosureNote textarea { width:100%; padding:11px 12px; border:1px solid var(--border-strong); border-radius:12px; background:#fffdf8; color:var(--text); font:inherit; }
+.v3ClosureSave { width:100%; margin-top:14px; }
+.v3ClosureWarning { padding:11px 12px; border:1px solid rgba(179,92,58,.32); border-radius:13px; background:#fff5ec; color:#78472d; line-height:1.45; }
+@media (min-width:620px) { .v3ClosureStats { grid-template-columns:repeat(4,minmax(0,1fr)); } .v3ClosureTable th,.v3ClosureTable td { padding:12px; } }

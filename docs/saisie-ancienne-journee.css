@@ -871,3 +871,10 @@
     grid-column: 1 / -1;
   }
 }
+.v3AuthPanel { padding: 18px; border: 1px solid #dfd2bd; border-radius: 16px; background: #fffaf1; }
+.v3AuthPanel[hidden], .v3AuthPanel [hidden] { display: none; }
+.v3AuthForm { display: grid; gap: 12px; }
+.v3AuthForm label { display: grid; gap: 6px; }
+.v3AuthForm input { min-height: 44px; padding: 8px; border: 1px solid #a88f68; border-radius: 8px; }
+.v3AuthForm button, .v3AuthPanel > button { min-height: 44px; padding: 8px 14px; border: 1px solid #a88f68; border-radius: 8px; background: #f6f1e8; color: #1f1b16; }
+.v3AuthStatus.isError { color: #b35c3a; }

@@ -1,0 +1,22 @@
+.v3WixCsvApp { display: grid; gap: 14px; }
+.v3WixCsvNotice { margin: 0; border-left: 4px solid #a88f68; padding: 10px 12px; background: #fffaf1; line-height: 1.45; }
+.v3WixCsvActions { display: grid; grid-template-columns: 1fr; gap: 9px; }
+.v3WixCsvGate { margin: 0; border-radius: 10px; padding: 10px 12px; background: #eee5d7; color: #514638; font-weight: 700; }
+.v3WixCsvGate.isOpen { background: #e5eee4; color: #3f6f4f; }
+.v3WixCsvGate.isClosed, .v3WixCsvGate.isError { background: #f3e5df; color: #9c4b31; }
+.v3WixCsvSummary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.v3WixCsvSummary[hidden], .v3WixCsvWarnings[hidden] { display: none; }
+.v3WixCsvSummary article { min-width: 0; border: 1px solid #dfd2bd; border-radius: 12px; padding: 12px; background: #fffaf1; }
+.v3WixCsvSummary span { display: block; min-height: 2.4em; color: #625b50; font-size: .78rem; font-weight: 750; line-height: 1.25; }
+.v3WixCsvSummary strong { display: block; margin-top: 5px; color: #8a5a2b; font-size: clamp(1.05rem, 4vw, 1.45rem); overflow-wrap: anywhere; }
+.v3WixCsvWarnings { margin: 0; padding: 12px 12px 12px 32px; border-radius: 10px; background: #f3e5df; color: #803f2d; line-height: 1.5; }
+.v3WixCsvMapping { display: grid; gap: 12px; padding: 14px; border: 1px solid #dfd2bd; border-radius: 12px; background: #fffaf1; }
+.v3WixCsvMapping h3 { margin: 0 0 5px; color: #332b20; font-size: 1rem; }
+.v3WixCsvMapping p { margin: 0; color: #625b50; font-size: .88rem; line-height: 1.4; }
+.v3WixCsvMappingGrid { display: grid; grid-template-columns: 1fr; gap: 10px; }
+.v3WixCsvMappingGrid .v3SaleField { min-width: 0; }
+.v3WixCsvMapping details { border-top: 1px solid #e8ddcc; padding-top: 10px; }
+.v3WixCsvMapping summary { color: #6f5638; font-weight: 750; cursor: pointer; }
+.v3WixCsvMapping details .v3WixCsvMappingGrid { padding-top: 12px; }
+@media (min-width: 560px) { .v3WixCsvActions { grid-template-columns: repeat(2, minmax(0, 1fr)); } .v3WixCsvSummary { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 480px) { .v3WixCsvMappingGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

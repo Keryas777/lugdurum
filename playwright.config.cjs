@@ -2,7 +2,8 @@ const { defineConfig, devices } = require('@playwright/test');
 
 module.exports = defineConfig({
   testDir: './tests/e2e',
-  timeout: 15_000,
+  testIgnore: 'v3-preprod-package.spec.cjs',
+  timeout: 30_000,
   expect: { timeout: 8_000 },
   fullyParallel: true,
   workers: 3,

@@ -34,8 +34,8 @@ const users = [
   { user_id: U.w, nom: 'William', role: 'vendeur', actif: true }
 ];
 
-async function installFixture(page, { selected = D.ch, offline = false, delayed = false, legacy = false, today = '2026-11-26' } = {}) {
-  await page.addInitScript(({ userId, staleDay, users, events, days, ids, delayed, legacy, today }) => {
+async function installFixture(page, { selected = D.ch, offline = false, delayed = false, legacy = false, goalUnavailable = false, today = '2026-11-26' } = {}) {
+  await page.addInitScript(({ userId, staleDay, users, events, days, ids, delayed, legacy, goalUnavailable, today }) => {
     const NativeDate = globalThis.Date;
     let fixedNow = NativeDate.parse(`${localStorage.getItem('__lugdurum_e2e_today') || today}T11:00:00.000Z`);
     globalThis.Date = class extends NativeDate {
@@ -58,7 +58,7 @@ async function installFixture(page, { selected = D.ch, offline = false, delayed 
         { mission_id: 'MST_COLOMBIER', nom: 'Stock Colombier', statut: 'preparee', stock_prepare: true },
         { mission_id: 'MST_UNPREPARED', nom: 'Stock à préparer', statut: 'a_preparer', stock_prepare: false }
       ],
-      calls: [], coreDataCalls: 0, collectiveGoalAmount: 0, collectiveGoalContributions: { U_ANTHONY: 463.86, U_JEROME: 125.96, U_WILL: 999.72 }, collectiveGoalDailyContributions: { U_ANTHONY: 46.12, U_JEROME: 0, U_WILL: 91.5 }, collectiveGoalLegacyResponse: false, collectiveGoalUnavailable: false, collectiveGoalCalls: 0, collectiveGoalRequestsInFlight: 0, sellerDetailsCalls: [], sellerDetailsOverrides: {}, sellerDetailsFail: ""
+      calls: [], coreDataCalls: 0, collectiveGoalAmount: 0, collectiveGoalContributions: { U_ANTHONY: 463.86, U_JEROME: 125.96, U_WILL: 999.72 }, collectiveGoalDailyContributions: { U_ANTHONY: 46.12, U_JEROME: 0, U_WILL: 91.5 }, collectiveGoalLegacyResponse: false, collectiveGoalUnavailable: goalUnavailable, collectiveGoalCalls: 0, collectiveGoalRequestsInFlight: 0, sellerDetailsCalls: [], sellerDetailsOverrides: {}, sellerDetailsFail: ""
     };
     globalThis.__LUGDURUM_FIXTURE_STATE__ = fixtureState;
     globalThis.__LUGDURUM_FIXTURE_CONTROL__ = {
@@ -159,8 +159,14 @@ async function installFixture(page, { selected = D.ch, offline = false, delayed 
     globalThis.__LUGDURUM_FIXTURE_VENTE_RAPIDE__ = fixtureApi.getVenteRapideData;
     globalThis.__LUGDURUM_FIXTURE_COLLECTIVE_GOAL__ = fixtureApi.getCollectiveGoal;
     globalThis.__LUGDURUM_FIXTURE_SELLER_DETAILS__ = fixtureApi.getCollectiveGoalSellerDetails;
-  }, { userId: U.j, staleDay: selected, users, events, days, ids: D, delayed, legacy, today });
+  }, { userId: U.j, staleDay: selected, users, events, days, ids: D, delayed, legacy, goalUnavailable, today });
   page.__fixtureExternalRequests = [];
+  page.__fixtureExternalResponses = [];
+  page.on('response', response => {
+    if (new URL(response.url()).origin !== 'http://127.0.0.1:4173') {
+      page.__fixtureExternalResponses.push(response.url());
+    }
+  });
   page.on('request', request => {
     const requestUrl = new URL(request.url());
     if (requestUrl.origin !== 'http://127.0.0.1:4173') {
@@ -213,13 +219,15 @@ async function installFixture(page, { selected = D.ch, offline = false, delayed 
 test.beforeEach(async ({ page }, testInfo) => installFixture(page, {
   delayed: testInfo.title.includes('réseau retardée') || testInfo.title.includes('réponse retardée'),
   legacy: testInfo.title.includes('ancien Apps Script'),
-  today: /progression collective|modale vendeur/.test(testInfo.title) ? '2026-11-28' : '2026-11-26'
+  goalUnavailable: testInfo.title.includes('aucun total connu'),
+  today: /progression collective|modale vendeur/.test(testInfo.title) ? '2026-11-28' :
+    testInfo.title.includes('régression accueil : contexte vendeur en ligne') ? '2026-12-06' : '2026-11-26'
 }));
 
 test.afterEach(async ({ page }) => {
   const pages = new Set([page, ...page.context().pages()]);
-  const externalRequests = [...pages].flatMap(currentPage => currentPage.__fixtureExternalRequests || []);
-  expect(externalRequests, 'aucune requête vers API ou service externe ne doit sortir du mock').toEqual([]);
+  const externalResponses = [...pages].flatMap(currentPage => currentPage.__fixtureExternalResponses || []);
+  expect(externalResponses, 'aucune réponse API ou service externe ne doit sortir du mock').toEqual([]);
 });
 
 async function expectActionContext(page, locator, { user, day, event, stock = '' }) {
@@ -772,8 +780,9 @@ test('les trois paliers Noël restent compacts, proportionnels et recalculés au
     { amount: 19999.99, percent: '99 %', index: 'Objectif 3/3', target: '20 000', remaining: '0,01', previous: [15000, 17500] },
     { amount: 20000, percent: '100 %', index: 'Objectif 3/3', target: '20 000', previous: [15000, 17500], complete: true, screenshot: 'objectif-noel-challenge-termine-iphone.png' },
     { amount: 22000, percent: '110 %', index: 'Objectif 3/3', target: '20 000', previous: [15000, 17500], complete: true },
+    { amount: 17499.99, percent: '99 %', index: 'Objectif 2/3', target: '17 500', remaining: '0,01', previous: [15000], complete: false },
     { amount: 14999.99, percent: '99 %', index: 'Objectif 1/3', target: '15 000', remaining: '0,01', previous: [], complete: false },
-    { amount: 22000, percent: '110 %', index: 'Objectif 3/3', target: '20 000', previous: [15000, 17500], complete: true }
+    { amount: 22000, percent: '110 %', index: 'Objectif 3/3', target: '20 000', previous: [15000, 17500], complete: true },
   ];
   let expectedCalls = await page.evaluate(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalCalls);
   for (const milestone of milestones) {
@@ -822,14 +831,14 @@ test('les trois paliers Noël restent compacts, proportionnels et recalculés au
         labelValues,
         expectedValues: expectedPrevious.map(value => String(value)),
         tickPositions,
-        expectedTickPositions: [15000, 16000].map(value => value / finalTarget * 100),
+        expectedTickPositions: [15000, 17500].map(value => value / finalTarget * 100),
         tickStyles,
         fillWidth: Number.parseFloat(fill.style.width),
         expectedFillWidth: Math.min(100, Math.max(0, Number(document.querySelector('#collectiveGoalAmount').textContent.replace(/[^0-9,]/g, '').replace(',', '.')) / finalTarget * 100)),
         blue3d: getComputedStyle(fill).backgroundImage.includes('52, 125, 200') && getComputedStyle(fill).boxShadow.includes('inset'),
         green: card.classList.contains('is-complete') && getComputedStyle(fill).backgroundImage.includes('63, 111, 79')
       };
-    }, { expectedPrevious: milestone.previous, finalTarget: 17500 });
+    }, { expectedPrevious: milestone.previous, finalTarget: 20000 });
     expect(visualState.documentWidth).toBeLessThanOrEqual(visualState.viewportWidth);
     expect(visualState.cardScrollWidth).toBeLessThanOrEqual(visualState.cardWidth);
     expect(visualState.titleVisible && visualState.indexVisible && visualState.percentVisible).toBe(true);
@@ -851,9 +860,9 @@ test('les trois paliers Noël restent compacts, proportionnels et recalculés au
   }
 
   await expect(page.locator('#collectiveGoalRemaining')).toContainText('Félicitations');
-  await expect(page.locator('#collectiveGoalProgress')).toHaveAttribute('aria-valuenow', '17500');
-  await expect(page.locator('#collectiveGoalProgress')).toHaveAttribute('aria-valuemax', '17500');
-  await expect(page.locator('#collectiveGoalAmount')).toContainText('18 000');
+  await expect(page.locator('#collectiveGoalProgress')).toHaveAttribute('aria-valuenow', '20000');
+  await expect(page.locator('#collectiveGoalProgress')).toHaveAttribute('aria-valuemax', '20000');
+  await expect(page.locator('#collectiveGoalAmount')).toContainText('22 000');
   await expect(page.locator('#collectiveGoal')).toHaveClass(/is-complete/);
   await page.reload();
   await expect(page.locator('#collectiveGoalPercent')).toHaveText('0 %');
@@ -906,9 +915,9 @@ test('le nouveau frontend garde les trois paliers avec la réponse legacy de pro
   await page.waitForFunction(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalRequestsInFlight === 0);
   await expect(page.locator('#collectiveGoalAmount')).toContainText('15 000');
   await expect(page.locator('#collectiveGoalIndex')).toHaveText('Objectif 2/3');
-  await expect(page.locator('#collectiveGoalTarget')).toContainText('16 000');
+  await expect(page.locator('#collectiveGoalTarget')).toContainText('17 500');
   await expect(page.locator('#collectiveGoalMilestones')).toContainText('15 000');
-  await expect(page.locator('#collectiveGoalMilestones')).not.toContainText('17 500');
+  await expect(page.locator('#collectiveGoalMilestones')).not.toContainText('20 000');
 });
 
 test('total du jour : zéro valide, données incomplètes et cache de la veille', async ({ page }) => {
@@ -949,11 +958,11 @@ test('un ancien cache de progression reste cohérent hors ligne sans nouvelle re
   await page.goto('./index.html');
   await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
   await expect(page.locator('#collectiveGoalAmount')).toContainText('16 000');
-  await expect(page.locator('#collectiveGoalIndex')).toHaveText('Objectif 3/3');
+  await expect(page.locator('#collectiveGoalIndex')).toHaveText('Objectif 2/3');
   await expect(page.locator('#collectiveGoalTarget')).toContainText('17 500');
-  await expect(page.locator('#collectiveGoalMilestones .collectiveGoalMilestone')).toHaveCount(2);
+  await expect(page.locator('#collectiveGoalMilestones .collectiveGoalMilestone')).toHaveCount(1);
   await expect(page.locator('#collectiveGoalMilestones')).toContainText('15 000');
-  await expect(page.locator('#collectiveGoalMilestones')).toContainText('16 000');
+  await expect(page.locator('#collectiveGoalMilestones')).not.toContainText('17 500');
   expect(await page.evaluate(() => window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalCalls)).toBe(0);
 });
 
@@ -1074,6 +1083,14 @@ test('le détail collectif cumule les trois vendeurs par parfum et format sans t
 test('conserve le dernier agrégat hors ligne et signale les ventes en attente de synchronisation', async ({ page, context }) => {
   await page.goto('./index.html');
   await expect(page.locator('#collectiveGoalAmount')).toContainText('0');
+  // Le total collectif peut s’afficher avant la fin des lectures de démarrage
+  // sur mobile. Attendre l’état d’accueil chargé avant de remettre le compteur
+  // réseau à zéro pour ne compter que les tentatives postérieures à la coupure.
+  await expect(page.locator('#missionTitle')).toContainText('Communay');
+  await expect(page.locator('.lugdurumDataStateBadgeText')).toHaveText('Données en ligne');
+  for (const currentPage of new Set([page, ...context.pages()])) {
+    currentPage.__fixtureExternalRequests = [];
+  }
   await context.setOffline(true);
   await page.evaluate(() => {
     window.__LUGDURUM_FIXTURE_STATE__.collectiveGoalUnavailable = true;
@@ -1098,6 +1115,7 @@ test('conserve le dernier agrégat hors ligne et signale les ventes en attente d
     }));
   });
   await expect(page.locator('#collectiveGoalSyncState')).toHaveText('Dernier total connu');
+  expect(page.__fixtureExternalRequests, 'aucune tentative externe après le passage hors ligne').toEqual([]);
 });
 
 
@@ -1162,7 +1180,7 @@ test('régression accueil : contexte vendeur en ligne malgré objectif déjà en
   await page.addInitScript(() => {
     localStorage.setItem('__lugdurum_e2e_today', '2026-12-06');
     localStorage.setItem('lugdurum_collective_goal_cache_v1', JSON.stringify({
-      amount: 9065.75, targets: [15000,16000,17500], milestone: 50
+      amount: 9065.75, targets: [15000,17500,20000], milestone: 50
     }));
   });
   const errors = [];

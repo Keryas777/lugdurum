@@ -1,0 +1,212 @@
+name: Déployer LugdurumAPI en préproduction
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lugdurum-api-v3-dev-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-development:
+    if: github.ref == 'refs/heads/work/lugdurum-v3-indexeddb-d1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: lugdurum-v3-preprod
+      url: https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/health
+    env:
+      CI: "true"
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Vérifier les cibles strictement limitées au développement
+        env:
+          CLOUDFLARE_ACCOUNT_ID: e2d01eb15dd9753c10ea381c46421cb6
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const config = fs.readFileSync("worker/wrangler.toml", "utf8");
+          const expected = {
+            worker: "lugdurum-api-v3-dev",
+            database: "lugdurum-v3-dev",
+            databaseId: "9d65d0be-1e1b-440a-8c37-fa927956800a",
+            accountId: "e2d01eb15dd9753c10ea381c46421cb6"
+          };
+          const field = (name) => config.match(new RegExp("^\\s*" + name + "\\s*=\\s*[\"']([^\"']+)[\"']", "m"))?.[1];
+          if (field("name") !== expected.worker ||
+              field("database_name") !== expected.database ||
+              field("database_id") !== expected.databaseId ||
+              field("ENVIRONMENT") !== "development" ||
+              !config.includes('migrations_dir = "../db/migrations"')) {
+            throw new Error("Wrangler target does not match the pinned Lugdurum development Worker/D1.");
+          }
+          if (/production/i.test(config)) throw new Error("A production target is forbidden in this workflow.");
+          if (process.env.CLOUDFLARE_ACCOUNT_ID !== expected.accountId) {
+            throw new Error("The workflow account is not the dedicated Lugdurum Cloudflare account.");
+          }
+          console.log(JSON.stringify({ worker: expected.worker, database: expected.database, environment: "development", account: "pinned" }));
+          NODE
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Contrôler build, schéma et tests
+        run: |
+          npm run build:v3:preprod
+          npm run test:v3:pages
+          npm run generate:v3:schema
+          git diff --exit-code -- db/migrations/0001_v3_schema.sql worker/source-schema.generated.mjs
+          node --check worker/index.mjs
+          node --check worker/admin-data.mjs
+          node --check worker/wix-diagnostics.mjs
+          node --check worker/wix-import.mjs
+          node --test tests/*.test.cjs
+
+      - name: Installer Wrangler à une version épinglée
+        run: npm install --global wrangler@4.172.1
+
+      - name: Vérifier Wrangler
+        run: |
+          version="$(wrangler --version 2>&1)"
+          printf '%s\n' "$version"
+          printf '%s\n' "$version" | grep -Fq '4.172.1' || {
+            echo "La version Wrangler installée ne correspond pas à 4.172.1."
+            exit 1
+          }
+
+      - name: Tester les migrations sur une D1 locale synthétique
+        run: |
+          wrangler d1 migrations apply lugdurum-v3-dev \
+            --local \
+            --persist-to "$RUNNER_TEMP/lugdurum-v3-d1-test" \
+            --config worker/wrangler.toml
+
+      - name: Vérifier la compatibilité du schéma déjà publié
+        env:
+          V3_API_HEALTH_URL: https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/health
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const migrations = fs.readdirSync("db/migrations").filter(name => /^\d+_.+\.sql$/.test(name)).sort();
+          const expectedSchema = migrations.at(-1)?.match(/^(\d+)_/)?.[1];
+          if (!expectedSchema) throw new Error("Aucune migration D1 versionnée.");
+          let lastError;
+          for (let attempt = 0; attempt < 18; attempt += 1) {
+            try {
+              const response = await fetch(process.env.V3_API_HEALTH_URL, { signal: AbortSignal.timeout(10000), headers: { accept: "application/json" } });
+              const body = await response.json();
+              if (response.ok && body.environment === "development" && body.database === "ready" && body.schema_version === expectedSchema) {
+                console.log(JSON.stringify({ environment: body.environment, schema_version: body.schema_version, database: body.database }));
+                process.exit(0);
+              }
+              lastError = new Error(`D1 non compatible pour le Worker candidat : HTTP ${response.status}, env=${body.environment}, schema=${body.schema_version}, attendu=${expectedSchema}, db=${body.database}`);
+            } catch (error) { lastError = error; }
+            await new Promise(resolve => setTimeout(resolve, 5000));
+          }
+          throw lastError || new Error("D1 de préproduction non joignable.");
+          NODE
+
+      - name: Déployer LugdurumAPI en développement
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: e2d01eb15dd9753c10ea381c46421cb6
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/lugdurum-worker-deploy.ndjson
+        run: |
+          set +x
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "Le secret CLOUDFLARE_API_TOKEN manque dans l’environnement GitHub lugdurum-v3-preprod."
+            exit 1
+          fi
+          deploy_log="$RUNNER_TEMP/lugdurum-worker-deploy.log"
+          if ! wrangler deploy --config worker/wrangler.toml >"$deploy_log" 2>&1; then
+            code="$(grep -oE '\[code: *[0-9]+\]' "$deploy_log" | head -n1 | grep -oE '[0-9]+' || true)"
+            if [ -n "$code" ]; then
+              echo "Wrangler a refusé le déploiement LugdurumAPI (code Cloudflare $code). Vérifier le jeton de l’environnement préproduction et la permission Workers Scripts: Edit. Sortie brute masquée."
+            else
+              echo "Wrangler a refusé le déploiement LugdurumAPI. Vérifier le jeton et la permission Workers Scripts: Edit. Sortie brute masquée."
+            fi
+            exit 1
+          fi
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const path = process.env.WRANGLER_OUTPUT_FILE_PATH;
+          const rows = fs.readFileSync(path, "utf8").trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+          const deployment = rows.find(row => row.type === "deploy" && row.worker_name === "lugdurum-api-v3-dev");
+          if (!deployment?.version_id) throw new Error("Wrangler n’a pas fourni l’identifiant/version Cloudflare du déploiement.");
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version_id=${deployment.version_id}\nworker_tag=${deployment.worker_tag || ""}\n`);
+          console.log(JSON.stringify({ worker: deployment.worker_name, version_id: deployment.version_id, worker_tag: deployment.worker_tag || null, targets: deployment.targets || [] }));
+          NODE
+
+      - name: Vérifier la version publiée et consigner le déploiement
+        env:
+          DEPLOYMENT_VERSION_ID: ${{ steps.deploy.outputs.version_id }}
+          DEPLOYMENT_WORKER_TAG: ${{ steps.deploy.outputs.worker_tag }}
+          V3_API_HEALTH_URL: https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev/api/v3/health
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const workerSource = fs.readFileSync("worker/index.mjs", "utf8");
+          const expectedApi = workerSource.match(/const API_VERSION = "([^"]+)";/)?.[1];
+          if (!expectedApi) throw new Error("API_VERSION introuvable.");
+          const migrations = fs.readdirSync("db/migrations").filter(name => /^\d+_.+\.sql$/.test(name)).sort();
+          const expectedSchema = migrations.at(-1)?.match(/^(\d+)_/)?.[1];
+          if (!expectedSchema) throw new Error("Aucune migration D1 versionnée.");
+          let health;
+          let lastError;
+          for (let attempt = 0; attempt < 8; attempt += 1) {
+            try {
+              const response = await fetch(process.env.V3_API_HEALTH_URL, { signal: AbortSignal.timeout(10000), headers: { accept: "application/json" } });
+              health = await response.json();
+              if (!response.ok || health.environment !== "development" || health.api_version !== expectedApi ||
+                  health.schema_version !== expectedSchema || health.database !== "ready") {
+                throw new Error(`Health mismatch: HTTP ${response.status}, env=${health.environment}, api=${health.api_version}, schema=${health.schema_version}, db=${health.database}`);
+              }
+              lastError = null;
+              break;
+            } catch (error) {
+              lastError = error;
+              await new Promise(resolve => setTimeout(resolve, 2000));
+            }
+          }
+          if (lastError) throw lastError;
+          const record = {
+            component: "lugdurum-api-v3-dev",
+            environment: "development",
+            branch: process.env.GITHUB_REF_NAME,
+            sha: process.env.GITHUB_SHA,
+            app_version: expectedApi,
+            workflow_run_id: process.env.GITHUB_RUN_ID,
+            cloudflare_version_id: process.env.DEPLOYMENT_VERSION_ID,
+            cloudflare_worker_tag: process.env.DEPLOYMENT_WORKER_TAG || null,
+            deployed_at: new Date().toISOString(),
+            d1_schema_version: health.schema_version,
+            tests: "passed",
+            post_deploy: { status: 200, environment: health.environment, api_version: health.api_version, schema_version: health.schema_version, database: health.database }
+          };
+          fs.mkdirSync("deployment-record", { recursive: true });
+          fs.writeFileSync("deployment-record/lugdurum-api-preprod.json", JSON.stringify(record, null, 2) + "\n");
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## LugdurumAPI — préproduction\n\n- SHA : \`${record.sha}\`\n- API : \`${record.app_version}\`\n- Version Cloudflare : \`${record.cloudflare_version_id}\`\n- Schéma D1 : \`${record.d1_schema_version}\`\n- Santé après publication : HTTP 200, D1 prête\n- Horodatage UTC : \`${record.deployed_at}\`\n`);
+          console.log(JSON.stringify(record));
+          NODE
+
+      - name: Archiver la trace du déploiement
+        uses: actions/upload-artifact@v4
+        with:
+          name: lugdurum-api-preprod-${{ github.run_id }}
+          path: deployment-record/lugdurum-api-preprod.json
+          if-no-files-found: error
+          retention-days: 90

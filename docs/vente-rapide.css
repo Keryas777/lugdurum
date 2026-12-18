@@ -973,8 +973,7 @@
    Garder les champs dans une modale défilable pour pouvoir saisir le chèque. */
 @media (max-width: 640px) {
   #mixedPaymentOverlay {
-    overflow-y: auto;
-    overscroll-behavior: contain;
+    overflow: hidden;
   }
 
   #mixedPaymentOverlay .mixedPaymentDialog {
@@ -982,7 +981,24 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
+    padding-bottom: 190px;
   }
+
+  #mixedPaymentOverlay .sumupActions {
+    position: fixed;
+    left: 50%;
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    z-index: 10000;
+    width: min(524px, calc(100vw - 64px));
+    margin: 0;
+    padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    border-radius: 14px;
+    background: linear-gradient(180deg, rgba(255, 250, 241, 0.9), rgba(255, 250, 241, 0.99));
+    box-shadow: 0 -8px 24px rgba(31, 27, 22, 0.12);
+  }
+
+  #mixedPaymentOverlay .sumupBtn { touch-action: manipulation; }
 
   @supports (height: 100dvh) {
     #mixedPaymentOverlay .mixedPaymentDialog {

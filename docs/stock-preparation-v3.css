@@ -1,0 +1,35 @@
+body.page-v3-stock-preparation { background:#f6f1e8; color:#1f1b16; }
+.v3StockPrepApp { display:grid; gap:14px; padding-bottom:24px; }
+.v3StockPrepToolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }
+.v3StockPrepNav { display:flex; flex-wrap:wrap; gap:8px; }
+.v3StockPrepNav a { display:inline-flex; min-height:40px; align-items:center; padding:7px 12px; border:1px solid #dfd2bd; border-radius:12px; background:#fffaf1; color:#4c3924; font-weight:750; text-decoration:none; }
+.v3StockPrepNotice { padding:12px 14px; border:1px solid #dfd2bd; border-radius:14px; background:#fffaf1; color:#625b50; line-height:1.5; }
+.v3StockPrepSource,.v3StockPrepStatus { margin:0; padding:10px 12px; border-radius:12px; background:#eee4d3; color:#4c3924; line-height:1.45; }
+.v3StockPrepStatus:empty { display:none; }
+.v3StockPrepStatus.isError { background:#f7e3dc; color:#8b3c28; }
+.v3StockPrepStatus.isSuccess { background:#e6efe5; color:#31523a; }
+.v3StockMissionSummary { display:flex; flex-wrap:wrap; gap:8px 14px; margin-top:10px; color:#625b50; font-size:.92rem; }
+.v3StockPrepModes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.v3StockPrepModes button { min-height:48px; padding:9px; white-space:normal; }
+.v3StockPrepModes button.isActive { background:#8a5a2b; color:#fff; }
+.v3StockDays { display:grid; gap:8px; }
+.v3StockDayOption { display:grid; grid-template-columns:24px minmax(0,1fr); align-items:start; gap:10px; padding:11px; border:1px solid #e3d8c6; border-radius:12px; background:#fffdf8; }
+.v3StockDayOption input { width:20px; height:20px; margin:2px 0 0; accent-color:#8a5a2b; }
+.v3StockDayOption strong,.v3StockDayOption small { display:block; }
+.v3StockDayOption small { margin-top:3px; color:#625b50; line-height:1.4; }
+.v3StockDayOption.isUnavailable { opacity:.55; }
+.v3StockPrepTotals { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:10px 0 14px; }
+.v3StockPrepTotals article { display:grid; gap:4px; padding:10px; border:1px solid #e3d8c6; border-radius:12px; background:#fffdf8; }
+.v3StockPrepTotals span,.v3StockPrepTotals small { color:#625b50; font-size:.82rem; }
+.v3StockPrepTotals strong { color:#8a5a2b; font-size:1.25rem; }
+.v3StockPrepProducts { display:grid; gap:8px; }
+.v3StockPrepProduct { display:grid; grid-template-columns:minmax(0,1fr) 108px; align-items:center; gap:10px; padding:9px 10px; border-bottom:1px solid #eee4d3; }
+.v3StockPrepProduct strong { display:block; }
+.v3StockPrepProduct small { display:block; margin-top:2px; color:#625b50; }
+.v3StockPrepProduct input { width:100%; min-height:44px; padding:8px; border:1px solid #c7b79e; border-radius:10px; background:#fff; color:#1f1b16; font:inherit; text-align:center; }
+.v3StockPrepActions { display:grid; gap:9px; }
+.v3StockPrepActions button { min-height:48px; }
+@media (max-width:620px) {
+  .v3StockPrepModes { grid-template-columns:1fr; }
+  .v3StockPrepProduct { grid-template-columns:minmax(0,1fr) 88px; }
+}

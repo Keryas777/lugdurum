@@ -5,6 +5,12 @@
   // N'est ni une connexion ni une autorisation d'accès aux données.
   const KEY = "lugdurum_current_user_id";
   const CACHE = "lugdurum_users_list_cache";
+  const V3_PREVIEW = Boolean(
+    window.LugdurumV3Config?.environment === "development" &&
+    Object.values(window.LugdurumV3Config?.modules || {}).includes("v3") &&
+    new URLSearchParams(window.location.search || "").get("backend") === "v3" &&
+    (window.LugdurumV3PreprodHost === true || ["localhost", "127.0.0.1"].includes(String(window.location.hostname || "").toLowerCase()))
+  );
   const AVATARS = Object.freeze({
     U_JEROME: "./assets/avatars/jerome.webp",
     U_ANTHONY: "./assets/avatars/anthony.webp",
@@ -46,6 +52,7 @@
     .filter((u) => u.user_id && u.nom && u.actif);
 
   const fromCache = (() => {
+    if (V3_PREVIEW) return null;
     try { return JSON.parse(localStorage.getItem(CACHE) || "null"); }
     catch (_error) { return null; }
   })();
@@ -245,7 +252,7 @@
         const fresh = validUsers(rows);
         if (fresh.length) {
           users = fresh;
-          try { localStorage.setItem(CACHE, JSON.stringify(users)); }
+          if (!V3_PREVIEW) try { localStorage.setItem(CACHE, JSON.stringify(users)); }
           catch (_error) {}
           updateMounts();
         }

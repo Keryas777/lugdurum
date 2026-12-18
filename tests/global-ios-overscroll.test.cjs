@@ -21,16 +21,16 @@ test("Toutes les pages HTML utilisent le correctif anti-rebond", () => {
   let shared = 0;
   for (const name of pages) {
     const html = fs.readFileSync(path.join(docs, name), "utf8");
-    // Les fichiers de fragments HTML ne sont pas des pages de l’application.
-    if (!/<!doctype html/i.test(html)) continue;
+    // Les fragments et les pages statiques neutres de préproduction ont leur propre shell.
+    if (["v3-preprod-landing.html", "v3-preprod-hub.html"].includes(name) || !/<!doctype html/i.test(html)) continue;
     if (name === "diagnostic-sync.html") {
-      assert.match(html, /href="\.\/diagnostic-sync\.css\?v=6"/);
+      assert.match(html, /href="\.\/diagnostic-sync\.css\?v=7"/);
     } else if (name === "api-test.html") {
       assert.match(html, /html,\s*body\s*\{\s*overscroll-behavior-y:\s*none;/);
     } else {
       assert.match(html, name === "vente-rapide.html"
         ? /href="\.\/style\.css\?v=26"/
-        : name === "index.html"
+        : ["index.html", "ventes-site.html", "ventes-site-v3.html", "wix-csv-import-v3.html"].includes(name)
           ? /href="\.\/style\.css\?v=29"/
           : /href="\.\/style\.css\?v=25"/, name);
       shared += 1;

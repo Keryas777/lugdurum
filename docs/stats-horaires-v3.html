@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#f6f1e8" />
+  <script src="./lugdurum-v3-preprod-host.js?v=1"></script>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
+  <link rel="stylesheet" href="./style.css?v=25" />
+  <link rel="stylesheet" href="./dashboard.css?v=3" />
+  <link rel="stylesheet" href="./stats-horaires-v3.css?v=1" />
+  <script>
+    (() => {
+      const localHosts = new Set(["localhost", "127.0.0.1"]);
+      if ((window.LugdurumV3PreprodHost === true || localHosts.has(String(location.hostname || "").toLowerCase())) && new URLSearchParams(location.search).get("backend") === "v3") {
+        window.LugdurumV3Config = {
+          environment: "development",
+          apiBaseUrl: "https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev",
+          modules: { hourlyStats: "v3" }
+        };
+      }
+    })();
+  </script>
+  <script src="./lugdurum-storage-v3.js?v=2" defer></script>
+  <script src="./lugdurum-reference-sync-v3.js?v=1" defer></script>
+    <script src="./lugdurum-v3-auth.js?v=1" defer></script>
+  <script src="./stats-horaires-v3.js?v=1" defer></script>
+  <script src="./pwa.js?v=10" defer></script>
+  <title>Lugdurum — Stats horaires V3</title>
+</head>
+<body class="page-stats-hours-v3">
+  <div class="appShell v3HoursShell">
+    <header class="topbar v3HoursTopbar">
+      <a class="backBtn" href="./dashboard-v3.html?backend=v3" aria-label="Retour au Dashboard V3">←</a>
+      <div class="brandBlock">
+        <div class="brandHeader">
+          <img class="brandLogo" src="./assets/icons/icon-180.png" alt="" />
+          <div class="brandText"><p class="brandName">LUGDURUM</p><h1>Stats horaires</h1></div>
+        </div>
+        <p class="v3HoursSubtitle">Ventes terrain validées et payées · heure française</p>
+        <p class="v3HoursSubtitle">Agrégats calculés dans D1. Hors connexion, seul l’agrégat déjà conservé dans IndexedDB est affiché.</p>
+      </div>
+    </header>
+    <main class="v3HoursLayout">
+      <section id="v3AuthPanel" class="dashboardPanel v3HoursAuth" aria-labelledby="v3AuthTitle" hidden>
+        <p class="sectionKicker">Préproduction isolée</p>
+        <h2 id="v3AuthTitle">Connexion administrateur</h2>
+        <p class="dashboardHeroText">La clé reste en mémoire pendant cette page et n’est pas enregistrée.</p>
+        <form id="v3AuthForm" class="v3AuthForm">
+          <label for="v3AuthUserId">Identifiant utilisateur<input id="v3AuthUserId" name="user_id" autocomplete="username" required maxlength="128" /></label>
+          <label for="v3AuthAccessKey">Clé d’accès<input id="v3AuthAccessKey" name="access_key" type="password" autocomplete="current-password" required minlength="43" maxlength="43" /></label>
+          <button id="v3AuthSubmit" type="submit">Se connecter</button>
+        </form>
+        <button id="v3AuthOffline" class="v3AuthLogout" type="button" hidden>Reprendre le cache hors ligne</button>
+        <p id="v3AuthSession" class="v3AuthSession" hidden></p>
+        <button id="v3AuthLogout" class="v3AuthLogout" type="button" hidden>Fermer la session</button>
+        <p id="v3AuthStatus" class="v3AuthStatus" role="status"></p>
+      </section>
+      <section id="v3HoursContent" class="v3HoursContent" hidden>
+        <section class="v3HoursPanel v3HoursFilters" aria-label="Filtres des statistiques horaires">
+          <p class="sectionKicker">Période</p>
+          <div class="v3HoursPresets">
+            <button type="button" id="hoursAll">Tout</button>
+            <button type="button" id="hoursYear">Cette année</button>
+            <button type="button" id="hoursNoel">Noël 2026</button>
+          </div>
+          <div class="v3HoursDates">
+            <label>Du<input type="date" id="hoursFrom" /></label>
+            <label>Au<input type="date" id="hoursTo" /></label>
+          </div>
+          <label>Type d’évènement
+            <select id="hoursType"><option value="">Tous les types</option></select>
+          </label>
+          <button type="button" id="hoursRefresh" class="v3HoursRefresh">Actualiser les données</button>
+        </section>
+        <p id="hoursStatus" class="v3HoursStatus" role="status" aria-live="polite">Connecte-toi pour lire les agrégats D1.</p>
+        <section class="v3HoursPanel v3HoursResults" id="hoursPanel" hidden>
+          <p class="v3HoursPeriod" id="hoursPeriod"></p>
+          <h2 id="hoursHeading">Chiffre d’affaires par heure</h2>
+          <strong class="v3HoursTotal" id="hoursTotal"></strong>
+          <div class="v3HoursPresets v3HoursMetric" aria-label="Indicateur">
+            <button type="button" id="hoursRevenue" aria-pressed="true">Chiffre d’affaires</button>
+            <button type="button" id="hoursTickets" aria-pressed="false">Transactions</button>
+          </div>
+          <div id="hoursChart"></div>
+          <p class="v3HoursHint">Touchez une barre pour afficher son détail.</p>
+          <div class="v3HoursSummary">
+            <article><span>Meilleure tranche</span><strong id="hoursBest">—</strong></article>
+            <article><span>Panier moyen</span><strong id="hoursAverage">—</strong></article>
+          </div>
+          <div class="v3HoursDetail" id="hoursDetail" aria-live="polite" hidden></div>
+          <p class="v3HoursHint" id="hoursExcluded"></p>
+        </section>
+      </section>
+      <p id="hoursOutside" class="dashboardStatus" role="status">Ouvre cette page depuis le Dashboard V3 authentifié.</p>
+    </main>
+  </div>
+</body>
+</html>

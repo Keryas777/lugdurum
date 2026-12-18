@@ -12,7 +12,14 @@
     return [];
   };
 
-  const compact = (payload, { now = Date.now(), serverConfirmedMovements = false, serverConfirmedSales = true } = {}) => {
+  const compact = (payload, {
+    now = Date.now(),
+    serverConfirmedMovements = false,
+    serverConfirmedSales = true,
+    pendingIds,
+    pendingMovementIds,
+    pendingTransactionIds
+  } = {}) => {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
     const envelopeKey = ["homeData", "home_data", "home"].find((key) =>
       payload[key] && typeof payload[key] === "object" && !Array.isArray(payload[key])
@@ -61,7 +68,7 @@
     // hors réseau, dédupliquer seulement.
     const filteredSales = serverConfirmedSales
       ? window.LugdurumSalesCacheCleanup?.filterSalesData?.({
-          transactions, lines, stockMissions: missions, days, now
+          transactions, lines, stockMissions: missions, days, pendingIds, now
         })
       : { transactions, lines };
     if (!filteredSales) return null;
@@ -70,7 +77,9 @@
       stockMissions: missions,
       days,
       now,
-      serverConfirmed: serverConfirmedMovements
+      serverConfirmed: serverConfirmedMovements,
+      pendingMovementIds,
+      pendingTransactionIds
     });
     if (!filteredMovements) return null;
 
