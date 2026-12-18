@@ -836,3 +836,23 @@ test('la façade CSV Wix poste uniquement au Worker V3 de développement avec un
   const offline = createApi({ offline: true, config: { environment: 'development', apiBaseUrl: 'https://lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev' } });
   await assert.rejects(() => offline.importWixCsvBatch(payload), /session administrateur en ligne/);
 });
+
+test('une page historique Pages ne peut contacter Apps Script, même sans configuration V3', async () => {
+  for (const hostname of ['lugdurum-v3-preprod.pages.dev', 'v3-preprod.lugdurum-v3-preprod.pages.dev']) {
+    let calls = 0;
+    const api = createApi({ hostname, fetchImpl: async () => { calls++; throw Error('appel interdit'); } });
+    await assert.rejects(async () => api.getJournees(), /V2 désactivée/);
+    await assert.rejects(async () => api.saveJourneeHistoriqueBundle({}), /V2 désactivée/);
+    assert.equal(calls, 0);
+  }
+});
+
+test('les hôtes ressemblants ne désactivent pas la V2 de production', async () => {
+  let calls = 0;
+  const api = createApi({ hostname: 'lugdurum.github.io', fetchImpl: async () => {
+    calls++;
+    return new Response(JSON.stringify({ ok: true, data: {} }), { status: 200 });
+  } });
+  await api.saveJourneeHistoriqueBundle({});
+  assert.equal(calls, 1);
+});

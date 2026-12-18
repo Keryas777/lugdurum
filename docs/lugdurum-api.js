@@ -45,7 +45,17 @@
     return LEGACY_MIXED_BACKEND_VERSIONS.has(response?.version);
   };
 
-  const LOCAL_V3_PREVIEW = Boolean(
+  // Toute page hébergée sur Pages de préproduction doit rester isolée, y compris
+  // les écrans historiques sans configuration V3 propre.
+  const PREPROD_PAGES_ROOT = "lugdurum-v3-preprod.pages.dev";
+  const pageHost = String(window.location.hostname || "").toLowerCase();
+  const hostSuffix = "." + PREPROD_PAGES_ROOT;
+  const hostLabel = pageHost.endsWith(hostSuffix) ? pageHost.slice(0, -hostSuffix.length) : "";
+  const IS_PREPROD_PAGES = pageHost === PREPROD_PAGES_ROOT ||
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(hostLabel) ||
+    window.LugdurumV3PreprodHost === true;
+
+  const LOCAL_V3_PREVIEW = IS_PREPROD_PAGES || Boolean(
     window.LugdurumV3Config?.environment === "development" &&
     Object.values(window.LugdurumV3Config?.modules || {}).includes("v3") &&
     new URLSearchParams(window.location.search || "").get("backend") === "v3" &&
@@ -976,6 +986,7 @@
   };
 
   const rawPost = async (action, payload = {}) => {
+    if (LOCAL_V3_PREVIEW) throw new Error("Écriture V2 désactivée dans la préproduction V3.");
     if (!API_URL) {
       throw new Error("API_URL manquante dans lugdurum-api.js");
     }
