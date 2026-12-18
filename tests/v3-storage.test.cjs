@@ -991,3 +991,24 @@ test('production bundle rejects stale local revisions and unsupported tables', a
   ] }, { operation_id: 'TEST_PROD_STORAGE_OP_004', type: 'production.save' }), /non autorisée/);
   assert.equal((await storage.get('recettes', 'TEST_RECIPE_STORAGE_003')).nom, 'Existante');
 });
+
+test('une journée historique conserve toutes ses lignes et confirme les révisions ensemble', async () => {
+  const storage = makeStorage();
+  const common = { source: 'SAISIE_HISTORIQUE' };
+  const rows = [
+    { table: 'missions_vente', row: { ...common, mission_id: 'H_EVT' }, expected_revision: 0 },
+    { table: 'missions_stock', row: { ...common, mission_id: 'H_STOCK', evenement_id: 'H_EVT' }, expected_revision: 0 },
+    { table: 'journees_vente', row: { ...common, journee_id: 'H_DAY', mission_id: 'H_EVT', stock_mission_id: 'H_STOCK' }, expected_revision: 0 }
+  ];
+  const operation = { operation_id: 'historical:local-test', type: 'historical-day.save', user_id: 'TEST_ADMIN' };
+  const bundle = { bundle_type: 'historical', rows };
+  assert.equal((await storage.persistProductionBundle(bundle, operation)).saved, true);
+  assert.equal((await storage.persistProductionBundle(bundle, operation)).idempotent, true);
+  assert.equal((await storage.get('journees_vente', 'H_DAY'))._v3_sync_state, 'pending');
+  await storage.confirmProductionOperation(operation.operation_id, { status: 'confirmed', revisions: {
+    'missions_vente:H_EVT': 1, 'missions_stock:H_STOCK': 1, 'journees_vente:H_DAY': 1
+  } });
+  assert.equal((await storage.get('journees_vente', 'H_DAY'))._server_revision, 1);
+  assert.equal((await storage.get('pending_operations', operation.operation_id)).state, 'confirmed');
+  await assert.rejects(() => storage.persistProductionBundle(bundle, { ...operation, type: 'production.save' }), /type/);
+});

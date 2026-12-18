@@ -8,7 +8,7 @@ test("l’accueil de préproduction est neutre et ne charge que des ressources l
   await page.goto("/index.html");
   await expect(page.getByRole("heading", { name: "Parcours V3" })).toBeVisible();
   const modules = page.getByRole("navigation", { name: "Modules V3" });
-  await expect(modules.getByRole("link")).toHaveCount(14);
+  await expect(modules.getByRole("link")).toHaveCount(15);
   await expect(modules.getByRole("link", { name: "Administration des données" })).toHaveAttribute("href", "./admin-data-v3.html?backend=v3");
   expect(externalRequests).toEqual([]);
 });
@@ -105,7 +105,7 @@ test("la shell V3 s’installe et recharge les modules hors ligne sans servir l�
 
   const cachedRequests = await page.evaluate(async () => {
     const keys = await caches.keys();
-    const name = keys.find(key => key === "lugdurum-v3-preprod-shell-v4");
+    const name = keys.find(key => key === "lugdurum-v3-preprod-shell-v5");
     if (!name) return [];
     const cache = await caches.open(name);
     return (await cache.keys()).map((request) => new URL(request.url).pathname);
@@ -428,4 +428,52 @@ test("l’import CSV admin reprend un reçu correspondant et n’envoie que le l
   expect(sent).toEqual([{ index: 1, orders: 1 }]);
   await expect(page.getByText("CLIENTE FICTIVE")).toHaveCount(0);
   await expect(page.getByText("1 rue synthétique")).toHaveCount(0);
+});
+
+test("la saisie historique V3 enregistre un lot isolé sans appel Apps Script", async ({ page }) => {
+  await page.addInitScript(() => {
+    const originalFetch = window.fetch.bind(window);
+    window.__historicalRequests = [];
+    window.fetch = async (input, options = {}) => {
+      const url = new URL(typeof input === "string" || input instanceof URL ? String(input) : input.url, location.href);
+      if (url.hostname !== "lugdurum-api-v3-dev.lugdurum-v3-test.workers.dev") return originalFetch(input, options);
+      const json = body => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.pathname === "/api/v3/core-data") {
+        const table = url.searchParams.get("tables");
+        return json({ ok: true, [table]: [], pagination: { [table]: { has_more: false } } });
+      }
+      if (url.pathname === "/api/v3/sync/historical-days") {
+        const body = JSON.parse(options.body);
+        window.__historicalRequests.push(body);
+        const keys = { missions_vente: "mission_id", missions_stock: "mission_id", journees_vente: "journee_id",
+          transactions: "transaction_id", ventes_lignes: "ligne_id", frais: "frais_id" };
+        const revisions = Object.fromEntries(body.rows.map(item => [
+          item.table + ":" + item.row[keys[item.table]], item.expected_revision + 1
+        ]));
+        return json({ ok: true, status: "confirmed", revisions, server_cursor: 1 });
+      }
+      throw Error("Route de test inattendue");
+    };
+  });
+  await page.route("**/lugdurum-v3-preprod-host.js*", route => route.fulfill({
+    contentType: "application/javascript", body: "window.LugdurumV3PreprodHost = true;"
+  }));
+  await page.route("**/lugdurum-v3-auth.js*", route => route.fulfill({
+    contentType: "application/javascript",
+    body: "window.LugdurumV3Auth = { isAuthenticated: () => true, getAccessToken: () => 'synthetic.jwt.token', getSession: () => ({ user: { user_id: 'ADMIN_SYNTH', nom: 'Admin synthétique', role: 'admin' } }), logout: async () => {} };"
+  }));
+  const legacyRequests = [];
+  page.on("request", request => {
+    if (request.url().includes("script.google.com")) legacyRequests.push(request.url());
+  });
+  await page.goto("/saisie-ancienne-journee.html?backend=v3");
+  await page.locator("#eventNameInput").fill("Marché synthétique");
+  await page.locator("#eventDateInput").fill("2026-12-10");
+  await page.locator("#saveOldDayBtn").click();
+  await expect.poll(() => page.evaluate(() => window.__historicalRequests?.length || 0)).toBe(1);
+  const body = await page.evaluate(() => window.__historicalRequests[0]);
+  expect(body.bundle_type).toBe("historical");
+  expect(body.rows.map(item => item.table)).toEqual(["missions_vente", "missions_stock", "journees_vente"]);
+  expect(body.rows.every(item => item.row.source === "SAISIE_HISTORIQUE")).toBe(true);
+  expect(legacyRequests).toEqual([]);
 });

@@ -48,7 +48,7 @@
   // Toute page hébergée sur Pages de préproduction doit rester isolée, y compris
   // les écrans historiques sans configuration V3 propre.
   const PREPROD_PAGES_ROOT = "lugdurum-v3-preprod.pages.dev";
-  const pageHost = String(window.location.hostname || "").toLowerCase();
+  const pageHost = String(window.location?.hostname || "").toLowerCase();
   const hostSuffix = "." + PREPROD_PAGES_ROOT;
   const hostLabel = pageHost.endsWith(hostSuffix) ? pageHost.slice(0, -hostSuffix.length) : "";
   const IS_PREPROD_PAGES = pageHost === PREPROD_PAGES_ROOT ||

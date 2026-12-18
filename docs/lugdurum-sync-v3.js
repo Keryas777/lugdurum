@@ -5,7 +5,7 @@
   const RETRYABLE_STATUSES = new Set([408, 425, 429]);
   const CONFIGURATION_ERRORS = new Set([
     "auth_not_configured", "sale_write_disabled", "business_write_disabled", "payment_cancellation_write_disabled", "user_not_authorized",
-    "authentication_required", "invalid_token", "invalid_token_signature", "client_write_disabled", "pro_order_write_disabled", "pro_order_activity_write_disabled", "production_write_disabled"
+    "authentication_required", "invalid_token", "invalid_token_signature", "client_write_disabled", "pro_order_write_disabled", "pro_order_activity_write_disabled", "production_write_disabled", "historical_write_disabled"
   ]);
 
   function createSync(options = {}) {
@@ -107,7 +107,7 @@
           continue;
         }
         const operationType = String(operation.type || "");
-        if (!["sale.create", "fee.upsert", "closure.save", "stock-preparation.save", "event-plan.save", "payment.cancel", "client.upsert", "pro-order.save", "pro-order.activity", "production.save"].includes(operationType)) {
+        if (!["sale.create", "fee.upsert", "closure.save", "stock-preparation.save", "event-plan.save", "payment.cancel", "client.upsert", "pro-order.save", "pro-order.activity", "production.save", "historical-day.save"].includes(operationType)) {
           results.push(await recordIntervention(operation, "operation_type_not_supported"));
           continue;
         }
@@ -165,15 +165,15 @@
             mouvements: movements,
             expected_revisions: operation.payload?.expected_revisions || {}
           };
-        } else if (operationType === "production.save") {
+        } else if (["production.save", "historical-day.save"].includes(operationType)) {
           const bundleType = String(operation.payload?.bundle_type || "");
           const rows = operation.payload?.rows;
-          if (!["recipe", "cuvee", "materials"].includes(bundleType) ||
+          if (!(operationType === "historical-day.save" ? bundleType === "historical" : ["recipe", "cuvee", "materials"].includes(bundleType)) ||
               !Array.isArray(rows) || !rows.length || rows.length > 40) {
             results.push(await recordIntervention(operation, "production_payload_incomplete"));
             continue;
           }
-          requestPath = "/api/v3/sync/production";
+          requestPath = operationType === "historical-day.save" ? "/api/v3/sync/historical-days" : "/api/v3/sync/production";
           requestBody = {
             operation_id: operation.operation_id,
             bundle_type: bundleType,
@@ -295,7 +295,7 @@
               await storage.confirmStockPreparationOperation(operation.operation_id, body);
             } else if (operationType === "event-plan.save") {
               await storage.confirmEventPlanOperation(operation.operation_id, body);
-            } else if (operationType === "production.save") {
+            } else if (["production.save", "historical-day.save"].includes(operationType)) {
               await storage.confirmProductionOperation(operation.operation_id, body);
             } else if (operationType === "payment.cancel") {
               await storage.confirmPaymentCancellation(operation.operation_id, body);

@@ -45,6 +45,7 @@
 
   const INDEXES = Object.freeze({ ...ENTITY_STORES, ...TECHNICAL_STORES });
   const PRODUCTION_BUNDLE_TABLES = Object.freeze({
+    historical: Object.freeze(["missions_vente", "missions_stock", "journees_vente", "transactions", "ventes_lignes", "frais"]),
     recipe: Object.freeze(["recettes", "recettes_ingredients", "ingredients"]),
     cuvee: Object.freeze(["cuvees", "cuvees_ingredients_reels", "cuvees_matieres_consommees", "mouvements_matieres", "matieres_lots"]),
     materials: Object.freeze(["matieres_premieres", "matieres_lots", "mouvements_matieres"])
@@ -751,8 +752,9 @@
       const bundleType = String(bundle?.bundle_type || "");
       const allowedTables = PRODUCTION_BUNDLE_TABLES[bundleType];
       const operationId = String(operation?.operation_id || "").trim();
+      const operationType = bundleType === "historical" ? "historical-day.save" : "production.save";
       if (!allowedTables) throw new TypeError("Type de bundle production invalide.");
-      if (!/^[A-Za-z0-9._:-]{8,128}$/.test(operationId) || String(operation?.type || "") !== "production.save") {
+      if (!/^[A-Za-z0-9._:-]{8,128}$/.test(operationId) || String(operation?.type || "") !== operationType) {
         throw new TypeError("Identifiant et type d'opération production invalides.");
       }
       if (!Array.isArray(bundle?.rows) || bundle.rows.length < 1 || bundle.rows.length > 40) {
@@ -779,7 +781,16 @@
         return { table, id, expected_revision: expectedRevision, row: normalizedEntity(table, sourceRow) };
       });
       const byTable = (table) => rows.filter((item) => item.table === table);
-      if (bundleType === "recipe") {
+      if (bundleType === "historical") {
+        const events = byTable("missions_vente"), stocks = byTable("missions_stock"), days = byTable("journees_vente");
+        if (events.length !== 1 || stocks.length !== 1 || days.length !== 1 ||
+            rows.some(item => item.row.source !== "SAISIE_HISTORIQUE") ||
+            String(stocks[0].row.evenement_id || "") !== events[0].id ||
+            String(days[0].row.mission_id || "") !== events[0].id ||
+            String(days[0].row.stock_mission_id || "") !== stocks[0].id) {
+          throw new TypeError("Le contexte de la journée historique est incohérent.");
+        }
+      } else if (bundleType === "recipe") {
         const recipes = byTable("recettes");
         if (recipes.length !== 1) throw new TypeError("Le bundle recette doit contenir une recette.");
         const recipeId = recipes[0].id;
@@ -805,7 +816,7 @@
       const operationRecord = {
         ...operation,
         operation_id: operationId,
-        type: "production.save",
+        type: operationType,
         payload,
         payload_fingerprint: fingerprint,
         user_id: String(operation.user_id || ""),
@@ -834,7 +845,7 @@
           if (--remaining > 0) return;
           const [priorOperation, ...priorRows] = results;
           if (priorOperation) {
-            if (priorOperation.type === "production.save" && priorOperation.payload_fingerprint === fingerprint) {
+            if (priorOperation.type === operationType && priorOperation.payload_fingerprint === fingerprint) {
               answer = { saved: false, idempotent: true, local: true, operation_id: operationId };
               return;
             }
@@ -871,9 +882,10 @@
       const safeOperationId = String(operationId || "").trim();
       if (!safeOperationId) throw new TypeError("operation_id manquant pour confirmer la production.");
       const queued = await get("pending_operations", safeOperationId);
-      if (!queued || queued.type !== "production.save") throw new Error("Opération production locale inconnue.");
+      if (!queued || !["production.save", "historical-day.save"].includes(queued.type)) throw new Error("Opération production locale inconnue.");
       const payload = queued.payload || {};
       const allowedTables = PRODUCTION_BUNDLE_TABLES[String(payload.bundle_type || "")];
+      if ((payload.bundle_type === "historical") !== (queued.type === "historical-day.save")) throw new Error("Type de bundle local incohérent.");
       const rows = Array.isArray(payload.rows) ? payload.rows : [];
       if (!allowedTables || !rows.length || rows.some((item) => !allowedTables.includes(String(item.table || "")))) {
         throw new Error("Bundle production local invalide à la confirmation.");
@@ -907,7 +919,7 @@
         const abort = (error) => { failure = error; try { transaction.abort(); } catch {} };
         const decide = () => {
           if (--remaining > 0) return;
-          if (!operation || operation.type !== "production.save") {
+          if (!operation || operation.type !== queued.type) {
             abort(new Error("Opération production locale absente."));
             return;
           }

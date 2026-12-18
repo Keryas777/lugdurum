@@ -9,6 +9,7 @@ const source = path.join(root, "docs");
 const output = path.join(root, "dist", "v3-preprod");
 
 const pages = [
+  "saisie-ancienne-journee.html",
   "admin-data-v3.html",
   "clients-v3.html",
   "cloture-v3.html",
@@ -29,6 +30,8 @@ const pages = [
 const files = [
   ...pages,
   "style.css",
+  "saisie-ancienne-journee.css",
+  "saisie-ancienne-journee.js",
   "stats-produits.css",
   "stats-horaires-v3.css",
   "stats-produits-v3.css",
@@ -105,6 +108,9 @@ function pageWithIsolatedServiceWorker(relativePath) {
   const file = path.join(output, relativePath);
   let html = fs.readFileSync(file, "utf8");
   html = html.replace(/(?:\.\/)?sw\.js(?=\?)/g, "./sw-v3-preprod.js");
+  if (relativePath === "saisie-ancienne-journee.html") {
+    html = html.replace(/href="\.\/dashboard\.html"/g, 'href="./index.html"');
+  }
   if (relativePath === "factures-pro.html") {
     html = html.replace(/href="\.\/facturation-pro\.html"/g, 'href="./index.html"');
   }
@@ -127,7 +133,7 @@ for (const file of files) copy(file);
 for (const page of pages) pageWithIsolatedServiceWorker(page);
 
 const serviceWorker = `"use strict";
-const CACHE = "lugdurum-v3-preprod-shell-v4";
+const CACHE = "lugdurum-v3-preprod-shell-v5";
 const SHELL = ${JSON.stringify([...new Set(cacheFiles)])};
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));

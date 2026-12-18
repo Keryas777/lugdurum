@@ -241,7 +241,7 @@ test('health reports the isolated D1 schema without exposing business data', asy
   assert.equal(response.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'development');
-  assert.equal(body.api_version, 'lugdurum-api-v3-dev.62');
+  assert.equal(body.api_version, 'lugdurum-api-v3-dev.63');
   assert.equal(body.schema_version, '0002');
   assert.equal(queries.length, 1);
 });
@@ -3298,4 +3298,92 @@ test('correction administrative de stock : autorisation, audit, concurrence et r
   assert.equal(h.database.prepare('SELECT count(*) AS n FROM change_log WHERE operation_id=?').get(base.operation_id).n, 1);
   h.env.ENVIRONMENT = 'production';
   assert.equal((await call(token, { ...base, operation_id: 'admin-stock:test-002' })).status, 503);
+});
+
+function historicalBundle() {
+  const common = { source: 'SAISIE_HISTORIQUE', created_at: '2026-12-17T10:00:00Z' };
+  const date = '2026-12-10', event = 'HIST_EVT_TEST', stock = 'HIST_STOCK_TEST', day = 'HIST_DAY_TEST';
+  return { operation_id: 'historical:test-001', bundle_type: 'historical', rows: [
+    { table: 'missions_vente', expected_revision: 0, row: { ...common, mission_id: event, date_debut: date, date_fin: date, statut: 'cloture' } },
+    { table: 'missions_stock', expected_revision: 0, row: { ...common, mission_id: stock, evenement_id: event, statut: 'cloture', ca_total_ttc: 18, total_frais_ttc: 2 } },
+    { table: 'journees_vente', expected_revision: 0, row: { ...common, journee_id: day, mission_id: event, stock_mission_id: stock, date, statut: 'cloture', ca_total_ttc: 18, total_frais_ttc: 2 } },
+    { table: 'transactions', expected_revision: 0, row: { ...common, transaction_id: 'HIST_TX_TEST', mission_id: stock, stock_mission_id: stock, journee_id: day, statut: 'validee', total_encaisse_ttc: 18 } },
+    { table: 'ventes_lignes', expected_revision: 0, row: { ...common, ligne_id: 'HIST_LINE_TEST', transaction_id: 'HIST_TX_TEST', stock_mission_id: stock, evenement_id: event, journee_id: day, sku_id: 'TEST_SKU', quantite: 1, statut: 'valide' } },
+    { table: 'frais', expected_revision: 0, row: { ...common, frais_id: 'HIST_FEE_TEST', stock_mission_id: stock, journee_id: day, montant_ttc: 2, statut: 'valide' } }
+  ] };
+}
+
+test('la saisie historique est verrouillée par défaut et séparée des autres routes', async () => {
+  const h = await saleHarness({ productionWriteEnabled: true });
+  const result = await adminRequest(h, historicalBundle(), '/api/v3/sync/historical-days');
+  assert.equal(result.status, 503);
+  assert.equal((await result.json()).error, 'historical_write_disabled');
+  assert.equal(h.database.prepare("SELECT count(*) n FROM sync_operations WHERE operation_type='historical-day.save'").get().n, 0);
+});
+
+test('la saisie historique valide les liens et les montants avant écriture', async () => {
+  const h = await saleHarness();
+  h.env.HISTORICAL_WRITE_ENABLED = 'true';
+  const invalid = historicalBundle();
+  invalid.rows[2].row.stock_mission_id = 'OTHER';
+  const relation = await adminRequest(h, invalid, '/api/v3/sync/historical-days');
+  assert.equal(relation.status, 400);
+  assert.equal((await relation.json()).error, 'historical_context_mismatch');
+  const amounts = historicalBundle();
+  amounts.rows[3].row.total_encaisse_ttc = 19;
+  const rejected = await adminRequest(h, amounts, '/api/v3/sync/historical-days');
+  assert.equal((await rejected.json()).error, 'historical_amount_mismatch');
+  assert.equal(h.database.prepare("SELECT count(*) n FROM missions_vente WHERE mission_id='HIST_EVT_TEST'").get().n, 0);
+  const wrongRoute = await saleHarness({ productionWriteEnabled: true });
+  assert.equal((await adminRequest(wrongRoute, historicalBundle(), '/api/v3/sync/production')).status, 400);
+});
+
+test('la saisie historique est atomique, rejouable et refuse une révision périmée', async () => {
+  const h = await saleHarness();
+  h.env.HISTORICAL_WRITE_ENABLED = 'true';
+  const body = historicalBundle();
+  const response = await adminRequest(h, body, '/api/v3/sync/historical-days');
+  assert.equal(response.status, 200, await response.clone().text());
+  const receipt = await response.json();
+  assert.equal(Object.keys(receipt.revisions).length, 6);
+  assert.equal(h.database.prepare("SELECT count(*) n FROM change_log WHERE operation_id=?").get(body.operation_id).n, 6);
+  const replay = await adminRequest(h, body, '/api/v3/sync/historical-days');
+  assert.equal((await replay.json()).idempotent, true);
+  const stale = historicalBundle();
+  stale.operation_id = 'historical:stale-001';
+  assert.equal((await adminRequest(h, stale, '/api/v3/sync/historical-days')).status, 409);
+  assert.equal(h.database.prepare("SELECT count(*) n FROM sync_operations WHERE operation_type='historical-day.save'").get().n, 1);
+});
+
+test('une saisie historique ne peut remplacer une journée terrain existante', async () => {
+  const h = await saleHarness();
+  h.env.HISTORICAL_WRITE_ENABLED = 'true';
+  const body = historicalBundle();
+  assert.equal((await adminRequest(h, body, '/api/v3/sync/historical-days')).status, 200);
+  h.database.prepare("UPDATE journees_vente SET source='WEBAPP' WHERE journee_id='HIST_DAY_TEST'").run();
+  const update = historicalBundle();
+  update.operation_id = 'historical:update-001';
+  update.rows.forEach(item => { item.expected_revision = 1; });
+  assert.equal((await adminRequest(h, update, '/api/v3/sync/historical-days')).status, 409);
+  assert.equal(h.database.prepare("SELECT source FROM journees_vente WHERE journee_id='HIST_DAY_TEST'").get().source, 'WEBAPP');
+});
+
+test('une correction historique conserve la provenance brute importée', async () => {
+  const h = await saleHarness();
+  h.env.HISTORICAL_WRITE_ENABLED = 'true';
+  const original = historicalBundle();
+  assert.equal((await adminRequest(h, original, '/api/v3/sync/historical-days')).status, 200);
+  const snapshot = '{"legacy_extra":"original"}';
+  h.database.prepare("UPDATE journees_vente SET _source_values_json=?, _source_import_id=? WHERE journee_id=?")
+    .run(snapshot, 'TEST_IMPORT', 'HIST_DAY_TEST');
+  const update = historicalBundle();
+  update.operation_id = 'historical:update-preserve';
+  update.rows.forEach(item => { item.expected_revision = 1; });
+  const result = await adminRequest(h, update, '/api/v3/sync/historical-days');
+  assert.equal(result.status, 200, await result.clone().text());
+  const saved = h.database.prepare("SELECT _source_values_json, _source_import_id, _revision FROM journees_vente WHERE journee_id=?")
+    .get('HIST_DAY_TEST');
+  assert.equal(saved._source_values_json, snapshot);
+  assert.equal(saved._source_import_id, 'TEST_IMPORT');
+  assert.equal(saved._revision, 2);
 });

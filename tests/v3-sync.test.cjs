@@ -760,3 +760,27 @@ test('disabled production endpoint stops automatic retries and keeps the bundle 
   assert.equal(queued.last_error, 'production_write_disabled');
   assert.equal((await storage.get('matieres_premieres', 'TEST_MATIERE_DISABLED'))._v3_sync_state, 'pending');
 });
+
+test('une journée historique utilise uniquement sa route et conserve un refus de configuration', async () => {
+  const storage = makeStorage();
+  const source = 'SAISIE_HISTORIQUE';
+  const rows = [
+    { table: 'missions_vente', row: { source, mission_id: 'H_EVT' }, expected_revision: 0 },
+    { table: 'missions_stock', row: { source, mission_id: 'H_STOCK', evenement_id: 'H_EVT' }, expected_revision: 0 },
+    { table: 'journees_vente', row: { source, journee_id: 'H_DAY', mission_id: 'H_EVT', stock_mission_id: 'H_STOCK' }, expected_revision: 0 }
+  ];
+  const operation = { operation_id: 'historical:sync-test', type: 'historical-day.save', user_id: 'TEST_ADMIN',
+    created_at: FIXED_NOW.toISOString(), next_attempt_at: FIXED_NOW.toISOString() };
+  await storage.persistProductionBundle({ bundle_type: 'historical', rows }, operation);
+  let request;
+  const sync = createSync(storage, async (url, options) => {
+    request = { url, body: JSON.parse(options.body) };
+    return new Response(JSON.stringify({ ok: false, error: 'historical_write_disabled' }), { status: 503 });
+  });
+  const result = await sync.syncOnce({ operationId: operation.operation_id });
+  assert.equal(request.url, 'https://v3-dev.example/api/v3/sync/historical-days');
+  assert.equal(request.body.bundle_type, 'historical');
+  assert.equal(result.needs_intervention, 1);
+  assert.equal((await storage.get('pending_operations', operation.operation_id)).last_error, 'historical_write_disabled');
+  assert.equal((await storage.get('journees_vente', 'H_DAY'))._v3_sync_state, 'pending');
+});

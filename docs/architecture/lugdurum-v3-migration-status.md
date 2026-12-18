@@ -350,3 +350,9 @@ Total documenté 469 constructions analysées, 348 restantes, zéro qualificatio
 ## Agenda des inscriptions
 
 Le lien Google Agenda réserve son onglet pendant le clic, avant la sauvegarde asynchrone. La navigation intervient après l’enregistrement du statut à synchroniser. En cas d’échec de sauvegarde, l’onglet réservé est fermé. Le repli vers la page courante reste disponible si les fenêtres sont bloquées. Quatre tests synthétiques vérifient ces parcours. Le service worker renouvelle le cache des inscriptions. Le comportement physique Safari iPhone reste à valider.
+
+## Saisie historique — candidat .63
+
+La page de préproduction propose la création et la modification des journées historiques avec une session administrateur. Les données et opérations en attente sont conservées dans IndexedDB. Le Worker reçoit un lot dédié, vérifie les relations, les montants agrégés et les révisions, et écrit les lignes et le journal dans une transaction. Une modification ne peut remplacer une ligne terrain. Les valeurs sources brutes et leur provenance sont conservées lors des modifications.
+
+Le contrôle HISTORICAL_WRITE_ENABLED reste fermé par défaut. Les tests SQLite couvrent le refus, les conflits, le rejeu et la conservation de la provenance. Les tests IndexedDB couvrent la file et le refus de configuration. Le scénario navigateur synthétique est ajouté au paquet Pages. Le lot est actuellement limité à 40 lignes. Les grands historiques et la validation physique iPhone restent à qualifier. Aucun import réel n’a été effectué.

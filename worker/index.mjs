@@ -22,7 +22,7 @@ import { processWixWebhookInbox, receiveWixOrderWebhook } from "./wix-webhook.mj
 import { readWixSyncDiagnostics } from "./wix-diagnostics.mjs";
 import { importWixCsvBatch, readWixCsvImportStatus } from "./wix-import.mjs";
 
-const API_VERSION = "lugdurum-api-v3-dev.62";
+const API_VERSION = "lugdurum-api-v3-dev.63";
 const MAX_PAGE_SIZE = 500;
 const MAX_SALE_BYTES = 256 * 1024;
 const MAX_SALE_LINES = 100;
@@ -2117,7 +2117,7 @@ function closureRevisionGuard(tableName, keyField, keyValue, revision) {
   return { sql: `EXISTS (SELECT 1 FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(keyField)} = ? AND "_revision" = ?)`, params: [keyValue, revision] };
 }
 
-function makeClosureUpsert(tableName, row, operationId, fingerprint, expectedRevision) {
+function makeClosureUpsert(tableName, row, operationId, fingerprint, expectedRevision, preserveSource = false) {
   const table = SOURCE_TABLES[tableName];
   const keyField = table.keyField;
   const fields = Object.keys(row);
@@ -2125,8 +2125,10 @@ function makeClosureUpsert(tableName, row, operationId, fingerprint, expectedRev
   const values = [...fields.map(() => "?"), "0", "?", "'api-v3'", "1"];
   const updates = fields.filter((field) => field !== "created_at")
     .map((field) => `${quoteIdentifier(field)} = excluded.${quoteIdentifier(field)}`);
-  updates.push('"_source_values_json" = excluded."_source_values_json"');
-  updates.push('"_source_import_id" = \'api-v3\'');
+  if (!preserveSource) {
+    updates.push('"_source_values_json" = excluded."_source_values_json"');
+    updates.push('"_source_import_id" = \'api-v3\'');
+  }
   updates.push(`${quoteIdentifier("_revision")} = ${quoteIdentifier(tableName)}.${quoteIdentifier("_revision")} + 1`);
   return {
     sql: `INSERT INTO ${quoteIdentifier(tableName)} (${insertFields.map(quoteIdentifier).join(", ")})
@@ -3241,6 +3243,7 @@ async function saveEventPlanBundle(request, env, authUser) {
 const MAX_PRODUCTION_WRITE_BYTES = 192 * 1024;
 const MAX_PRODUCTION_WRITE_ROWS = 40;
 const PRODUCTION_BUNDLE_TABLES = Object.freeze({
+  historical: new Set(["missions_vente", "missions_stock", "journees_vente", "transactions", "ventes_lignes", "frais"]),
   recipe: new Set(["recettes", "recettes_ingredients", "ingredients"]),
   cuvee: new Set(["cuvees", "cuvees_ingredients_reels", "cuvees_matieres_consommees", "mouvements_matieres", "matieres_lots"]),
   materials: new Set(["matieres_premieres", "matieres_lots", "mouvements_matieres"])
@@ -3276,13 +3279,52 @@ function validateProductionBundle(body, authUser) {
     const compound = tableName + ":" + id;
     if (ids.has(compound)) throw new TypeError("duplicate_production_row");
     ids.add(compound);
+    if (bundleType === "historical" && !Number.isFinite(Date.parse(String(raw.created_at || "")))) {
+      throw new TypeError("historical_created_at_required");
+    }
     const input = { ...raw };
     if (definition.columns.includes("created_at") && !input.created_at) input.created_at = now;
     const row = prepareSourceRow(tableName, input, definition.columns.includes("updated_at") ? { updated_at: now } : {});
     return { table: tableName, id, row, expectedRevision };
   });
   const byTable = (table) => rows.filter((item) => item.table === table);
-  if (bundleType === "recipe") {
+  if (bundleType === "historical") {
+    const events = byTable("missions_vente"), stocks = byTable("missions_stock"), days = byTable("journees_vente");
+    if (events.length !== 1 || stocks.length !== 1 || days.length !== 1) throw new TypeError("historical_context_required");
+    const event = events[0], stock = stocks[0], day = days[0];
+    const isHistorical = item => String(item.row.source || "") === "SAISIE_HISTORIQUE" &&
+      Number.isFinite(Date.parse(String(item.row.created_at || "")));
+    if (rows.some(item => !isHistorical(item)) ||
+        String(stock.row.evenement_id || "") !== event.id ||
+        String(day.row.mission_id || "") !== event.id || String(day.row.stock_mission_id || "") !== stock.id ||
+        !isIsoCalendarDate(day.row.date) || String(event.row.date_debut || "") !== String(day.row.date) ||
+        String(event.row.date_fin || "") !== String(day.row.date) ||
+        [event, stock, day].some(item => String(item.row.statut || "") !== "cloture")) {
+      throw new TypeError("historical_context_mismatch");
+    }
+    const transactions = byTable("transactions");
+    const txIds = new Set(transactions.map(item => item.id));
+    if ([...transactions, ...byTable("ventes_lignes"), ...byTable("frais")].some(item =>
+      String(item.row.journee_id || "") !== day.id || String(item.row.stock_mission_id || "") !== stock.id)) {
+      throw new TypeError("historical_relation_mismatch");
+    }
+    if (transactions.some(item => String(item.row.mission_id || "") !== stock.id ||
+        !["validee", "annulee"].includes(String(item.row.statut || ""))) ||
+        byTable("ventes_lignes").some(item => !txIds.has(String(item.row.transaction_id || "")) ||
+          String(item.row.evenement_id || "") !== event.id ||
+          !["valide", "annule"].includes(String(item.row.statut || "")))) {
+      throw new TypeError("historical_relation_mismatch");
+    }
+    const revenue = transactions.filter(item => item.row.statut === "validee")
+      .reduce((sum, item) => sum + moneyToCents(item.row.total_encaisse_ttc || 0, "historical_revenue"), 0);
+    const expenses = byTable("frais").filter(item => item.row.statut !== "annule")
+      .reduce((sum, item) => sum + moneyToCents(item.row.montant_ttc ?? item.row.montant ?? 0, "historical_expense"), 0);
+    if (revenue < 0 || expenses < 0 ||
+        [stock, day].some(item => moneyToCents(item.row.ca_total_ttc || 0, "historical_ca") !== revenue ||
+          moneyToCents(item.row.total_frais_ttc || 0, "historical_frais") !== expenses)) {
+      throw new TypeError("historical_amount_mismatch");
+    }
+  } else if (bundleType === "recipe") {
     const recipes = byTable("recettes");
     if (recipes.length !== 1) throw new TypeError("production_recipe_required");
     const recipeId = recipes[0].id;
@@ -3379,9 +3421,11 @@ function validateProductionBundle(body, authUser) {
   return { operationId, bundleType, rows, now };
 }
 
-async function saveProductionBundle(request, env, authUser) {
-  if (env.ENVIRONMENT !== "development" || env.PRODUCTION_WRITE_ENABLED !== "true") {
-    return json({ ok: false, error: "production_write_disabled" }, 503);
+async function saveProductionBundle(request, env, authUser, historicalOnly = false) {
+  const operationType = historicalOnly ? "historical-day.save" : "production.save";
+  const enabled = historicalOnly ? env.HISTORICAL_WRITE_ENABLED : env.PRODUCTION_WRITE_ENABLED;
+  if (env.ENVIRONMENT !== "development" || enabled !== "true") {
+    return json({ ok: false, error: historicalOnly ? "historical_write_disabled" : "production_write_disabled" }, 503);
   }
   if (authUser.role !== "admin") return json({ ok: false, error: "admin_required" }, 403);
   if (!env.DB || typeof env.DB.batch !== "function") return json({ ok: false, error: "d1_batch_unavailable" }, 503);
@@ -3398,6 +3442,7 @@ async function saveProductionBundle(request, env, authUser) {
     const code = String(error?.message || "invalid_production_bundle").split(":")[0];
     return json({ ok: false, error: code }, code === "production_admin_required" ? 403 : 400);
   }
+  if ((bundle.bundleType === "historical") !== historicalOnly) return json({ ok: false, error: "invalid_bundle_route" }, 400);
   const stableRows = bundle.rows.map((item) => ({
     table: item.table, id: item.id, expected_revision: item.expectedRevision,
     row: { ...item.row, ...(Object.hasOwn(item.row, "updated_at") ? { updated_at: "" } : {}) }
@@ -3415,7 +3460,8 @@ async function saveProductionBundle(request, env, authUser) {
     if (item.expectedRevision === 0) {
       return { sql: "NOT EXISTS (SELECT 1 FROM " + table + " WHERE " + key + " = ?)", params: [item.id] };
     }
-    return { sql: "EXISTS (SELECT 1 FROM " + table + " WHERE " + key + " = ? AND \"_revision\" = ?)",
+    return { sql: "EXISTS (SELECT 1 FROM " + table + " WHERE " + key + " = ? AND \"_revision\" = ?" +
+      (historicalOnly ? " AND source = 'SAISIE_HISTORIQUE'" : "") + ")",
       params: [item.id, item.expectedRevision] };
   });
   const stockGuards = bundle.bundleType === "cuvee" ? bundle.rows
@@ -3461,11 +3507,11 @@ async function saveProductionBundle(request, env, authUser) {
   const guardParams = allGuards.flatMap((guard) => guard.params);
   const statements = [env.DB.prepare("INSERT OR IGNORE INTO sync_operations " +
     "(operation_id, operation_type, user_id, payload_json, payload_fingerprint, status, result_json, created_at, updated_at, server_cursor) " +
-    "SELECT ?, 'production.save', ?, ?, ?, 'pending', ?, ?, ?, NULL WHERE " + guardSql)
+    "SELECT ?, '" + operationType + "', ?, ?, ?, 'pending', ?, ?, ?, NULL WHERE " + guardSql)
     .bind(bundle.operationId, authUser.user_id, payloadJson, fingerprint, resultJson,
       bundle.now, bundle.now, ...guardParams)];
   for (const item of bundle.rows) {
-    const upsert = makeClosureUpsert(item.table, item.row, bundle.operationId, fingerprint, item.expectedRevision);
+    const upsert = makeClosureUpsert(item.table, item.row, bundle.operationId, fingerprint, item.expectedRevision, historicalOnly);
     statements.push(env.DB.prepare(upsert.sql).bind(...upsert.params));
   }
   for (const item of bundle.rows) {
@@ -3492,7 +3538,7 @@ async function saveProductionBundle(request, env, authUser) {
     const existing = await env.DB.prepare("SELECT operation_type, user_id, payload_fingerprint, status, result_json, server_cursor " +
       "FROM sync_operations WHERE operation_id = ?").bind(bundle.operationId).first();
     if (existing) {
-      if (existing.operation_type !== "production.save" || existing.user_id !== authUser.user_id ||
+      if (existing.operation_type !== operationType || existing.user_id !== authUser.user_id ||
           existing.payload_fingerprint !== fingerprint || existing.status !== "confirmed") {
         return json({ ok: false, error: "idempotency_conflict" }, 409);
       }
@@ -4700,6 +4746,8 @@ export async function handleRequest(request, env = {}) {
     response = await saveProOrderBundle(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/pro-order-activities") {
     response = await saveProOrderActivityBundle(request, env, databaseUser.user);
+  } else if (request.method === "POST" && url.pathname === "/api/v3/sync/historical-days") {
+    response = await saveProductionBundle(request, env, databaseUser.user, true);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/production") {
     response = await saveProductionBundle(request, env, databaseUser.user);
   } else if (request.method === "POST" && url.pathname === "/api/v3/sync/fees") {
