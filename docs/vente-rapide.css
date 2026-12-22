@@ -1549,3 +1549,7 @@ body.saleDetailsOpen {
 .page-direct .collectiveGoal,.page-direct .saleSummary { display:none; }
 .page-direct #directFields { display:block; }
 .page-direct .saleTopbar .backBtn { text-decoration:none; }
+
+/* Le défilement garde les produits accessibles sous l’en-tête fixe. */
+html:has(.page-sale) { scroll-padding-top: calc(96px + env(safe-area-inset-top)); }
+.page-sale .productBtn { scroll-margin-top: calc(96px + env(safe-area-inset-top)); }

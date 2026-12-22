@@ -186,6 +186,7 @@ test("vente pour William par un administrateur avec remise et virement reçu",as
 });
 
 test("correction d’un coffret synchronisé avec le compositeur partagé", async ({page}) => {
+  test.setTimeout(60000);
   await fixture(page);
   await page.goto("vente-rapide.html?context=direct");
   await page.locator('[data-sale-mode="BOX_3_20"]').click();

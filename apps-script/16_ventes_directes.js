@@ -150,10 +150,11 @@ function saveVenteDirecte_(payload) {
     }
     // Une écriture interrompue avant le ticket peut avoir déjà créé ses lignes.
     // Le rejeu du même identifiant les complète sans toucher à une autre vente.
+    const storedLines = directRows_("ventes_directes_lignes");
     if (payments.some(function (p) { return data.reglements.some(function (old) {
           return old.paiement_id === p.paiement_id && old.transaction_id !== id;
         }); }) ||
-        cleanLines.some(function (l) { return directRows_("ventes_directes_lignes").some(function (old) {
+        cleanLines.some(function (l) { return storedLines.some(function (old) {
           return old.ligne_id === l.ligne_id && old.transaction_id !== id;
         }); })) {
       throw new Error("Identifiant de ligne ou de règlement déjà utilisé.");

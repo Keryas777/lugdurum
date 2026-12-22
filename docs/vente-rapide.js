@@ -84,7 +84,7 @@
     directEl("directPartialModeLabel").hidden = mode !== "partial";
     const paymentBlock = document.querySelector(".paymentBlock");
     if (paymentBlock) paymentBlock.hidden = ["unpaid","partial"].includes(mode);
-    directEl("directConnection").textContent = navigator.onLine === false
+    directEl("directConnection").textContent = editId ? "Les règlements reçus sont conservés." : navigator.onLine === false
       ? "Hors connexion · paiement SumUp indisponible."
       : "Connexion disponible · synchronisation automatique.";
   };
