@@ -381,7 +381,8 @@
     if (!normalized) return 0;
     if (!/^\d+(?:\.\d{0,2})?$/.test(normalized)) return null;
     const [whole, fraction = ""] = normalized.split(".");
-    return Number(whole) * 100 + Number((fraction + "00").slice(0, 2));
+    const cents = Number(whole) * 100 + Number((fraction + "00").slice(0, 2));
+    return Number.isSafeInteger(cents) ? cents : null;
   };
 
   const centsToAmount = (cents) => Math.round(Number(cents) || 0) / 100;
@@ -698,8 +699,17 @@
     return 0;
   };
 
-  const getTicketTotal = () =>
-    state.ticketItems.reduce((sum, item) => sum + getItemTotal(item), 0);
+  // Additionner des centimes évite les résidus binaires (29,99 + 33,99).
+  const getTicketTotal = () => centsToAmount(state.ticketItems.reduce((sum, item) => {
+    const unit = item.type === "bottle" ? item.prix_unitaire_ttc : getItemTotal(item);
+    const quantity = item.type === "bottle" ? item.quantite : 1;
+    return sum + Math.round((Number(unit) || 0) * 100) * quantity;
+  }, 0));
+
+  const getEnteredTotalCents = () => {
+    const value = els.amountPaidInput.value.trim();
+    return moneyToCents(value === "" ? getTicketTotal() : value);
+  };
 
   const getStoredMixedPartial = () => {
     const record = readJson(STORAGE_KEYS.mixedPaymentPartial, null);
@@ -2479,10 +2489,9 @@
     const originalMixed = mixed?.originalTransaction || null;
     const transactionId = mixed?.transactionId || foreignTxId || createLocalTransactionId();
     const totalCatalogue = originalMixed ? toNumber(originalMixed.total_catalogue_ttc, getTicketTotal()) : getTicketTotal();
-    const amountText = String(els.amountPaidInput.value).trim().replace(",", ".");
-    const amountInput = amountText === "" ? NaN : Number(amountText);
-    const totalEncaisse =
-      Number.isFinite(amountInput) && amountInput >= 0 ? amountInput : totalCatalogue;
+    const enteredCents = getEnteredTotalCents();
+    if (enteredCents === null) throw new Error("Montant de vente invalide.");
+    const totalEncaisse = centsToAmount(enteredCents);
     const plannedOrPaid = mixed ? {
       especes: centsToAmount(mixed.cashCents),
       cheque: centsToAmount(mixed.chequeCents),
@@ -3545,12 +3554,13 @@
     }
     if (!els.externalCbOverlay) return;
 
-    const amountText = String(els.amountPaidInput.value).trim().replace(",", ".");
-    const inputAmount = amountText === "" ? NaN : Number(amountText);
+    const enteredCents = getEnteredTotalCents();
+    if (enteredCents === null) {
+      setStatus("Montant de vente invalide.", "isError");
+      return;
+    }
     const total = state.paymentMode === "MIXTE" && state.mixedPayment
-      ? centsToAmount(state.mixedPayment.cbCents)
-      : Number.isFinite(inputAmount) && inputAmount >= 0
-      ? inputAmount : getTicketTotal();
+      ? centsToAmount(state.mixedPayment.cbCents) : centsToAmount(enteredCents);
     els.externalCbAmount.textContent = formatCurrency(total);
     els.externalCbStatus.textContent = "";
     els.externalCbOverlay.hidden = false;
@@ -3587,7 +3597,7 @@
     const actor = window.LugdurumUsers.getUserId();
     const reason = directEl("directReason").value.trim();
     if (!reason || !state.ticketItems.length) throw new Error("Ajoute un produit et le motif de correction.");
-    const total = moneyToCents(els.amountPaidInput.value || getTicketTotal());
+    const total = getEnteredTotalCents();
     const catalog = moneyToCents(getTicketTotal());
     if (total === null || catalog === null || total > catalog ||
         total < moneyToCents(directEdit.paid || 0)) throw new Error("Total incompatible avec le panier ou les règlements reçus.");
@@ -3639,6 +3649,11 @@
       return false;
     }
 
+    if (getEnteredTotalCents() === null) {
+      setStatus("Montant de vente invalide.", "isError");
+      return false;
+    }
+
     if (editId) {
       try { await saveDirectCorrection(); return true; }
       catch (error) { setStatus(error.message, "isError"); return false; }
@@ -3650,8 +3665,9 @@
         if (!meta.date || !meta.seller || !meta.actor || (["recorded","partial"].includes(meta.recording) && !meta.paymentDate)) {
           throw new Error("Renseigne la date et le vendeur.");
         }
-        const total = moneyToCents(els.amountPaidInput.value || getTicketTotal());
-        if (total === null || total > moneyToCents(getTicketTotal())) throw new Error("Montant de vente invalide.");
+        const total = getEnteredTotalCents();
+        const catalogue = moneyToCents(getTicketTotal());
+        if (total === null || catalogue === null || total > catalogue) throw new Error("Montant de vente invalide.");
         if (meta.recording === "partial") {
           const paid = moneyToCents(meta.partialAmount);
           if (!paid || paid >= total) throw new Error("Le montant partiel doit être inférieur au total de vente.");

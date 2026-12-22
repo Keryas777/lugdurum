@@ -1,8 +1,9 @@
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const path = require("node:path");
+test.use({locale:"fr-FR",timezoneId:"Europe/Paris"});
 
-async function fixture(page, userId = "U_WILL") {
+async function fixture(page, userId = "U_WILL", incident = false) {
   await page.addInitScript((userId) => {
     const NativeDate=Date, now=NativeDate.parse("2026-12-22T11:00:00Z");
     globalThis.Date=class extends NativeDate {
@@ -13,11 +14,12 @@ async function fixture(page, userId = "U_WILL") {
   }, userId);
   await page.route("**/lugdurum-api.js*", route => route.fulfill({ contentType:"application/javascript", body:`(() => {
     const products = ["VP","AT"].flatMap((code,i) => [50,20].map(format => ({
-      sku_id:code+"_"+format, parfum_code:code, parfum_nom:code, format_cl:format, gamme_tarif:"standard",
+      sku_id:code+"_"+format, parfum_code:code, parfum_nom:code, format_cl:format, gamme_tarif:${incident ? '(code === "VP" ? "standard" : "premium")' : '"standard"'},
       vendable_seul:true, composable_coffret:true, actif:true, visible_webapp:true, ordre_affichage:i
     })));
     const offers = [
-      {offre_id:"B50",type_offre:"bouteille",format_cl:50,gamme_tarif:"standard",prix_ttc:30,prix_ht:30,actif:true},
+      {offre_id:"B50",type_offre:"bouteille",format_cl:50,gamme_tarif:"standard",prix_ttc:${incident ? 29.99 : 30},prix_ht:${incident ? 29.99 : 30},actif:true},
+      {offre_id:"P50",type_offre:"bouteille",format_cl:50,gamme_tarif:"premium",prix_ttc:33.99,prix_ht:33.99,actif:true},
       {offre_id:"COFFRET_3_20",type_offre:"coffret",format_cl:20,quantite_bouteilles:3,prix_ttc:40,prix_ht:40,actif:true}
     ];
     const missionsStock=[{mission_id:"MS_TEST",nom:"Stock",statut:"pret",stock_prepare:true}];
@@ -32,7 +34,7 @@ async function fixture(page, userId = "U_WILL") {
       getTransactions:async()=>[], getPendingWritesCount:()=>0, getPendingWrites:()=>[],
       getVentesDirectes:async()=>window.__fixtureDirectData || ({ready:true,ventes:[],lignes:[],reglements:[]}),
       queueVenteDirecte:async(action,payload)=>{window.__directWrites.push({action,payload});sessionStorage.setItem("__lastDirectWrite",JSON.stringify({action,payload}));return {queued:true};},
-      saveVenteRapideBundle:async()=>({queued:true}), supportsMixedPayment:()=>true, ping:async()=>({capabilities:{mixed_payment:true}})
+      saveVenteRapideBundle:async(payload)=>{window.__eventWrite=payload;return {queued:true}}, supportsMixedPayment:()=>true, ping:async()=>({capabilities:{mixed_payment:true}})
     };
   })();` }));
 }
@@ -146,7 +148,7 @@ test("historique, filtres et règlement ultérieur sans nouvelle vente", async (
   expect(writes).toHaveLength(1);
   expect(writes[0].action).toBe("saveReglementVenteDirecte");
   expect(writes[0].payload.payment).toMatchObject({transaction_id:"VD1",montant:20,mode_paiement:"VIR"});
-  await page.locator("#allMonths").click();
+  await page.locator("#directStart").fill("2026-11-01");
   await expect(page.locator("#directList .directRow")).toHaveCount(2);
 });
 
@@ -252,3 +254,138 @@ test("parité des coffrets et des moyens de paiement", async ({page}) => {
     }
   }
 });
+
+test("incident iPhone : ticket 63,98 € ramené à 60 € en espèces", async ({page}) => {
+  await fixture(page,"U_WILL",true);
+  await page.goto("vente-rapide.html?context=direct");
+  await page.locator('.productBtn[data-sku="VP_50"]').click();
+  await page.locator('.productBtn[data-sku="AT_50"]').click();
+  await expect(page.locator("#ticketPanelTotal")).toContainText("63,98");
+  await page.locator("#directRecording").selectOption("recorded");
+  await page.locator('[data-payment="ESP"]').click();
+  await page.locator("#amountPaidInput").fill("60");
+  if (process.env.LUGDURUM_CORRECTION_CAPTURE_DIR) {
+    fs.mkdirSync(process.env.LUGDURUM_CORRECTION_CAPTURE_DIR,{recursive:true});
+    await page.locator(".ticketPanel").screenshot({path:path.join(process.env.LUGDURUM_CORRECTION_CAPTURE_DIR,"panier-60.jpg"),type:"jpeg",quality:75});
+  }
+  await page.locator("#saveTicketBtn").click();
+  await expect(page.locator("#directConfirmation")).toBeVisible();
+  expect(await page.evaluate(()=>localStorage.getItem("lugdurum_pending_sumup_ticket"))).toBeNull();
+  if (process.env.LUGDURUM_CORRECTION_CAPTURE_DIR) {
+    await page.locator("#directConfirmation").screenshot({path:path.join(process.env.LUGDURUM_CORRECTION_CAPTURE_DIR,"confirmation-60.jpg"),type:"jpeg",quality:75});
+  }
+  const writes=await page.evaluate(()=>window.__directWrites);
+  expect(writes).toHaveLength(1);
+  expect(writes[0].payload.sale).toMatchObject({total_catalogue_ttc:63.98,total_vente_ttc:60,remise_totale:3.98});
+  expect(writes[0].payload.payments[0]).toMatchObject({montant:60,mode_paiement:"ESP"});
+  expect(writes[0].payload.lines).toHaveLength(2);
+});
+
+for (const [entered,expected] of [["60",60],["60,00",60],["60.00",60],["59,50",59.5],["59.50",59.5],["63,98",63.98],["63.98",63.98]]) {
+  test("remise saisie " + entered + " enregistrée sans duplication", async ({page}) => {
+    await fixture(page,"U_WILL",true);
+    await page.goto("vente-rapide.html?context=direct");
+    await page.locator('.productBtn[data-sku="VP_50"]').click();
+    await page.locator('.productBtn[data-sku="AT_50"]').click();
+    await page.locator("#directRecording").selectOption("recorded");
+    await page.locator('[data-payment="ESP"]').click();
+    await page.locator("#amountPaidInput").fill(entered);
+    await page.locator("#saveTicketBtn").click();
+    await expect(page.locator("#directConfirmation")).toBeVisible();
+    const writes=await page.evaluate(()=>window.__directWrites);
+    expect(writes).toHaveLength(1);
+    expect(writes[0].payload.sale).toMatchObject({total_catalogue_ttc:63.98,total_vente_ttc:expected,remise_totale:Math.round((63.98-expected)*100)/100});
+    expect(writes[0].payload.payments).toHaveLength(1);
+    expect(writes[0].payload.payments[0].montant).toBe(expected);
+    expect(writes[0].payload.lines).toHaveLength(2);
+  });
+}
+
+test("même remise en vente événementielle", async ({page}) => {
+  await fixture(page,"U_WILL",true);
+  await page.goto("vente-rapide.html?journee_id=J_TEST&stock_mission_id=MS_TEST");
+  await page.locator('.productBtn[data-sku="VP_50"]').click();
+  await page.locator('.productBtn[data-sku="AT_50"]').click();
+  await page.locator('[data-payment="ESP"]').click();
+  await page.locator("#amountPaidInput").fill("60,00");
+  await page.locator("#saveTicketBtn").click();
+  await expect.poll(()=>page.evaluate(()=>window.__eventWrite?.transaction?.total_encaisse_ttc)).toBe(60);
+  const payload=await page.evaluate(()=>window.__eventWrite);
+  expect(payload.transaction).toMatchObject({total_catalogue_ttc:63.98,total_encaisse_ttc:60,remise_totale:3.98});
+  expect(payload.transaction.lignes).toHaveLength(2);
+});
+
+test("montant invalide ou supérieur au panier refusé avant écriture",async({page})=>{
+  await fixture(page,"U_WILL",true);
+  await page.goto("vente-rapide.html?context=direct");
+  await page.locator('.productBtn[data-sku="VP_50"]').click();
+  await page.locator('.productBtn[data-sku="AT_50"]').click();
+  await page.locator("#directRecording").selectOption("recorded");
+  await page.locator('[data-payment="ESP"]').click();
+  for (const value of ["64","-1","60,001","abc"]) {
+    await page.locator("#amountPaidInput").fill(value);
+    await page.locator("#saveTicketBtn").click();
+    await expect(page.locator("body")).toContainText("Montant de vente invalide");
+    expect(await page.evaluate(()=>window.__directWrites)).toHaveLength(0);
+  }
+});
+
+for (const width of [320,375,390,430]) {
+  test("historique et période inclusifs à " + width + " px",async({page})=>{
+    await page.setViewportSize({width,height:844});
+    await page.addInitScript(()=>{
+      window.__fixtureDirectData={ready:true,ventes:[
+        {transaction_id:"A",date_vente:"2026-12-01",user_id:"U_WILL",total_vente_ttc:60,total_catalogue_ttc:63.98,revision:1},
+        {transaction_id:"B",date_vente:"2026-12-22",user_id:"U_JEROME",total_vente_ttc:40,total_catalogue_ttc:40,revision:1},
+        {transaction_id:"C",date_vente:"2026-11-30",user_id:"U_WILL",total_vente_ttc:20,total_catalogue_ttc:20,revision:1}
+      ],lignes:[
+        {transaction_id:"A",parfum_code:"VP",parfum_nom:"Vanille",format_cl:50,quantite:1},
+        {transaction_id:"A",parfum_code:"AT",parfum_nom:"Ananas",format_cl:50,quantite:1},
+        {transaction_id:"B",parfum_code:"VP",parfum_nom:"Vanille",format_cl:50,quantite:1}
+      ],reglements:[
+        {paiement_id:"P1",transaction_id:"A",montant:60,mode_paiement:"MIXTE",repartition_json:'{"ESP":20,"CB":40}'},
+        {paiement_id:"P2",transaction_id:"B",montant:15,mode_paiement:"VIR",repartition_json:'{"VIR":15}'}
+      ]};
+    });
+    await fixture(page);
+    await page.goto("ventes-directes.html");
+    await expect(page.locator("#directList .directRow")).toHaveCount(2);
+    await expect(page.locator("#directMetrics article")).toHaveCount(4);
+    await expect(page.locator(".directHistoryHead .btnPrimary")).toBeVisible();
+    const geometry=await page.evaluate(()=>{
+      const r=s=>{const b=document.querySelector(s).getBoundingClientRect();return {x:b.x,y:b.y,w:b.width,h:b.height,right:b.right}};
+      return {scroll:document.documentElement.scrollWidth, viewport:innerWidth,button:r(".directHistoryHead .btnPrimary"),panel:r(".directHistoryHead"),start:r("#directStart"),end:r("#directEnd")};
+    });
+    expect(geometry.scroll).toBeLessThanOrEqual(geometry.viewport);
+    const heading=await page.locator(".brandBlock h1").evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth,overflow:getComputedStyle(el).overflow,whiteSpace:getComputedStyle(el).whiteSpace}));
+    expect(heading.scroll).toBeLessThanOrEqual(heading.width + 1);
+    expect(heading.whiteSpace).not.toBe("nowrap");
+    expect(geometry.button.w).toBeCloseTo(geometry.panel.w,0);
+    expect(geometry.start.y).toBe(geometry.end.y);
+    expect(geometry.start.right).toBeLessThan(geometry.end.x);
+    await page.locator(".directBreakdown summary").click();
+    await expect(page.locator("#directBreakdown .directBreakItem")).toHaveCount(5);
+    await expect(page.locator("#directBreakdown")).not.toContainText("MIXTE");
+    if (width===390 && process.env.LUGDURUM_CORRECTION_CAPTURE_DIR) {
+      const dir=process.env.LUGDURUM_CORRECTION_CAPTURE_DIR; fs.mkdirSync(dir,{recursive:true});
+      await page.screenshot({path:path.join(dir,"repartition.jpg"),type:"jpeg",quality:75,fullPage:true});
+      await page.locator(".directBreakdown summary").click();
+      await page.screenshot({path:path.join(dir,"historique.jpg"),type:"jpeg",quality:75,fullPage:true});
+      await page.locator(".directBreakdown summary").click();
+      await page.locator(".directPeriod").screenshot({path:path.join(dir,"periode.jpg"),type:"jpeg",quality:75});
+    }
+    await page.locator("#filterSeller").selectOption("U_WILL");
+    await expect(page.locator("#directList .directRow")).toHaveCount(1);
+    await expect(page.locator("#directBreakdown .directBreakItem")).toHaveCount(3);
+    await page.locator("#filterPayment").selectOption("À régler");
+    await expect(page.locator("#directList .directRow")).toHaveCount(0);
+    await page.locator("#filterPayment").selectOption("");
+    await page.locator("#directStart").fill("2026-11-30");
+    await expect(page.locator("#directList .directRow")).toHaveCount(2);
+    await page.locator("#directEnd").fill("2026-11-30");
+    await expect(page.locator("#directList .directRow")).toHaveCount(1);
+    await page.locator("#directStart").fill("2026-12-01");
+    await expect(page.locator("#directPeriodError")).toBeVisible();
+    await expect(page.locator("#directMetrics")).toBeHidden();
+  });
+}
