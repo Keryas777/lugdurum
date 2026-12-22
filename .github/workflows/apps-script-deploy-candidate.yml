@@ -125,7 +125,7 @@ jobs:
           (cd "$REMOTE_CURRENT" && clasp list-deployments > "$RUNNER_TEMP/deployments.txt")
           node -e '
             const fs=require("node:fs");
-            const fs=require("node:fs"), lines=fs.readFileSync(process.argv[1],"utf8").split(/\r?\n/);
+            const lines=fs.readFileSync(process.argv[1],"utf8").split(/\r?\n/);
             const id=process.argv[2], version=process.argv[3];
             if (!lines.some(line=>line.includes(id) && new RegExp("@\\s*"+version+"\\b").test(line))) {
               throw new Error("Le déploiement API ou sa version de production ne correspond pas à la référence attendue.");
@@ -198,7 +198,7 @@ jobs:
           DEPLOYMENT_ID=$(cat "$RUNNER_TEMP/production-deployment-id")
           clasp list-deployments > "$RUNNER_TEMP/deployments-after.txt"
           node -e '
-            const fs=require("node:fs"), lines=fs.readFileSync(process.argv[1],"utf8").split(/\\r?\\n/);
+            const fs=require("node:fs"), lines=fs.readFileSync(process.argv[1],"utf8").split(/\r?\n/);
             const line=lines.find(value=>value.includes(process.argv[2]));
             const match=line && line.match(/@\s*(\d+)\b/);
             if(!match || Number(match[1])<=Number(process.argv[3])) throw new Error("La nouvelle version publiée n’a pas été confirmée.");
