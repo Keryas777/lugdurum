@@ -30,9 +30,14 @@
         const sale = data.ventes.find(v => v.transaction_id === c.transaction_id);
         if (sale && Number(sale.revision) === Number(c.revision)) Object.assign(sale, {
           date_vente:c.date_vente, client:c.client, note:c.note, total_vente_ttc:c.total_vente_ttc,
-          remise_totale: Math.round((Number(sale.total_catalogue_ttc)-Number(c.total_vente_ttc))*100)/100,
+          total_catalogue_ttc:c.total_catalogue_ttc ?? sale.total_catalogue_ttc,
+          remise_totale: Math.round((Number(c.total_catalogue_ttc ?? sale.total_catalogue_ttc)-Number(c.total_vente_ttc))*100)/100,
+          ...(c.lines ? { detail_ticket:c.detail_ticket, lignes_version_id:c.correction_id } : {}),
           revision:Number(sale.revision)+1
         });
+        if (sale && c.lines && Number(sale.revision) === Number(c.revision)+1) {
+          data.lignes = data.lignes.filter(l => l.transaction_id !== c.transaction_id).concat(c.lines);
+        }
       }
     });
     return model.summarize(data).map(v => ({ ...v, pending:localIds.has(v.transaction_id) }));
@@ -93,6 +98,7 @@
       v.payments.map(p => "<p>" + escape(p.date_paiement + " · " + p.mode_paiement) + " · " + money(p.montant) + "</p>").join("") + "</div>";
     $("addPayment").hidden = !canEdit(v) || v.due <= 0 || v.pending;
     $("editSale").hidden = !canEdit(v) || v.pending;
+    $("editProducts").hidden = !canEdit(v) || v.pending || !v.detail_ticket;
   };
   const load = async () => {
     if (navigator.onLine === false || !api()) { ready = false; render(); return; }
@@ -126,6 +132,14 @@
   $("addPayment").onclick = () => {
     const f = $("paymentForm"); f.reset(); f.elements.date.value = model.parisDate();
     f.elements.amount.max = current().due; f.hidden = false; $("correctionForm").hidden = true;
+  };
+  $("editProducts").onclick = () => {
+    const v = current();
+    if (!v || !canEdit(v) || v.pending) return;
+    try {
+      sessionStorage.setItem("lugdurum_direct_edit_v1", JSON.stringify(v));
+      window.location.href = "./vente-rapide.html?context=direct&edit=" + encodeURIComponent(v.transaction_id);
+    } catch { status("Impossible de conserver le ticket sur cet appareil."); }
   };
   $("editSale").onclick = () => {
     const v = current(), f = $("correctionForm"); f.reset(); f.elements.date.value = v.date_vente;

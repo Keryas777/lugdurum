@@ -99,3 +99,54 @@ test("consolidation pro et Wix sans doublons ni commandes annulées",()=>{
   assert.equal(commercial.wix([w,w,{...w,commande_wix_id:"W2",statut_commande:"cancelled"}])[0].total,50);
   assert.equal(commercial.wix([w,w]).length,1);
 });
+
+test("lignes corrigées versionnées, règlements préservés et rejeu sans doublon",()=>{
+  const {context:c,sheets:s}=backend(), b=example("partial");
+  c.saveVenteDirecte_(b);
+  const original=JSON.stringify(s.ventes_directes_lignes);
+  const correction={correction_id:"C_BOX",transaction_id:"TX_TEST",recorded_by:"U_WILL",revision:1,
+    motif:"Composition et prix",date_vente:"2026-12-22",client:"",note:"",
+    total_catalogue_ttc:40,total_vente_ttc:35,detail_ticket:'[{"type":"coffret","parts":["VP","AT","AT"]}]',
+    lines:[{sku_id:"VP_20",parfum_code:"VP",format_cl:20,quantite:1,total_catalogue_ligne_ttc:13.33},
+      {sku_id:"AT_20",parfum_code:"AT",format_cl:20,quantite:2,total_catalogue_ligne_ttc:26.67}]};
+  c.corrigerVenteDirecte_({correction});
+  c.corrigerVenteDirecte_({correction});
+  const data=c.getVentesDirectes_();
+  assert.equal(data.ventes.length,1); assert.equal(data.ventes[0].total_vente_ttc,35);
+  assert.equal(data.lignes.length,2); assert.equal(data.lignes[1].quantite,2);
+  assert.equal(data.reglements.length,1); assert.equal(data.reglements[0].montant,20);
+  assert.equal(s.ventes_directes_lignes.length,4);
+  assert.equal(JSON.stringify(s.ventes_directes_lignes.slice(0,2)),original);
+  const audit=JSON.parse(s.ventes_directes_corrections[0].avant_json);
+  assert.equal(audit.lines[0].sku_id,"VP_50");
+  assert.equal(JSON.parse(s.ventes_directes_corrections[0].apres_json).lines[1].sku_id,"AT_20");
+  assert.throws(()=>c.corrigerVenteDirecte_({correction:{...correction,correction_id:"C2",revision:2,total_vente_ttc:19}}),/incompatible/);
+  assert.throws(()=>c.corrigerVenteDirecte_({correction:{...correction,correction_id:"C3",revision:2,total_catalogue_ttc:41}}),/lignes/);
+  s.ventes_directes[0].revision=1; delete s.ventes_directes[0].lignes_version_id;
+  c.corrigerVenteDirecte_({correction});
+  assert.equal(c.getVentesDirectes_().lignes[0].sku_id,"VP_20");
+  assert.equal(s.ventes_directes_corrections.length,1);
+});
+
+test("installation répétée conserve les données et complète uniquement la colonne version",()=>{
+  const book={};
+  function make(headers=[],rows=[]) {
+    const target={headers:[...headers],rows:[...rows]};
+    target.getRange=(r,col,h,w)=>({setValues(values){
+      assert.equal(r,1); assert.equal(h,1); assert.equal(values[0].length,w);
+      values[0].forEach((v,i)=>{target.headers[col-1+i]=v;});
+    }});
+    return target;
+  }
+  const context={SpreadsheetApp:{getActiveSpreadsheet:()=>({getSheetByName:n=>book[n]||null,
+    insertSheet:n=>(book[n]=make())})},getSheetHeaders_:s=>s.headers.slice()};
+  vm.createContext(context); vm.runInContext(source,context);
+  context.installerVentesDirectes_();
+  book.ventes_directes.headers.pop(); book.ventes_directes.rows.push({transaction_id:"OLD"});
+  context.installerVentesDirectes_(); context.installerVentesDirectes_();
+  assert.equal(Object.keys(book).length,4);
+  assert.equal(book.ventes_directes.headers.filter(h=>h==="lignes_version_id").length,1);
+  assert.equal(book.ventes_directes.rows[0].transaction_id,"OLD");
+  book.ventes_directes_lignes.headers[0]="inconnu";
+  assert.throws(()=>context.installerVentesDirectes_(),/à vérifier/);
+});

@@ -3,7 +3,7 @@
  * écrit de la correction. Les règlements sont indépendants et immuables.
  */
 const DIRECT_SCHEMAS = {
-  ventes_directes: ["transaction_id","date_vente","date_heure","user_id","recorded_by","canal","client","note","total_catalogue_ttc","remise_totale","total_vente_ttc","detail_ticket","statut","revision","created_at","updated_at","source"],
+  ventes_directes: ["transaction_id","date_vente","date_heure","user_id","recorded_by","canal","client","note","total_catalogue_ttc","remise_totale","total_vente_ttc","detail_ticket","statut","revision","created_at","updated_at","source","lignes_version_id"],
   ventes_directes_lignes: ["ligne_id","transaction_id","revision","sku_id","parfum_code","parfum_nom","format_cl","quantite","prix_unitaire_ttc","prix_unitaire_ht","taux_tva","total_catalogue_ligne_ttc","total_catalogue_ligne_ht","cout_unitaire","marge_brute_ligne","note","created_at"],
   ventes_directes_reglements: ["paiement_id","transaction_id","date_paiement","mode_paiement","montant","repartition_json","provider","reference","recorded_by","created_at"],
   ventes_directes_corrections: ["correction_id","transaction_id","revision","motif","recorded_by","created_at","avant_json","apres_json"]
@@ -15,10 +15,16 @@ function installerVentesDirectes_() {
     const sheet = book.getSheetByName(name) || book.insertSheet(name);
     const headers = getSheetHeaders_(sheet);
     const expected = DIRECT_SCHEMAS[name];
-    if (headers.length && expected.some(function (key) { return !headers.includes(key); })) {
+    if (!headers.length) {
+      sheet.getRange(1, 1, 1, expected.length).setValues([expected]);
+      return;
+    }
+    const missing = expected.filter(function (key) { return !headers.includes(key); });
+    // Seule la colonne ajoutée à la première version peut être complétée automatiquement.
+    if (missing.length && !(name === "ventes_directes" && missing.length === 1 && missing[0] === "lignes_version_id")) {
       throw new Error("Structure existante à vérifier avant installation : " + name);
     }
-    if (!headers.length) sheet.getRange(1, 1, 1, expected.length).setValues([expected]);
+    if (missing.length) sheet.getRange(1, headers.length + 1, 1, 1).setValues([missing]);
   });
 }
 
@@ -32,12 +38,16 @@ function getVentesDirectes_() {
   const book = SpreadsheetApp.getActiveSpreadsheet();
   const ready = Object.keys(DIRECT_SCHEMAS).every(function (name) { return !!book.getSheetByName(name); });
   if (!ready) return { ready: false, ventes: [], lignes: [], reglements: [] };
-  return {
-    ready: true,
-    ventes: directRows_("ventes_directes"),
-    lignes: directRows_("ventes_directes_lignes"),
-    reglements: directRows_("ventes_directes_reglements")
-  };
+  const sales = directRows_("ventes_directes");
+  const byId = Object.create(null);
+  sales.forEach(function (sale) { byId[String(sale.transaction_id)] = sale; });
+  const lines = directRows_("ventes_directes_lignes").filter(function (line) {
+    const sale = byId[String(line.transaction_id)];
+    if (!sale) return false;
+    const version = String(sale.lignes_version_id || "");
+    return version ? String(line.ligne_id).indexOf(version + "_L") === 0 : Number(line.revision || 1) === 1;
+  });
+  return { ready: true, ventes: sales, lignes: lines, reglements: directRows_("ventes_directes_reglements") };
 }
 
 function directText_(value, field) {
@@ -143,7 +153,7 @@ function saveVenteDirecte_(payload) {
     if (payments.some(function (p) { return data.reglements.some(function (old) {
           return old.paiement_id === p.paiement_id && old.transaction_id !== id;
         }); }) ||
-        cleanLines.some(function (l) { return data.lignes.some(function (old) {
+        cleanLines.some(function (l) { return directRows_("ventes_directes_lignes").some(function (old) {
           return old.ligne_id === l.ligne_id && old.transaction_id !== id;
         }); })) {
       throw new Error("Identifiant de ligne ou de règlement déjà utilisé.");
@@ -210,24 +220,59 @@ function corrigerVenteDirecte_(payload) {
       if (previous.transaction_id !== id) throw new Error("Correction déjà utilisée.");
       if (Number(sale.revision) < Number(previous.revision)) {
         const recovered = JSON.parse(previous.apres_json);
-        upsertRowInternal_("ventes_directes", recovered, { forcedKeyField: "transaction_id" });
+        upsertRowInternal_("ventes_directes", recovered.sale || recovered, { forcedKeyField: "transaction_id" });
       }
       return { transaction_id: id, revision: previous.revision, already_saved: true };
     }
+    if (directRows_("ventes_directes_corrections").some(function (r) {
+      return r.transaction_id === id && Number(r.revision) > Number(sale.revision);
+    })) throw new Error("Une correction précédente doit être resynchronisée.");
     if (Number(c.revision) !== Number(sale.revision)) throw new Error("Vente modifiée ailleurs. Recharge son détail.");
-    // Correction des informations de vente, sans modifier les paiements ni les lignes historiques.
-    const total = directCents_(c.total_vente_ttc);
     const paid = data.reglements.filter(function (r) { return r.transaction_id === id; })
       .reduce(function (sum, r) { return sum + directCents_(r.montant); }, 0);
-    if (total < paid || total > directCents_(sale.total_catalogue_ttc)) throw new Error("Total incompatible avec les règlements ou le catalogue.");
+    const total = directCents_(c.total_vente_ttc);
+    const hasLines = Array.isArray(c.lines);
+    const catalog = directCents_(hasLines ? c.total_catalogue_ttc : sale.total_catalogue_ttc);
+    if (total < paid || total > catalog) throw new Error("Total incompatible avec les règlements ou le catalogue.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(c.date_vente))) throw new Error("Date invalide.");
     const updated = Object.assign({}, sale, { date_vente: c.date_vente, client: directLiteral_(c.client),
-      note: directLiteral_(c.note), total_vente_ttc: total / 100,
-      remise_totale: (directCents_(sale.total_catalogue_ttc) - total) / 100,
+      note: directLiteral_(c.note), total_vente_ttc: total / 100, total_catalogue_ttc: catalog / 100,
+      remise_totale: (catalog - total) / 100,
       revision: Number(sale.revision) + 1, updated_at: new Date().toISOString() });
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(updated.date_vente))) throw new Error("Date invalide.");
+    let newLines = null;
+    const oldLines = data.lignes.filter(function (line) { return line.transaction_id === id; });
+    if (hasLines) {
+      if (!c.lines.length || !c.detail_ticket) throw new Error("Le ticket corrigé est incomplet.");
+      const ticket = JSON.parse(c.detail_ticket);
+      if (!Array.isArray(ticket) || !ticket.length) throw new Error("Ticket invalide.");
+      let sum = 0;
+      newLines = c.lines.map(function (line, index) {
+        if (!line.sku_id || !Number.isSafeInteger(Number(line.quantite)) || Number(line.quantite) <= 0 ||
+            !Number.isFinite(Number(line.format_cl)) || Number(line.format_cl) <= 0) throw new Error("Ligne invalide.");
+        sum += directCents_(line.total_catalogue_ligne_ttc);
+        return Object.assign(directPick_(line, "ventes_directes_lignes"), {
+          ligne_id: correctionId + "_L" + String(index + 1).padStart(3, "0"), transaction_id: id,
+          revision: updated.revision, created_at: updated.updated_at
+        });
+      });
+      if (sum !== catalog) throw new Error("Total des lignes incohérent.");
+      const allLines = directRows_("ventes_directes_lignes");
+      if (newLines.some(function (line) { return allLines.some(function (old) {
+        return old.ligne_id === line.ligne_id && old.transaction_id !== id;
+      }); })) throw new Error("Identifiant de ligne déjà utilisé.");
+      updated.detail_ticket = c.detail_ticket;
+      updated.lignes_version_id = correctionId;
+    }
+    // Les lignes et le journal précèdent le changement du pointeur du ticket.
+    // Un rejeu complète une écriture interrompue sans altérer les versions précédentes.
+    if (newLines) newLines.forEach(function (line) {
+      upsertRowInternal_("ventes_directes_lignes", line, { forcedKeyField: "ligne_id" });
+    });
+    const before = { sale: sale, lines: oldLines };
+    const after = { sale: updated, lines: newLines || oldLines };
     upsertRowInternal_("ventes_directes_corrections", { correction_id: correctionId, transaction_id: id,
       revision: updated.revision, motif: directLiteral_(motif), recorded_by: c.recorded_by, created_at: updated.updated_at,
-      avant_json: JSON.stringify(sale), apres_json: JSON.stringify(updated) }, { forcedKeyField: "correction_id" });
+      avant_json: JSON.stringify(before), apres_json: JSON.stringify(after) }, { forcedKeyField: "correction_id" });
     upsertRowInternal_("ventes_directes", updated, { forcedKeyField: "transaction_id" });
     return { transaction_id: id, revision: updated.revision };
   } finally { lock.releaseLock(); }

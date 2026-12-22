@@ -71,12 +71,13 @@
             <label>Vendeur responsable<select id="directSeller"></select></label>
             <label>Client (facultatif)<input id="directClient" maxlength="160" placeholder="Nom ou identification"></label>
             <label>Commentaire (facultatif)<input id="directNote" maxlength="500"></label>
-            <label>Règlement<select id="directRecording">
+            <label id="directRecordingLabel">Règlement<select id="directRecording">
               <option value="live">Encaisser maintenant</option>
               <option value="recorded">Enregistrer un règlement déjà reçu</option>
               <option value="unpaid">À régler plus tard</option>
               <option value="partial">Enregistrer un règlement partiel reçu</option>
             </select></label>
+            <label id="directReasonLabel" hidden>Motif de correction<input id="directReason" maxlength="160" placeholder="Motif obligatoire"></label>
             <label id="directPaymentDateLabel" hidden>Date du règlement reçu<input id="directPaymentDate" type="date"></label>
             <label id="directPartialAmountLabel" hidden>Montant reçu<input id="directPartialAmount" type="number" min="0.01" step="0.01" inputmode="decimal"></label>
             <label id="directPartialModeLabel" hidden>Moyen reçu<select id="directPartialMode">
