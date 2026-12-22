@@ -125,7 +125,7 @@ jobs:
           (cd "$REMOTE_CURRENT" && clasp list-deployments > "$RUNNER_TEMP/deployments.txt")
           node -e '
             const fs=require("node:fs");
-            const lines=fs.readFileSync(process.argv[1],"utf8").split(/\r?\n/);
+            const fs=require("node:fs"), lines=fs.readFileSync(process.argv[1],"utf8").split(/\r?\n/);
             const id=process.argv[2], version=process.argv[3];
             if (!lines.some(line=>line.includes(id) && new RegExp("@\\s*"+version+"\\b").test(line))) {
               throw new Error("Le déploiement API ou sa version de production ne correspond pas à la référence attendue.");
