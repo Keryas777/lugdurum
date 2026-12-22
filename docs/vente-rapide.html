@@ -20,17 +20,18 @@
 
     <link rel="stylesheet" href="./style.css?v=26" />
     <link rel="stylesheet" href="./collective-goal.css?v=2" />
-    <link rel="stylesheet" href="./vente-rapide.css?v=34" />
+    <link rel="stylesheet" href="./vente-rapide.css?v=62" />
 
-    <script src="./lugdurum-api.js?v=20261213" defer></script>
+    <script src="./lugdurum-api.js?v=20261222" defer></script>
     <script src="./lugdurum-payment.js?v=1" defer></script>
     <script src="./home-cache-optimizer.js?v=4" defer></script>
     <script src="./sales-cache-cleanup.js?v=8" defer></script>
     <script src="./lugdurum-users.js?v=3" defer></script>
     <script src="./lugdurum-day-context.js?v=3" defer></script>
     <script src="./collective-goal.js?v=3" defer></script>
-    <script src="./vente-rapide.js?v=60" defer></script>
-    <script src="./pwa.js?v=7" defer></script>
+    <script src="./lugdurum-direct.js?v=1" defer></script>
+    <script src="./vente-rapide.js?v=62" defer></script>
+    <script src="./pwa.js?v=8" defer></script>
   </head>
 
   <body class="page-sale">
@@ -50,7 +51,7 @@
 
             <div class="brandText">
               <p class="brandName">LUGDURUM</p>
-              <h1>Vente</h1>
+              <h1 id="salePageTitle">Vente</h1>
             </div>
           </div>
         </div>
@@ -62,6 +63,30 @@
       </header>
 
       <main class="saleLayout">
+        <section class="salePanel directFields" id="directFields" hidden>
+          <p class="sectionKicker">Vente directe</p>
+          <h2>Informations de vente</h2>
+          <div class="directFieldGrid">
+            <label>Date de vente<input id="directDate" type="date" required></label>
+            <label>Vendeur responsable<select id="directSeller"></select></label>
+            <label>Client (facultatif)<input id="directClient" maxlength="160" placeholder="Nom ou identification"></label>
+            <label>Commentaire (facultatif)<input id="directNote" maxlength="500"></label>
+            <label id="directRecordingLabel">Règlement<select id="directRecording">
+              <option value="live">Encaisser maintenant</option>
+              <option value="recorded">Enregistrer un règlement déjà reçu</option>
+              <option value="unpaid">À régler plus tard</option>
+              <option value="partial">Enregistrer un règlement partiel reçu</option>
+            </select></label>
+            <label id="directReasonLabel" hidden>Motif de correction<input id="directReason" maxlength="160" placeholder="Motif obligatoire"></label>
+            <label id="directPaymentDateLabel" hidden>Date du règlement reçu<input id="directPaymentDate" type="date"></label>
+            <label id="directPartialAmountLabel" hidden>Montant reçu<input id="directPartialAmount" type="number" min="0.01" step="0.01" inputmode="decimal"></label>
+            <label id="directPartialModeLabel" hidden>Moyen reçu<select id="directPartialMode">
+              <option value="ESP">Espèces</option><option value="CB">Carte bancaire</option>
+              <option value="VIR">Virement</option><option value="CHQ">Chèque</option>
+            </select></label>
+          </div>
+          <p id="directConnection" role="status"></p>
+        </section>
         <section class="collectiveGoal" id="collectiveGoal" aria-labelledby="collectiveGoalTitle">
           <button type="button" class="collectiveGoalToggle" id="collectiveGoalToggle" aria-expanded="false" aria-controls="collectiveGoalDetails">
           <span class="collectiveGoalHeading">
@@ -269,7 +294,7 @@
           </div>
 
           <label class="amountOverride">
-            <span>Montant encaissé</span>
+            <span id="amountPaidLabel">Montant encaissé</span>
             <input
               id="amountPaidInput"
               type="number"
@@ -293,6 +318,16 @@
           </div>
 
           <p class="saveStatus" id="saveStatus" role="status"></p>
+          <section class="salePanel" id="directConfirmation" hidden aria-live="polite">
+            <h2>Vente enregistrée</h2>
+            <div class="ticketLines" id="directConfirmedTicket"></div>
+            <div class="ticketTotalRow"><span>Total</span><strong id="directConfirmedTotal"></strong></div>
+            <div class="saleActions">
+              <button class="btn btnGhost" type="button" id="directShare">Partager le ticket</button>
+              <a class="btn btnPrimary" href="./ventes-directes.html">Historique des ventes directes</a>
+              <button class="btn btnGhost" type="button" id="directNext">Nouvelle vente</button>
+            </div>
+          </section>
         </section>
       </main>
     </div>
@@ -360,7 +395,7 @@
         <div class="sumupRecap">
           <span>Montant CB encaissé</span>
           <strong id="externalCbAmount">0 €</strong>
-          <small>Le ticket et les sorties de stock seront enregistrés comme CB externe.</small>
+          <small id="externalCbDescription">Le ticket et les sorties de stock seront enregistrés comme CB externe.</small>
         </div>
         <p class="externalCbWarning">
           Vérifie qu'aucune vente identique n'est déjà enregistrée dans Lugdurum.

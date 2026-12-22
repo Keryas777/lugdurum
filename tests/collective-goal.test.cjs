@@ -239,3 +239,19 @@ test("Noël : Chozeau et les nouvelles journées sont inclus dans le total, le j
   assert.equal(details.daily.card,29.99);
   assert.equal(details.daily.bottles["50"],1);
 });
+
+test("l’objectif Noël conserve son périmètre et exclut une vente directe",()=>{
+  const reads=[];
+  const sheets={
+    missions_vente:[],journees_vente:[],
+    transactions:[transaction("EV",FIRST_DAY,30),transaction("DIRECT","",60,{source:"VENTE_DIRECTE"})],
+    ventes_directes:[{transaction_id:"DIRECT",date_vente:"2026-12-05",total_vente_ttc:60}]
+  };
+  const context={readSheetRows_:name=>{reads.push(name);return sheets[name]||[];},
+    Utilities:{formatDate:()=>"2026-12-05"},Date,Number,isFinite};
+  vm.runInNewContext(source,context);
+  const goal=context.getCollectiveGoal_({goal_id:"noel-2026"});
+  assert.equal(goal.amount,30);
+  assert.deepEqual(Array.from(goal.targets),[15000,17500,20000]);
+  assert.equal(reads.includes("ventes_directes"),false);
+});

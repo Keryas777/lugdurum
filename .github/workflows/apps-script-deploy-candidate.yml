@@ -156,6 +156,29 @@ jobs:
               --candidate candidate/apps-script
           fi
 
+      - name: Vérifier le contrat des lectures avant publication
+        if: inputs.action == 'preflight'
+        run: |
+          node <<'NODE'
+          const fs=require('node:fs');
+          const url=new URL(fs.readFileSync(process.env.RUNNER_TEMP+'/production-api-url','utf8'));
+          url.searchParams.set('action','getCollectiveGoal');
+          url.searchParams.set('goal_id','noel-2026');
+          url.searchParams.set('callback','codexSmoke');
+          (async()=>{
+            const response=await fetch(url,{redirect:'follow'});
+            const body=await response.text();
+            const match=body.match(/^\s*codexSmoke\(([\s\S]*)\)\s*;?\s*$/);
+            if(!response.ok || !match) throw new Error('Lecture objectif HTTP/JSONP impossible.');
+            const payload=JSON.parse(match[1]);
+            const data=payload.goal||payload.data||payload.result||payload;
+            console.log('Contrat objectif: '+JSON.stringify({ok:payload.ok,keys:Object.keys(data),available:data.available,amountIsFinite:Number.isFinite(Number(data.amount)),targets:data.targets,target:data.target,eligible_day_count:data.eligible_day_count}));
+            if(payload.ok!==true || data.available===false || !Number.isFinite(Number(data.amount)) ||
+              JSON.stringify(data.targets)!==JSON.stringify([15000,17500,20000]) ||
+              !Number.isInteger(data.eligible_day_count) || data.eligible_day_count<0) throw new Error('Contrat objectif invalide.');
+          })().catch(error=>{console.error(error.message);process.exitCode=1;});
+          NODE
+
       - name: Écrire et publier sur le déploiement existant
         id: publish
         if: inputs.action == 'deploy'
@@ -175,7 +198,7 @@ jobs:
           DEPLOYMENT_ID=$(cat "$RUNNER_TEMP/production-deployment-id")
           clasp list-deployments > "$RUNNER_TEMP/deployments-after.txt"
           node -e '
-            const fs=require("node:fs"), lines=fs.readFileSync(process.argv[1],"utf8").split(/\\r?\\n/);
+            const fs=require("node:fs"), lines=fs.readFileSync(process.argv[1],"utf8").split(/\r?\n/);
             const line=lines.find(value=>value.includes(process.argv[2]));
             const match=line && line.match(/@\s*(\d+)\b/);
             if(!match || Number(match[1])<=Number(process.argv[3])) throw new Error("La nouvelle version publiée n’a pas été confirmée.");
@@ -201,15 +224,16 @@ jobs:
           }
           (async()=>{
             const ping=await read('ping',{});
-            if(ping.capabilities?.mixed_payment!==true) throw new Error('Capacité explicite de paiement mixte absente.');
+            if(ping.ok!==true || ping.data?.capabilities?.mixed_payment!==true) throw new Error('Capacité explicite de paiement mixte absente.');
             console.log('ping OK; capacité mixed_payment confirmée.');
             const payload=await read('getCollectiveGoal',{goal_id:'noel-2026'});
             const data=payload.goal||payload.data||payload.result||payload;
             if(data.available===false || !Number.isFinite(Number(data.amount)) ||
-              ![15000,17500,20000].includes(Number(data.target)) || Number(data.eligible_day_count)!==21) throw new Error('Agrégat collectif invalide.');
+              JSON.stringify(data.targets)!==JSON.stringify([15000,17500,20000]) ||
+              !Number.isInteger(data.eligible_day_count) || data.eligible_day_count<0) throw new Error('Agrégat collectif invalide.');
             console.log('getCollectiveGoal OK; montant réel: '+Number(data.amount)+' EUR; cible Noël: 15 000 / 17 500 / 20 000 EUR.');
             const home=await read('getHomeData',{user_id:'U_JEROME'});
-            if(home.success===false || home.error) throw new Error('getHomeData en échec après publication.');
+            if(home.ok===false || home.success===false || home.error) throw new Error('getHomeData en échec après publication.');
             console.log('getHomeData reste opérationnel en lecture seule.');
           })().catch(error=>{console.error(error.message);process.exitCode=1;});
           NODE

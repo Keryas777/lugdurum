@@ -30,6 +30,77 @@
       - Ticket enregistré seulement après confirmation verte.
   */
 
+  // Un seul écran commercial pour les deux contextes. Une tentative bancaire
+  // conserve son contexte même après un retour depuis une autre URL.
+  const readContextRecord = (key) => {
+    try { return JSON.parse(localStorage.getItem(key) || "null"); } catch { return null; }
+  };
+  const pendingContext = readContextRecord("lugdurum_pending_sumup_ticket")?.transaction ||
+    readContextRecord("lugdurum_critical_sale_attempt")?.transaction ||
+    readContextRecord("lugdurum_mixed_payment_partial")?.transaction;
+  const requestedDirect = new URLSearchParams(window.location.search).get("context") === "direct";
+  const direct = pendingContext ? pendingContext.source === "VENTE_DIRECTE" : requestedDirect;
+  if (requestedDirect && pendingContext && !direct) {
+    window.location.replace("./vente-rapide.html");
+    return;
+  }
+  if (direct && !requestedDirect) {
+    window.location.replace("./vente-rapide.html?context=direct");
+    return;
+  }
+  const directEl = (id) => document.getElementById(id);
+  const directDraftKey = "lugdurum_direct_draft_v1";
+  const editId = direct ? new URLSearchParams(window.location.search).get("edit") : null;
+  let directEdit = null;
+  if (editId) {
+    try {
+      const snapshot = JSON.parse(sessionStorage.getItem("lugdurum_direct_edit_v1") || "null");
+      if (snapshot?.transaction_id === editId) directEdit = snapshot;
+    } catch { /* Le ticket doit être rouvert depuis l’historique. */ }
+  }
+  let directInitialized = false;
+  const directMeta = () => ({
+    date: directEl("directDate").value,
+    seller: directEl("directSeller").value,
+    actor: window.LugdurumUsers?.getUserId() || "",
+    client: directEl("directClient").value.trim(),
+    note: directEl("directNote").value.trim(),
+    recording: directEl("directRecording").value,
+    paymentDate: directEl("directPaymentDate").value,
+    partialAmount: directEl("directPartialAmount").value,
+    partialMode: directEl("directPartialMode").value
+  });
+  const applyDirectMeta = (meta = {}) => {
+    const fields = { date:"directDate", client:"directClient", note:"directNote", recording:"directRecording",
+      paymentDate:"directPaymentDate", partialAmount:"directPartialAmount", partialMode:"directPartialMode" };
+    Object.keys(fields).forEach(key => { if (meta[key] != null) directEl(fields[key]).value = meta[key]; });
+    if (meta.seller) directEl("directSeller").value = meta.seller;
+  };
+  const updateDirectFields = () => {
+    if (!direct) return;
+    const mode = directEl("directRecording").value;
+    directEl("directPaymentDateLabel").hidden = !["recorded","partial"].includes(mode);
+    directEl("directPartialAmountLabel").hidden = mode !== "partial";
+    directEl("directPartialModeLabel").hidden = mode !== "partial";
+    const paymentBlock = document.querySelector(".paymentBlock");
+    if (paymentBlock) paymentBlock.hidden = ["unpaid","partial"].includes(mode);
+    directEl("directConnection").textContent = editId ? "Les règlements reçus sont conservés." : navigator.onLine === false
+      ? "Hors connexion · paiement SumUp indisponible."
+      : "Connexion disponible · synchronisation automatique.";
+  };
+  const saveDirectDraft = () => {
+    if (!direct || !directInitialized || editId) return;
+    try {
+      if (!state.ticketItems.length && !state.draftPack.length) { localStorage.removeItem(directDraftKey); return; }
+      const value = JSON.stringify({ items:state.ticketItems, pack:state.draftPack, mode:state.selectedMode,
+        payment:state.paymentMode, amount:els.amountPaidInput.value, edited:state.amountManuallyEdited, meta:directMeta() });
+      localStorage.setItem(directDraftKey, value);
+      if (localStorage.getItem(directDraftKey) !== value) throw new Error("Relecture impossible");
+    } catch (error) {
+      setStatus("Panier non sauvegardé sur cet appareil : " + error.message, "isError");
+    }
+  };
+
   const EMPTY_JOURNEE_ACTIVE = {
     journee_id: "",
     mission_id: "",
@@ -243,6 +314,7 @@
   const api = () => window.LugdurumAPI || null;
   const hasApi = () => Boolean(api());
   const ensureMixedBackendCapability = async () => {
+    if (direct) return true;
     const cached = readJson(STORAGE_KEYS.mixedBackendCapability, null);
     const cachedOk = api()?.supportsMixedPayment?.(cached) === true;
     if (navigator.onLine === false) {
@@ -497,7 +569,7 @@
       (window.LugdurumDayContext?.parisDateIso() || new Date().toISOString().slice(0, 10)));
   };
 
-  const hasActiveSalesContext = () =>
+  const hasActiveSalesContext = () => direct ? Boolean(state.journeeActive.can_sell) :
     Boolean(
       String(state.journeeActive?.mission_id || "").trim() &&
       String(state.journeeActive?.journee_id || "").trim() &&
@@ -511,7 +583,7 @@
     );
 
   const transactionHasValidContext = (transaction) =>
-    Boolean(
+    transaction?.source === "VENTE_DIRECTE" ? Boolean(transaction.user_id && transaction.direct_meta?.actor) : Boolean(
       String(transaction?.mission_id || "").trim() &&
       String(transaction?.journee_id || "").trim() &&
       String(transaction?.stock_mission_id || "").trim()
@@ -1731,6 +1803,7 @@
                 Retirer
               </button>
 
+              ${editId ? '<label class="bottlePriceEditor">Prix du coffret (€)<input type="number" min="0" step="0.01" inputmode="decimal" data-box-price="' + escapeAttr(item.item_id) + '" value="' + formatAmountInput(item.prix_ttc) + '"></label>' : ""}
               <strong class="lineTotal">${formatCurrency(item.prix_ttc)}</strong>
             </article>
           `;
@@ -1739,12 +1812,12 @@
 
         const missingUnitPrice = !Number.isFinite(item.prix_unitaire_ttc);
         const lineTotal = missingUnitPrice ? 0 : item.quantite * item.prix_unitaire_ttc;
-        const priceControls = item.format_cl !== 20 ? "" : item.offert
+        const priceControls = item.format_cl !== 20 && !editId ? "" : item.offert && !editId
           ? '<div class="bottlePriceRow"><span class="bottleGiftMark">Cadeau · 0 €</span></div>'
           : '<div class="bottlePriceRow">' +
             '<label class="bottlePriceEditor">Prix unitaire (€)' +
             '<input type="number" inputmode="decimal" min="0" step="0.01" ' +
-            'aria-label="Prix unitaire 20 cL ' + escapeAttr(item.parfum_code) +
+            'aria-label="Prix unitaire ' + escapeAttr(item.format_cl) + ' cL ' + escapeAttr(item.parfum_code) +
             '" data-item-price="' + escapeAttr(item.item_id) +
             '" value="' + (missingUnitPrice ? "" : formatAmountInput(item.prix_unitaire_ttc)) +
             '" placeholder="À définir" /></label></div>';
@@ -1819,6 +1892,23 @@
     els.saveTicketBtn.disabled =
       !state.contextLoaded || !hasActiveSalesContext() || !hasSelectedSeller() ||
       state.journeeActive?.can_sell !== true || hasUnpricedBottle() || state.saveInProgress || Boolean(getPendingSumup());
+    if (direct) {
+      const mode = directEl("directRecording").value;
+      els.saveTicketBtn.disabled = !state.contextLoaded || !hasSelectedSeller() ||
+        hasUnpricedBottle() || state.saveInProgress || Boolean(getPendingSumup());
+      if (["unpaid","partial","recorded"].includes(mode)) {
+        els.saveTicketBtn.textContent = mode === "unpaid" ? "Enregistrer la vente à régler" :
+          mode === "partial" ? "Enregistrer le règlement partiel" : "Enregistrer le règlement reçu";
+        els.saveTicketBtn.classList.remove("isSumupButton");
+      }
+      if (editId) {
+        els.saveTicketBtn.textContent = "Enregistrer la correction";
+        els.saveTicketBtn.classList.remove("isSumupButton");
+        els.saveTicketBtn.disabled = els.saveTicketBtn.disabled || !directEdit;
+      }
+      if (els.externalCbBtn) els.externalCbBtn.hidden = !!editId || !isCb || mode !== "live";
+      directEl("directFields").inert = Boolean(state.failedTicket || state.saveInProgress || getPendingSumup() || hasReceivedMixedTender());
+    }
     const amountOverride = document.querySelector(".amountOverride");
     if (amountOverride) amountOverride.hidden = state.paymentMode === "MIXTE";
     if (els.externalCbBtn) {
@@ -1940,6 +2030,7 @@
 
     renderCart();
     renderPayment();
+    saveDirectDraft();
   };
 
   const addBottle = (product) => {
@@ -2037,7 +2128,7 @@
   const setBottleUnitPrice = (itemId, inputValue) => {
     if (blockMixedPartialEdit()) return;
     const item = state.ticketItems.find((line) => line.item_id === itemId);
-    if (!item || item.type !== "bottle" || item.format_cl !== 20 || item.offert) return;
+    if (!item || item.type !== "bottle" || (item.format_cl !== 20 && !editId) || (item.offert && !editId)) return;
 
     const rawPrice = String(inputValue ?? "").trim().replace(",", ".");
     const price = rawPrice ? Number(rawPrice) : null;
@@ -2049,7 +2140,7 @@
     item.prix_unitaire_ttc = price === null ? null : formatAmount(price);
     item.prix_unitaire_ht = item.prix_unitaire_ttc;
     item.offre_id = "";
-    item.offre_libelle = "20 cL à l’unité · prix saisi";
+    item.offre_libelle = item.format_cl + " cL à l’unité · prix saisi";
     item.offert = item.prix_unitaire_ttc === 0;
     setStatus(item.offert ? "Bouteille 20 cL à 0 € : cadeau enregistré." : "");
     renderAll();
@@ -2058,7 +2149,7 @@
   const offerOneBottle = (itemId) => {
     if (blockMixedPartialEdit()) return;
     const item = state.ticketItems.find((line) => line.item_id === itemId);
-    if (!item || item.type !== "bottle" || item.format_cl !== 20 || item.offert) return;
+    if (!item || item.type !== "bottle" || (item.format_cl !== 20 && !editId) || (item.offert && !editId)) return;
 
     const gift = state.ticketItems.find((line) =>
       line.type === "bottle" && line.sku_id === item.sku_id && line.offert
@@ -2178,6 +2269,7 @@
 
   const getSourceForPayment = ({ provider = "" } = {}) => {
     if (state.paymentMode === "MIXTE") return provider === "SUMUP" ? "WEBAPP_MIXTE_SUMUP" : "WEBAPP_MIXTE";
+    if (state.paymentMode === "VIR") return "WEBAPP_VIREMENT";
     if (state.paymentMode === "ESP") return "WEBAPP_ESPECES";
     if (state.paymentMode === "CHQ") return "WEBAPP_CHEQUE";
     if (state.paymentMode === "CB" && provider === "SUMUP") return "SUMUP";
@@ -2415,7 +2507,8 @@
       paiement_provider: provider,
       paiement_statut: paymentStatus,
       sumup_foreign_tx_id: provider === "SUMUP" ? foreignTxId : "",
-      source: getSourceForPayment({ provider }),
+      source: direct ? "VENTE_DIRECTE" : getSourceForPayment({ provider }),
+      ...(direct ? { direct_meta: directMeta() } : {}),
       source_id: provider === "SUMUP" ? foreignTxId : "",
       total_catalogue_ttc: formatAmount(totalCatalogue),
       total_catalogue_ht: formatAmount(totalCatalogue),
@@ -2438,6 +2531,23 @@
     transaction.lignes = Array.isArray(originalMixed?.lignes) && originalMixed.lignes.length
       ? originalMixed.lignes
       : buildSaleLines(transactionId, { provider });
+    if (direct) {
+      transaction.lignes = transaction.lignes.map(line => {
+        const cost = Number(findProductBySku(line.sku_id)?.cout_revient || 0);
+        return { ...line, cout_unitaire:cost || "",
+          marge_brute_ligne:cost ? Math.round((Number(line.total_catalogue_ligne_ttc || 0)-cost*Number(line.quantite))*100)/100 : "" };
+      });
+      // Un coffret réparti entre plusieurs parfums peut arrondir chaque ligne.
+      // Rattacher le centime résiduel à la dernière ligne conserve le total du panier.
+      const lines = transaction.lignes;
+      if (lines.length) {
+        const sum = lines.reduce((n,l) => n + Math.round(Number(l.total_catalogue_ligne_ttc || 0)*100),0);
+        const delta = Math.round(totalCatalogue*100) - sum;
+        const last = lines[lines.length-1];
+        last.total_catalogue_ligne_ttc = (Math.round(Number(last.total_catalogue_ligne_ttc || 0)*100)+delta)/100;
+        if (last.cout_unitaire) last.marge_brute_ligne = Math.round((last.total_catalogue_ligne_ttc-last.cout_unitaire*last.quantite)*100)/100;
+      }
+    }
 
     return transaction;
   };
@@ -2474,6 +2584,10 @@
   };
 
   const saveTransactionToApi = async (transaction) => {
+    if (transaction.source === "VENTE_DIRECTE") {
+      const payload = window.LugdurumDirect.bundle(transaction, transaction.direct_meta);
+      return { transaction: await api().queueVenteDirecte("saveVenteDirecte", payload), direct: true };
+    }
     if (transaction?.mode_paiement === "MIXTE") await ensureMixedBackendCapability();
     const pendingSumup = getPendingSumup();
     const confirmingSavedSumup = Boolean(
@@ -2481,7 +2595,7 @@
       String(pendingSumup.transaction.transaction_id) === String(transaction?.transaction_id || "")
     );
     const confirmingMixedPartial = transaction?.mode_paiement === "MIXTE" && isSameMixedPartialContext(transaction);
-    if (!confirmingSavedSumup && !confirmingMixedPartial && !activeDayIsToday()) {
+    if (!direct && !confirmingSavedSumup && !confirmingMixedPartial && !activeDayIsToday()) {
       throw new Error("Vente bloquée : la journée active ne correspond plus à la date française. Le ticket reste conservé.");
     }
     if (!confirmingSavedSumup && state.journeeActive?.can_sell !== true) {
@@ -3042,6 +3156,7 @@
   };
 
   const launchSumupPayment = () => {
+    if (direct && navigator.onLine === false) { setStatus("SumUp nécessite une connexion. Aucun paiement lancé.", "isError"); return false; }
     if (!hasActiveSalesContext()) {
       showMissingContextStatus();
       return;
@@ -3236,14 +3351,13 @@
       // Preuve API OU confirmation manuelle explicite : même sauvegarde
       // locale immédiate. Jamais de POST de 90 s pendant l'encaissement.
       // La synchronisation réseau se fera en arrière-plan, avec les mêmes IDs.
-      if (typeof api()?.queueSumupSale !== "function") {
+      if (transaction.source !== "VENTE_DIRECTE" && typeof api()?.queueSumupSale !== "function") {
         throw new Error("Module de sauvegarde SumUp indisponible. Recharge la page sans effacer les données.");
       }
-      const movements = buildStockMovementsFromTransaction(transaction);
-      const result = await api().queueSumupSale({
-        transaction,
-        mouvements_stock: movements
-      });
+      const movements = transaction.source === "VENTE_DIRECTE" ? [] : buildStockMovementsFromTransaction(transaction);
+      const result = transaction.source === "VENTE_DIRECTE"
+        ? await api().queueVenteDirecte("saveVenteDirecte", window.LugdurumDirect.bundle(transaction, transaction.direct_meta))
+        : await api().queueSumupSale({ transaction, mouvements_stock: movements });
       if (!result?.queued) {
         throw new Error("Le ticket n'a pas pu être conservé localement.");
       }
@@ -3258,12 +3372,12 @@
       catch (error) { console.warn("Vente SumUp conservée ; retour visuel de synchronisation indisponible.", error); }
 
       try {
-        upsertLocalMouvementsStock(movements);
+        if (!direct) upsertLocalMouvementsStock(movements);
       } catch (cacheError) {
         console.warn("Cache stock SumUp indisponible ; bundle conservé dans la file.", cacheError);
       }
       try {
-        saveLocalTransactionBackup(transaction);
+        if (!direct) saveLocalTransactionBackup(transaction);
       } catch (cacheError) {
         console.warn("Cache transaction SumUp indisponible ; bundle conservé dans la file.", cacheError);
       }
@@ -3279,6 +3393,7 @@
         pendingCount > 0 ? "isError" : "isSuccess"
       );
 
+      if (direct) showDirectConfirmation(transaction);
       state.ticketItems = [];
       state.draftPack = [];
       state.mixedPayment = null;
@@ -3461,10 +3576,44 @@
   const getTicketFingerprint = () => JSON.stringify({
     mission_id: state.journeeActive.mission_id,
     journee_id: state.journeeActive.journee_id,
+    ...(direct ? { direct: directMeta() } : {}),
     payment: state.paymentMode,
     amount: els.amountPaidInput.value,
     items: state.ticketItems
   });
+
+  const saveDirectCorrection = async () => {
+    if (!directEdit || !window.LugdurumUsers?.getUserId()) throw new Error("Rouvre le ticket depuis l’historique.");
+    const actor = window.LugdurumUsers.getUserId();
+    const reason = directEl("directReason").value.trim();
+    if (!reason || !state.ticketItems.length) throw new Error("Ajoute un produit et le motif de correction.");
+    const total = moneyToCents(els.amountPaidInput.value || getTicketTotal());
+    const catalog = moneyToCents(getTicketTotal());
+    if (total === null || catalog === null || total > catalog ||
+        total < moneyToCents(directEdit.paid || 0)) throw new Error("Total incompatible avec le panier ou les règlements reçus.");
+    const tx = buildTransaction();
+    const correction = {
+      correction_id: directEdit.correction_id || ("C_" + (window.crypto?.randomUUID?.() || Date.now() + "_" + Math.random().toString(36).slice(2))),
+      transaction_id: editId, revision: directEdit.revision, recorded_by: actor,
+      date_vente: directEl("directDate").value, client: directEl("directClient").value.trim(),
+      note: directEl("directNote").value.trim(), motif: reason,
+      total_vente_ttc: total / 100, total_catalogue_ttc: catalog / 100,
+      detail_ticket: tx.detail_ticket, lines: tx.lignes.map((line, index) => ({
+        ...line, transaction_id: editId, revision: Number(directEdit.revision) + 1
+      }))
+    };
+    correction.lines = correction.lines.map((line, index) => ({
+      ...line, ligne_id: correction.correction_id + "_L" + String(index + 1).padStart(3, "0")
+    }));
+    directEdit.correction_id = correction.correction_id;
+    sessionStorage.setItem("lugdurum_direct_edit_v1", JSON.stringify(directEdit));
+    state.saveInProgress = true;
+    try {
+      await api().queueVenteDirecte("corrigerVenteDirecte", { correction });
+      sessionStorage.removeItem("lugdurum_direct_edit_v1");
+      window.location.href = "./ventes-directes.html";
+    } finally { state.saveInProgress = false; }
+  };
 
   const saveTicket = async ({ externalCb = false } = {}) => {
     if (state.saveInProgress) return false;
@@ -3490,6 +3639,29 @@
       return false;
     }
 
+    if (editId) {
+      try { await saveDirectCorrection(); return true; }
+      catch (error) { setStatus(error.message, "isError"); return false; }
+    }
+
+    if (direct) {
+      try {
+        const meta = directMeta();
+        if (!meta.date || !meta.seller || !meta.actor || (["recorded","partial"].includes(meta.recording) && !meta.paymentDate)) {
+          throw new Error("Renseigne la date et le vendeur.");
+        }
+        const total = moneyToCents(els.amountPaidInput.value || getTicketTotal());
+        if (total === null || total > moneyToCents(getTicketTotal())) throw new Error("Montant de vente invalide.");
+        if (meta.recording === "partial") {
+          const paid = moneyToCents(meta.partialAmount);
+          if (!paid || paid >= total) throw new Error("Le montant partiel doit être inférieur au total de vente.");
+        }
+      } catch (error) { setStatus(error.message, "isError"); return false; }
+      const recording = directEl("directRecording").value;
+      if (recording === "recorded" && state.paymentMode === "CB" && !externalCb) {
+        showExternalCbConfirm(); return false;
+      }
+    }
     if (state.paymentMode === "MIXTE" && !state.mixedPayment) {
       openMixedPayment();
       return false;
@@ -3497,6 +3669,11 @@
     if (state.paymentMode === "CB" && !externalCb) {
       launchSumupPayment();
       return false;
+    }
+    if (direct && directEl("directRecording").value === "recorded" &&
+        state.paymentMode === "MIXTE" && state.mixedPayment?.cbCents > 0 && !externalCb) {
+      state.mixedPayment.externalCb = true;
+      showExternalCbConfirm(); return false;
     }
     if (state.paymentMode === "MIXTE" && state.mixedPayment?.cbCents > 0 && !externalCb) {
       launchSumupPayment();
@@ -3566,12 +3743,13 @@
         ? " · cache secondaire non actualisé, données serveur conservées"
         : "";
       setStatus(
-        (pendingCount > 0
+        direct ? "Vente conservée sur cet appareil · synchronisation en attente." : (pendingCount > 0
           ? `${externalCb ? "CB externe déclarée" : "Ticket"} · ticket et stock en attente de synchronisation · ${formatCurrency(transaction.total_encaisse_ttc)}`
           : `${externalCb ? "CB externe enregistrée (sans SumUp sur cet appareil)" : "Ticket enregistré"} · sortie de stock enregistrée · ${formatCurrency(transaction.total_encaisse_ttc)}`) + cacheWarning,
         pendingCount > 0 || saveResult?.local_cache_error ? "isError" : "isSuccess"
       );
 
+      if (direct) showDirectConfirmation(transaction);
       state.ticketItems = [];
       state.draftPack = [];
       state.mixedPayment = null;
@@ -3864,6 +4042,14 @@
 
   let contextRequestVersion = 0;
   const loadContext = async () => {
+    if (direct) {
+      const meta = directMeta();
+      state.journeeActive = { ...EMPTY_JOURNEE_ACTIVE, user_id:meta.seller, can_sell:Boolean(meta.actor && meta.seller) };
+      state.contextLoaded = true;
+      restoreCriticalSaleAttempt();
+      renderAll();
+      return;
+    }
     const requestVersion = ++contextRequestVersion;
     state.contextLoaded = false;
     const mixedPartial = getStoredMixedPartial();
@@ -4262,6 +4448,19 @@
   });
 
   document.addEventListener("change", (event) => {
+    const boxInput = event.target.closest("[data-box-price]");
+    if (boxInput && editId && !state.saveInProgress) {
+      const item = state.ticketItems.find(i => i.item_id === boxInput.dataset.boxPrice);
+      const price = moneyToCents(boxInput.value);
+      if (!item || price === null) { setStatus("Prix de coffret invalide.", "isError"); return; }
+      const ratio = Number(item.prix_ttc) ? Number(item.prix_ht) / Number(item.prix_ttc) : 1;
+      const total = price / 100;
+      if (total < Number(item.supplement_ttc || 0)) { item.supplement_ttc = 0; item.supplement_parfum_code = ""; }
+      item.prix_ttc = total; item.prix_ht = formatAmount(total * ratio);
+      item.base_price = formatAmount(total - Number(item.supplement_ttc || 0));
+      item.base_price_ht = formatAmount(item.prix_ht - Number(item.supplement_ttc || 0) * ratio);
+      renderAll(); return;
+    }
     const priceInput = event.target.closest("[data-item-price]");
     if (!priceInput || state.saveInProgress) return;
     setBottleUnitPrice(priceInput.dataset.itemPrice, priceInput.value);
@@ -4269,6 +4468,7 @@
 
   els.amountPaidInput.addEventListener("input", () => {
     state.amountManuallyEdited = els.amountPaidInput.value.trim() !== "";
+    if (direct) saveDirectDraft();
   });
 
   [els.mixedCashInput, els.mixedChequeInput].forEach((input) => {
@@ -4520,6 +4720,12 @@
       else setStatus("Termine ou annule le paiement en cours avant de changer de vendeur.", "isError");
     },
     onChange(user) {
+      if (direct) {
+        fillDirectSellers();
+        state.journeeActive.user_id = directEl("directSeller").value;
+        state.journeeActive.can_sell = Boolean(user && state.journeeActive.user_id);
+        renderAll(); return;
+      }
       if (blockMixedPartialEdit()) return;
       state.journeeActive.user_id = user.user_id;
       state.journeeActive.vendeur = user.nom;
@@ -4587,13 +4793,105 @@
   handleSumupCallbackParams();
   if (!hydrateCatalogueFromCache()) renderAll();
 
+  function fillDirectSellers() {
+    const actor = window.LugdurumUsers?.getCurrent();
+    const select = directEl("directSeller");
+    const previous = select.value;
+    const users = (window.LugdurumUsers?.list() || []).filter(u => actor && (actor.role === "admin" || u.user_id === actor.user_id));
+    select.replaceChildren(...users.map(u => {
+      const option = document.createElement("option"); option.value = u.user_id; option.textContent = u.nom; return option;
+    }));
+    select.value = users.some(u => u.user_id === previous) ? previous : actor?.user_id || "";
+    select.disabled = users.length < 2;
+  }
+  function showDirectConfirmation(tx) {
+    const panel = directEl("directConfirmation");
+    if (!panel) return;
+    const copy = directEl("directConfirmedTicket");
+    copy.innerHTML = els.ticketLines.innerHTML;
+    copy.querySelectorAll("button,input").forEach(el => { el.disabled = true; });
+    directEl("directConfirmedTotal").textContent = formatCurrency(tx.total_encaisse_ttc);
+    panel.hidden = false;
+    panel.scrollIntoView({ block:"start" });
+    directEl("directShare").onclick = async () => {
+      const text = window.LugdurumDirect.summarize({ ventes:[{ ...tx, total_vente_ttc:tx.total_encaisse_ttc }], lignes:tx.lignes }).length
+        ? "Ticket Lugdurum\n" + (tx.lignes || []).map(l => l.parfum_nom + " · " + l.format_cl + " cL × " + l.quantite).join("\n") +
+          "\nTotal : " + formatCurrency(tx.total_encaisse_ttc) : "";
+      try { if (navigator.share) await navigator.share({ title:"Ticket Lugdurum", text }); else if (navigator.clipboard) await navigator.clipboard.writeText(text); }
+      catch (error) { if (error.name !== "AbortError") setStatus("Partage indisponible.", "isError"); }
+    };
+  }
+  if (direct) {
+    document.body.classList.add("page-direct");
+    const transfer = document.createElement("button");
+    transfer.className = "paymentBtn"; transfer.type = "button";
+    transfer.dataset.payment = "VIR"; transfer.textContent = "Virement";
+    document.querySelector(".paymentTabs").appendChild(transfer);
+    directEl("directFields").hidden = false;
+    directEl("salePageTitle").textContent = "Vente directe";
+    document.querySelector(".saleTopbar .backBtn").href = "./ventes-directes.html";
+    directEl("directDate").value = window.LugdurumDirect.parisDate();
+    directEl("directPaymentDate").value = window.LugdurumDirect.parisDate();
+    directEl("amountPaidLabel").textContent = "Total de vente après remise";
+    directEl("externalCbDescription").textContent = "Le ticket sera enregistré comme CB externe.";
+    fillDirectSellers();
+    if (editId) {
+      directEl("salePageTitle").textContent = "Correction de vente directe";
+      directEl("directReasonLabel").hidden = false;
+      directEl("directRecordingLabel").hidden = true;
+      directEl("directSeller").disabled = true;
+      document.querySelector(".paymentBlock").hidden = true;
+      directEl("directConnection").textContent = "Les règlements reçus sont conservés.";
+      if (directEdit && !pendingContext) {
+        restoreTicketFromTransaction({ detail_ticket:directEdit.detail_ticket,
+          total_encaisse_ttc:directEdit.total_vente_ttc, mode_paiement:"ESP" });
+        applyDirectMeta({ date:directEdit.date_vente, seller:directEdit.user_id,
+          client:directEdit.client, note:directEdit.note, recording:"unpaid" });
+        state.amountManuallyEdited = Number(directEdit.total_vente_ttc) !== Number(directEdit.total_catalogue_ttc);
+      } else setStatus("Rouvre le ticket depuis l’historique.", "isError");
+    }
+    const draft = readContextRecord(directDraftKey);
+    if (draft && !pendingContext && !editId) {
+      state.ticketItems = Array.isArray(draft.items) ? draft.items : [];
+      state.draftPack = Array.isArray(draft.pack) ? draft.pack : [];
+      if (SALE_MODES[draft.mode]) state.selectedMode = draft.mode;
+      state.paymentMode = draft.payment === "MIXTE" ? "ESP" : draft.payment || "ESP";
+      applyDirectMeta(draft.meta);
+      state.amountManuallyEdited = Boolean(draft.edited);
+      els.amountPaidInput.value = draft.amount || "";
+    } else if (pendingContext?.direct_meta) applyDirectMeta(pendingContext.direct_meta);
+    updateDirectFields();
+    directInitialized = true;
+    directEl("directFields").addEventListener("input", () => {
+      if (state.failedTicket || getPendingSumup() || hasReceivedMixedTender()) return;
+      updateDirectFields();
+      if (["unpaid","partial"].includes(directEl("directRecording").value)) {
+        state.paymentMode = "ESP"; state.mixedPayment = null;
+      }
+      state.journeeActive.user_id = directEl("directSeller").value;
+      state.journeeActive.can_sell = Boolean(directMeta().actor && directMeta().seller);
+      renderPayment(); saveDirectDraft();
+    });
+    directEl("directNext").addEventListener("click", () => {
+      directEl("directConfirmation").hidden = true;
+      directEl("directRecording").value = "live";
+      directEl("directClient").value = ""; directEl("directNote").value = "";
+      state.paymentMode = "ESP"; updateDirectFields(); renderAll();
+      directEl("directFields").scrollIntoView({ block:"start" });
+    });
+    window.addEventListener("offline", updateDirectFields);
+    window.addEventListener("online", updateDirectFields);
+    directEl("directFields").addEventListener("change", () => {
+      if (directEl("directRecording").value === "recorded" && state.paymentMode === "MIXTE") state.mixedPayment = null;
+    });
+  }
   const waitingSumup = getPendingSumup();
   if (waitingSumup?.transaction) {
     // Contexte local fiable du ticket sauvegardé AVANT d'ouvrir SumUp.
     // Aucun chargement des transactions Sheets avant vérification.
     state.deferredLoadForSumup = true;
     const transaction = waitingSumup.transaction;
-    if (transaction.mode_paiement === "MIXTE") restoreTicketFromTransaction(transaction);
+    if (direct || transaction.mode_paiement === "MIXTE") restoreTicketFromTransaction(transaction);
     state.journeeActive = {
       ...state.journeeActive,
       mission_id: transaction.stock_mission_id || transaction.mission_id || "",

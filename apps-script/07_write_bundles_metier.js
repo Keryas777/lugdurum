@@ -870,6 +870,15 @@ function writeMetierDispatchAction_(action, payload) {
       }
       throw new Error("saveVentesLignes indisponible : fichier 06 requis.");
 
+    case "saveVenteDirecte":
+      return saveVenteDirecte_(payload);
+
+    case "saveReglementVenteDirecte":
+      return saveReglementVenteDirecte_(payload);
+
+    case "corrigerVenteDirecte":
+      return corrigerVenteDirecte_(payload);
+
     case "saveVenteRapideBundle":
       if (typeof saveVenteRapideBundle === "function") {
         return saveVenteRapideBundle(payload);

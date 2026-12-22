@@ -3,6 +3,11 @@
       typeof window.__LUGDURUM_HOME_FIXTURE_CORE__ !== 'function') {
     throw new Error('Le mock Playwright ne peut pas se greffer sur l’API réelle.');
   }
+  if (typeof window.__LUGDURUM_HOME_TABLES__ === "function") {
+    Object.keys(window.__LUGDURUM_HOME_TABLES__()).forEach(name => {
+      window.LugdurumAPI[name] = async () => window.__LUGDURUM_HOME_TABLES__()[name];
+    });
+  }
   window.LugdurumAPI.getHomeData = window.__LUGDURUM_HOME_FIXTURE__;
   window.LugdurumAPI.getCoreData = window.__LUGDURUM_HOME_FIXTURE_CORE__;
   window.LugdurumAPI.getCollectiveGoal = typeof window.__LUGDURUM_FIXTURE_COLLECTIVE_GOAL__ === 'function'

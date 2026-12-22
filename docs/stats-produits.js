@@ -84,7 +84,8 @@
     ALL: "ALL",
     MARCHES: "MARCHES",
     CAVISTES: "CAVISTES",
-    WIX: "WIX"
+    WIX: "WIX",
+    DIRECT: "DIRECT"
   };
 
   const CURRENT_YEAR = String(new Date().getFullYear());
@@ -93,6 +94,7 @@
     source: "loading",
     apiMode: "",
     loadError: "",
+    directSales: { ventes:[], lignes:[], reglements:[] },
     transactions: [],
     lignes: [],
     catalogue: [],
@@ -932,10 +934,37 @@
     return lines;
   };
 
+  const getNormalizedDirectLines = () => {
+    const sales = new Map(state.directSales.ventes.map(v => [v.transaction_id, v]));
+    const catalogue = getCatalogueBySku(), days = getJourneeById();
+    const groups = new Map();
+    state.directSales.lignes.forEach(line => {
+      if (!sales.has(line.transaction_id)) return;
+      if (!groups.has(line.transaction_id)) groups.set(line.transaction_id, []);
+      groups.get(line.transaction_id).push(line);
+    });
+    const output = [];
+    groups.forEach((lines, id) => {
+      const sale = sales.get(id);
+      const weights = lines.map(l => Math.round(Number(l.total_catalogue_ligne_ttc || 0) * 100));
+      const sum = weights.reduce((a,b) => a+b, 0), total = Math.round(Number(sale.total_vente_ttc || 0)*100);
+      let allocated = 0;
+      lines.forEach((line,i) => {
+        const cents = i === lines.length-1 ? total-allocated : sum ? Math.floor(total*weights[i]/sum) : 0;
+        allocated += cents;
+        const normalized = normalizeLine({ ...line, date_vente:sale.date_vente,
+          total_catalogue_ligne_ttc:cents/100 }, sales, catalogue, days);
+        output.push({ ...normalized, sales_channel:SALES_CHANNELS.DIRECT, sales_channel_label:"Ventes directes" });
+      });
+    });
+    return output;
+  };
+
   const getNormalizedLines = () => [
     ...getNormalizedMarketLines(),
     ...getNormalizedCommandeLines(),
-    ...getNormalizedWixLines()
+    ...getNormalizedWixLines(),
+    ...getNormalizedDirectLines()
   ];
 
   const getAvailableYears = () => {
@@ -1082,6 +1111,7 @@
     if (state.filters.salesChannel === SALES_CHANNELS.MARCHES) return "Marchés";
     if (state.filters.salesChannel === SALES_CHANNELS.CAVISTES) return "Cavistes";
     if (state.filters.salesChannel === SALES_CHANNELS.WIX) return "Site web";
+    if (state.filters.salesChannel === SALES_CHANNELS.DIRECT) return "Ventes directes";
     return "Marchés + cavistes + site web";
   };
 
@@ -1584,6 +1614,10 @@
     }
 
     render();
+    if (typeof api()?.getVentesDirectes === "function") {
+      api().getVentesDirectes().then(data => { state.directSales = data; render(); })
+        .catch(() => setStatus("Ventes directes indisponibles pour le moment.", "isError"));
+    }
   };
 
   if (document.readyState === "loading") {

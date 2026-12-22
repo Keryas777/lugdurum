@@ -1,0 +1,10 @@
+{
+  "release": "ventes-directes-v2",
+  "base_sha": "53af26698073c2655606f8e4724a8a53a39221d3",
+  "sources": [
+    "01_http_router.js",
+    "07_write_bundles_metier.js",
+    "16_ventes_directes.js"
+  ],
+  "baselineDriftPolicy": "ping-mixed-payment-missing"
+}

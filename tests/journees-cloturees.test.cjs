@@ -287,5 +287,5 @@ test("Statistiques annuelles : titres commerciaux distincts, CA inchangé y comp
   assert.equal(days.find(d => d.journee_id === "COM").label, "Marché de Noël de Communay — J1");
   assert.equal(days.find(d => d.journee_id === "L").label, "Marché de Noël de Luzinay — J1");
   assert.equal(Math.round(days.reduce((n, d) => n + d.ca, 0) * 100), 493485);
-  assert.match(fs.readFileSync(path.join(docs, "stats-annee.html"), "utf8"), /stats-annee\.js\?v=4/);
+  assert.match(fs.readFileSync(path.join(docs, "stats-annee.html"), "utf8"), /stats-annee\.js\?v=5/);
 });

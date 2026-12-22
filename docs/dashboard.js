@@ -77,6 +77,11 @@
     source: "loading",
     apiMode: "",
     loadError: "",
+    directSales: [],
+    directLines: [],
+    directUnavailable: false,
+    professionalOrders: [],
+    wixOrders: [],
     transactions: [],
     ventesLignes: [],
     frais: [],
@@ -594,11 +599,18 @@
     const stockMissions = getCurrentYearStockMissions();
     const closedDays = getCurrentYearClosedDays();
     const productRefs = getCurrentYearProductReferences(transactions, journeeMap);
+    const directIds = new Set(state.directSales.filter(v => String(v.date_vente || "").slice(0,4) === CURRENT_YEAR_LABEL)
+      .map(v => v.transaction_id));
+    state.directLines.forEach(l => {
+      if (directIds.has(l.transaction_id) && Number(l.quantite) > 0 && l.sku_id) productRefs.add(String(l.sku_id));
+    });
 
-    const ca = transactions.reduce(
-      (sum, item) => sum + getTransactionAmount(item),
-      0
-    );
+    const direct = state.directSales.filter(v => String(v.date_vente || "").slice(0,4) === CURRENT_YEAR_LABEL);
+    const otherOrders = [...state.professionalOrders, ...state.wixOrders]
+      .filter(o => o.date.slice(0,4) === CURRENT_YEAR_LABEL);
+    const ca = transactions.reduce((sum, item) => sum + getTransactionAmount(item), 0) +
+      direct.reduce((sum, v) => sum + toNumber(v.total_vente_ttc, 0), 0) +
+      otherOrders.reduce((sum,o) => sum + o.total, 0);
 
     const fraisTotal = frais.reduce(
       (sum, item) => sum + getFraisAmount(item),
@@ -614,7 +626,7 @@
       year: CURRENT_YEAR_LABEL,
       ca,
       fraisTotal,
-      tickets: transactions.length,
+      tickets: transactions.length + direct.length + otherOrders.length,
       fraisCount: frais.length,
       productReferences: productRefs.size,
       stockMissionsCount: stockMissions.length,
@@ -865,9 +877,22 @@
     setStatus("Chargement…");
 
     try {
+      const directRequest = typeof api()?.getVentesDirectes === "function"
+        ? api().getVentesDirectes().then(d => { state.directSales = d.ventes || []; state.directLines = d.lignes || []; })
+          .catch(() => { state.directUnavailable = true; })
+        : Promise.resolve();
+      const channelRequest = Promise.all([
+        typeof api()?.getCoreTable === "function" ? api().getCoreTable("commandesPro")
+          .then(r => { state.professionalOrders = window.LugdurumCommercial.professional(r); }).catch(() => {}) : Promise.resolve(),
+        typeof api()?.getCoreTable === "function" ? api().getCoreTable("ventesSiteWix")
+          .then(r => { state.wixOrders = window.LugdurumCommercial.wix(r); }).catch(() => {}) : Promise.resolve()
+      ]);
       await loadRemote();
       render();
       setStatus("");
+      await Promise.all([directRequest, channelRequest]);
+      render();
+      if (state.directUnavailable) setStatus("Ventes directes indisponibles pour le moment.", "isError");
     } catch (error) {
       loadLocalFallback(error);
       render();
