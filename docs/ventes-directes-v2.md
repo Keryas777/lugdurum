@@ -120,7 +120,13 @@ Les tests Node se lancent avec `node --test tests/*.test.cjs`. Les tests navigat
 4. Dans l’éditeur Apps Script lié au classeur Lugdurum, exécuter `installerVentesDirectes` une fois. La fonction ajoute les quatre onglets et vérifie les en-têtes existants. Si les onglets de la première version existent déjà, elle ajoute uniquement lignes_version_id à la fin de ventes_directes. Une deuxième exécution ne change aucune donnée. Elle ne crée aucune vente. Si une structure existante diffère, arrêter et examiner les en-têtes.
 5. Vérifier en lecture seule `getVentesDirectes` avec `ready: true`, puis fusionner la PR uniquement après validation explicite. Vérifier la publication GitHub Pages et le rafraîchissement du service worker. Qualifier sur un environnement de test avant toute saisie réelle.
 
-En cas de retour arrière, restaurer le frontend et le déploiement Apps Script compatibles. Conserver les onglets et les écritures en attente. Aucun retour arrière ne doit supprimer les données commerciales.
+Aucune modification manuelle des cellules n’est nécessaire. L’installation crée les onglets manquants et complète la seule colonne de version ajoutée. Le contrôle préalable doit être arrêté si le classeur contient des en-têtes inattendus.
+
+Après publication autorisée, vérifier sur iPhone la mise à jour de la PWA, l’accès depuis la tuile, la sélection des produits et coffrets, le retour arrière, la lisibilité et la synchronisation après reconnexion. Réserver toute création de vente ou tout paiement réel à une validation métier explicitement autorisée.
+
+### Retour arrière
+
+Suspendre les saisies directes et relever les écritures locales en attente sur chaque appareil. Conserver une sauvegarde du classeur, des quatre onglets et des versions de lignes. Restaurer le frontend précédent et le déploiement Apps Script compatible par les procédures de publication existantes. Vérifier les lectures et la version servie. Ne pas supprimer les onglets ni réutiliser l’ancien lecteur de lignes pour des ventes corrigées. Conserver les écritures en attente jusqu’à leur reprise avec le code compatible.
 
 ## Reprise V3 obligatoire
 
