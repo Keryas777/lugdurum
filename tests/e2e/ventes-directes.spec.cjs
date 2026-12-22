@@ -13,7 +13,7 @@ async function fixture(page, userId = "U_WILL", incident = false) {
     localStorage.setItem("lugdurum_current_user_id",userId);
   }, userId);
   await page.route("**/lugdurum-api.js*", route => route.fulfill({ contentType:"application/javascript", body:`(() => {
-    const products = ["VP","AT"].flatMap((code,i) => [50,20].map(format => ({
+    const products = ${incident ? '["VP","VB"]' : '["VP","AT"]'}.flatMap((code,i) => [50,20].map(format => ({
       sku_id:code+"_"+format, parfum_code:code, parfum_nom:code, format_cl:format, gamme_tarif:${incident ? '(code === "VP" ? "standard" : "premium")' : '"standard"'},
       vendable_seul:true, composable_coffret:true, actif:true, visible_webapp:true, ordre_affichage:i
     })));
@@ -259,7 +259,7 @@ test("incident iPhone : ticket 63,98 € ramené à 60 € en espèces", async (
   await fixture(page,"U_WILL",true);
   await page.goto("vente-rapide.html?context=direct");
   await page.locator('.productBtn[data-sku="VP_50"]').click();
-  await page.locator('.productBtn[data-sku="AT_50"]').click();
+  await page.locator('.productBtn[data-sku="VB_50"]').click();
   await expect(page.locator("#ticketPanelTotal")).toContainText("63,98");
   await page.locator("#directRecording").selectOption("recorded");
   await page.locator('[data-payment="ESP"]').click();
@@ -286,7 +286,7 @@ for (const [entered,expected] of [["60",60],["60,00",60],["60.00",60],["59,50",5
     await fixture(page,"U_WILL",true);
     await page.goto("vente-rapide.html?context=direct");
     await page.locator('.productBtn[data-sku="VP_50"]').click();
-    await page.locator('.productBtn[data-sku="AT_50"]').click();
+    await page.locator('.productBtn[data-sku="VB_50"]').click();
     await page.locator("#directRecording").selectOption("recorded");
     await page.locator('[data-payment="ESP"]').click();
     await page.locator("#amountPaidInput").fill(entered);
@@ -305,7 +305,7 @@ test("même remise en vente événementielle", async ({page}) => {
   await fixture(page,"U_WILL",true);
   await page.goto("vente-rapide.html?journee_id=J_TEST&stock_mission_id=MS_TEST");
   await page.locator('.productBtn[data-sku="VP_50"]').click();
-  await page.locator('.productBtn[data-sku="AT_50"]').click();
+  await page.locator('.productBtn[data-sku="VB_50"]').click();
   await page.locator('[data-payment="ESP"]').click();
   await page.locator("#amountPaidInput").fill("60,00");
   await page.locator("#saveTicketBtn").click();
@@ -319,7 +319,7 @@ test("montant invalide ou supérieur au panier refusé avant écriture",async({p
   await fixture(page,"U_WILL",true);
   await page.goto("vente-rapide.html?context=direct");
   await page.locator('.productBtn[data-sku="VP_50"]').click();
-  await page.locator('.productBtn[data-sku="AT_50"]').click();
+  await page.locator('.productBtn[data-sku="VB_50"]').click();
   await page.locator("#directRecording").selectOption("recorded");
   await page.locator('[data-payment="ESP"]').click();
   for (const value of ["64","-1","60,001","abc"]) {
@@ -360,6 +360,11 @@ for (const width of [320,375,390,430]) {
     const heading=await page.locator(".brandBlock h1").evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth,overflow:getComputedStyle(el).overflow,whiteSpace:getComputedStyle(el).whiteSpace}));
     expect(heading.scroll).toBeLessThanOrEqual(heading.width + 1);
     expect(heading.whiteSpace).not.toBe("nowrap");
+    const vertical=await page.evaluate(()=>({
+      header:document.querySelector(".topbar").getBoundingClientRect().bottom,
+      panel:document.querySelector(".directHistory > .salePanel").getBoundingClientRect().top
+    }));
+    expect(vertical.panel).toBeGreaterThanOrEqual(vertical.header);
     expect(geometry.button.w).toBeCloseTo(geometry.panel.w,0);
     expect(geometry.start.y).toBe(geometry.end.y);
     expect(geometry.start.right).toBeLessThan(geometry.end.x);

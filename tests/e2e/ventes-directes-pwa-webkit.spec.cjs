@@ -37,7 +37,7 @@ test.beforeAll(async () => {
       }
       const action = url.searchParams.get("action"), callback = url.searchParams.get("callback") || "";
       if (!/^[\w.]+$/.test(callback)) { res.writeHead(400).end(); return; }
-      const catalogue = incidentPrices ? products.map(p=>({...p,gamme_tarif:p.parfum_code==="VP"?"standard":"premium"})) : products;
+      const catalogue = incidentPrices ? products.map(p=>({...p,...(p.parfum_code==="AT"?{sku_id:"VB_50",parfum_code:"VB",parfum_nom:"Vanille Bleue"}:{}),gamme_tarif:p.parfum_code==="VP"?"standard":"premium"})) : products;
       const tarifs = incidentPrices ? [
         {...offers[0],prix_ttc:29.99,prix_ht:29.99},
         {...offers[0],offre_id:"P50",gamme_tarif:"premium",prix_ttc:33.99,prix_ht:33.99}
@@ -137,7 +137,7 @@ test("PWA WebKit : remise de 63,98 € à 60 € synchronisée une seule fois",a
   const {context,page}=await openPwa(browser);
   try {
     await page.locator('.productBtn[data-sku="VP_50"]').click();
-    await page.locator('.productBtn[data-sku="AT_50"]').click();
+    await page.locator('.productBtn[data-sku="VB_50"]').click();
     await page.locator("#directRecording").selectOption("recorded");
     await page.locator('[data-payment="ESP"]').click();
     await page.locator("#amountPaidInput").fill("60,00");
