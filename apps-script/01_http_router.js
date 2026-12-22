@@ -170,6 +170,8 @@ function invokeGetAction_(action, params) {
     return buildPingData_("GET");
   }
 
+  if (action === "getVentesDirectes") return getVentesDirectes_();
+
   if (action === "getSpreadsheetInfo") {
     return getSpreadsheetInfoData_();
   }
@@ -305,6 +307,10 @@ function invokePostAction_(action, payload, context) {
       payload.transaction || payload.data || payload.row || {}
     );
   }
+
+  if (action === "saveVenteDirecte") return saveVenteDirecte_(payload);
+  if (action === "saveReglementVenteDirecte") return saveReglementVenteDirecte_(payload);
+  if (action === "corrigerVenteDirecte") return corrigerVenteDirecte_(payload);
 
   if (action === "saveVenteRapideBundle") {
     return callFirstAvailableFunction_(
