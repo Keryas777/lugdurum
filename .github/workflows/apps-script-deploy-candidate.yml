@@ -168,7 +168,7 @@ jobs:
           (async()=>{
             const response=await fetch(url,{redirect:'follow'});
             const body=await response.text();
-            const match=body.match(/^\\s*codexSmoke\\(([\\s\\S]*)\\)\\s*;?\\s*$/);
+            const match=body.match(/^\s*codexSmoke\(([\s\S]*)\)\s*;?\s*$/);
             if(!response.ok || !match) throw new Error('Lecture objectif HTTP/JSONP impossible.');
             const payload=JSON.parse(match[1]);
             const data=payload.goal||payload.data||payload.result||payload;
