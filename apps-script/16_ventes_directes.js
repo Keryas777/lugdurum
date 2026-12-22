@@ -70,6 +70,7 @@ function directPayment_(p, saleId, actor) {
   if (!amount || p.transaction_id !== saleId) throw new Error("Règlement invalide.");
   const parts = JSON.parse(p.repartition_json || "{}");
   const keys = ["ESP","CB","CHQ","VIR"];
+  if (!keys.concat(["MIXTE"]).includes(String(p.mode_paiement || ""))) throw new Error("Moyen de paiement invalide.");
   if (Object.keys(parts).some(function (key) { return !keys.includes(key); }) ||
       keys.reduce(function (sum, key) { return sum + directCents_(parts[key] || 0); }, 0) !== amount) {
     throw new Error("Répartition du règlement incohérente.");
@@ -123,6 +124,10 @@ function saveVenteDirecte_(payload) {
         payments.reduce(function (sum, p) { return sum + directCents_(p.montant); }, 0) > total) {
       throw new Error("Règlements incohérents.");
     }
+    if (payments.some(function (p) { return data.reglements.some(function (old) { return old.paiement_id === p.paiement_id; }); }) ||
+        cleanLines.some(function (l) { return data.lignes.some(function (old) { return old.ligne_id === l.ligne_id; }); })) {
+      throw new Error("Identifiant de ligne ou de règlement déjà utilisé.");
+    }
     const header = Object.assign({}, sale, { canal: "DIRECT", revision: 1, statut: "validee" });
     cleanLines.forEach(function (line) { upsertRowInternal_("ventes_directes_lignes", line, { forcedKeyField: "ligne_id" }); });
     payments.forEach(function (p) { upsertRowInternal_("ventes_directes_reglements", p, { forcedKeyField: "paiement_id" }); });
@@ -172,12 +177,22 @@ function corrigerVenteDirecte_(payload) {
     const previous = directRows_("ventes_directes_corrections").find(function (r) { return r.correction_id === correctionId; });
     if (previous) {
       if (previous.transaction_id !== id) throw new Error("Correction déjà utilisée.");
+      if (Number(sale.revision) < Number(previous.revision)) {
+        const recovered = JSON.parse(previous.apres_json);
+        upsertRowInternal_("ventes_directes", recovered, { forcedKeyField: "transaction_id" });
+      }
       return { transaction_id: id, revision: previous.revision, already_saved: true };
     }
     if (Number(c.revision) !== Number(sale.revision)) throw new Error("Vente modifiée ailleurs. Recharge son détail.");
     // Correction des informations de vente, sans modifier les paiements ni les lignes historiques.
+    const total = directCents_(c.total_vente_ttc);
+    const paid = data.reglements.filter(function (r) { return r.transaction_id === id; })
+      .reduce(function (sum, r) { return sum + directCents_(r.montant); }, 0);
+    if (total < paid || total > directCents_(sale.total_catalogue_ttc)) throw new Error("Total incompatible avec les règlements ou le catalogue.");
     const updated = Object.assign({}, sale, { date_vente: c.date_vente, client: String(c.client || ""),
-      note: String(c.note || ""), revision: Number(sale.revision) + 1, updated_at: new Date().toISOString() });
+      note: String(c.note || ""), total_vente_ttc: total / 100,
+      remise_totale: (directCents_(sale.total_catalogue_ttc) - total) / 100,
+      revision: Number(sale.revision) + 1, updated_at: new Date().toISOString() });
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(updated.date_vente))) throw new Error("Date invalide.");
     upsertRowInternal_("ventes_directes_corrections", { correction_id: correctionId, transaction_id: id,
       revision: updated.revision, motif: motif, recorded_by: c.recorded_by, created_at: updated.updated_at,

@@ -77,6 +77,8 @@
     source: "loading",
     apiMode: "",
     loadError: "",
+    directSales: [],
+    directUnavailable: false,
     transactions: [],
     ventesLignes: [],
     frais: [],
@@ -595,10 +597,9 @@
     const closedDays = getCurrentYearClosedDays();
     const productRefs = getCurrentYearProductReferences(transactions, journeeMap);
 
-    const ca = transactions.reduce(
-      (sum, item) => sum + getTransactionAmount(item),
-      0
-    );
+    const direct = state.directSales.filter(v => String(v.date_vente || "").slice(0,4) === CURRENT_YEAR_LABEL);
+    const ca = transactions.reduce((sum, item) => sum + getTransactionAmount(item), 0) +
+      direct.reduce((sum, v) => sum + toNumber(v.total_vente_ttc, 0), 0);
 
     const fraisTotal = frais.reduce(
       (sum, item) => sum + getFraisAmount(item),
@@ -614,7 +615,7 @@
       year: CURRENT_YEAR_LABEL,
       ca,
       fraisTotal,
-      tickets: transactions.length,
+      tickets: transactions.length + direct.length,
       fraisCount: frais.length,
       productReferences: productRefs.size,
       stockMissionsCount: stockMissions.length,
@@ -865,9 +866,16 @@
     setStatus("Chargement…");
 
     try {
+      const directRequest = typeof api()?.getVentesDirectes === "function"
+        ? api().getVentesDirectes().then(d => { state.directSales = d.ventes || []; })
+          .catch(() => { state.directUnavailable = true; })
+        : Promise.resolve();
       await loadRemote();
       render();
       setStatus("");
+      await directRequest;
+      render();
+      if (state.directUnavailable) setStatus("Ventes directes indisponibles pour le moment.", "isError");
     } catch (error) {
       loadLocalFallback(error);
       render();

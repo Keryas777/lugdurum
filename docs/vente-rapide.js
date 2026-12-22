@@ -2517,6 +2517,11 @@
     transaction.lignes = Array.isArray(originalMixed?.lignes) && originalMixed.lignes.length
       ? originalMixed.lignes
       : buildSaleLines(transactionId, { provider });
+    if (direct) transaction.lignes = transaction.lignes.map(line => {
+      const cost = Number(findProductBySku(line.sku_id)?.cout_revient || 0);
+      return { ...line, cout_unitaire:cost,
+        marge_brute_ligne:Math.round((Number(line.total_catalogue_ligne_ttc || 0)-cost*Number(line.quantite))*100)/100 };
+    });
 
     return transaction;
   };
@@ -4386,6 +4391,7 @@
 
   els.amountPaidInput.addEventListener("input", () => {
     state.amountManuallyEdited = els.amountPaidInput.value.trim() !== "";
+    if (direct) saveDirectDraft();
   });
 
   [els.mixedCashInput, els.mixedChequeInput].forEach((input) => {
@@ -4740,6 +4746,10 @@
   }
   if (direct) {
     document.body.classList.add("page-direct");
+    const transfer = document.createElement("button");
+    transfer.className = "paymentBtn"; transfer.type = "button";
+    transfer.dataset.payment = "VIR"; transfer.textContent = "Virement";
+    document.querySelector(".paymentTabs").appendChild(transfer);
     directEl("directFields").hidden = false;
     directEl("salePageTitle").textContent = "Vente directe";
     document.querySelector(".saleTopbar .backBtn").href = "./ventes-directes.html";
@@ -4789,7 +4799,7 @@
     // Aucun chargement des transactions Sheets avant vérification.
     state.deferredLoadForSumup = true;
     const transaction = waitingSumup.transaction;
-    if (transaction.mode_paiement === "MIXTE") restoreTicketFromTransaction(transaction);
+    if (direct || transaction.mode_paiement === "MIXTE") restoreTicketFromTransaction(transaction);
     state.journeeActive = {
       ...state.journeeActive,
       mission_id: transaction.stock_mission_id || transaction.mission_id || "",

@@ -17,7 +17,55 @@ const AVATAR_PATHS = [
   "assets/avatars/anthony.webp",
   "assets/avatars/jerome.webp"
 ];
-const SW_VERSION = "v16-avatar-offline";
+const SW_VERSION = "v17-direct-offline";
+const DIRECT_CACHE_PREFIX = "lugdurum-direct-shell-";
+const DIRECT_CACHE = DIRECT_CACHE_PREFIX + "v1";
+const DIRECT_ASSETS = [
+  "ventes-directes.html",
+  "vente-rapide.html",
+  "style.css",
+  "vente-rapide.css",
+  "ventes-directes.css",
+  "collective-goal.css",
+  "lugdurum-api.js",
+  "lugdurum-payment.js",
+  "home-cache-optimizer.js",
+  "sales-cache-cleanup.js",
+  "lugdurum-users.js",
+  "lugdurum-day-context.js",
+  "collective-goal.js",
+  "lugdurum-direct.js",
+  "vente-rapide.js",
+  "ventes-directes.js",
+  "pwa.js",
+  "manifest.webmanifest",
+  "assets/icons/icon-180.png",
+  "assets/parfums/at.webp",
+  "assets/parfums/ccv.webp",
+  "assets/parfums/cg.webp",
+  "assets/parfums/ff.webp",
+  "assets/parfums/fp.webp",
+  "assets/parfums/lp.webp",
+  "assets/parfums/mv.webp",
+  "assets/parfums/oc.webp",
+  "assets/parfums/occ.webp",
+  "assets/parfums/pe.webp",
+  "assets/parfums/pr.webp",
+  "assets/parfums/vb.webp",
+  "assets/parfums/vbio.webp",
+  "assets/parfums/vk.webp",
+  "assets/parfums/vt.webp"
+];
+const directAssetUrls = () => DIRECT_ASSETS.map(path => new URL(path, self.registration.scope).href);
+const cacheDirectShell = async () => {
+  const cache = await caches.open(DIRECT_CACHE);
+  await Promise.all(directAssetUrls().map(async url => {
+    try {
+      const response = await fetch(url, { cache: "reload" });
+      if (response.ok) await cache.put(url, response);
+    } catch { /* Un nouvel essai aura lieu lors de la prochaine visite en ligne. */ }
+  }));
+};
 
 const isLugdurumPwaCache = (cacheName) =>
   String(cacheName || "")
@@ -62,11 +110,12 @@ self.addEventListener("install", (event) => {
       caches.keys().then((keys) =>
         Promise.all(
           keys
-            .filter(isLugdurumPwaCache)
+            .filter(key => isLugdurumPwaCache(key) || (key.startsWith(DIRECT_CACHE_PREFIX) && key !== DIRECT_CACHE))
             .map((key) => caches.delete(key))
         )
       ),
-      cacheAvatars()
+      cacheAvatars(),
+      cacheDirectShell()
     ])
   );
 });
@@ -103,6 +152,25 @@ self.addEventListener("fetch", (event) => {
     - Le navigateur fait son fetch normal.
   */
   if (isApiRequest(url)) {
+    return;
+  }
+
+  const assetUrl = new URL(url.href);
+  assetUrl.search = ""; assetUrl.hash = "";
+  if (request.method === "GET" && url.origin === self.location.origin &&
+      directAssetUrls().includes(assetUrl.href)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(DIRECT_CACHE);
+      try {
+        const response = await fetch(request);
+        if (response.ok) await cache.put(assetUrl.href, response.clone()).catch(() => {});
+        return response;
+      } catch {
+        const cached = await cache.match(assetUrl.href);
+        if (cached) return cached;
+        return new Response("Connexion requise pour le premier chargement.", { status: 503 });
+      }
+    })());
     return;
   }
 

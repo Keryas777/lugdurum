@@ -1,0 +1,13 @@
+.directHistory { display:grid; gap:16px; max-width:900px; margin:auto; }
+.directHistory [hidden] { display:none !important; }
+.directHistoryHead,.directMonthNav,.directHistory .saleActions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; justify-content:space-between; }
+.directFilters,.directMetrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)); gap:10px; margin:14px 0; }
+.directFilters label,.directFieldGrid label { display:grid; gap:5px; font-size:.85rem; font-weight:700; min-width:0; }
+.directFilters input,.directFilters select,.directFieldGrid input,.directFieldGrid select { box-sizing:border-box; width:100%; min-width:0; min-height:42px; font:inherit; font-size:16px; background:#fffdf8; color:#1f1b16; border:1px solid #d9cdbb; border-radius:12px; padding:7px; }
+.directMetrics article,.directRow { background:#fffdf8; border:1px solid #d9cdbb; border-radius:14px; padding:12px; }
+.directMetrics strong,.directRow strong { display:block; color:#8a5a2b; font-variant-numeric:tabular-nums; }
+.directList { display:grid; gap:8px; }
+.directRow { text-align:left; color:#1f1b16; font:inherit; cursor:pointer; }
+.directRowHead { display:flex; justify-content:space-between; gap:8px; align-items:start; }
+.directRow small { display:block; margin-top:5px; }
+#directDetail form { margin-top:14px; }

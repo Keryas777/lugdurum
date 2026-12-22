@@ -50,6 +50,7 @@
     FOIRE: "Foire",
     CAVISTE: "Caviste / pro",
     SITE_WEB: "Site web",
+    VENTE_DIRECTE: "Ventes directes",
     COMMANDE_DIRECTE: "Commande directe",
     AUTRE: "Autre"
   };
@@ -74,6 +75,8 @@
     missionsStock: [],
     missions: [],
     ventesSiteWix: [],
+    directSales: { ventes:[], lignes:[], reglements:[] },
+    directUnavailable: false,
     selectedYear: "ALL",
     selectedType: "ALL"
   };
@@ -508,6 +511,31 @@
         }
       });
 
+    // Les ventes directes ont leur propre canal et ne créent aucune journée de marché.
+    const directDay = (date) => {
+      const key = "DIRECT_" + date;
+      if (!map.has(key)) map.set(key, { key, journee_id:"", mission_id:"", date,
+        year:getYearFromDate(date), label:"Ventes directes", ville:"", type:"VENTE_DIRECTE",
+        typeLabel:"Ventes directes", statut:"cloture", ca:0, frais:0, encaissements:0, paiements:new Map() });
+      return map.get(key);
+    };
+    state.directSales.ventes.forEach(v => {
+      const date = String(v.date_vente || "").slice(0,10);
+      if (getYearFromDate(date)) directDay(date).ca += toNumber(v.total_vente_ttc, 0);
+    });
+    state.directSales.reglements.forEach(p => {
+      const date = String(p.date_paiement || "").slice(0,10);
+      if (!getYearFromDate(date)) return;
+      const day = directDay(date); day.encaissements += 1;
+      let parts = {};
+      try { parts = JSON.parse(p.repartition_json || "{}"); } catch { return; }
+      Object.keys(parts).forEach(key => {
+        const amount = toNumber(parts[key],0); if (!amount) return;
+        const item = day.paiements.get(key) || { key, label:PAYMENT_LABELS[key] || key, total:0, count:0 };
+        item.total += amount; item.count++; day.paiements.set(key,item);
+      });
+    });
+
     const wixOrders = new Map();
     state.ventesSiteWix.forEach((row) => {
       const orderId = String(row?.commande_wix_id || "").trim();
@@ -708,9 +736,11 @@
     const ca = days.reduce((sum, day) => sum + day.ca, 0);
     const frais = days.reduce((sum, day) => sum + day.frais, 0);
     const encaissements = days.reduce((sum, day) => sum + day.encaissements, 0);
-    const activeDays = days.filter((day) => day.ca > 0 || day.encaissements > 0).length;
+    const marketDays = days.filter(day => day.type !== "VENTE_DIRECTE");
+    const activeDays = marketDays.filter((day) => day.ca > 0 || day.encaissements > 0).length;
+    const dayRevenue = marketDays.reduce((sum, day) => sum + day.ca, 0);
 
-    const bestDay = days.reduce((best, day) => {
+    const bestDay = marketDays.reduce((best, day) => {
       if (!best || day.ca > best.ca) return day;
       return best;
     }, null);
@@ -738,7 +768,7 @@
       frais,
       encaissements,
       activeDays,
-      average: activeDays > 0 ? ca / activeDays : 0,
+      average: activeDays > 0 ? dayRevenue / activeDays : 0,
       bestDay,
       payments: [...payments.values()].sort((a, b) => b.total - a.total)
     };
@@ -929,6 +959,10 @@
       await loadRemote();
       render();
       setStatus("");
+      if (typeof api()?.getVentesDirectes === "function") {
+        api().getVentesDirectes().then(data => { state.directSales = data; render(); })
+          .catch(() => setStatus("Ventes directes indisponibles pour le moment.", "isError"));
+      }
     } catch (error) {
       loadLocalFallback();
       render();
