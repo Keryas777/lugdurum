@@ -4,7 +4,7 @@
 
 Depuis l’accueil, ouvrir Ventes directes puis Nouvelle vente. Le bouton ouvre le même écran Vente rapide que les marchés. Les tuiles, coffrets, offres, panier, remises, ticket et composants de paiement restent communs. Le contexte direct utilise le catalogue actif sans journée ni mission de stock. La date commerciale et la date de règlement sont distinctes de la création technique. Le vendeur connecté est sélectionné par défaut. Un administrateur peut choisir un autre vendeur.
 
-La sélection du règlement propose un encaissement immédiat, la déclaration d’un règlement déjà reçu, une vente à régler ou un règlement partiel. Une CB déclarée ne lance pas SumUp. Pour un encaissement réel, le parcours SumUp existant conserve ses protections et son retour manuel. Un règlement ultérieur crée une ligne de paiement liée à la vente. Il ne crée pas une vente supplémentaire. L’historique propose les filtres par mois, vendeur et statut, le détail, le partage et une correction motivée de la date, du client, du commentaire ou du total après remise. Les lignes de produits historiques restent immuables. Une correction ne rembourse aucun paiement et le total ne peut pas descendre sous le montant reçu.
+La sélection du règlement propose un encaissement immédiat, la déclaration d’un règlement déjà reçu, une vente à régler ou un règlement partiel. Une CB déclarée ne lance pas SumUp. Pour un encaissement réel, le parcours SumUp existant conserve ses protections et son retour manuel. Un règlement ultérieur crée une ligne de paiement liée à la vente. Il ne crée pas une vente supplémentaire. L’historique propose les filtres par mois, vendeur et statut, le détail, le partage et une correction motivée de la date, du client, du commentaire ou du total après remise. Le bouton Corriger les produits ouvre Vente rapide avec le ticket enregistré. Les quantités, formats, parfums, coffrets et prix peuvent être corrigés. Le motif est obligatoire. Les lignes précédentes restent conservées et le ticket actif est versionné. Une correction ne rembourse aucun paiement et le total ne peut pas descendre sous le montant reçu.
 
 Le profil utilisateur reste celui de la V2, une préférence locale du navigateur. Les contrôles serveur vérifient les identifiants actifs et le rôle administrateur pour agir pour un autre vendeur. Cette identité locale ne constitue pas une authentification forte. Une sécurisation de l’identité et de l’accès API devra être traitée séparément avant une exposition plus large.
 
@@ -33,6 +33,7 @@ Quatre nouveaux onglets indépendants sont créés par l’installation explicit
 | created_at | horodatage ISO | oui | création |
 | updated_at | horodatage ISO | oui | dernière modification |
 | source | texte | oui | VENTE_DIRECTE |
+| lignes_version_id | texte | non | correction_id de la version des lignes, vide pour la version initiale |
 
 ### ventes_directes_lignes
 
@@ -40,7 +41,7 @@ Quatre nouveaux onglets indépendants sont créés par l’installation explicit
 | --- | --- | --- | --- |
 | ligne_id | texte | oui | clé unique stable |
 | transaction_id | texte | oui | ventes_directes.transaction_id |
-| revision | entier | oui | 1, lignes conservées |
+| revision | entier | oui | 1 initialement, puis révision de la correction |
 | sku_id | texte | oui | identifiant catalogue |
 | parfum_code | texte | oui | code historique |
 | parfum_nom | texte | oui | nom historique |
@@ -81,10 +82,12 @@ Quatre nouveaux onglets indépendants sont créés par l’installation explicit
 | motif | texte | oui | motif saisi |
 | recorded_by | texte | oui | utilisateurs.user_id |
 | created_at | horodatage ISO | oui | création |
-| avant_json | texte JSON | oui | en-tête avant correction |
-| apres_json | texte JSON | oui | en-tête après correction |
+| avant_json | texte JSON | oui | instantané JSON de la vente et des lignes avant correction |
+| apres_json | texte JSON | oui | instantané JSON de la vente et des lignes après correction |
 
 Les paiements et les lignes sont séparés de l’en-tête. Cette séparation permet des règlements successifs et évite les identifiants événementiels fictifs. L’en-tête est écrit après les lignes. Le verrou Apps Script et les identifiants stables permettent le rejeu après interruption. Les corrections sont journalisées et contrôlées par révision. Sheets ne fournit pas de transaction multi-onglets atomique, une interruption peut laisser des lignes sans en-tête jusqu’au rejeu.
+
+Les corrections écrivent de nouvelles lignes sous des identifiants dérivés de correction_id, puis le journal et enfin le pointeur lignes_version_id de l’en-tête. Les anciennes lignes restent dans Sheets. Les lectures commerciales ne renvoient que la version active. Les anciens journaux contenant directement un en-tête restent lisibles lors d’un rejeu. Une correction de métadonnées conserve le pointeur courant. Le total ne peut pas être inférieur aux règlements reçus. Une correction n’effectue aucune opération SumUp et ne crée aucun règlement. Un supplément éventuel apparaît dans le reste dû.
 
 ## Synchronisation
 
@@ -92,7 +95,7 @@ La file V2 conserve le bundle direct ou le paiement ou la correction avant l’e
 
 ## Statistiques
 
-Le Dashboard inclut les ventes directes, les commandes professionnelles facturées et les commandes Wix payées nettes de remboursement dans son chiffre d’affaires annuel. Les statistiques annuelles incluent aussi les commandes professionnelles facturées. Les ventes directes présentent leur répartition par vendeur et moyen de paiement, ainsi qu’une marge estimée lorsque tous les coûts sont connus. Les statistiques annuelles séparent le chiffre d’affaires à la date de vente et les paiements à leur date de réception. Les statistiques produits ventilent le total après remise entre les lignes au prorata, avec affectation du reste en centimes à la dernière ligne. Les journées et missions événementielles restent inchangées. Les objectifs spécifiquement événementiels, dont l’objectif collectif de Noël, conservent leur périmètre. Une erreur de lecture du canal direct ne doit pas bloquer les autres canaux.
+Le Dashboard inclut les ventes directes, les commandes professionnelles facturées et les commandes Wix payées nettes de remboursement dans son chiffre d’affaires annuel. Les statistiques annuelles incluent aussi les commandes professionnelles facturées. Les ventes directes présentent leur répartition par vendeur et moyen de paiement, ainsi qu’une marge estimée lorsque tous les coûts sont connus. Les statistiques annuelles séparent le chiffre d’affaires à la date de vente et les paiements à leur date de réception. Les statistiques produits ventilent le total après remise entre les lignes au prorata, avec affectation du reste en centimes à la dernière ligne. Les journées et missions événementielles restent inchangées. Les objectifs spécifiquement événementiels, dont l’objectif collectif de Noël, conservent leur périmètre. Une erreur de lecture du canal direct ne doit pas bloquer les autres canaux. La barre bleue « Objectif Noël 2026 » utilise les journées des marchés de Noël du 28 novembre au 13 décembre 2026. Le serveur agrège les transactions liées aux identifiants de ces journées. Les ventes directes restent hors de ce périmètre. Les paliers 15 000 €, 17 500 € et 20 000 € sont conservés. Le chiffre d’affaires annuel global du Dashboard inclut les ventes directes. Aucun objectif annuel global distinct n’a été identifié dans cette version.
 
 ## Qualification
 
@@ -100,6 +103,10 @@ Les captures comparatives utilisent des données synthétiques, avec le même pa
 
 - [Produits directs](qualification-ventes-directes/direct-produits.jpg) et [produits événementiels](qualification-ventes-directes/evenement-produits.jpg)
 - [Panier direct](qualification-ventes-directes/direct-panier.jpg) et [panier événementiel](qualification-ventes-directes/evenement-panier.jpg)
+
+- [Coffret direct](qualification-ventes-directes/direct-coffret.jpg) et [coffret événementiel](qualification-ventes-directes/evenement-coffret.jpg)
+- [Règlement direct](qualification-ventes-directes/direct-reglement.jpg) et [règlement événementiel](qualification-ventes-directes/evenement-reglement.jpg)
+- [Paiement mixte direct](qualification-ventes-directes/direct-mixte.jpg) et [paiement mixte événementiel](qualification-ventes-directes/evenement-mixte.jpg)
 
 Le [rapport de qualification](qualification-ventes-directes/rapport.md) détaille les résultats et les limites.
 
@@ -110,7 +117,7 @@ Les tests Node se lancent avec `node --test tests/*.test.cjs`. Les tests navigat
 1. Examiner la PR et son SHA final. Sauvegarder le classeur et relever le déploiement Apps Script de production. Vérifier qu’aucun changement incompatible n’est intervenu sur main.
 2. Exécuter le workflow « Deploiement Apps Script - candidat verifie » en mode `preflight`, avec la PR, le SHA complet, la version de production vérifiée et la confirmation `DEPLOYER_LUGDURUM:<SHA>`. Ce mode ne publie rien. Le contrôle compare les sources de production à main et vérifie le delta déclaré dans `ops/apps-script-release-scope.json`. En cas de divergence, rapprocher les sources avant toute publication. La version numérique du déploiement doit être vérifiée dans Apps Script, le libellé de l’API ne suffit pas.
 3. Après autorisation de publication, exécuter le même workflow en mode `deploy`. Il conserve l’URL du déploiement existant. Vérifier la version publiée et lancer le mode `verify` avec la nouvelle version attendue.
-4. Dans l’éditeur Apps Script lié au classeur Lugdurum, exécuter `installerVentesDirectes` une fois. La fonction ajoute les quatre onglets et vérifie les en-têtes existants. Elle ne crée aucune vente. Si une structure existante diffère, arrêter et examiner les en-têtes.
+4. Dans l’éditeur Apps Script lié au classeur Lugdurum, exécuter `installerVentesDirectes` une fois. La fonction ajoute les quatre onglets et vérifie les en-têtes existants. Si les onglets de la première version existent déjà, elle ajoute uniquement lignes_version_id à la fin de ventes_directes. Une deuxième exécution ne change aucune donnée. Elle ne crée aucune vente. Si une structure existante diffère, arrêter et examiner les en-têtes.
 5. Vérifier en lecture seule `getVentesDirectes` avec `ready: true`, puis fusionner la PR uniquement après validation explicite. Vérifier la publication GitHub Pages et le rafraîchissement du service worker. Qualifier sur un environnement de test avant toute saisie réelle.
 
 En cas de retour arrière, restaurer le frontend et le déploiement Apps Script compatibles. Conserver les onglets et les écritures en attente. Aucun retour arrière ne doit supprimer les données commerciales.
@@ -122,9 +129,11 @@ La PR #78 reste indépendante. Lors de sa reprise, importer le code partagé de 
 | Google Sheets | D1 proposé | Relations |
 | --- | --- | --- |
 | ventes_directes | ventes_directes | clé transaction_id |
-| ventes_directes_lignes | ventes_directes_lignes | transaction_id vers ventes_directes |
+| ventes_directes_lignes | ventes_directes_lignes | transaction_id vers ventes_directes, version par revision et lignes_version_id |
 | ventes_directes_reglements | ventes_directes_reglements | transaction_id vers ventes_directes |
 | ventes_directes_corrections | ventes_directes_corrections | transaction_id vers ventes_directes |
+
+Dans D1, conserver toutes les versions des lignes et le pointeur lignes_version_id, les instantanés avant et après correction ainsi que les règlements. Pour les ventes anciennes, un pointeur vide désigne les lignes de révision 1. Importer toutes les lignes Sheets, y compris les versions inactives, avec leurs identifiants. Vérifier la concordance des tickets et de leurs totaux après import. Les corrections en attente doivent conserver leur identifiant et leur révision lors de la reprise IndexedDB.
 
 Ajouter les routes Worker de lecture et d’écriture, les contraintes d’unicité, la révision optimiste et les transactions D1. Migrer le brouillon et la file en attente vers les magasins IndexedDB appropriés avant leur suppression locale. Rejouer les écritures avec leurs identifiants d’origine. Vérifier les comptes, les sommes par date, les règlements, les corrections, l’absence d’orphelins et de doublons. Tester une interruption pendant l’import, un second import et une reconnexion après bascule. Aucun fichier de la branche V3 n’est modifié ici.
 
@@ -134,4 +143,4 @@ La trésorerie individuelle, les fonds de caisse, reversements et remboursements
 
 Les stocks physiques, transferts, inventaires, production et sorties par canal restent à développer. Aucun emplacement n’est déduit du vendeur. Un futur registre de mouvements pourra référencer transaction_id et ligne_id pour une ou plusieurs origines physiques. Aucune mission de stock ni sortie fictive n’est créée.
 
-La correction des produits après synchronisation n’est pas proposée dans cet écran. Une annulation et une nouvelle vente nécessitent un traitement métier distinct. Ce module ne revendique aucune certification fiscale.
+Un remboursement bancaire et une annulation complète nécessitent un traitement métier distinct. Une correction inférieure aux paiements reçus est refusée. Ce module ne revendique aucune certification fiscale.

@@ -36,7 +36,8 @@
           revision:Number(sale.revision)+1
         });
         if (sale && c.lines && Number(sale.revision) === Number(c.revision)+1) {
-          data.lignes = data.lignes.filter(l => l.transaction_id !== c.transaction_id).concat(c.lines);
+          data.lignes = data.lignes.filter(l => l.transaction_id !== c.transaction_id)
+            .concat(c.lines.map(l => ({ ...l, transaction_id:c.transaction_id })));
         }
       }
     });

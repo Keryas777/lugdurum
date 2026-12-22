@@ -1803,6 +1803,7 @@
                 Retirer
               </button>
 
+              ${editId ? '<label class="bottlePriceEditor">Prix du coffret (€)<input type="number" min="0" step="0.01" inputmode="decimal" data-box-price="' + escapeAttr(item.item_id) + '" value="' + formatAmountInput(item.prix_ttc) + '"></label>' : ""}
               <strong class="lineTotal">${formatCurrency(item.prix_ttc)}</strong>
             </article>
           `;
@@ -1811,12 +1812,12 @@
 
         const missingUnitPrice = !Number.isFinite(item.prix_unitaire_ttc);
         const lineTotal = missingUnitPrice ? 0 : item.quantite * item.prix_unitaire_ttc;
-        const priceControls = item.format_cl !== 20 ? "" : item.offert
+        const priceControls = item.format_cl !== 20 && !editId ? "" : item.offert && !editId
           ? '<div class="bottlePriceRow"><span class="bottleGiftMark">Cadeau · 0 €</span></div>'
           : '<div class="bottlePriceRow">' +
             '<label class="bottlePriceEditor">Prix unitaire (€)' +
             '<input type="number" inputmode="decimal" min="0" step="0.01" ' +
-            'aria-label="Prix unitaire 20 cL ' + escapeAttr(item.parfum_code) +
+            'aria-label="Prix unitaire ' + escapeAttr(item.format_cl) + ' cL ' + escapeAttr(item.parfum_code) +
             '" data-item-price="' + escapeAttr(item.item_id) +
             '" value="' + (missingUnitPrice ? "" : formatAmountInput(item.prix_unitaire_ttc)) +
             '" placeholder="À définir" /></label></div>';
@@ -2127,7 +2128,7 @@
   const setBottleUnitPrice = (itemId, inputValue) => {
     if (blockMixedPartialEdit()) return;
     const item = state.ticketItems.find((line) => line.item_id === itemId);
-    if (!item || item.type !== "bottle" || item.format_cl !== 20 || item.offert) return;
+    if (!item || item.type !== "bottle" || (item.format_cl !== 20 && !editId) || (item.offert && !editId)) return;
 
     const rawPrice = String(inputValue ?? "").trim().replace(",", ".");
     const price = rawPrice ? Number(rawPrice) : null;
@@ -2139,7 +2140,7 @@
     item.prix_unitaire_ttc = price === null ? null : formatAmount(price);
     item.prix_unitaire_ht = item.prix_unitaire_ttc;
     item.offre_id = "";
-    item.offre_libelle = "20 cL à l’unité · prix saisi";
+    item.offre_libelle = item.format_cl + " cL à l’unité · prix saisi";
     item.offert = item.prix_unitaire_ttc === 0;
     setStatus(item.offert ? "Bouteille 20 cL à 0 € : cadeau enregistré." : "");
     renderAll();
@@ -2148,7 +2149,7 @@
   const offerOneBottle = (itemId) => {
     if (blockMixedPartialEdit()) return;
     const item = state.ticketItems.find((line) => line.item_id === itemId);
-    if (!item || item.type !== "bottle" || item.format_cl !== 20 || item.offert) return;
+    if (!item || item.type !== "bottle" || (item.format_cl !== 20 && !editId) || (item.offert && !editId)) return;
 
     const gift = state.ticketItems.find((line) =>
       line.type === "bottle" && line.sku_id === item.sku_id && line.offert
@@ -3597,8 +3598,13 @@
       date_vente: directEl("directDate").value, client: directEl("directClient").value.trim(),
       note: directEl("directNote").value.trim(), motif: reason,
       total_vente_ttc: total / 100, total_catalogue_ttc: catalog / 100,
-      detail_ticket: tx.detail_ticket, lines: tx.lignes
+      detail_ticket: tx.detail_ticket, lines: tx.lignes.map((line, index) => ({
+        ...line, transaction_id: editId, revision: Number(directEdit.revision) + 1
+      }))
     };
+    correction.lines = correction.lines.map((line, index) => ({
+      ...line, ligne_id: correction.correction_id + "_L" + String(index + 1).padStart(3, "0")
+    }));
     directEdit.correction_id = correction.correction_id;
     sessionStorage.setItem("lugdurum_direct_edit_v1", JSON.stringify(directEdit));
     state.saveInProgress = true;
@@ -4442,6 +4448,19 @@
   });
 
   document.addEventListener("change", (event) => {
+    const boxInput = event.target.closest("[data-box-price]");
+    if (boxInput && editId && !state.saveInProgress) {
+      const item = state.ticketItems.find(i => i.item_id === boxInput.dataset.boxPrice);
+      const price = moneyToCents(boxInput.value);
+      if (!item || price === null) { setStatus("Prix de coffret invalide.", "isError"); return; }
+      const ratio = Number(item.prix_ttc) ? Number(item.prix_ht) / Number(item.prix_ttc) : 1;
+      const total = price / 100;
+      if (total < Number(item.supplement_ttc || 0)) { item.supplement_ttc = 0; item.supplement_parfum_code = ""; }
+      item.prix_ttc = total; item.prix_ht = formatAmount(total * ratio);
+      item.base_price = formatAmount(total - Number(item.supplement_ttc || 0));
+      item.base_price_ht = formatAmount(item.prix_ht - Number(item.supplement_ttc || 0) * ratio);
+      renderAll(); return;
+    }
     const priceInput = event.target.closest("[data-item-price]");
     if (!priceInput || state.saveInProgress) return;
     setBottleUnitPrice(priceInput.dataset.itemPrice, priceInput.value);

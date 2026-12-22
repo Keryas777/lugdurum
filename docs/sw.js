@@ -17,9 +17,9 @@ const AVATAR_PATHS = [
   "assets/avatars/anthony.webp",
   "assets/avatars/jerome.webp"
 ];
-const SW_VERSION = "v17-direct-offline";
+const SW_VERSION = "v18-direct-corrections";
 const DIRECT_CACHE_PREFIX = "lugdurum-direct-shell-";
-const DIRECT_CACHE = DIRECT_CACHE_PREFIX + "v1";
+const DIRECT_CACHE = DIRECT_CACHE_PREFIX + "v2";
 const DIRECT_ASSETS = [
   "ventes-directes.html",
   "vente-rapide.html",

@@ -31,7 +31,7 @@ async function fixture(page, userId = "U_WILL") {
       getCoreData:async()=>({missionsStock,journees,missions,transactions:[],mouvementsStock:[]}),
       getTransactions:async()=>[], getPendingWritesCount:()=>0, getPendingWrites:()=>[],
       getVentesDirectes:async()=>window.__fixtureDirectData || ({ready:true,ventes:[],lignes:[],reglements:[]}),
-      queueVenteDirecte:async(action,payload)=>{window.__directWrites.push({action,payload});return {queued:true};},
+      queueVenteDirecte:async(action,payload)=>{window.__directWrites.push({action,payload});sessionStorage.setItem("__lastDirectWrite",JSON.stringify({action,payload}));return {queued:true};},
       saveVenteRapideBundle:async()=>({queued:true}), supportsMixedPayment:()=>true, ping:async()=>({capabilities:{mixed_payment:true}})
     };
   })();` }));
@@ -183,4 +183,71 @@ test("vente pour William par un administrateur avec remise et virement reçu",as
   const writes=await page.evaluate(()=>window.__directWrites);
   expect(writes[0].payload.sale).toMatchObject({user_id:"U_WILL",recorded_by:"U_JEROME",total_vente_ttc:25,remise_totale:5});
   expect(writes[0].payload.payments[0]).toMatchObject({mode_paiement:"VIR",montant:25});
+});
+
+test("correction d’un coffret synchronisé avec le compositeur partagé", async ({page}) => {
+  await fixture(page);
+  await page.goto("vente-rapide.html?context=direct");
+  await page.locator('[data-sale-mode="BOX_3_20"]').click();
+  await page.locator('.productBtn[data-sku="VP_20"]').click();
+  await page.locator('.productBtn[data-sku="AT_20"]').click();
+  await page.locator('.productBtn[data-sku="AT_20"]').click();
+  await page.locator("#addPackBtn").click();
+  await page.locator("#directRecording").selectOption("unpaid");
+  await page.locator("#saveTicketBtn").click();
+  await expect(page.locator("#directConfirmation")).toBeVisible();
+  const sale=await page.evaluate(()=>JSON.parse(sessionStorage.getItem("__lastDirectWrite")).payload.sale);
+  await page.evaluate(s=>sessionStorage.setItem("lugdurum_direct_edit_v1",JSON.stringify(s)),
+    {...sale,revision:1,paid:0,transaction_id:"TX_EDIT"});
+  await page.goto("vente-rapide.html?context=direct&edit=TX_EDIT");
+  await expect(page.locator("#directReason")).toBeVisible();
+  await expect(page.locator("#ticketPanelTotal")).toContainText("40");
+  await expect(page.locator(".paymentBlock")).toBeHidden();
+  await page.locator("[data-remove-item]").first().click();
+  await page.locator('[data-sale-mode="BOX_3_20"]').click();
+  await page.locator('.productBtn[data-sku="VP_20"]').click();
+  await page.locator('.productBtn[data-sku="VP_20"]').click();
+  await page.locator('.productBtn[data-sku="AT_20"]').click();
+  await page.locator("#addPackBtn").click();
+  await page.locator("#directReason").fill("Composition erronée");
+  await page.locator("#saveTicketBtn").click();
+  await expect(page).toHaveURL(/ventes-directes.html/);
+  const write=await page.evaluate(()=>JSON.parse(sessionStorage.getItem("__lastDirectWrite")));
+  expect(write.action).toBe("corrigerVenteDirecte");
+  expect(write.payload.correction).toMatchObject({transaction_id:"TX_EDIT",revision:1,total_vente_ttc:40,motif:"Composition erronée"});
+  expect(write.payload.correction.lines.reduce((n,l)=>n+l.quantite,0)).toBe(3);
+  expect(write.payload.correction.payments).toBeUndefined();
+  expect(await page.evaluate(()=>localStorage.getItem("lugdurum_pending_sumup_ticket"))).toBeNull();
+});
+
+test("parité des coffrets et des moyens de paiement", async ({page}) => {
+  test.setTimeout(60000);
+  await fixture(page);
+  let reference;
+  for (const context of ["direct","evenement"]) {
+    await page.goto(context === "direct" ? "vente-rapide.html?context=direct" :
+      "vente-rapide.html?journee_id=J_TEST&stock_mission_id=MS_TEST");
+    await page.locator('[data-sale-mode="BOX_3_20"]').click();
+    await page.locator('.productBtn[data-sku="VP_20"]').click();
+    await page.locator('.productBtn[data-sku="AT_20"]').click();
+    const composer=await page.locator("#packComposer").innerText();
+    if (process.env.LUGDURUM_CAPTURE_DIR) {
+      fs.mkdirSync(process.env.LUGDURUM_CAPTURE_DIR,{recursive:true});
+      await page.locator("#packComposer").screenshot({path:path.join(process.env.LUGDURUM_CAPTURE_DIR,context+"-coffret.jpg"),type:"jpeg",quality:65});
+    }
+    await page.locator('.productBtn[data-sku="AT_20"]').click();
+    await page.locator("#addPackBtn").click();
+    const cart=await page.locator("#ticketLines").innerText();
+    const methods=await page.locator('.paymentTabs [data-payment]').evaluateAll(nodes=>nodes.map(n=>n.dataset.payment).filter(m=>m!=="VIR"));
+    const result={composer,cart,methods,total:await page.locator("#ticketPanelTotal").innerText()};
+    if (reference) expect(result).toEqual(reference); else reference=result;
+    if (process.env.LUGDURUM_CAPTURE_DIR) {
+      await page.locator(".paymentBlock").screenshot({path:path.join(process.env.LUGDURUM_CAPTURE_DIR,context+"-reglement.jpg"),type:"jpeg",quality:65});
+    }
+    await page.locator('[data-payment="MIXTE"]').click();
+    await expect(page.locator("#mixedPaymentOverlay")).toBeVisible();
+    if (process.env.LUGDURUM_CAPTURE_DIR) {
+      await page.locator("#mixedPaymentOverlay .sumupDialog").screenshot({path:path.join(process.env.LUGDURUM_CAPTURE_DIR,context+"-mixte.jpg"),type:"jpeg",quality:65});
+    }
+  }
 });
