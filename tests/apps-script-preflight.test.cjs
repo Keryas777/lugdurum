@@ -133,3 +133,28 @@ test('refuse une modification hors périmètre déclaré pour la publication dir
   assert.throws(()=>verifyAppsScriptPreflight({...input,baseline:input.production,
     expectedChanges:['00_config.js']}),/Diff Apps Script inattendu/);
 });
+
+test('admet uniquement la capacité ping manquante déclarée, sans accepter un autre écart', t => {
+  const input = projects(t);
+  const marker = '    // Stable functional contract, independent of the API version label.\n    capabilities: { mixed_payment: true },\n';
+  const baseline = fixture(t, {
+    'appsscript.json': manifest,
+    '00_config.gs': 'const VERSION = 1;\n',
+    '01_http_router.gs': 'function ping() {\n' + marker + '}\n',
+    '03_get_data.gs': 'function getData_() { return false; }\n',
+    '06_write_bundles_vente.gs': 'function writeSale_() { return false; }\n',
+    '08_normalizers.gs': 'function normalizePayment_() { return false; }\n',
+    '10_existing.gs': 'function existing_() { return true; }\n'
+  });
+  const remote = 'function ping() {\n}\n';
+  for (const root of [input.current, input.production]) fs.writeFileSync(path.join(root, '01_http_router.gs'), remote);
+  fs.writeFileSync(path.join(input.candidate, '01_http_router.js'), 'function ping() {\n' + marker + '}\n');
+  const scope = ['00_config.js','03_get_data.js','06_write_bundles_vente.js','08_normalizers.js','11_collective_goals.js'];
+  const options = { ...input, baseline, expectedChanges:scope, baselineDriftPolicy:'ping-mixed-payment-missing' };
+  // Le routeur candidat diffère de la production, mais pas de main.
+  // Le périmètre candidat est donc calculé contre main.
+  assert.deepEqual(verifyAppsScriptPreflight(options).expectedChanges, scope);
+  assert.throws(() => verifyAppsScriptPreflight({ ...options, baselineDriftPolicy:undefined }), /Production différente de main/);
+  for (const root of [input.current, input.production]) fs.writeFileSync(path.join(root, '01_http_router.gs'), remote.replace('ping', 'other'));
+  assert.throws(() => verifyAppsScriptPreflight(options), /Production différente de main/);
+});
