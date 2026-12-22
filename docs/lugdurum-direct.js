@@ -55,6 +55,7 @@
     const payments = Object.values(parts).some(v => cents(v) > 0)
       ? [payment(tx.transaction_id + "_P01", tx.transaction_id, (meta.paymentDate || meta.date), meta.recording === "partial" ? meta.partialMode : tx.mode_paiement,
           parts, meta.actor, tx.paiement_provider || "", tx.sumup_foreign_tx_id || "")] : [];
+    payments.forEach(p => { p.created_at = now; });
     return { sale, lines, payments };
   };
   const summarize = (data) => (data?.ventes || []).map(sale => {

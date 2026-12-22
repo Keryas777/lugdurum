@@ -2517,11 +2517,23 @@
     transaction.lignes = Array.isArray(originalMixed?.lignes) && originalMixed.lignes.length
       ? originalMixed.lignes
       : buildSaleLines(transactionId, { provider });
-    if (direct) transaction.lignes = transaction.lignes.map(line => {
-      const cost = Number(findProductBySku(line.sku_id)?.cout_revient || 0);
-      return { ...line, cout_unitaire:cost,
-        marge_brute_ligne:Math.round((Number(line.total_catalogue_ligne_ttc || 0)-cost*Number(line.quantite))*100)/100 };
-    });
+    if (direct) {
+      transaction.lignes = transaction.lignes.map(line => {
+        const cost = Number(findProductBySku(line.sku_id)?.cout_revient || 0);
+        return { ...line, cout_unitaire:cost || "",
+          marge_brute_ligne:cost ? Math.round((Number(line.total_catalogue_ligne_ttc || 0)-cost*Number(line.quantite))*100)/100 : "" };
+      });
+      // Un coffret réparti entre plusieurs parfums peut arrondir chaque ligne.
+      // Rattacher le centime résiduel à la dernière ligne conserve le total du panier.
+      const lines = transaction.lignes;
+      if (lines.length) {
+        const sum = lines.reduce((n,l) => n + Math.round(Number(l.total_catalogue_ligne_ttc || 0)*100),0);
+        const delta = Math.round(totalCatalogue*100) - sum;
+        const last = lines[lines.length-1];
+        last.total_catalogue_ligne_ttc = (Math.round(Number(last.total_catalogue_ligne_ttc || 0)*100)+delta)/100;
+        if (last.cout_unitaire) last.marge_brute_ligne = Math.round((last.total_catalogue_ligne_ttc-last.cout_unitaire*last.quantite)*100)/100;
+      }
+    }
 
     return transaction;
   };

@@ -127,7 +127,7 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter(isLugdurumPwaCache)
+            .filter(key => isLugdurumPwaCache(key) || (key.startsWith(DIRECT_CACHE_PREFIX) && key !== DIRECT_CACHE))
             .map((key) => caches.delete(key))
         )
       )

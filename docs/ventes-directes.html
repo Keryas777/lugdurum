@@ -3,14 +3,14 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#a88f68"><link rel="manifest" href="./manifest.webmanifest">
 <title>Lugdurum — Ventes directes</title>
-<link rel="stylesheet" href="./style.css?v=26"><link rel="stylesheet" href="./vente-rapide.css?v=61">
+<link rel="stylesheet" href="./style.css?v=25"><link rel="stylesheet" href="./vente-rapide.css?v=61">
 <link rel="stylesheet" href="./ventes-directes.css?v=1">
 <script src="./lugdurum-api.js?v=20261222" defer></script>
 <script src="./sales-cache-cleanup.js?v=8" defer></script>
 <script src="./lugdurum-users.js?v=3" defer></script>
 <script src="./lugdurum-direct.js?v=1" defer></script>
 <script src="./ventes-directes.js?v=1" defer></script>
-<script src="./pwa.js?v=7" defer></script>
+<script src="./pwa.js?v=8" defer></script>
 </head><body><div class="appShell">
 <header class="topbar"><a class="backBtn" href="./index.html" aria-label="Retour à l’accueil">←</a>
 <div class="brandBlock"><div class="brandHeader"><img class="brandLogo" src="./assets/icons/icon-180.png" alt="Logo Lugdurum">
@@ -26,7 +26,8 @@
 <label>Vendeur<select id="filterSeller"><option value="">Tous</option></select></label>
 <label>Règlement<select id="filterPayment"><option value="">Tous</option><option>Réglée</option><option>Partielle</option><option>À régler</option></select></label>
 </div>
-<div class="directMetrics" id="directMetrics"></div></section>
+<div class="directMetrics" id="directMetrics"></div>
+<details class="directBreakdown"><summary>Répartition des ventes</summary><div id="directBreakdown"></div></details></section>
 <section class="salePanel"><h2>Historique</h2><div id="directList" class="directList"></div></section>
 <section class="salePanel" id="directDetail" hidden><div class="directHistoryHead"><h2>Détail du ticket</h2>
 <button class="btn btnGhost" id="closeDetail">Fermer</button></div><div id="detailContent"></div>

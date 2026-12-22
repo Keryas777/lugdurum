@@ -47,7 +47,27 @@
     const qty = list.reduce((sum,v) => sum + v.lines.reduce((n,l) => n + Number(l.quantite || 0), 0), 0);
     const total = list.reduce((n,v) => n + Number(v.total_vente_ttc || 0), 0);
     const due = list.reduce((n,v) => n + v.due, 0);
-    $("directMetrics").innerHTML = [["Chiffre d’affaires",money(total)],["Transactions",list.length],["Unités vendues",qty],["Reste à régler",money(due)]]
+    const metrics = [["Chiffre d’affaires",money(total)],["Transactions",list.length],["Unités vendues",qty],["Reste à régler",money(due)]];
+    const costsKnown = list.length && list.every(v => v.lines.length && v.lines.every(l => Number(l.cout_unitaire) > 0));
+    if (costsKnown) {
+      const cost = list.reduce((n,v) => n + v.lines.reduce((a,l) => a + Number(l.cout_unitaire)*Number(l.quantite),0),0);
+      metrics.push(["Marge estimée",money(total-cost)]);
+    }
+    const sellers = new Map(), methods = new Map();
+    list.forEach(v => {
+      sellers.set(v.user_id,(sellers.get(v.user_id) || 0) + Number(v.total_vente_ttc || 0));
+      v.payments.forEach(p => {
+        let parts = {};
+        try { parts = JSON.parse(p.repartition_json || "{}"); } catch { return; }
+        Object.entries(parts).forEach(([mode,n]) => methods.set(mode,(methods.get(mode) || 0) + Number(n || 0)));
+      });
+    });
+    const breakdown = (title,entries,label) => "<h3>" + escape(title) + "</h3>" +
+      (entries.size ? [...entries].map(([key,n]) => "<p>" + escape(label(key)) + " · " + money(n) + "</p>").join("") : "<p>Aucune donnée.</p>");
+    const modes = {ESP:"Espèces",CB:"Carte bancaire",CHQ:"Chèque",VIR:"Virement"};
+    $("directBreakdown").innerHTML = breakdown("Chiffre d’affaires par vendeur",sellers,name) +
+      breakdown("Règlements reçus par moyen",methods,key => modes[key] || key);
+    $("directMetrics").innerHTML = metrics
       .map(([label,value]) => "<article><span>" + escape(label) + "</span><strong>" + escape(value) + "</strong></article>").join("");
     $("directList").innerHTML = list.length ? list.map(v =>
       '<button class="directRow" data-sale="' + escape(v.transaction_id) + '"><span class="directRowHead"><b>' +

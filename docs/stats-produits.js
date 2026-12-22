@@ -1614,6 +1614,10 @@
     }
 
     render();
+    if (typeof api()?.getVentesDirectes === "function") {
+      api().getVentesDirectes().then(data => { state.directSales = data; render(); })
+        .catch(() => setStatus("Ventes directes indisponibles pour le moment.", "isError"));
+    }
   };
 
   if (document.readyState === "loading") {

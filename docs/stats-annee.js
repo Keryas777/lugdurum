@@ -77,6 +77,7 @@
     ventesSiteWix: [],
     directSales: { ventes:[], lignes:[], reglements:[] },
     directUnavailable: false,
+    professionalOrders: [],
     selectedYear: "ALL",
     selectedType: "ALL"
   };
@@ -512,6 +513,13 @@
       });
 
     // Les ventes directes ont leur propre canal et ne créent aucune journée de marché.
+    state.professionalOrders.forEach(order => {
+      const key = "PRO_" + order.date;
+      if (!map.has(key)) map.set(key, { key, journee_id:"", mission_id:"", date:order.date,
+        year:getYearFromDate(order.date), label:"Ventes professionnelles", ville:"", type:"CAVISTE",
+        typeLabel:EVENT_TYPE_LABELS.CAVISTE, statut:"cloture", ca:0, frais:0, encaissements:0, paiements:new Map() });
+      map.get(key).ca += order.total;
+    });
     const directDay = (date) => {
       const key = "DIRECT_" + date;
       if (!map.has(key)) map.set(key, { key, journee_id:"", mission_id:"", date,
@@ -736,7 +744,7 @@
     const ca = days.reduce((sum, day) => sum + day.ca, 0);
     const frais = days.reduce((sum, day) => sum + day.frais, 0);
     const encaissements = days.reduce((sum, day) => sum + day.encaissements, 0);
-    const marketDays = days.filter(day => day.type !== "VENTE_DIRECTE");
+    const marketDays = days.filter(day => day.type !== "VENTE_DIRECTE" && !String(day.key).startsWith("PRO_"));
     const activeDays = marketDays.filter((day) => day.ca > 0 || day.encaissements > 0).length;
     const dayRevenue = marketDays.reduce((sum, day) => sum + day.ca, 0);
 
@@ -959,6 +967,11 @@
       await loadRemote();
       render();
       setStatus("");
+      if (typeof api()?.getCoreTable === "function") {
+        api().getCoreTable("commandesPro").then(data => {
+          state.professionalOrders = window.LugdurumCommercial.professional(data); render();
+        }).catch(() => setStatus("Ventes professionnelles indisponibles pour le moment.", "isError"));
+      }
       if (typeof api()?.getVentesDirectes === "function") {
         api().getVentesDirectes().then(data => { state.directSales = data; render(); })
           .catch(() => setStatus("Ventes directes indisponibles pour le moment.", "isError"));
