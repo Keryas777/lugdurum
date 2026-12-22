@@ -108,7 +108,21 @@ function sourceDifferences(left, right) {
   });
 }
 
-function verifyAppsScriptPreflight({ current, production, candidate, baseline, expectedChanges }) {
+// Une seule différence de production est admise pour cette livraison.
+// La capacité mixte annoncée par main manquait dans la réponse ping déployée.
+function matchesDeclaredBaselineDrift(file, baseline, production, policy) {
+  if (file !== '01_http_router.js' || policy !== 'ping-mixed-payment-missing' || !baseline || !production) return false;
+  const marker = '    // Stable functional contract, independent of the API version label.\n    capabilities: { mixed_payment: true },\n';
+  const source = baseline.toString('utf8');
+  if (source.split(marker).length !== 2) return false;
+  const withoutCapability = source.replace(marker, '');
+  const remote = production.toString('utf8');
+  return remote === withoutCapability ||
+    (withoutCapability.endsWith('\n') && remote === withoutCapability.slice(0, -1)) ||
+    (remote.endsWith('\n') && remote.slice(0, -1) === withoutCapability);
+}
+
+function verifyAppsScriptPreflight({ current, production, candidate, baseline, expectedChanges, baselineDriftPolicy }) {
   const currentProject = collectProject(current);
   const productionProject = collectProject(production);
   const candidateProject = collectProject(candidate);
@@ -126,8 +140,11 @@ function verifyAppsScriptPreflight({ current, production, candidate, baseline, e
     comparison = collectProject(baseline);
     compareManifests(comparison, productionProject, 'Référence main / production');
     const baselineDrift = sourceDifferences(comparison, productionProject);
-    if (baselineDrift.length) {
-      throw new Error(`Production différente de main, rapprochement nécessaire: ${baselineDrift.join(', ')}.`);
+    const unexpectedDrift = baselineDrift.filter(file => !matchesDeclaredBaselineDrift(
+      file, comparison.sources.get(file), productionProject.sources.get(file), baselineDriftPolicy
+    ));
+    if (unexpectedDrift.length) {
+      throw new Error(`Production différente de main, rapprochement nécessaire: ${unexpectedDrift.join(', ')}.`);
     }
     if (!Array.isArray(expectedChanges) || !expectedChanges.length) throw new Error('Périmètre de publication absent.');
     expected = [...expectedChanges].sort();
@@ -170,6 +187,7 @@ if (require.main === module) {
     if (options.baseline) {
       const scope = JSON.parse(fs.readFileSync(scopePath, 'utf8'));
       options.expectedChanges = scope.sources;
+      options.baselineDriftPolicy = scope.baselineDriftPolicy;
     }
     const result = verifyAppsScriptPreflight(options);
     console.log('Sources distantes identiques à la version Apps Script attendue.');
