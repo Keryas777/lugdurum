@@ -3054,6 +3054,27 @@
     },
     queueAction,
     enqueueAction,
+    getVentesDirectes() {
+      return requestGet("getVentesDirectes", {}, { flushBeforeRead: false });
+    },
+    async queueVenteDirecte(action, payload) {
+      if (!["saveVenteDirecte", "saveReglementVenteDirecte", "corrigerVenteDirecte"].includes(action)) {
+        throw new Error("Action de vente directe invalide.");
+      }
+      const key = action === "saveVenteDirecte" ? payload.sale?.transaction_id :
+        action === "saveReglementVenteDirecte" ? payload.payment?.paiement_id : payload.correction?.correction_id;
+      if (!key) throw new Error("Identifiant de sauvegarde manquant.");
+      const find = () => getPendingWrites().find(item => item.action === action &&
+        (item.payload?.sale?.transaction_id || item.payload?.payment?.paiement_id || item.payload?.correction?.correction_id) === key);
+      const existing = find();
+      if (existing) {
+        if (JSON.stringify(existing.payload) !== JSON.stringify(payload)) throw new Error("Identifiant déjà en attente avec des données différentes.");
+        return { queued: true, queue_id: existing.id, already_queued: true };
+      }
+      const result = await enqueueWriteWithRecovery(action, payload, "Vente directe en attente de synchronisation.");
+      if (!find()) throw new Error("Sauvegarde locale non confirmée.");
+      return result;
+    },
 
     list,
     upsert,

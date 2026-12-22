@@ -1540,3 +1540,12 @@ body.saleDetailsOpen {
   }
 
 }
+
+
+.directFields[hidden], .directOnly[hidden], .directFieldGrid [hidden], .page-direct [hidden] { display:none !important; }
+.directFieldGrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr)); gap:10px; }
+.directFieldGrid label { display:grid; gap:4px; font-size:.85rem; font-weight:700; min-width:0; }
+.directFieldGrid input,.directFieldGrid select { box-sizing:border-box; width:100%; min-width:0; min-height:42px; font:inherit; font-size:16px; color:#1f1b16; background:#fffdf8; border:1px solid #d9cdbb; border-radius:12px; padding:7px; }
+.page-direct .collectiveGoal,.page-direct .saleSummary { display:none; }
+.page-direct #directFields { display:block; }
+.page-direct .saleTopbar .backBtn { text-decoration:none; }
