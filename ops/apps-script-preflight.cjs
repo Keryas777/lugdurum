@@ -108,7 +108,7 @@ function sourceDifferences(left, right) {
   });
 }
 
-function verifyAppsScriptPreflight({ current, production, candidate }) {
+function verifyAppsScriptPreflight({ current, production, candidate, baseline, expectedChanges }) {
   const currentProject = collectProject(current);
   const productionProject = collectProject(production);
   const candidateProject = collectProject(candidate);
@@ -120,9 +120,21 @@ function verifyAppsScriptPreflight({ current, production, candidate }) {
   }
 
   compareManifests(candidateProject, productionProject, 'Candidat / version de production');
-  const candidateChanges = sourceDifferences(productionProject, candidateProject);
-  if (JSON.stringify(candidateChanges) !== JSON.stringify(EXPECTED_SOURCE_CHANGES)) {
-    throw new Error(`Diff Apps Script inattendu; attendu [${EXPECTED_SOURCE_CHANGES.join(', ')}], obtenu [${candidateChanges.join(', ')}].`);
+  let comparison = productionProject;
+  let expected = EXPECTED_SOURCE_CHANGES;
+  if (baseline) {
+    comparison = collectProject(baseline);
+    compareManifests(comparison, productionProject, 'Référence main / production');
+    const baselineDrift = sourceDifferences(comparison, productionProject);
+    if (baselineDrift.length) {
+      throw new Error(`Production différente de main, rapprochement nécessaire: ${baselineDrift.join(', ')}.`);
+    }
+    if (!Array.isArray(expectedChanges) || !expectedChanges.length) throw new Error('Périmètre de publication absent.');
+    expected = [...expectedChanges].sort();
+  }
+  const candidateChanges = sourceDifferences(comparison, candidateProject);
+  if (JSON.stringify(candidateChanges) !== JSON.stringify(expected)) {
+    throw new Error(`Diff Apps Script inattendu; attendu [${expected.join(', ')}], obtenu [${candidateChanges.join(', ')}].`);
   }
 
   return {
@@ -135,12 +147,12 @@ function parseArgs(argv) {
   const options = {};
   for (let index = 0; index < argv.length; index += 1) {
     const key = argv[index];
-    if (!['--current', '--production', '--candidate'].includes(key) || !argv[index + 1]) {
+    if (!['--current', '--production', '--candidate', '--baseline'].includes(key) || !argv[index + 1]) {
       throw new Error('Usage: node ops/apps-script-preflight.cjs --current DIR --production DIR --candidate DIR');
     }
     options[key.slice(2)] = argv[++index];
   }
-  if (Object.keys(options).length !== 3) {
+  if (!options.current || !options.production || !options.candidate) {
     throw new Error('Usage: node ops/apps-script-preflight.cjs --current DIR --production DIR --candidate DIR');
   }
   return options;
@@ -148,7 +160,18 @@ function parseArgs(argv) {
 
 if (require.main === module) {
   try {
-    const result = verifyAppsScriptPreflight(parseArgs(process.argv.slice(2)));
+    const options = parseArgs(process.argv.slice(2));
+    // Le workflow existant récupère main dans control et le candidat dans candidate.
+    // La référence distante doit correspondre intégralement à main avant publication.
+    const scopePath = path.join(__dirname, 'apps-script-release-scope.json');
+    if (!options.baseline && fs.existsSync('control/apps-script') && fs.existsSync(scopePath)) {
+      options.baseline = 'control/apps-script';
+    }
+    if (options.baseline) {
+      const scope = JSON.parse(fs.readFileSync(scopePath, 'utf8'));
+      options.expectedChanges = scope.sources;
+    }
+    const result = verifyAppsScriptPreflight(options);
     console.log('Sources distantes identiques à la version Apps Script attendue.');
     console.log('Manifeste présent, JSON valide et configuration identique.');
     console.log(`Diff candidat limitée aux sources attendues: ${result.expectedChanges.join(', ')}.`);

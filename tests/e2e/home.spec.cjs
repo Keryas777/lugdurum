@@ -154,6 +154,13 @@ async function installFixture(page, { selected = D.ch, offline = false, delayed 
         return { catalogue: [], offresVente: [], tables: { catalogue: [], offresVente: [] } };
       }
     };
+    // Les lecteurs de maintenance du cache doivent utiliser les mêmes données
+    // isolées que getHomeData, même lorsque le navigateur est en ligne.
+    globalThis.__LUGDURUM_HOME_TABLES__ = () => ({
+      getTransactions: [], getVentesLignes: [], getMouvementsStock: [],
+      getMissionsStock: fixtureState.stockMissions, getJournees: fixtureState.days,
+      getMissions: fixtureState.events, getInscriptionsEvenements: []
+    });
     globalThis.__LUGDURUM_HOME_FIXTURE__ = fixtureApi.getHomeData;
     globalThis.__LUGDURUM_HOME_FIXTURE_CORE__ = fixtureApi.getCoreData;
     globalThis.__LUGDURUM_FIXTURE_VENTE_RAPIDE__ = fixtureApi.getVenteRapideData;

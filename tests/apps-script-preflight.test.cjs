@@ -108,3 +108,28 @@ test('refuse un fichier non déployé absent de la liste documentaire explicite'
   fs.writeFileSync(path.join(input.candidate, 'notes.txt'), 'not a script');
   assert.throws(() => verifyAppsScriptPreflight(input), /fichier non déployé non autorisé/);
 });
+
+test('compare le candidat à main et refuse une production différente de main', t => {
+  const input = projects(t);
+  const scope = ['00_config.js','03_get_data.js','06_write_bundles_vente.js','08_normalizers.js','11_collective_goals.js'];
+  const options = { ...input, baseline:input.production, expectedChanges:scope };
+  assert.deepEqual(verifyAppsScriptPreflight(options).expectedChanges,scope);
+  fs.writeFileSync(path.join(input.production,'10_existing.gs'),'remote drift');
+  fs.writeFileSync(path.join(input.current,'10_existing.gs'),'remote drift');
+  const baseline = fixture(t,{
+    'appsscript.json':manifest,
+    '00_config.gs':'const VERSION = 1;\n',
+    '01_http_router.gs':'function invokeGetAction_(action, params) {\n  return action;\n}\n',
+    '03_get_data.gs':'function getData_() { return false; }\n',
+    '06_write_bundles_vente.gs':'function writeSale_() { return false; }\n',
+    '08_normalizers.gs':'function normalizePayment_() { return false; }\n',
+    '10_existing.gs':'function existing_() { return true; }\n'
+  });
+  assert.throws(()=>verifyAppsScriptPreflight({...options,baseline}),/Production différente de main/);
+});
+
+test('refuse une modification hors périmètre déclaré pour la publication directe', t => {
+  const input=projects(t);
+  assert.throws(()=>verifyAppsScriptPreflight({...input,baseline:input.production,
+    expectedChanges:['00_config.js']}),/Diff Apps Script inattendu/);
+});

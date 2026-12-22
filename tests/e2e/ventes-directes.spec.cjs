@@ -2,15 +2,15 @@ const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const path = require("node:path");
 
-async function fixture(page) {
-  await page.addInitScript(() => {
+async function fixture(page, userId = "U_WILL") {
+  await page.addInitScript((userId) => {
     const NativeDate=Date, now=NativeDate.parse("2026-12-22T11:00:00Z");
     globalThis.Date=class extends NativeDate {
       constructor(...args) { super(...(args.length ? args : [now])); }
       static now() { return now; }
     };
-    localStorage.setItem("lugdurum_current_user_id","U_WILL");
-  });
+    localStorage.setItem("lugdurum_current_user_id",userId);
+  }, userId);
   await page.route("**/lugdurum-api.js*", route => route.fulfill({ contentType:"application/javascript", body:`(() => {
     const products = ["VP","AT"].flatMap((code,i) => [50,20].map(format => ({
       sku_id:code+"_"+format, parfum_code:code, parfum_nom:code, format_cl:format, gamme_tarif:"standard",
@@ -167,4 +167,20 @@ test("paiement mixte déjà reçu sans lancement SumUp",async({page})=>{
   expect(payment).toMatchObject({mode_paiement:"MIXTE",montant:30,provider:"EXTERNE"});
   expect(JSON.parse(payment.repartition_json)).toMatchObject({ESP:10,CB:20});
   expect(await page.evaluate(()=>localStorage.getItem("lugdurum_pending_sumup_ticket"))).toBeNull();
+});
+
+test("vente pour William par un administrateur avec remise et virement reçu",async({page})=>{
+  await fixture(page,"U_JEROME");
+  await page.goto("vente-rapide.html?context=direct");
+  await expect(page.locator("#directSeller")).toHaveValue("U_JEROME");
+  await page.locator("#directSeller").selectOption("U_WILL");
+  await page.locator('.productBtn[data-sku="VP_50"]').click();
+  await page.locator("#amountPaidInput").fill("25");
+  await page.locator("#directRecording").selectOption("recorded");
+  await page.locator('[data-payment="VIR"]').click();
+  await page.locator("#saveTicketBtn").click();
+  await expect(page.locator("#directConfirmation")).toBeVisible();
+  const writes=await page.evaluate(()=>window.__directWrites);
+  expect(writes[0].payload.sale).toMatchObject({user_id:"U_WILL",recorded_by:"U_JEROME",total_vente_ttc:25,remise_totale:5});
+  expect(writes[0].payload.payments[0]).toMatchObject({mode_paiement:"VIR",montant:25});
 });

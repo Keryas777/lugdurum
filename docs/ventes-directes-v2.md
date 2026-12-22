@@ -101,12 +101,14 @@ Les captures comparatives utilisent des données synthétiques, avec le même pa
 - [Produits directs](qualification-ventes-directes/direct-produits.jpg) et [produits événementiels](qualification-ventes-directes/evenement-produits.jpg)
 - [Panier direct](qualification-ventes-directes/direct-panier.jpg) et [panier événementiel](qualification-ventes-directes/evenement-panier.jpg)
 
+Le [rapport de qualification](qualification-ventes-directes/rapport.md) détaille les résultats et les limites.
+
 Les tests Node se lancent avec `node --test tests/*.test.cjs`. Les tests navigateur se lancent avec `npx playwright test` après installation de Playwright. Les tests directs utilisent des données isolées. La qualification WebKit est automatisée et ne constitue pas une validation physique sur iPhone.
 
 ## Publication après autorisation
 
 1. Examiner la PR et son SHA final. Sauvegarder le classeur et relever le déploiement Apps Script de production. Vérifier qu’aucun changement incompatible n’est intervenu sur main.
-2. Exécuter le workflow « Deploiement Apps Script - candidat verifie » en mode `preflight`, avec la PR, le SHA complet, la version de production vérifiée et la confirmation `DEPLOYER_LUGDURUM:<SHA>`. Ce mode ne publie rien.
+2. Exécuter le workflow « Deploiement Apps Script - candidat verifie » en mode `preflight`, avec la PR, le SHA complet, la version de production vérifiée et la confirmation `DEPLOYER_LUGDURUM:<SHA>`. Ce mode ne publie rien. Le contrôle compare les sources de production à main et vérifie le delta déclaré dans `ops/apps-script-release-scope.json`. En cas de divergence, rapprocher les sources avant toute publication. La version numérique du déploiement doit être vérifiée dans Apps Script, le libellé de l’API ne suffit pas.
 3. Après autorisation de publication, exécuter le même workflow en mode `deploy`. Il conserve l’URL du déploiement existant. Vérifier la version publiée et lancer le mode `verify` avec la nouvelle version attendue.
 4. Dans l’éditeur Apps Script lié au classeur Lugdurum, exécuter `installerVentesDirectes` une fois. La fonction ajoute les quatre onglets et vérifie les en-têtes existants. Elle ne crée aucune vente. Si une structure existante diffère, arrêter et examiner les en-têtes.
 5. Vérifier en lecture seule `getVentesDirectes` avec `ready: true`, puis fusionner la PR uniquement après validation explicite. Vérifier la publication GitHub Pages et le rafraîchissement du service worker. Qualifier sur un environnement de test avant toute saisie réelle.
