@@ -6,7 +6,7 @@
   const money = n => new Intl.NumberFormat("fr-FR", { style:"currency", currency:"EUR" }).format(n || 0);
   const escape = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const uid = () => "VD_" + (window.crypto?.randomUUID?.() || Date.now() + "_" + Math.random().toString(36).slice(2));
-  let remote = { ventes:[], lignes:[], reglements:[] }, selected = "", ready = false, rows = [];
+  let remote = { ventes:[], lignes:[], reglements:[] }, selected = "", ready = false, loadError = "", rows = [];
   const users = () => window.LugdurumUsers?.list() || [];
   const name = id => users().find(u => u.user_id === id)?.nom || id || "Vendeur inconnu";
   const actor = () => window.LugdurumUsers?.getCurrent();
@@ -46,33 +46,58 @@
   const status = text => { $("detailStatus").textContent = text; };
   const render = () => {
     rows = merged();
-    const month = $("directMonth").value, seller = $("filterSeller").value, payment = $("filterPayment").value;
-    const period = rows.filter(v => !month || String(v.date_vente).startsWith(month));
+    const start = $("directStart").value, end = $("directEnd").value;
+    const seller = $("filterSeller").value, payment = $("filterPayment").value;
+    const valid = Boolean(start && end && start <= end);
+    $("directPeriodError").hidden = valid;
+    $("directPeriodError").textContent = valid ? "" : "Choisis une date de début et une date de fin dans cet ordre.";
+    $("directMetrics").hidden = !valid;
+    $("directBreakdown").hidden = !valid;
+    $("directList").hidden = !valid;
+    const period = valid ? rows.filter(v => String(v.date_vente).slice(0,10) >= start && String(v.date_vente).slice(0,10) <= end) : [];
     const list = period.filter(v => (!seller || v.user_id === seller) && (!payment || v.paymentStatus === payment))
       .sort((a,b) => String(b.date_vente).localeCompare(String(a.date_vente)) || String(b.created_at).localeCompare(String(a.created_at)));
     const qty = list.reduce((sum,v) => sum + v.lines.reduce((n,l) => n + Number(l.quantite || 0), 0), 0);
     const total = list.reduce((n,v) => n + Number(v.total_vente_ttc || 0), 0);
     const due = list.reduce((n,v) => n + v.due, 0);
     const metrics = [["Chiffre d’affaires",money(total)],["Transactions",list.length],["Unités vendues",qty],["Reste à régler",money(due)]];
-    const costsKnown = list.length && list.every(v => v.lines.length && v.lines.every(l => Number(l.cout_unitaire) > 0));
-    if (costsKnown) {
-      const cost = list.reduce((n,v) => n + v.lines.reduce((a,l) => a + Number(l.cout_unitaire)*Number(l.quantite),0),0);
-      metrics.push(["Marge estimée",money(total-cost)]);
-    }
     const sellers = new Map(), methods = new Map();
+    const addCents = (map, key, amount) => {
+      const cents = Math.round(Number(amount) * 100);
+      if (key && Number.isSafeInteger(cents) && cents > 0) map.set(key, (map.get(key) || 0) + cents);
+    };
+    const modeNames = {ESP:"Espèces",CB:"Carte bancaire",CHQ:"Chèque",VIR:"Virement",SUMUP:"SumUp"};
+    const modeAliases = {especes:"ESP",cash:"ESP",cb:"CB",carte:"CB",cheque:"CHQ",chq:"CHQ",vir:"VIR",virement:"VIR",sumup:"SUMUP"};
+    const normalizeMode = key => modeAliases[String(key).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")] || String(key).toUpperCase();
     list.forEach(v => {
-      sellers.set(v.user_id,(sellers.get(v.user_id) || 0) + Number(v.total_vente_ttc || 0));
+      addCents(sellers,v.user_id || "",v.total_vente_ttc);
       v.payments.forEach(p => {
         let parts = {};
-        try { parts = JSON.parse(p.repartition_json || "{}"); } catch { return; }
-        Object.entries(parts).forEach(([mode,n]) => methods.set(mode,(methods.get(mode) || 0) + Number(n || 0)));
+        try { parts = JSON.parse(p.repartition_json || "{}"); } catch { /* Repli sur le moyen unique. */ }
+        if (!parts || typeof parts !== "object" || Array.isArray(parts)) parts = {};
+        const entries = Object.entries(parts).filter(([,n]) => Number(n) > 0);
+        if (entries.length) entries.forEach(([mode,n]) => addCents(methods,normalizeMode(mode),n));
+        else if (p.mode_paiement && p.mode_paiement !== "MIXTE") addCents(methods,normalizeMode(p.mode_paiement),p.montant);
       });
     });
-    const breakdown = (title,entries,label) => "<h3>" + escape(title) + "</h3>" +
-      (entries.size ? [...entries].map(([key,n]) => "<p>" + escape(label(key)) + " · " + money(n) + "</p>").join("") : "<p>Aucune donnée.</p>");
-    const modes = {ESP:"Espèces",CB:"Carte bancaire",CHQ:"Chèque",VIR:"Virement"};
-    $("directBreakdown").innerHTML = breakdown("Chiffre d’affaires par vendeur",sellers,name) +
-      breakdown("Règlements reçus par moyen",methods,key => modes[key] || key);
+    const percentage = (n, sum) => sum ? n / sum * 100 : 0;
+    const percentLabel = n => new Intl.NumberFormat("fr-FR",{maximumFractionDigits:1}).format(n) + " %";
+    const paymentStyles = {ESP:["💶","cash"],CB:["💳","card"],CHQ:["🧾","cheque"],VIR:["🏦","transfer"],SUMUP:["💳","card"]};
+    const breakdown = (title,entries,isPayment) => {
+      const sum = [...entries.values()].reduce((a,b) => a+b,0);
+      const items = [...entries].sort((a,b) => b[1]-a[1]).map(([key,cents]) => {
+        const pct = percentage(cents,sum), style = paymentStyles[key] || ["●","other"];
+        const label = isPayment ? (modeNames[key] || key) : name(key);
+        return '<div class="directBreakItem"><div class="directBreakLabel"><span>' +
+          (isPayment ? '<span aria-hidden="true">' + style[0] + '</span> ' : '') + escape(label) +
+          '</span><strong>' + money(cents/100) + '</strong><span class="directPercent">' + percentLabel(pct) +
+          '</span></div><div class="directBar" aria-hidden="true"><div class="directBarFill ' +
+          (isPayment ? style[1] : 'seller') + '" style="width:' + pct + '%"></div></div></div>';
+      }).join("");
+      return "<h3>" + escape(title) + "</h3>" + (sum ? items : "<p>Aucune donnée.</p>");
+    };
+    $("directBreakdown").innerHTML = breakdown("Chiffre d’affaires par vendeur",sellers,false) +
+      breakdown("Règlements reçus par moyen",methods,true);
     $("directMetrics").innerHTML = metrics
       .map(([label,value]) => "<article><span>" + escape(label) + "</span><strong>" + escape(value) + "</strong></article>").join("");
     $("directList").innerHTML = list.length ? list.map(v =>
@@ -81,8 +106,15 @@
       "</strong></span><small>" + escape(v.lines.map(l => l.parfum_code + " ×" + l.quantite + " · " + l.format_cl + " cL").join(" / ")) +
       "</small><small>" + escape(v.client || "") + " · " + escape(v.paymentStatus) + (v.pending ? " · En attente de synchronisation" : "") + "</small></button>"
     ).join("") : "<p>Aucune vente pour cette sélection.</p>";
-    $("directSync").textContent = (navigator.onLine ? (ready ? "Données synchronisées" : "Données locales disponibles") : "Hors connexion") +
-      (pending().length ? " · " + pending().length + " écriture(s) en attente" : "");
+    const sync = api()?.getSyncState?.() || {};
+    const count = Math.max(pending().length, Number(api()?.getPendingWritesCount?.() || sync.pending_count || 0));
+    const error = loadError || (count && sync.last_error) || "";
+    const synced = navigator.onLine && ready && !count && !sync.is_flushing && !error;
+    $("directSync").className = synced ? "directSyncOk" : "directSyncNotice";
+    $("directSync").textContent = (error ? "Synchronisation en erreur · " + error :
+      !navigator.onLine ? "Hors connexion" : sync.is_flushing ? "Synchronisation en cours" :
+      count ? "Synchronisation en attente" : ready ? "✓ Données synchronisées" : "Données locales disponibles") +
+      (count ? " · " + count + " écriture(s) en attente" : "");
     if (selected) renderDetail();
   };
   const current = () => rows.find(v => v.transaction_id === selected);
@@ -102,12 +134,13 @@
     $("editProducts").hidden = !canEdit(v) || v.pending || !v.detail_ticket;
   };
   const load = async () => {
-    if (navigator.onLine === false || !api()) { ready = false; render(); return; }
+    if (navigator.onLine === false || !api()) { ready = false; loadError = ""; render(); return; }
     try {
+      loadError = "";
       const data = await api().getVentesDirectes();
-      if (!data.ready) { ready = false; render(); $("directSync").textContent = "Module en attente d’activation."; return; }
+      if (!data.ready) { ready = false; loadError = "Module en attente d’activation."; render(); return; }
       remote = data; ready = true; render();
-    } catch (error) { ready = false; render(); $("directSync").textContent += " · " + error.message; }
+    } catch (error) { ready = false; loadError = error.message || "Chargement impossible."; render(); }
   };
   const open = id => {
     selected = id; $("paymentForm").hidden = true; $("correctionForm").hidden = true;
@@ -117,16 +150,14 @@
     await api().queueVenteDirecte(action, payload);
     render(); status("Modification conservée sur cet appareil, en attente de synchronisation.");
   };
-  const shift = delta => {
-    const base = $("directMonth").value || model.parisDate().slice(0,7);
-    const [y,m] = base.split("-").map(Number);
-    const date = new Date(Date.UTC(y,m-1+delta,1));
-    $("directMonth").value = date.toISOString().slice(0,7); render();
-  };
-  $("directMonth").value = model.parisDate().slice(0,7);
-  $("prevMonth").onclick = () => shift(-1); $("nextMonth").onclick = () => shift(1);
-  $("allMonths").onclick = () => { $("directMonth").value = ""; render(); };
-  ["directMonth","filterSeller","filterPayment"].forEach(id => $(id).onchange = render);
+  const today = model.parisDate();
+  $("directStart").value = today.slice(0,7) + "-01";
+  $("directEnd").value = today;
+  ["directStart","directEnd"].forEach(id => {
+    $(id).addEventListener("input",render);
+    $(id).addEventListener("change",render);
+  });
+  ["filterSeller","filterPayment"].forEach(id => $(id).onchange = render);
   users().forEach(u => { const o = document.createElement("option"); o.value=u.user_id; o.textContent=u.nom; $("filterSeller").append(o); });
   $("directList").onclick = e => { const b = e.target.closest("[data-sale]"); if (b) open(b.dataset.sale); };
   $("closeDetail").onclick = () => { selected = ""; $("directDetail").hidden = true; };

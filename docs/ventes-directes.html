@@ -4,14 +4,14 @@
 <meta name="theme-color" content="#a88f68"><link rel="manifest" href="./manifest.webmanifest">
 <title>Lugdurum — Ventes directes</title>
 <link rel="stylesheet" href="./style.css?v=25"><link rel="stylesheet" href="./vente-rapide.css?v=61">
-<link rel="stylesheet" href="./ventes-directes.css?v=1">
+<link rel="stylesheet" href="./ventes-directes.css?v=2">
 <script src="./lugdurum-api.js?v=20261222" defer></script>
 <script src="./sales-cache-cleanup.js?v=8" defer></script>
 <script src="./lugdurum-users.js?v=3" defer></script>
 <script src="./lugdurum-direct.js?v=1" defer></script>
-<script src="./ventes-directes.js?v=2" defer></script>
-<script src="./pwa.js?v=8" defer></script>
-</head><body><div class="appShell">
+<script src="./ventes-directes.js?v=3" defer></script>
+<script src="./pwa.js?v=9" defer></script>
+</head><body class="page-direct-history"><div class="appShell">
 <header class="topbar"><a class="backBtn" href="./index.html" aria-label="Retour à l’accueil">←</a>
 <div class="brandBlock"><div class="brandHeader"><img class="brandLogo" src="./assets/icons/icon-180.png" alt="Logo Lugdurum">
 <div class="brandText"><p class="brandName">LUGDURUM</p><h1>Ventes directes</h1></div></div></div>
@@ -21,8 +21,11 @@
 <a class="btn btnPrimary" href="./vente-rapide.html?context=direct">+ Nouvelle vente</a></div>
 <p id="directSync" role="status">Chargement…</p>
 <div class="directFilters">
-<label>Période<input type="month" id="directMonth"></label>
-<div class="directMonthNav"><button class="btn btnGhost" id="prevMonth" aria-label="Mois précédent">←</button><button class="btn btnGhost" id="nextMonth" aria-label="Mois suivant">→</button><button class="btn btnGhost" id="allMonths">Tout</button></div>
+<div class="directPeriod"><span id="directPeriodLabel">Période</span>
+<div class="directDates" role="group" aria-labelledby="directPeriodLabel">
+<label>Date de début<input type="date" id="directStart" required></label>
+<label>Date de fin<input type="date" id="directEnd" required></label>
+</div><p id="directPeriodError" role="alert" hidden></p></div>
 <label>Vendeur<select id="filterSeller"><option value="">Tous</option></select></label>
 <label>Règlement<select id="filterPayment"><option value="">Tous</option><option>Réglée</option><option>Partielle</option><option>À régler</option></select></label>
 </div>
