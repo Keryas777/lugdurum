@@ -56,5 +56,5 @@
 }
 .page-direct-history #lugdurumDataStateBadge { display:none; }
 @media (max-width:640px) {
-  .page-direct-history .directHistory { padding-top:calc(var(--topbar-space) - 36px); }
+  .page-direct-history .directHistory { padding-top:calc(var(--topbar-space) - 24px); }
 }
